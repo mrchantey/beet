@@ -145,7 +145,7 @@ A path starting with `./` or `../` is relative to the file it is written in, and
 
 The links above the columns choose what is shown, by state or by who has it. "Every piece of work" shows the parts of everything in one board.
 
-Pressing a card opens its own page, what you wrote and then the board of its parts.
+Pressing a card opens its own page: what you wrote, then the board of its parts, or where it stands, what it waited on and what waits on it. The page of a person or an agent shows what they have.
 
 ## Check it
 

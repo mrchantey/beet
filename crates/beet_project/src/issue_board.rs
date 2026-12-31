@@ -11,8 +11,11 @@ use beet_ui::prelude::*;
 
 /// The work beneath the issue whose page this is, a [card](IssueCards) each in
 /// the columns its address chooses ([`BoardView`]), the choices above them as
-/// links. Renders nothing on the page of an issue with none beneath it, or on
-/// one that is no issue's, so a layout places it on every page.
+/// links. On the page of an issue with none beneath it, where that issue
+/// [stands](IssueCards::standing) instead, and on an actor's page a card for
+/// each issue they hold. Renders nothing on any other page, so a layout places
+/// it on every one. A `folder` holding no document at all is said instead, on
+/// whichever page asks.
 ///
 /// ```bsx
 /// <IssueBoard/>
@@ -22,8 +25,8 @@ use beet_ui::prelude::*;
 /// A card opens the page of its issue, so the board of the work inside it. No
 /// link on a board changes a file: a choice is the same page at another
 /// address, and changing an issue is an edit to its document. The board is
-/// read off the package record as the page builds, so such an edit shows on
-/// the next refresh.
+/// read off the package record as the page builds, so in a package
+/// served with `--watch` such an edit shows on the next refresh.
 ///
 /// An address choosing what is no state, actor, grouping or depth shows no
 /// cards and names each such value, so a mistyped link never passes for a full
@@ -42,32 +45,76 @@ pub fn IssueBoard(
 	pages: DocumentPages,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
-	let Some(document) = pages
-		.document(cx.route())
-		.filter(|document| document.strip_prefix(&folder).is_some())
-	else {
-		return rsx! {}.xok();
-	};
 	let project =
 		ProjectIssues::read(linked.get(cx.route())?.package(), &folder);
-	let Some(issue) =
-		project.tree.get(document).filter(|issue| !issue.is_leaf())
-	else {
+	if project.tree.iter().next().is_none() {
+		let message = format!(
+			"No document is beneath `{folder}`, where this board looks for issues"
+		);
+		return rsx! {
+			<p {Classes::new([classes::ERROR_BOX])} role="alert">{message}</p>
+		}
+		.xok();
+	}
+	let Some(document) = pages.document(cx.route()) else {
 		return rsx! {}.xok();
 	};
-	let served = pages.pages(cx.router());
-	let page = BoardPage {
-		project: &project,
-		issue,
-		cards: served.iter().fold(
-			IssueCards::default().with_actors(project.actors.clone()),
-			|cards, (path, page)| cards.with_url(path.clone(), page.url()),
-		),
-		url: cx.current_path().with_leading_slash(),
-		params: cx.parts().params(),
+	let cards = pages.pages(cx.router()).iter().fold(
+		IssueCards::default().with_actors(project.actors.clone()),
+		|cards, (path, page)| cards.with_url(path.clone(), page.url()),
+	);
+	let actor = project.actors.get(document);
+	let shown = match (project.tree.get(document), actor) {
+		(Some(issue), _) if issue.is_leaf() => {
+			let label = format!("Where {} stands", issue.title());
+			Some(IssueBoard::section(label, cards.standing(&issue)))
+		}
+		(Some(issue), _) => {
+			let page = BoardPage {
+				project: &project,
+				issue,
+				cards,
+				url: cx.current_path().with_leading_slash(),
+				params: cx.parts().params(),
+			};
+			Some(page.markup()?)
+		}
+		(None, Some(actor)) => {
+			let held = project
+				.tree
+				.iter()
+				.filter(|issue| issue.assignee() == Some(document))
+				.collect::<Vec<_>>();
+			(!held.is_empty()).then(|| {
+				let label = format!("Work {} holds", actor.name);
+				let columns = StateColumn::group(held);
+				IssueBoard::section(label, cards.columns(columns))
+			})
+		}
+		(None, None) => None,
 	};
-	let board = page.markup()?;
-	rsx! { {board} }.xok()
+	rsx! { {shown} }.xok()
+}
+
+impl IssueCards {
+	/// `columns`, a card for each of their issues.
+	fn columns(&self, columns: Vec<BoardColumn>) -> Snippet {
+		columns
+			.into_iter()
+			.fold(CardColumns::default(), |columns, column| {
+				let url = match &column.key {
+					BoardColumnKey::Parent(parent) => self.url(parent.path()),
+					_ => None,
+				};
+				let cards = column
+					.issues
+					.iter()
+					.map(|issue| self.card(issue))
+					.collect();
+				columns.with_column(&column.title, url, cards)
+			})
+			.markup()
+	}
 }
 
 /// Columns of [cards](BoardCard), each headed by how many it holds: side by
@@ -168,7 +215,10 @@ impl BoardPage<'_> {
 		let body = match shown {
 			Ok((view, columns)) => {
 				let choices = self.choices(&view);
-				let columns = self.columns(columns);
+				let columns = match columns.is_empty() {
+					true => rsx! { <p>"No issue is any of these"</p> },
+					false => self.cards.columns(columns),
+				};
 				rsx! { {choices}{columns} }
 			}
 			Err(err) => match err.downcast_ref::<ParamError>() {
@@ -180,13 +230,7 @@ impl BoardPage<'_> {
 		let broken = (self.issue.parent().is_none() && self.issue.is_broken())
 			.then(|| self.cards.card(&self.issue));
 		let label = format!("Work beneath {}", self.issue.title());
-		rsx! {
-			<section {Classes::new([IssueBoard::BOARD])} aria-label=label>
-				{broken}
-				{body}
-			</section>
-		}
-		.xok()
+		IssueBoard::section(label, rsx! { {broken}{body} }).xok()
 	}
 
 	/// Each value of the address that is none of the board's, and the way back
@@ -202,30 +246,6 @@ impl BoardPage<'_> {
 			<div {Classes::new([classes::ERROR_BOX])} role="alert">{issues}</div>
 			<p><a href=whole>"Show the whole board"</a></p>
 		}
-	}
-
-	/// The columns, each headed by how many cards it holds.
-	fn columns(&self, columns: Vec<BoardColumn>) -> Snippet {
-		if columns.is_empty() {
-			return rsx! { <p>"No issue is any of these"</p> };
-		}
-		columns
-			.into_iter()
-			.fold(CardColumns::default(), |columns, column| {
-				let url = match &column.key {
-					BoardColumnKey::Parent(parent) => {
-						self.cards.url(parent.path())
-					}
-					_ => None,
-				};
-				let cards = column
-					.issues
-					.iter()
-					.map(|issue| self.cards.card(issue))
-					.collect();
-				columns.with_column(&column.title, url, cards)
-			})
-			.markup()
 	}
 
 	/// Every choice of `view`, each a link to the page with it changed.
@@ -409,6 +429,15 @@ impl IssueBoard {
 	const CHOICE: ClassName = ClassName::new_static("issue-board-choice");
 	/// A choice the board shows.
 	const CHOSEN: ClassName = ClassName::new_static("issue-board-chosen");
+
+	/// The part of a page a board is, `label` naming it to a screen reader.
+	fn section(label: String, content: Snippet) -> Snippet {
+		rsx! {
+			<section {Classes::new([Self::BOARD])} aria-label=label>
+				{content}
+			</section>
+		}
+	}
 
 	/// A rule of the class `name`.
 	fn class(name: ClassName) -> Rule {
@@ -617,21 +646,88 @@ mod test {
 	}
 
 	#[beet_core::test]
-	async fn shows_only_where_there_is_work_beneath() {
-		let mut contest = Contest::serve(&[]).await;
-		for (url, shown) in [
-			("/issues", true),
-			("/issues/judging", true),
-			("/issues/kitchen", false),
-			("/actors/ada", false),
-			("/about", false),
+	async fn shows_what_each_page_is_of() {
+		let mut contest = Contest::serve(&[(
+			"actors/max.md",
+			"+++\ntitle = \"Max\"\n[Actor]\nkind = \"person\"\n+++\n",
+		)])
+		.await;
+		for (url, label) in [
+			("/issues", Some("Work beneath The contest")),
+			("/issues/judging", Some("Work beneath Judge the entries")),
+			("/issues/kitchen", Some("Where Hire a kitchen stands")),
+			("/actors/sam", Some("Work Sam holds")),
+			// who holds nothing
+			("/actors/max", None),
+			("/about", None),
 		] {
-			contest
-				.page(url)
-				.await
-				.contains("issue-board")
-				.xpect_eq(shown);
+			let page = contest.page(url).await;
+			page.contains("issue-board").xpect_eq(label.is_some());
+			page.xpect_contains(label.unwrap_or_default());
 		}
+	}
+
+	#[beet_core::test]
+	async fn an_actors_page_shows_what_they_hold() {
+		let mut contest = Contest::serve(&[]).await;
+		contest
+			.cards("/actors/sam")
+			.await
+			.xpect_eq(vec!["Gather the entries"]);
+		// the contest itself among them
+		contest
+			.cards("/actors/ada")
+			.await
+			.xpect_eq(vec!["The contest"]);
+	}
+
+	#[beet_core::test]
+	async fn a_finished_answer_is_a_link_away() {
+		let mut contest = Contest::serve(&[
+			(
+				"issues/entries.md",
+				"+++\ntitle = \"Gather the entries\"\n[Issue]\noutcome = \"completed\"\n+++\n",
+			),
+			(
+				"issues/kitchen.md",
+				"+++\ntitle = \"Hire a kitchen\"\n[Issue]\nwaits = [\"./entries.md\"]\n+++\n",
+			),
+		])
+		.await;
+		contest
+			.page("/issues/kitchen")
+			.await
+			.xpect_contains(
+				r#"Waited on <a href="/issues/entries">Gather the entries</a>, completed"#,
+			)
+			.xpect_contains("Assigned to nobody")
+			// its title is the page's to say
+			.xnot()
+			.xpect_contains("issue-card-title");
+		contest.page("/issues/entries").await.xpect_contains(
+			r#"<a href="/issues/kitchen">Hire a kitchen</a> waited on this"#,
+		);
+		// one still open is waited on yet
+		Contest::serve(&[])
+			.await
+			.page("/issues/entries")
+			.await
+			.xpect_contains(
+				r#"<a href="/issues/judging">Judge the entries</a> waits on this"#,
+			);
+	}
+
+	#[beet_core::test]
+	async fn says_where_its_folder_holds_nothing() {
+		let mut contest = Contest::serve(&[(
+			"templates/Layout.bsx",
+			r#"<html><body><slot/><IssueBoard folder="work"/></body></html>"#,
+		)])
+		.await;
+		contest
+			.page("/issues")
+			.await
+			.xpect_contains("No document is beneath `work`");
 	}
 
 	#[beet_core::test]

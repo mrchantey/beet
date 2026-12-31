@@ -302,6 +302,17 @@ impl<'a> IssueNode<'a> {
 		self.nodes(&self.node().waits)
 	}
 
+	/// The issues waiting on it themselves, whether or not it is completed, in
+	/// path order.
+	pub fn waiters(
+		&self,
+	) -> impl 'a + Iterator<Item = IssueNode<'a>> + use<'a> {
+		let index = self.index;
+		self.tree
+			.iter()
+			.filter(move |waiter| waiter.node().waits.contains(&index))
+	}
+
 	/// The issue of its folder.
 	pub fn parent(&self) -> Option<IssueNode<'a>> {
 		self.node().parent.map(|index| Self { index, ..*self })

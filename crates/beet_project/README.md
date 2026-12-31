@@ -79,7 +79,7 @@ The url of each document and each actor's name and picture are given to it, the 
 
 ## A board
 
-`<IssueBoard/>` in a layout shows the work beneath the issue whose page it is on, a card each in columns, and nothing on any other page. It reads the package record as the page builds, so an edit to a document shows on the next refresh:
+`<IssueBoard/>` in a layout shows the work beneath the issue whose page it is on, a card each in columns. On the page of an issue with none beneath it, it shows where that issue stands, what it waits or waited on and what waits on it, and on an actor's page a card for each issue they hold. It shows nothing on any other page. It reads the package record as the page builds, so in a package served with `--watch` an edit to a document shows on the next refresh:
 
 ```bsx
 <main>

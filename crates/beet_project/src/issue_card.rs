@@ -64,6 +64,9 @@ pub struct BoardCard {
 	/// What the work is called.
 	#[set_with(skip)]
 	title: SmolStr,
+	/// Whether the page it is on is headed by its title already, so the card
+	/// leaves it out.
+	is_headed: bool,
 	/// Where it stands, which colors its label.
 	#[set_with(skip)]
 	state: IssueState,
@@ -161,6 +164,7 @@ impl BoardCard {
 	pub fn new(title: impl Into<SmolStr>, state: IssueState) -> Self {
 		Self {
 			title: title.into(),
+			is_headed: false,
 			state,
 			url: None,
 			is_dropped: false,
@@ -183,7 +187,7 @@ impl BoardCard {
 
 	/// The card as a page shows it.
 	pub fn markup(self) -> Snippet {
-		let title = self.title_markup();
+		let title = (!self.is_headed).then(|| self.title_markup());
 		let progress = self.progress.map(|progress| {
 			rsx! { <span {Classes::new([classes::TEXT_BODY_SMALL, Self::QUIET])}>{progress}</span> }
 		});
@@ -394,7 +398,7 @@ impl IssueCards {
 		self
 	}
 
-	/// The card of `issue`.
+	/// The card of `issue`, on a page that is not its own.
 	pub fn card(&self, issue: &IssueNode) -> Snippet {
 		BoardCard {
 			url: self.url(issue.path()),
@@ -405,6 +409,51 @@ impl IssueCards {
 			path: issue.is_broken().then(|| issue.path().clone()),
 			notes: self.notes(issue),
 			holder: Some(self.assignee(issue)),
+			..BoardCard::new(issue.title(), issue.state())
+		}
+		.markup()
+	}
+
+	/// Where `issue` stands, for its own page, which says its title and
+	/// description already: what its [card](Self::card) says beside those, what
+	/// it waited on that is completed, and what waits on it.
+	pub fn standing(&self, issue: &IssueNode) -> Snippet {
+		let waits = issue.waits().filter_map(|wait| {
+			match (wait.is_completed(), issue.state()) {
+				(true, _) => Some(rsx! {
+					"Waited on " {self.link(&wait)} ", completed"
+				}),
+				(false, IssueState::Draft) => Some(rsx! {
+					"Waits on " {self.link(&wait)} {self.wait_standing(&wait)}
+				}),
+				// one blocked says so already, and one ended waits no longer
+				(false, _) => None,
+			}
+		});
+		let waiters = issue.waiters().map(|waiter| {
+			let verb = match waiter.is_done() || issue.is_completed() {
+				true => " waited on this",
+				false => " waits on this",
+			};
+			rsx! { {self.link(&waiter)} {verb} }
+		});
+		// read as text, a name alone would not say what it is
+		let holder = match issue.assignee() {
+			Some(_) => rsx! {
+				<span>"Assigned to"</span> {self.assignee(issue)}
+			},
+			None => rsx! { <span>"Assigned to nobody"</span> },
+		};
+		BoardCard {
+			is_headed: true,
+			path: issue.is_broken().then(|| issue.path().clone()),
+			notes: self
+				.notes(issue)
+				.into_iter()
+				.chain(waits)
+				.chain(waiters)
+				.collect(),
+			holder: Some(holder),
 			..BoardCard::new(issue.title(), issue.state())
 		}
 		.markup()

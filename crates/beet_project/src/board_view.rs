@@ -121,6 +121,32 @@ impl StateColumn {
 			Self::Done => &[IssueState::Done],
 		}
 	}
+
+	/// Every column holding those of `issues` in its states, by its order of
+	/// states and then theirs.
+	pub fn group<'a>(
+		issues: impl IntoIterator<Item = IssueNode<'a>>,
+	) -> Vec<BoardColumn<'a>> {
+		let issues = issues
+			.into_iter()
+			.map(|issue| (issue.state(), issue))
+			.collect::<Vec<_>>();
+		Self::ALL
+			.into_iter()
+			.map(|column| BoardColumn {
+				key: BoardColumnKey::State(column),
+				title: column.to_string().into(),
+				issues: column
+					.states()
+					.iter()
+					.flat_map(|state| {
+						issues.iter().filter(move |(held, _)| held == state)
+					})
+					.map(|(_, issue)| *issue)
+					.collect(),
+			})
+			.collect()
+	}
 }
 
 impl core::fmt::Display for StateColumn {
@@ -280,7 +306,9 @@ impl BoardView {
 			})
 			.collect::<Vec<_>>();
 		match self.group() {
-			BoardGroup::State => Self::by_state(&cards),
+			BoardGroup::State => {
+				StateColumn::group(cards.iter().map(|card| card.issue))
+			}
 			BoardGroup::Assignee => Self::by_assignee(cards, actors),
 			BoardGroup::Parent => Self::by_parent(issue, &cards),
 		}
@@ -332,26 +360,6 @@ impl BoardView {
 			.find(|path| Self::names(reference, Some(path)))
 			.unwrap_or(reference)
 			.clone()
-	}
-
-	/// Every state column, its cards by its order of states and then the
-	/// tree's.
-	fn by_state<'a>(cards: &[Card<'a>]) -> Vec<BoardColumn<'a>> {
-		StateColumn::ALL
-			.into_iter()
-			.map(|column| BoardColumn {
-				key: BoardColumnKey::State(column),
-				title: column.to_string().into(),
-				issues: column
-					.states()
-					.iter()
-					.flat_map(|state| {
-						cards.iter().filter(move |card| card.state == *state)
-					})
-					.map(|card| card.issue)
-					.collect(),
-			})
-			.collect()
 	}
 
 	/// A column for each assignee holding a card, nobody's first and the rest
