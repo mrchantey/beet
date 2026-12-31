@@ -346,6 +346,46 @@ pub fn is_script(url: &str) -> bool {
 	has_scheme(url, "javascript") || has_scheme(url, "vbscript")
 }
 
+/// Whether `name` is one of html's boolean attributes, which says yes by being
+/// there at all, whatever it holds: `disabled="false"` is disabled.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::is_boolean_attribute("checked").xpect_true();
+/// html_ext::is_boolean_attribute("aria-checked").xpect_false();
+/// ```
+pub fn is_boolean_attribute(name: &str) -> bool {
+	[
+		"allowfullscreen",
+		"async",
+		"autofocus",
+		"autoplay",
+		"checked",
+		"controls",
+		"default",
+		"defer",
+		"disabled",
+		"formnovalidate",
+		"hidden",
+		"inert",
+		"ismap",
+		"itemscope",
+		"loop",
+		"multiple",
+		"muted",
+		"nomodule",
+		"novalidate",
+		"open",
+		"playsinline",
+		"readonly",
+		"required",
+		"reversed",
+		"selected",
+	]
+	.iter()
+	.any(|item| name.eq_ignore_ascii_case(item))
+}
+
 /// Whether the attribute `name` of a `tag` holds an address its element or a
 /// person goes to, so one that must be no script ([`is_script`]).
 ///

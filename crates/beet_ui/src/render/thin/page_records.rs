@@ -303,7 +303,8 @@ impl PageRecords<'_, '_> {
 	}
 
 	/// Where the attribute `bound` of `element` is shown, `None` where it is
-	/// no attribute, a control's state decides it or it is a list.
+	/// no attribute, a control's state decides it, it is a list, or it is a
+	/// boolean one, which shows by its presence and never a text.
 	fn attribute_slot(
 		&self,
 		builder: &TableBuilder,
@@ -324,7 +325,11 @@ impl PageRecords<'_, '_> {
 			.filter(|attribute| attribute.key() == name)
 			.count() > 1;
 		// what an animation goes through is several addresses in one
-		if is_state || is_repeated || name.eq_ignore_ascii_case("values") {
+		if is_state
+			|| is_repeated
+			|| html_ext::is_boolean_attribute(name)
+			|| name.eq_ignore_ascii_case("values")
+		{
 			return None;
 		}
 		let node = builder.nodes.place(element)?.path.clone()?;

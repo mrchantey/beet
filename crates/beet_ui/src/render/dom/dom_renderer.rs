@@ -629,17 +629,21 @@ impl<'w> DomPainter<'w> {
 
 	/// An adopted element's attributes: only what the world states is
 	/// touched, each set when the served element disagrees, and the merged
-	/// `class` compared whole, but for a served `hidden` the world does not
-	/// state, taken off since its presence alone hides the element. Its
-	/// attribute entities bind to it either way.
+	/// `class` compared whole. Taken off are a boolean attribute the world
+	/// says is absent ([`Attribute::is_absent`]) and a served `hidden` it does
+	/// not state, whose presence alone hides the element. Its attribute
+	/// entities bind to it either way.
 	fn adopt_attributes(
 		&mut self,
 		entity: Entity,
 		element: &web_sys::Element,
 		view: &ElementView,
 	) {
+		let is_checkbox = view.is_checkbox();
 		for attr in &view.attributes {
-			if attr.key() == "class" {
+			// a checkbox's `checked` is its state's, see `adopt_value`
+			if attr.key() == "class" || (is_checkbox && attr.key() == "checked")
+			{
 				continue;
 			}
 			let text = self.attribute_text(entity, view.tag(), attr);
@@ -655,6 +659,15 @@ impl<'w> DomPainter<'w> {
 					Some(text) => element.set_attribute(attr.key(), &text).ok(),
 					None => element.remove_attribute(attr.key()).ok(),
 				};
+			}
+		}
+		for name in self.absent_attributes(entity) {
+			if is_checkbox && name == "checked" {
+				continue;
+			}
+			if let Some(served) = element.get_attribute(&name) {
+				self.patched(view.tag(), &name, Some(&served), "absent");
+				element.remove_attribute(&name).ok();
 			}
 		}
 		if view.attribute("hidden").is_none()
@@ -684,6 +697,25 @@ impl<'w> DomPainter<'w> {
 		}
 	}
 
+	/// The boolean attributes the world says `entity` is without
+	/// ([`Attribute::is_absent`]).
+	fn absent_attributes(&self, entity: Entity) -> Vec<SmolStr> {
+		self.world
+			.get::<Attributes>(entity)
+			.into_iter()
+			.flat_map(|attributes| attributes.iter())
+			.filter_map(|attribute| self.world.get_entity(attribute).ok())
+			.filter_map(|attribute| {
+				let name = attribute.get::<Attribute>()?;
+				name.is_absent(
+					attribute.get::<Value>()?,
+					attribute.contains::<FieldRef>(),
+				)
+				.then(|| SmolStr::from(name.as_str()))
+			})
+			.collect()
+	}
+
 	/// Count a patch, naming it for the person tuning a page's conformance.
 	fn patched(
 		&mut self,
@@ -710,6 +742,23 @@ impl<'w> DomPainter<'w> {
 	) {
 		if let Some(live) = LiveValue::edited(element) {
 			self.edits.push((entity, live));
+			return;
+		}
+		if let Some(checked) = view.checkbox() {
+			if let Some(input) = element
+				.dyn_ref::<web_sys::HtmlInputElement>()
+				.filter(|input| input.default_checked() != checked)
+			{
+				let served = input.default_checked().to_string();
+				self.patched(
+					view.tag(),
+					"checked",
+					Some(&served),
+					&checked.to_string(),
+				);
+				input.set_default_checked(checked);
+				input.set_checked(checked);
+			}
 			return;
 		}
 		let Some(value) =
