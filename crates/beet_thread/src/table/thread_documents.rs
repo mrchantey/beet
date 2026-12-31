@@ -58,30 +58,30 @@ pub struct Participant {
 	/// scene, where it is whoever this is on.
 	pub actor: SmolStr,
 	/// What it is to a model reading the thread.
-	pub role: ThreadActorKind,
+	pub role: ActorRole,
 }
 
 impl Participant {
 	/// The rules a thread opens with.
 	pub const SYSTEM: Self = Self {
 		actor: SmolStr::new_static(""),
-		role: ThreadActorKind::System,
+		role: ActorRole::System,
 	};
 	/// Rules a provider ranks beneath the system's.
 	pub const DEVELOPER: Self = Self {
 		actor: SmolStr::new_static(""),
-		role: ThreadActorKind::Developer,
+		role: ActorRole::Developer,
 	};
 }
 
 impl Participants {
 	/// The role of the actor `id`, a person's where the thread lists none.
-	pub fn role(&self, id: &ActorId) -> ThreadActorKind {
+	pub fn role(&self, id: &ActorId) -> ActorRole {
 		let path = ThreadPaths::actor_within(id);
 		self.actors
 			.iter()
 			.find(|participant| participant.actor == path)
-			.map_or(ThreadActorKind::User, |participant| participant.role)
+			.map_or(ActorRole::User, |participant| participant.role)
 	}
 
 	/// Where the actor `id` stands in the order they joined, last where the
@@ -98,7 +98,7 @@ impl Participants {
 	pub fn insert(&mut self, actor: &ThreadActor) {
 		let participant = Participant {
 			actor: ThreadPaths::actor_within(actor.id()),
-			role: actor.kind(),
+			role: actor.role(),
 		};
 		match self
 			.actors
@@ -267,12 +267,7 @@ impl DocComponents for PostComponents {
 	/// crediting nobody.
 	fn read(record: &DocumentRecord) -> Result<Self> {
 		let post = record.get::<Post>()?;
-		if !record.contains(&post.content)? {
-			bevybail!(
-				"the post names `{}` as its content and holds none",
-				post.content
-			);
-		}
+		post.check_content(record.contains(&post.content)?)?;
 		let mut meta = record.try_get::<DocMeta>()?.unwrap_or_default();
 		if meta.authors.is_empty() {
 			bevybail!("the post credits no author");

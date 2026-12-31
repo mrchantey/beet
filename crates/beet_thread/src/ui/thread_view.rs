@@ -1547,11 +1547,11 @@ fn row_kind(view: &AuthoredPost) -> &'static str {
 	if view.post.is::<ResponseError>() {
 		return "error";
 	}
-	match view.actor.kind() {
-		ThreadActorKind::System => "system",
-		ThreadActorKind::Developer => "developer",
-		ThreadActorKind::User => "user",
-		ThreadActorKind::Agent => "agent",
+	match view.actor.role() {
+		ActorRole::System => "system",
+		ActorRole::Developer => "developer",
+		ActorRole::User => "user",
+		ActorRole::Agent => "agent",
 	}
 }
 

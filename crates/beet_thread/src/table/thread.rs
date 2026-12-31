@@ -43,9 +43,11 @@ pub struct Thread {
 	/// Its document's title once stored.
 	#[serde(default = "Thread::default_name")]
 	name: String,
-	/// The folder of its store it is listed in, set as it is created.
-	#[serde(default, skip_serializing_if = "Thread::is_unlisted")]
-	folder: FwdPath,
+	/// The filled path of the mount it was created through
+	/// ([`MountThreadStore`]), which lists it: where its documents are is its
+	/// id's alone.
+	#[serde(default, skip_serializing_if = "Thread::is_unmounted")]
+	mount: FwdPath,
 	/// The post whose action started this thread.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	spawned_by: Option<PostRef>,
@@ -69,7 +71,7 @@ impl Thread {
 		Self {
 			id: ThreadId::now(),
 			name: name.into(),
-			folder: default(),
+			mount: default(),
 			spawned_by: None,
 			branch_of: None,
 			seed: None,
@@ -79,8 +81,8 @@ impl Thread {
 
 	fn default_name() -> String { "New Thread".into() }
 
-	/// Whether `folder` lists nothing, a thread's before it is created.
-	fn is_unlisted(folder: &FwdPath) -> bool { folder.as_str().is_empty() }
+	/// Whether `mount` is no mount, a thread's before it is created.
+	fn is_unmounted(mount: &FwdPath) -> bool { mount.as_str().is_empty() }
 
 	/// This record as read from the document of the thread `id`, `title` its
 	/// title.
@@ -106,12 +108,10 @@ impl Thread {
 	#[cfg(feature = "ui")]
 	pub(crate) fn set_id(&mut self, id: ThreadId) { self.id = id; }
 	pub fn name(&self) -> &str { &self.name }
-	/// The folder of its store it is listed in, empty until it is created.
-	pub fn folder(&self) -> &FwdPath { &self.folder }
+	/// The filled path of the mount that lists it, empty until it is created.
+	pub fn mount(&self) -> &FwdPath { &self.mount }
 	#[cfg(feature = "action")]
-	pub(crate) fn set_folder(&mut self, folder: FwdPath) {
-		self.folder = folder;
-	}
+	pub(crate) fn set_mount(&mut self, mount: FwdPath) { self.mount = mount; }
 
 	/// The post whose action started this thread.
 	pub fn spawned_by(&self) -> Option<&PostRef> { self.spawned_by.as_ref() }

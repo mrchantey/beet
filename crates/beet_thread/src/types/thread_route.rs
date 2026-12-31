@@ -779,7 +779,7 @@ mod test {
 		EntryPosts {
 			origin: Some(origin.into()),
 			..EntryPosts::new(
-				ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+				ThreadActor::new("Ann", ActorRole::User).unwrap(),
 				[text],
 			)
 		}
@@ -823,9 +823,7 @@ mod test {
 		let records = thread_store(&store, "threads/product");
 		let (thread, _) = only_thread(&store, "threads/product").await;
 		let mut unread = ThreadRecords::new();
-		unread.insert_actor(
-			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
-		);
+		unread.insert_actor(ThreadActor::new("Ann", ActorRole::User).unwrap());
 		unread.upsert_post(
 			AgentPost::new_text(
 				actor_id!("ann"),

@@ -183,7 +183,7 @@ async fn every_content_as_each_protocol_sends_it() {
 	] {
 		post(
 			&mut app,
-			AgentPost::new_url(ANN, thread, url, media_type, None, Completed),
+			AgentPost::new_link(ANN, thread, url, media_type, None, Completed),
 		);
 	}
 	for (media_type, bytes) in [
@@ -193,7 +193,7 @@ async fn every_content_as_each_protocol_sends_it() {
 	] {
 		post(
 			&mut app,
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				ANN,
 				thread,
 				media_type,

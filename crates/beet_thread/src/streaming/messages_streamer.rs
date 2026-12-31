@@ -104,53 +104,50 @@ impl MessagesStreamer {
 		caller: AsyncEntity,
 	) -> Result<MessagesRequest> {
 		let this = self.clone();
-		let blobs = RequestBlobs::for_agent(&caller).await?;
-		caller
-			.with_state::<ThreadQuery, _>(
-				move |entity, query| -> Result<MessagesRequest> {
-					let (_, thread, records) =
-						query.thread_and_records(entity)?;
-					let agent = query.actor_id(entity)?;
+		RequestBlobs::build(
+			&caller,
+			move |entity, query, blobs| -> Result<MessagesRequest> {
+				let (_, thread, records) = query.thread_and_records(entity)?;
+				let agent = query.actor_id(entity)?;
 
-					// 1. the thread as messages
-					let tools = query
-						.tools(entity)?
-						.into_iter()
-						.map(|(_entity, tool)| {
-							messages_mapper::tool_to_messages_tool(
-								&tool,
-								this.stream,
-							)
-						})
-						.collect::<Result<Vec<_>>>()?;
-					let mut prompt =
-						MessagesPrompt::new(&agent, &this.model, &blobs)
-							.with_instructions(this.instructions.as_deref())
-							.with_tools(tools);
-					let shown = records.shown(..);
-					for post in records.replayed_posts(&shown, &agent) {
-						let response = post.post().and_then(|view| {
-							records.response_of(view.post.id())
-						});
-						prompt.push(post, response)?;
-					}
-					let prompt = prompt.render()?;
-					let prefix_digest = prompt.prefix_digest.clone();
+				// 1. the thread as messages
+				let tools = query
+					.tools(entity)?
+					.into_iter()
+					.map(|(_entity, tool)| {
+						messages_mapper::tool_to_messages_tool(
+							&tool,
+							this.stream,
+						)
+					})
+					.collect::<Result<Vec<_>>>()?;
+				let mut prompt =
+					MessagesPrompt::new(&agent, &this.model, blobs)
+						.with_instructions(this.instructions.as_deref())
+						.with_tools(tools);
+				let shown = records.shown(..);
+				for post in records.replayed_posts(&shown, &agent) {
+					let response = post
+						.post()
+						.and_then(|view| records.response_of(view.post.id()));
+					prompt.push(post, response)?;
+				}
+				let prompt = prompt.render()?;
+				let prefix_digest = prompt.prefix_digest.clone();
 
-					// 2. the request around them
-					let choice = query.tool_choice(entity);
-					MessagesRequest {
-						body: this.body(prompt, choice)?,
-						prefix_digest,
-						agent,
-						thread: thread.id(),
-						read: records.read_through(),
-					}
-					.xok()
-				},
-			)
-			.await
-			.flatten()
+				// 2. the request around them
+				let choice = query.tool_choice(entity);
+				MessagesRequest {
+					body: this.body(prompt, choice)?,
+					prefix_digest,
+					agent,
+					thread: thread.id(),
+					read: records.read_through(),
+				}
+				.xok()
+			},
+		)
+		.await
 	}
 
 	/// The body sending `prompt`, with what this model takes.
@@ -1257,7 +1254,7 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 			(MediaType::Markdown, "# notes", "notes"),
 			(MediaType::Bytes, "\0\u{1}", "blob"),
 		] {
-			chat.push(AgentPost::new_media(
+			chat.push(AgentPost::new_attachment(
 				ANN,
 				thread,
 				media_type,
@@ -1266,7 +1263,7 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 				PostStatus::Completed,
 			));
 		}
-		chat.push(AgentPost::new_url(
+		chat.push(AgentPost::new_link(
 			ANN,
 			thread,
 			"https://example.com/cat.png",

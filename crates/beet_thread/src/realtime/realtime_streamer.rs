@@ -224,7 +224,7 @@ impl RealtimeStreamer {
 	pub(crate) async fn take_turn(self, caller: AsyncEntity) -> Result<bool> {
 		let compacted = Compact::prepare(&caller).await?;
 		// rendered first, so the response reads every document of its context
-		RequestDocuments::for_agent(&caller).await?;
+		RichTexts::for_agent(&caller).await?;
 		if compacted {
 			caller
 				.with_world(|world, entity| {

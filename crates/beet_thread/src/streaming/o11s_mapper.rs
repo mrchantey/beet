@@ -63,9 +63,9 @@ pub fn post_to_o11s_input(
 			return message(MessageRole::User, content).xok();
 		}
 	};
-	let role = match post.actor.kind() {
-		ThreadActorKind::System => MessageRole::System,
-		ThreadActorKind::Developer => MessageRole::Developer,
+	let role = match post.actor.role() {
+		ActorRole::System => MessageRole::System,
+		ActorRole::Developer => MessageRole::Developer,
 		_ if post.actor_id() == agent_id => MessageRole::Assistant,
 		_ => MessageRole::User,
 	};
@@ -122,14 +122,14 @@ pub fn post_to_o11s_input(
 				status: None,
 			})
 		}
-		AgentPost::Url(view) if view.media_type().is_image() => message(
+		AgentPost::Link(view) if view.media_type().is_image() => message(
 			role,
 			parts(
 				ContentPart::InputImage(o11s::InputImage::from_url(view.url())),
 				view.url(),
 			),
 		),
-		AgentPost::Url(view) => message(
+		AgentPost::Link(view) => message(
 			role,
 			parts(
 				ContentPart::InputFile(o11s::InputFile {
@@ -140,7 +140,7 @@ pub fn post_to_o11s_input(
 				view.url(),
 			),
 		),
-		AgentPost::Media(_) => {
+		AgentPost::Attachments(_) => {
 			match blobs.files(post.post).into_iter().next() {
 				Some(RequestFile::Carried(file, bytes)) => {
 					message(role, parts(file_part(&file, &bytes), &file.line()))
@@ -151,12 +151,10 @@ pub fn post_to_o11s_input(
 		}
 		AgentPost::Text(view)
 		| AgentPost::Refusal(view)
-		| AgentPost::Error(view)
+		| AgentPost::ResponseError(view)
 		| AgentPost::ReasoningContent(view)
 		| AgentPost::ReasoningSummary(view) => message(role, text(view.text())),
-		AgentPost::Document(_) => {
-			message(role, text(&blobs.document_text(post.post)))
-		}
+		AgentPost::Rich(_) => message(role, text(&blobs.rich_text(post.post))),
 		AgentPost::Deleted(_) => {
 			bevybail!("the deleted post {} is no model input", post.post.id())
 		}

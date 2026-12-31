@@ -55,7 +55,7 @@ impl Compaction {
 		post: &LoadedPost,
 		author: &str,
 		everything: bool,
-		documents: &RequestDocuments,
+		rich: &RichTexts,
 	) -> Option<String> {
 		let subject =
 			|| post.subject().map(|id| id.to_string()).unwrap_or_default();
@@ -82,9 +82,9 @@ impl Compaction {
 		} else if everything && post.is_deleted() {
 			let mut said = post.clone();
 			said.set_status(PostStatus::Completed);
-			format!("(deleted) {}", Self::post_text(&said, documents))
+			format!("(deleted) {}", Self::post_text(&said, rich))
 		} else {
-			Self::post_text(post, documents)
+			Self::post_text(post, rich)
 		};
 		let replying_to = post
 			.subject()
@@ -105,10 +105,7 @@ impl Compaction {
 	/// call as what it called, an output with each file's listing, a file
 	/// its listing, so a reader names each by its post, a document as
 	/// `documents` reads it.
-	pub fn post_text(
-		post: &LoadedPost,
-		documents: &RequestDocuments,
-	) -> String {
+	pub fn post_text(post: &LoadedPost, rich: &RichTexts) -> String {
 		match post.as_agent_post() {
 			Some(AgentPost::Deleted(_)) => "(deleted)".to_string(),
 			Some(AgentPost::FunctionCall(call)) => {
@@ -122,13 +119,13 @@ impl Compaction {
 					.collect::<Vec<_>>()
 					.join("\n")
 			}
-			Some(AgentPost::Media(_)) => post
+			Some(AgentPost::Attachments(_)) => post
 				.files()
 				.iter()
 				.map(PostFile::listing)
 				.collect::<Vec<_>>()
 				.join("\n"),
-			_ => documents.read(post),
+			_ => rich.read(post),
 		}
 	}
 }
@@ -225,6 +222,13 @@ impl ThreadRecords {
 		let body = compaction.content::<Compaction>()?;
 		let seed = (!body.seed).then_some(self.seed()).flatten();
 		(seed, compaction).xsome()
+	}
+
+	/// The posts of `shown` in the context of `reader`
+	/// ([`Self::context_bounds`]).
+	pub fn context(&self, shown: &ShownPosts, reader: &ActorId) -> ShownPosts {
+		let bounds = self.context_bounds(shown, reader);
+		shown.within(|post| Self::in_context(post, bounds))
 	}
 
 	/// Whether `post` is in the context bounded by `bounds`

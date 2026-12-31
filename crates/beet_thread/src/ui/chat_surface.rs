@@ -148,7 +148,7 @@ mod test {
 			.unwrap()
 			.actors()
 			.iter()
-			.find(|actor| actor.kind() == ThreadActorKind::Agent)
+			.find(|actor| actor.role() == ActorRole::Agent)
 			.unwrap()
 			.id()
 			.clone()

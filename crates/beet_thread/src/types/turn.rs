@@ -383,16 +383,14 @@ impl ThreadRecords {
 	/// agent's post ends after theirs. A model call that failed read what it
 	/// was given, so its person is told once and not asked for again.
 	pub fn unread_word(&self) -> Option<&LoadedPost> {
-		let is_of = |post: &LoadedPost, kind: ThreadActorKind| {
+		let is_of = |post: &LoadedPost, kind: ActorRole| {
 			self.actor(post.author())
-				.is_ok_and(|actor| actor.kind() == kind)
+				.is_ok_and(|actor| actor.role() == kind)
 		};
 		let read = self
 			.posts()
 			.iter()
-			.filter(|post| {
-				!post.is_log() && is_of(post, ThreadActorKind::Agent)
-			})
+			.filter(|post| !post.is_log() && is_of(post, ActorRole::Agent))
 			.filter_map(|post| match self.meta(post.id()) {
 				Some(meta) => meta.read,
 				// words no model call wrote, ie a seed or a turn cut short,
@@ -408,7 +406,7 @@ impl ThreadRecords {
 			.find(|post| {
 				post.is_word()
 					&& post.status() == PostStatus::Completed
-					&& is_of(post, ThreadActorKind::User)
+					&& is_of(post, ActorRole::User)
 			})
 			.map(|post| &**post)
 	}

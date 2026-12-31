@@ -213,7 +213,7 @@ struct CompactPlan {
 	/// Each actor by id, to name a post's author.
 	actors: Vec<ThreadActor>,
 	/// Each document the message being built holds, as it is read there.
-	documents: RequestDocuments,
+	rich: RichTexts,
 }
 
 impl CompactPlan {
@@ -268,7 +268,7 @@ impl CompactPlan {
 			backfilled: None,
 			read: records.read_through(),
 			actors: records.actors().to_vec(),
-			documents: default(),
+			rich: default(),
 		};
 		if tokens <= compact.threshold {
 			return stale.then_some(plan).map(|plan| plan.refreshing(records));
@@ -528,7 +528,7 @@ impl CompactPlan {
 			.iter()
 			.filter_map(|(_, _, post)| post.clone().map(Arc::new));
 		let read = posts.iter().cloned().chain(changed).collect();
-		self.documents = RequestDocuments::of_posts(window, read).await?;
+		self.rich = RichTexts::of_posts(window, read).await?;
 		self.message(posts).xok()
 	}
 
@@ -596,10 +596,9 @@ impl CompactPlan {
 
 	/// The text of a changed post, closing none of the tags around it.
 	fn changed_text(&self, post: &LoadedPost) -> String {
-		ModelText::escape_tags(
-			&Compaction::post_text(post, &self.documents),
-			&["was", "now", "change", "changes", "posts"],
-		)
+		ModelText::escape_tags(&Compaction::post_text(post, &self.rich), &[
+			"was", "now", "change", "changes", "posts",
+		])
 	}
 
 	/// One post of the message, as shown ([`Compaction::post_line`]).
@@ -609,7 +608,7 @@ impl CompactPlan {
 			.iter()
 			.find(|actor| actor.id() == post.author())
 			.map_or(post.author().as_str(), |actor| actor.name());
-		Compaction::post_line(post, author, false, &self.documents)
+		Compaction::post_line(post, author, false, &self.rich)
 	}
 
 	/// Run one compaction thread for `message` beside the window `window`,
@@ -814,9 +813,7 @@ pub(crate) mod test {
 					let records = query.records(entity)?;
 					let message = records
 						.content_posts()
-						.filter(|view| {
-							view.actor.kind() == ThreadActorKind::User
-						})
+						.filter(|view| view.actor.role() == ActorRole::User)
 						.last()
 						.map(|view| view.post.to_string())
 						.unwrap_or_default();

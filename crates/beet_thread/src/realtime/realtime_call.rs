@@ -125,18 +125,17 @@ impl Dial {
 			ThreadRecordsQuery,
 			Query<&VoiceState>,
 			AncestorQuery<&RealtimeTransport>,
-			RequestDocumentsQuery,
+			RichTextsQuery,
 		), _>(
-			|(query, states, transports, documents)| -> Result<_> {
+			|(query, states, transports, texts)| -> Result<_> {
 				let actor = query.actor_id(agent)?;
 				let window = query.thread_entity(agent)?;
 				let records = query.records(agent)?;
-				let documents =
-					documents.rendered(agent, window, records, &actor);
+				let rich = texts.rendered(agent, window, records, &actor);
 				(
-					RealtimePriming::new(records, &actor, &documents),
+					RealtimePriming::new(records, &actor, &rich),
 					// looked at again where a document is still to render
-					match documents.unread() {
+					match rich.first_unrendered() {
 						Some(_) => default(),
 						None => records.revision(),
 					},
@@ -1416,7 +1415,7 @@ pub(crate) fn forward_posts(
 	mut commands: Commands,
 	mut calls: Populated<(Entity, &ActorRef, &mut RealtimeCall)>,
 	query: ThreadRecordsQuery,
-	documents: RequestDocumentsQuery,
+	texts: RichTextsQuery,
 ) {
 	for (entity, actor, mut call) in calls.iter_mut() {
 		let (Ok(window), Ok(records)) =
@@ -1428,23 +1427,23 @@ pub(crate) fn forward_posts(
 			continue;
 		}
 		call.seen = records.revision();
-		let documents = documents.rendered(entity, window, records, actor);
+		let rich = texts.rendered(entity, window, records, actor);
 		let (items, through) = RealtimePriming::forwarded(
 			records,
 			actor,
 			call.through,
 			&call.own,
-			&documents,
+			&rich,
 		);
 		call.through = through;
 		for item in items {
 			call.send(RealtimeClientEvent::ItemCreate { item });
 		}
 		// a document is rendered, then forwarded with what waited on it
-		if documents.unread() > call.through {
+		if rich.first_unrendered() > call.through {
 			commands.entity(entity).queue_async_local(
 				async |entity: AsyncEntity| -> Result {
-					RequestDocuments::for_agent(&entity).await?;
+					RichTexts::for_agent(&entity).await?;
 					entity
 						.with(|mut entity| {
 							// the call may have closed since
@@ -1480,7 +1479,7 @@ pub(crate) fn forward_progress(
 				continue;
 			};
 			for view in records.content_posts().filter(|view| {
-				view.actor.kind() == ThreadActorKind::Agent
+				view.actor.role() == ActorRole::Agent
 					&& view.post.is::<PostText>()
 					&& view.post.status() == PostStatus::Completed
 			}) {
@@ -1507,7 +1506,7 @@ mod test {
 	use crate::prelude::*;
 	use crate::realtime::realtime_streamer::voice_test::*;
 	use crate::realtime::*;
-	use crate::streaming::request_documents::test::rooms;
+	use crate::streaming::rich_texts::test::rooms;
 	use crate::types::hold_thread::held_test::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;

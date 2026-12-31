@@ -66,8 +66,8 @@ impl AuthoredActorQuery<'_, '_> {
 		let (actor, participant, actor_ref, meta) = self.actors.get(entity)?;
 		let role = match (participant, actor.map(|actor| actor.kind)) {
 			(Some(participant), _) => participant.role,
-			(None, Some(ActorKind::Agent)) => ThreadActorKind::Agent,
-			(None, _) => ThreadActorKind::User,
+			(None, Some(ActorKind::Agent)) => ActorRole::Agent,
+			(None, _) => ActorRole::User,
 		};
 		let stem = self.file_stem(entity);
 		let name = meta
@@ -204,18 +204,18 @@ mod test {
 				(
 					actor.id().to_string(),
 					actor.name().to_string(),
-					actor.kind(),
+					actor.role(),
 				)
 			})
 			.collect::<Vec<_>>()
 			.xpect_eq(
 				[
-					("sys", "Sys", ThreadActorKind::System),
-					("bot", "Bot", ThreadActorKind::Agent),
-					("user", "User", ThreadActorKind::User),
-					("developer", "Developer", ThreadActorKind::Developer),
-					("ann", "Ann", ThreadActorKind::User),
-					("ann-2", "Ann", ThreadActorKind::User),
+					("sys", "Sys", ActorRole::System),
+					("bot", "Bot", ActorRole::Agent),
+					("user", "User", ActorRole::User),
+					("developer", "Developer", ActorRole::Developer),
+					("ann", "Ann", ActorRole::User),
+					("ann-2", "Ann", ActorRole::User),
 				]
 				.into_iter()
 				.map(|(id, name, kind)| {

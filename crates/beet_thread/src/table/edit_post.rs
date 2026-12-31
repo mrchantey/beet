@@ -523,7 +523,7 @@ mod test {
 			.to_string()
 			.xpect_contains("is deleted");
 		// a media post is edited only into media
-		let photo = AgentPost::new_media(
+		let photo = AgentPost::new_attachment(
 			ANN,
 			thread,
 			MediaType::Png,
@@ -818,7 +818,7 @@ mod test {
 			COACH, thread, "search", "c1", "{}", done,
 		);
 		vec![
-			AgentPost::new_url(
+			AgentPost::new_link(
 				ANN,
 				thread,
 				"https://example.com/cat.png",
@@ -826,7 +826,7 @@ mod test {
 				None,
 				done,
 			),
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				ANN,
 				thread,
 				MediaType::Png,
@@ -876,7 +876,7 @@ mod test {
 		let photo = push(
 			&mut app,
 			window,
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				ANN,
 				thread,
 				MediaType::Png,

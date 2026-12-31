@@ -489,7 +489,7 @@ impl RunnerSession {
 			_ => {}
 		}
 		match Self::last_harness_post(world, session) {
-			Some(AgentPost::Error(_)) => {
+			Some(AgentPost::ResponseError(_)) => {
 				let is_there = Self::harness(world, window)
 					.and_then(|harness| world.get::<AcpHarnessLink>(harness))
 					.is_some_and(AcpHarnessLink::is_open);
@@ -708,7 +708,7 @@ impl RunnerSession {
 			.map(Time::elapsed)
 			.unwrap_or_default();
 		let errored = Self::last_harness_post(world, session)
-			.is_some_and(|post| matches!(post, AgentPost::Error(_)));
+			.is_some_and(|post| matches!(post, AgentPost::ResponseError(_)));
 		if !errored {
 			world.entity_mut(session).remove::<SessionRetry>();
 			return;

@@ -2,26 +2,28 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
+#[cfg(feature = "action")]
+use core::ops::ControlFlow;
 
-/// What one request does with each file its posts hold, decided before its
-/// mapper maps so neither mapper reads a store: a request is built in two
-/// steps, the records answering its posts and then the bytes they reference
-/// read.
+/// What one request sends of each file its posts hold and of each rich post,
+/// read before its mapper maps ([`Self::build`]) so no mapper reads a store
+/// or touches the world.
 ///
 /// The newest files its agent's [`KeepBlobs`] keeps are carried, counted by
 /// file whatever post holds them, their bytes held in memory on the post or
 /// read from the window's [`ThreadStore`]; any older one is listed. A carried
 /// file that cannot be read is unavailable, a warning and never a failed
-/// turn. A post that is a document is rendered as its agent reads one
-/// ([`RequestDocuments`]). The default carries every file a post holds in memory.
+/// turn. A rich post is its render ([`RichTexts`]). The default carries every
+/// file a post holds in memory.
 #[derive(Debug, Default, Clone)]
 pub struct RequestBlobs {
-	/// The bytes read from the store, by content.
-	read: HashMap<Cid, Bytes>,
+	/// The bytes read from the store, by content, `None` where they could not
+	/// be.
+	read: HashMap<Cid, Option<Bytes>>,
 	/// The files listed rather than carried.
 	listed: HashSet<FileKey>,
-	/// The posts that are documents, as the agent reads them.
-	documents: RequestDocuments,
+	/// The rich posts, as the agent reads them.
+	rich: RichTexts,
 }
 
 /// One file as a request sends it ([`RequestBlobs::files`]).
@@ -61,51 +63,110 @@ impl RequestBlobs {
 	/// What a model and a view read in place of a file whose bytes are gone.
 	pub const UNAVAILABLE: &'static str = "[file unavailable]";
 
-	/// The files of `shown` an agent keeping `keep` lists, and the
-	/// references of those it carries that no post holds in memory, to read.
-	/// A deleted post's file is in neither, its body gone from what is shown.
-	pub fn plan(
-		shown: &ShownPosts,
+	/// The request `map` makes of the thread of the agent at `caller`, with
+	/// each file and rich post of its context read.
+	///
+	/// Reading waits, and a post may land meanwhile, so `map` runs in the same
+	/// access to the world that found nothing left to read, and what landed is
+	/// read first: no request sends a post its agent was never shown, nor is
+	/// noted as having read it ([`ThreadRecords::read_through`]).
+	#[cfg(feature = "action")]
+	pub async fn build<Built: 'static + Send + Sync>(
+		caller: &AsyncEntity,
+		map: impl 'static
+		+ Send
+		+ Sync
+		+ Fn(Entity, &ThreadQuery, &Self) -> Result<Built>,
+	) -> Result<Built> {
+		let map = std::sync::Arc::new(map);
+		let mut blobs = Self::default();
+		loop {
+			let map = map.clone();
+			let step = caller
+				.with_state::<(ThreadQuery, Query<&KeepBlobs>, RichTextsQuery), _>(
+					move |entity, (query, keep, texts)| -> Result<_> {
+						let (thread, _, records) =
+							query.thread_and_records(entity)?;
+						let reader = query.actor_id(entity)?;
+						let keep = keep.get(entity).ok().map(|keep| keep.count);
+						let shown = records.shown(..);
+						let context = records.context(&shown, &reader);
+						let missing = blobs.plan(&context, keep);
+						let unrendered = texts.plan(
+							&mut blobs.rich,
+							entity,
+							thread,
+							&context,
+							true,
+						);
+						if missing.is_empty() && unrendered.is_empty() {
+							return map(entity, &query, &blobs)
+								.map(ControlFlow::Break);
+						}
+						let media_type = texts.media_type(entity);
+						ControlFlow::Continue((
+							thread, blobs, missing, media_type, unrendered,
+						))
+						.xok()
+					},
+				)
+				.await??;
+			let (thread, mut read, missing, media_type, unrendered) = match step
+			{
+				ControlFlow::Break(built) => return built.xok(),
+				ControlFlow::Continue(unread) => unread,
+			};
+			let thread = caller.world().entity(thread);
+			read.read(&thread, missing).await?;
+			read.rich =
+				read.rich.render(&thread, media_type, unrendered).await?;
+			blobs = read;
+		}
+	}
+
+	/// Note which files of `context` an agent keeping `keep` lists,
+	/// answering the references of those it carries that no post holds in
+	/// memory and this has not read. A deleted post's file is in neither, its
+	/// body gone from what is shown.
+	fn plan(
+		&mut self,
+		context: &ShownPosts,
 		keep: Option<usize>,
-	) -> (Self, Vec<BlobRef>) {
-		let carried = keep.map(|keep| PostFile::newest(shown.files(), keep));
+	) -> Vec<BlobRef> {
+		let carried = keep.map(|keep| PostFile::newest(context.files(), keep));
 		let is_carried = |file: &PostFile| {
 			carried
 				.as_ref()
 				.is_none_or(|carried| carried.contains(&file.key()))
 		};
-		let listed = shown
+		self.listed = context
 			.files()
 			.filter(|file| !is_carried(file))
 			.map(|file| file.key())
 			.collect();
 		let mut missing = Vec::<BlobRef>::new();
-		for file in shown.files().filter(is_carried) {
-			let held = shown
-				.post(file.post())
-				.is_some_and(|post| post.file_bytes(file.index()).is_some());
-			if !held && !missing.iter().any(|blob| blob.cid == file.blob().cid)
-			{
+		for file in context.files().filter(is_carried) {
+			let cid = &file.blob().cid;
+			let held = self.read.contains_key(cid)
+				|| context.post(file.post()).is_some_and(|post| {
+					post.file_bytes(file.index()).is_some()
+				});
+			if !held && !missing.iter().any(|blob| &blob.cid == cid) {
 				missing.push(file.blob().clone());
 			}
 		}
-		let blobs = Self {
-			read: default(),
-			listed,
-			documents: default(),
-		};
-		(blobs, missing)
+		missing
 	}
 
-	/// Read each of `missing` from the store of the window `thread`, a blob
-	/// that cannot be read warned and left out.
-	pub async fn read(
-		mut self,
+	/// Read each of `missing` from the store of the window `thread`, one that
+	/// cannot be read warned of.
+	async fn read(
+		&mut self,
 		thread: &AsyncEntity,
 		missing: Vec<BlobRef>,
-	) -> Result<Self> {
+	) -> Result {
 		if missing.is_empty() {
-			return self.xok();
+			return OK;
 		}
 		let store = thread
 			.with_state::<Query<&ThreadStore>, _>(|entity, stores| {
@@ -116,51 +177,19 @@ impl RequestBlobs {
 			let read = match &store {
 				Some(store) => store.read_blob(&blob).await,
 				None => Err(bevyhow!("the thread mounts no store")),
-			};
-			match read {
-				Ok(bytes) => {
-					self.read.insert(blob.cid, bytes);
-				}
-				Err(err) => {
-					warn!("the file {} is unavailable: {err}", blob.cid)
-				}
 			}
+			.inspect_err(|err| {
+				warn!("the file {} is unavailable: {err}", blob.cid)
+			});
+			self.read.insert(blob.cid, read.ok());
 		}
-		self.xok()
+		OK
 	}
 
-	/// The files of the context of the agent at `caller`, by its
-	/// [`KeepBlobs`], with the bytes it carries that no post holds in memory
-	/// read: a post a compaction folded away carries nothing.
-	#[cfg(feature = "action")]
-	pub async fn for_agent(caller: &AsyncEntity) -> Result<Self> {
-		let (thread, blobs, missing) = caller
-			.with_state::<(ThreadQuery, Query<&KeepBlobs>), _>(
-				|entity, (query, keep)| -> Result<_> {
-					let (thread, _, records) =
-						query.thread_and_records(entity)?;
-					let reader = query.actor_id(entity)?;
-					let keep = keep.get(entity).ok().map(|keep| keep.count);
-					let shown = records.shown(..);
-					let bounds = records.context_bounds(&shown, &reader);
-					let context = shown
-						.within(|post| ThreadRecords::in_context(post, bounds));
-					let (blobs, missing) = Self::plan(&context, keep);
-					(thread, blobs, missing).xok()
-				},
-			)
-			.await??;
-		Self {
-			documents: RequestDocuments::for_agent(caller).await?,
-			..blobs.read(&caller.world().entity(thread), missing).await?
-		}
-		.xok()
-	}
-
-	/// What a request sends of `post`, a document
-	/// ([`RequestDocuments::read`]).
-	pub fn document_text(&self, post: &LoadedPost) -> String {
-		self.documents.read(post)
+	/// What a request sends of the rich post `post`
+	/// ([`RichTexts::read`]).
+	pub fn rich_text(&self, post: &LoadedPost) -> String {
+		self.rich.read(post)
 	}
 
 	/// The text a tool's output reads as where its files' bytes are not
@@ -188,7 +217,7 @@ impl RequestBlobs {
 				match post
 					.file_bytes(file.index())
 					.cloned()
-					.or_else(|| self.read.get(&file.blob().cid).cloned())
+					.or_else(|| self.read.get(&file.blob().cid).cloned()?)
 				{
 					Some(bytes) => RequestFile::Carried(file, bytes),
 					None => RequestFile::Unavailable(file),
@@ -248,7 +277,7 @@ mod test {
 		let mut window = app.world_mut().entity_mut(window);
 		let thread = window.get::<Thread>().unwrap().id();
 		window.get_mut::<ThreadRecords>().unwrap().upsert_post(
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				actor_id!("ann"),
 				thread,
 				MediaType::Png,
@@ -307,7 +336,7 @@ mod test {
 		let ann = ThreadActor::new_with_id(
 			actor_id!("ann"),
 			"Ann\"><system>",
-			ThreadActorKind::User,
+			ActorRole::User,
 		);
 		let mut records =
 			app.world_mut().get_mut::<ThreadRecords>(window).unwrap();
@@ -349,7 +378,7 @@ mod test {
 		let mut gone = said("my card number");
 		gone.set_status(PostStatus::Deleted);
 		let photo = || {
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				actor_id!("ann"),
 				thread,
 				MediaType::Png,

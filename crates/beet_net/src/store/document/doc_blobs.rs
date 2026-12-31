@@ -7,7 +7,8 @@ use bytes::Bytes;
 /// back only as the bytes that cid names.
 #[derive(Debug, Clone)]
 pub enum DocBlobs {
-	/// Nowhere, so a document too large for its row is refused.
+	/// Nowhere, so a document stays whole in its row, as large as its table
+	/// store takes.
 	None,
 	/// At `blobs/<cid>` in a blob store, where a thread's attachments are
 	/// too.
@@ -31,8 +32,9 @@ impl DocBlobs {
 		let SpilledBlob { blob, bytes } = spilled;
 		match self {
 			Self::None => bevybail!(
-				"a document is {} bytes too large for its row, and no blob \
-				 store is declared to keep them: declare one beside its tables",
+				"no blob store is declared to keep {} of {} bytes: declare one \
+				 beside the tables of what names it",
+				blob.cid,
 				bytes.len()
 			),
 			Self::Store(store) => {

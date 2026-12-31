@@ -46,7 +46,7 @@ fn assert_and_exit(
 		.authored_posts()
 		.find(|view| {
 			(view.is::<PostText>() || view.is::<Refusal>())
-				&& view.actor.kind() == ThreadActorKind::Agent
+				&& view.actor.role() == ActorRole::Agent
 		})
 		.unwrap()
 		.to_string()

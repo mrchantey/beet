@@ -139,8 +139,8 @@ impl<'a> MessagesPrompt<'a> {
 			}
 		};
 		self.is_opened |= !matches!(
-			post.actor.kind(),
-			ThreadActorKind::System | ThreadActorKind::Developer
+			post.actor.role(),
+			ActorRole::System | ActorRole::Developer
 		);
 		if let Some(replay) = post.post.replay() {
 			self.say(Said::Replay(replay), response);
@@ -158,14 +158,14 @@ impl<'a> MessagesPrompt<'a> {
 			AgentPost::FunctionCallOutput(output) => {
 				self.push_output(&post, output)
 			}
-			AgentPost::Url(view) => {
+			AgentPost::Link(view) => {
 				let block = url_block(view);
 				match block {
 					Some(block) => self.push_file(&post, view.url(), block),
 					None => self.push_text(&post, view.url(), response),
 				}
 			}
-			AgentPost::Media(_) => {
+			AgentPost::Attachments(_) => {
 				let file = self.blobs.files(post.post).into_iter().next();
 				let line = file.as_ref().map_or_else(
 					|| RequestBlobs::UNAVAILABLE.to_string(),
@@ -181,13 +181,13 @@ impl<'a> MessagesPrompt<'a> {
 			}
 			AgentPost::Text(view)
 			| AgentPost::Refusal(view)
-			| AgentPost::Error(view)
+			| AgentPost::ResponseError(view)
 			| AgentPost::ReasoningContent(view)
 			| AgentPost::ReasoningSummary(view) => {
 				self.push_text(&post, view.text(), response)
 			}
-			AgentPost::Document(_) => {
-				let text = self.blobs.document_text(post.post);
+			AgentPost::Rich(_) => {
+				let text = self.blobs.rich_text(post.post);
 				self.push_text(&post, &text, response)
 			}
 			AgentPost::Deleted(_) => {
@@ -209,15 +209,13 @@ impl<'a> MessagesPrompt<'a> {
 		text: &str,
 		response: Option<&str>,
 	) {
-		match post.actor.kind() {
-			ThreadActorKind::System | ThreadActorKind::Developer
+		match post.actor.role() {
+			ActorRole::System | ActorRole::Developer
 				if text.trim().is_empty() => {}
-			ThreadActorKind::System | ThreadActorKind::Developer
-				if !self.is_opened =>
-			{
+			ActorRole::System | ActorRole::Developer if !self.is_opened => {
 				self.system.push(text.to_string())
 			}
-			ThreadActorKind::System | ThreadActorKind::Developer => {
+			ActorRole::System | ActorRole::Developer => {
 				match self.messages.last_mut() {
 					Some(PromptMessage::System(texts)) => {
 						texts.push(text.to_string())
@@ -673,7 +671,7 @@ impl From<FileBlock> for BetaToolResultBlockParamContentItem {
 
 /// The block carrying a linked image or PDF, `None` for any other link, which
 /// reads as its url.
-fn url_block(view: &UrlView) -> Option<BetaContentBlockParam> {
+fn url_block(view: &PostLinkView) -> Option<BetaContentBlockParam> {
 	let media_type = view.media_type();
 	if image_type(&media_type).is_some() {
 		BetaImageBlockParam::from_url(view.url())

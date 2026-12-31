@@ -104,16 +104,15 @@ pub async fn ReadPostsCall(
 		true => run.posts().to_vec(),
 		false => run.shown(..).to_vec(),
 	};
-	let documents =
-		RequestDocuments::of_posts(&world.entity(window), posts.clone())
-			.await?;
+	let rich =
+		RichTexts::of_posts(&world.entity(window), posts.clone()).await?;
 	let lines = posts
 		.iter()
 		.filter_map(|post| {
 			let author = run
 				.actor(post.author())
 				.map_or(post.author().as_str(), |actor| actor.name());
-			Compaction::post_line(post, author, everything, &documents)
+			Compaction::post_line(post, author, everything, &rich)
 		})
 		.collect::<Vec<_>>();
 	let listing = match lines.is_empty() {
@@ -277,7 +276,7 @@ mod test {
 			for bytes in [b"cat", b"dog"] {
 				let mut window = chat.app.world_mut().entity_mut(chat.window);
 				let thread = window.get::<Thread>().unwrap().id();
-				let post = AgentPost::new_media(
+				let post = AgentPost::new_attachment(
 					ANN,
 					thread,
 					MediaType::Png,

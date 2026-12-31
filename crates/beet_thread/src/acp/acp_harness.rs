@@ -268,8 +268,8 @@ impl AcpHarness {
 			}
 			ModelPost::Post(post) => {
 				let text = post.text()?.to_string();
-				match post.actor.kind() {
-					ThreadActorKind::User => text,
+				match post.actor.role() {
+					ActorRole::User => text,
 					_ => post.wrap_user_text(&text),
 				}
 				.xsome()

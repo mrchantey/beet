@@ -61,7 +61,7 @@ pub(crate) fn release_bytes(
 			.filter(|(_, actor, _)| {
 				records
 					.actor(actor)
-					.is_ok_and(|actor| actor.kind() == ThreadActorKind::Agent)
+					.is_ok_and(|actor| actor.role() == ActorRole::Agent)
 			})
 			.map(|(.., keep)| keep.map_or(usize::MAX, |keep| keep.count))
 			.max()
@@ -127,7 +127,7 @@ mod test {
 			let mut entity = app.world_mut().entity_mut(window);
 			let thread = entity.get::<Thread>().unwrap().id();
 			entity.get_mut::<ThreadRecords>().unwrap().upsert_post(
-				AgentPost::new_media(
+				AgentPost::new_attachment(
 					actor_id!("camera"),
 					thread,
 					MediaType::Png,

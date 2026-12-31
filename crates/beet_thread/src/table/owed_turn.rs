@@ -140,8 +140,8 @@ mod test {
 	/// owner's turn then the coach's.
 	async fn joined(later: Option<&str>) -> (App, Entity) {
 		let (owner, coach) = (
-			ThreadActor::new("Owner", ThreadActorKind::User).unwrap(),
-			ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap(),
+			ThreadActor::new("Owner", ActorRole::User).unwrap(),
+			ThreadActor::new("Coach", ActorRole::Agent).unwrap(),
 		);
 		let table = TableStore::new(InMemoryTableStore::new());
 		let store =

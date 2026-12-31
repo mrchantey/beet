@@ -56,6 +56,18 @@ impl Post {
 	}
 
 	fn default_content() -> DefId { PostText::DEF }
+
+	/// Refuse a post whose document does not hold the content it names, by
+	/// `is_held`.
+	pub(crate) fn check_content(&self, is_held: bool) -> Result {
+		if !is_held {
+			bevybail!(
+				"it names `{}` as its content and holds none",
+				self.content
+			);
+		}
+		OK
+	}
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -212,28 +224,10 @@ impl LoadedPost {
 		post: Post,
 		body: EntityBody,
 	) -> Result<Self> {
-		let post = Self {
-			id: PostId::now(),
-			thread,
-			author,
-			post,
-			body,
-			bytes: Vec::new(),
-		};
-		post.assert_content()?;
-		post.xok()
-	}
-
-	/// Refuse a post naming as its content a component it lacks.
-	fn assert_content(&self) -> Result {
-		if !self.body.contains(self.post.content.as_str()) {
-			bevybail!(
-				"the post {} names `{}` as its content and holds none",
-				self.id,
-				self.post.content
-			);
-		}
-		Ok(())
+		let id = PostId::now();
+		post.check_content(body.contains(post.content.as_str()))
+			.map_err(|err| bevyhow!("the post {id}: {err}"))?;
+		Self::from_parts(id, thread, author, post, body).xok()
 	}
 
 	/// A post whose content is the component `content`, its value `value`.
@@ -505,9 +499,9 @@ impl std::fmt::Display for LoadedPost {
 					.and_then(|meta| meta.title);
 				match title {
 					Some(title) => write!(f, "[document: {title}]"),
-					None => f.write_str(&RequestDocuments::fallback(
-						self.content_def(),
-					)),
+					None => {
+						f.write_str(&RichTexts::fallback(self.content_def()))
+					}
 				}
 			}
 		}
@@ -559,14 +553,14 @@ impl IntoPost {
 				url,
 				media_type,
 				file_stem,
-			} => AgentPost::new_url(
+			} => AgentPost::new_link(
 				author, thread, url, media_type, file_stem, status,
 			),
 			IntoPost::Bytes {
 				media_type,
 				bytes,
 				file_stem,
-			} => AgentPost::new_media(
+			} => AgentPost::new_attachment(
 				author, thread, media_type, bytes, file_stem, status,
 			),
 			IntoPost::FunctionCall {
@@ -641,7 +635,7 @@ mod test {
 				"hi",
 				PostStatus::Completed,
 			),
-			AgentPost::new_url(
+			AgentPost::new_link(
 				ActorId::USER,
 				thread,
 				"https://example.com/cat.png",
@@ -649,7 +643,7 @@ mod test {
 				Some("cat".into()),
 				PostStatus::Completed,
 			),
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				ActorId::USER,
 				thread,
 				MediaType::Png,

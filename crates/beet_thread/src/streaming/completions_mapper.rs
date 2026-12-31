@@ -76,7 +76,7 @@ pub fn post_to_completions_message(
 		}
 	};
 	let is_self = post.actor_id() == agent_id;
-	let kind = post.actor.kind();
+	let kind = post.actor.role();
 	let agent_post = post.post.as_agent_post().ok_or_else(|| {
 		bevyhow!("log post {} is no model input", post.post.id())
 	})?;
@@ -118,10 +118,10 @@ pub fn post_to_completions_message(
 				.then(|| user_message(UserContent::Array(carried), None));
 			return [tool].into_iter().chain(held).collect::<Vec<_>>().xok();
 		}
-		AgentPost::Url(view) if view.media_type().is_image() => {
+		AgentPost::Link(view) if view.media_type().is_image() => {
 			build_image_user_message(&post, view.url(), view.url().to_string())
 		}
-		AgentPost::Url(view) if view.media_type().is_video() => {
+		AgentPost::Link(view) if view.media_type().is_video() => {
 			build_text_message(
 				&post,
 				&format!("[Video: {}]", view.url()),
@@ -129,10 +129,10 @@ pub fn post_to_completions_message(
 				is_self,
 			)
 		}
-		AgentPost::Url(view) => {
+		AgentPost::Link(view) => {
 			build_text_message(&post, view.url(), kind, is_self)
 		}
-		AgentPost::Media(_) => {
+		AgentPost::Attachments(_) => {
 			let file = blobs.files(post.post).into_iter().next();
 			match file.as_ref().and_then(carried_part) {
 				Some(UserPart::ImageUrl(image)) => build_image_user_message(
@@ -156,14 +156,14 @@ pub fn post_to_completions_message(
 		}
 		AgentPost::Text(view)
 		| AgentPost::Refusal(view)
-		| AgentPost::Error(view)
+		| AgentPost::ResponseError(view)
 		| AgentPost::ReasoningContent(view)
 		| AgentPost::ReasoningSummary(view) => {
 			build_text_message(&post, view.text(), kind, is_self)
 		}
-		AgentPost::Document(_) => build_text_message(
+		AgentPost::Rich(_) => build_text_message(
 			&post,
-			&blobs.document_text(post.post),
+			&blobs.rich_text(post.post),
 			kind,
 			is_self,
 		),
@@ -226,11 +226,11 @@ fn user_message(
 fn build_text_message(
 	post: &AuthoredPost,
 	text: &str,
-	kind: ThreadActorKind,
+	kind: ActorRole,
 	is_self: bool,
 ) -> ChatCompletionRequestMessage {
 	match kind {
-		ThreadActorKind::System => ChatCompletionRequestMessage::System(
+		ActorRole::System => ChatCompletionRequestMessage::System(
 			ChatCompletionRequestSystemMessage {
 				content: ChatCompletionRequestSystemMessageContent::Text(
 					text.to_string(),
@@ -238,7 +238,7 @@ fn build_text_message(
 				name: Some(ModelText::message_name(post.actor.name())),
 			},
 		),
-		ThreadActorKind::Developer => ChatCompletionRequestMessage::Developer(
+		ActorRole::Developer => ChatCompletionRequestMessage::Developer(
 			ChatCompletionRequestDeveloperMessage {
 				content: ChatCompletionRequestDeveloperMessageContent::Text(
 					text.to_string(),
@@ -246,7 +246,7 @@ fn build_text_message(
 				name: Some(ModelText::message_name(post.actor.name())),
 			},
 		),
-		ThreadActorKind::Agent if is_self => {
+		ActorRole::Agent if is_self => {
 			// Own agent text -> assistant message
 			#[allow(deprecated)]
 			ChatCompletionRequestMessage::Assistant(
@@ -749,7 +749,7 @@ mod test {
 	#[beet_core::test]
 	fn a_file_completions_cannot_carry_is_a_line() {
 		let file = |media_type: MediaType, bytes: &[u8], stem: &str| {
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				ActorId::USER,
 				ThreadId::now(),
 				media_type,
@@ -770,7 +770,7 @@ mod test {
 	#[beet_core::test]
 	fn an_image_url_is_an_image() {
 		let url = |url: &str| {
-			AgentPost::new_url(
+			AgentPost::new_link(
 				ActorId::USER,
 				ThreadId::now(),
 				url,

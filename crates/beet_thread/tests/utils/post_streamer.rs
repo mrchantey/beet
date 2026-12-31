@@ -163,7 +163,7 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 	let (media_type, image_bytes) = posts
 		.iter()
 		.find_map(|post| match post.as_agent_post()? {
-			AgentPost::Media(view) if view.media_type().is_image() => {
+			AgentPost::Attachments(view) if view.media_type().is_image() => {
 				Some((view.media_type(), post.file_bytes(0)?.to_vec()))
 			}
 			_ => None,
@@ -198,7 +198,7 @@ async fn name_image_color(
 			"What color is this image? Answer in one word, either 'red' 'green' or 'blue'.",
 			PostStatus::Completed,
 		));
-		records.upsert_post(AgentPost::new_media(
+		records.upsert_post(AgentPost::new_attachment(
 			person,
 			thread,
 			media_type,

@@ -31,9 +31,9 @@ impl RealtimePriming {
 	pub fn new(
 		records: &ThreadRecords,
 		agent: &ActorId,
-		documents: &RequestDocuments,
+		rich: &RichTexts,
 	) -> Self {
-		let end = Self::first_open(records, agent, None, &default(), documents);
+		let end = Self::first_open(records, agent, None, &default(), rich);
 		let shown = records.shown((Bound::Unbounded, end));
 		let seed = records.seed();
 		let mut instructions = Vec::new();
@@ -43,14 +43,13 @@ impl RealtimePriming {
 				ModelPost::Post(view)
 					if seed.is_some_and(|seed| view.post.id() <= seed)
 						&& matches!(
-							view.actor.kind(),
-							ThreadActorKind::System
-								| ThreadActorKind::Developer
+							view.actor.role(),
+							ActorRole::System | ActorRole::Developer
 						) =>
 				{
-					instructions.push(documents.read(view.post));
+					instructions.push(rich.read(view.post));
 				}
-				item => items.push(Self::item(agent, item, documents)),
+				item => items.push(Self::item(agent, item, rich)),
 			}
 		}
 		Self {
@@ -71,13 +70,13 @@ impl RealtimePriming {
 		agent: &ActorId,
 		through: Option<PostId>,
 		own: &HashSet<PostId>,
-		documents: &RequestDocuments,
+		rich: &RichTexts,
 	) -> (Vec<RealtimeItem>, Option<PostId>) {
 		let start = match through {
 			Some(through) => Bound::Excluded(through),
 			None => Bound::Unbounded,
 		};
-		let end = Self::first_open(records, agent, through, own, documents);
+		let end = Self::first_open(records, agent, through, own, rich);
 		let shown = records.shown((start, end));
 		let items = records
 			.model_posts(&shown, agent, None)
@@ -86,7 +85,7 @@ impl RealtimePriming {
 				item.post()
 					.is_none_or(|view| !own.contains(&view.post.id()))
 			})
-			.map(|item| Self::item(agent, item, documents))
+			.map(|item| Self::item(agent, item, rich))
 			.collect();
 		(items, shown.last().map(|post| post.id()).or(through))
 	}
@@ -99,13 +98,13 @@ impl RealtimePriming {
 		agent: &ActorId,
 		after: Option<PostId>,
 		own: &HashSet<PostId>,
-		documents: &RequestDocuments,
+		rich: &RichTexts,
 	) -> Bound<PostId> {
 		records
 			.in_progress()
 			.filter(|post| post.author() != agent && !own.contains(&post.id()))
 			.map(LoadedPost::id)
-			.chain(documents.unread())
+			.chain(rich.first_unrendered())
 			.filter(|id| after.is_none_or(|after| *id > after))
 			.min()
 			.map_or(Bound::Unbounded, Bound::Excluded)
@@ -119,7 +118,7 @@ impl RealtimePriming {
 	pub fn item(
 		agent: &ActorId,
 		item: ModelPost,
-		documents: &RequestDocuments,
+		rich: &RichTexts,
 	) -> RealtimeItem {
 		let view = match item {
 			ModelPost::Note(note) => {
@@ -135,10 +134,8 @@ impl RealtimePriming {
 			}
 			ModelPost::Post(view) => view,
 		};
-		let role = match view.actor.kind() {
-			ThreadActorKind::System | ThreadActorKind::Developer => {
-				RealtimeRole::System
-			}
+		let role = match view.actor.role() {
+			ActorRole::System | ActorRole::Developer => RealtimeRole::System,
 			_ if view.actor_id() == agent => RealtimeRole::Assistant,
 			_ => RealtimeRole::User,
 		};
@@ -156,14 +153,14 @@ impl RealtimePriming {
 					output: Self::output_text(view.post),
 				};
 			}
-			Some(AgentPost::Media(_)) => view
+			Some(AgentPost::Attachments(_)) => view
 				.post
 				.files()
 				.iter()
 				.map(PostFile::line)
 				.collect::<Vec<_>>()
 				.join("\n"),
-			_ => documents.read(view.post),
+			_ => rich.read(view.post),
 		};
 		let text = match role {
 			RealtimeRole::User => view.wrap_user_text(&text),

@@ -99,7 +99,7 @@ impl ThreadWindows<'_, '_> {
 			.any(|actor| {
 				records
 					.actor(actor)
-					.is_ok_and(|actor| actor.kind() == ThreadActorKind::Agent)
+					.is_ok_and(|actor| actor.role() == ActorRole::Agent)
 			})
 	}
 
@@ -137,7 +137,7 @@ impl ThreadWindows<'_, '_> {
 			};
 			if !records
 				.actor(actor)
-				.is_ok_and(|actor| actor.kind() == ThreadActorKind::Agent)
+				.is_ok_and(|actor| actor.role() == ActorRole::Agent)
 			{
 				continue;
 			}
@@ -313,7 +313,7 @@ mod test {
 		ThreadActor::new_with_id(
 			actor_id!("actor-1"),
 			"Person",
-			ThreadActorKind::User,
+			ActorRole::User,
 		)
 	}
 

@@ -12,7 +12,7 @@
 //! - **Thread.** A conversation: a folder of documents, its posts in the
 //!   order they were made ([`Thread`], its folder named by its [`ThreadId`]).
 //! - **Actor.** A participant, a person, an agent or the system, all on equal
-//!   footing ([`ThreadActor`], its [`ThreadActorKind`]). People and agents post, take
+//!   footing ([`ThreadActor`], its [`ActorRole`]). People and agents post, take
 //!   turns, are interrupted, join and answer choices the same way, so actor
 //!   is the word for almost everything here; person or agent names only
 //!   what is truly one's alone, ie a person's typing and voice, an agent's
@@ -85,7 +85,7 @@
 //!
 //! A component too long for its row is kept in the blob store at or above
 //! the thread and read back with it, whatever its type. With no blob store
-//! above, a post that long is refused, saying so.
+//! above, it stays in its row.
 //!
 //! Who may open a page of a thread is the page's to say. Nothing in the store
 //! asks who a caller is: a thread's participants are who has spoken in it,
@@ -151,7 +151,7 @@
 //! | [`ModelChanged`] | `from`, `to`, the models, `replay`? | on messages the model first asked, as its provider wrote it; anyone else nothing | `── large declined, small answers instead ──` |
 //! | [`Choice`] | `question`, `details`?, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options, its details beneath (Choices, below) |
 //! | [`Chosen`] | `option`; `subject` the choice | nothing | the option chosen |
-//! | any other said, ie a whole scene or a downstream's own | its type's fields | the document rendered as the media type the agent reads ([`ReadDocuments`](crate::prelude::ReadDocuments)), Markdown unless it says, the same bytes every turn | a line naming it, by its title where it has one |
+//! | any other said, ie a whole scene or a downstream's own | its type's fields | the document rendered as the media type the agent reads ([`RenderRich`](crate::prelude::RenderRich)), Markdown unless it says, the same bytes every turn | a line naming it, by its title where it has one |
 //! | any other log, or one this runtime never heard of | its type's fields | nothing | a divider naming its type |
 //!
 //! A post's **role** is relative to the agent reading it, the same on every

@@ -176,7 +176,7 @@ impl PostPartialMap {
 			}
 			PartialContent::ContentPart(ContentPart::InputImage(img)) => {
 				let media_type = MediaType::from_path(&img.image_url);
-				AgentPost::new_url(
+				AgentPost::new_link(
 					author,
 					thread,
 					img.image_url,
@@ -187,7 +187,7 @@ impl PostPartialMap {
 			}
 			PartialContent::ContentPart(ContentPart::InputVideo(vid)) => {
 				let media_type = MediaType::from_path(&vid.video_url);
-				AgentPost::new_url(
+				AgentPost::new_link(
 					author,
 					thread,
 					vid.video_url,
@@ -209,7 +209,7 @@ impl PostPartialMap {
 						.map(|s| s.to_string())
 				});
 				if let Some(url) = file.file_url.clone() {
-					AgentPost::new_url(
+					AgentPost::new_link(
 						author, thread, url, media_type, file_stem, status,
 					)
 				} else if let Some(data) = file.base64_data() {
@@ -221,7 +221,7 @@ impl PostPartialMap {
 								"Failed to decode base64 file data: {err}"
 							)
 						})?;
-					AgentPost::new_media(
+					AgentPost::new_attachment(
 						author, thread, media_type, bytes, file_stem, status,
 					)
 				} else {

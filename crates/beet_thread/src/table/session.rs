@@ -57,7 +57,7 @@ impl ThreadRecords {
 		opened: &SessionOpened,
 	) -> Result {
 		for actor in actors {
-			if self.actor(&actor)?.kind() == ThreadActorKind::System {
+			if self.actor(&actor)?.role() == ActorRole::System {
 				continue;
 			}
 			self.upsert_post(LoadedPost::new_log(actor, thread, opened)?);
@@ -172,9 +172,9 @@ mod test {
 
 	fn actor(id: ActorId) -> ThreadActor {
 		let (name, kind) = match id.as_str() {
-			"person" => ("Person", ThreadActorKind::User),
-			"coach" => ("Coach", ThreadActorKind::Agent),
-			_ => ("Editor", ThreadActorKind::User),
+			"person" => ("Person", ActorRole::User),
+			"coach" => ("Coach", ActorRole::Agent),
+			_ => ("Editor", ActorRole::User),
 		};
 		ThreadActor::new_with_id(id, name, kind)
 	}
@@ -251,8 +251,8 @@ mod test {
 		));
 		for actor in actors.iter().cloned().map(actor) {
 			let meta = DocMeta::titled(actor.name());
-			match actor.kind() {
-				ThreadActorKind::Agent => window.with_child((
+			match actor.role() {
+				ActorRole::Agent => window.with_child((
 					Actor::AGENT,
 					meta,
 					MockPostStreamer::default(),
@@ -497,7 +497,7 @@ mod test {
 			records.insert_actor(ThreadActor::new_with_id(
 				other.clone(),
 				"Other",
-				ThreadActorKind::Agent,
+				ActorRole::Agent,
 			));
 			// each minted in turn, so ids follow the conversation
 			let said = [

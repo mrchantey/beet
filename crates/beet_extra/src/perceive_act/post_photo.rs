@@ -51,7 +51,7 @@ pub async fn PostPhoto(cx: ActionContext) -> Result<Outcome> {
 				let (media_type, bytes) = media.take();
 				thread_records.push_post(
 					entity,
-					AgentPost::new_media(
+					AgentPost::new_attachment(
 						actor_id,
 						thread_id,
 						media_type,
@@ -168,7 +168,7 @@ mod test {
 		records.posts().len().xpect_eq(1);
 		matches!(
 			records.posts()[0].as_agent_post(),
-			Some(AgentPost::Media(view)) if view.media_type().is_image()
+			Some(AgentPost::Attachments(view)) if view.media_type().is_image()
 		)
 		.xpect_true();
 	}

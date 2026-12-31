@@ -95,92 +95,85 @@ impl O11sStreamer {
 		&self,
 		caller: AsyncEntity,
 	) -> Result<(o11s::RequestBody, ActorId, ThreadId, Option<PostId>)> {
-		// with_state takes a 'static FnOnce, so move a clone in
 		let this = self.clone();
-		let blobs = RequestBlobs::for_agent(&caller).await?;
+		RequestBlobs::build(
+			&caller,
+			move |actor_entity,
+			      query,
+			      blobs|
+			      -> Result<(
+				o11s::RequestBody,
+				ActorId,
+				ThreadId,
+				Option<PostId>,
+			)> {
+				let (_, thread, records) =
+					query.thread_and_records(actor_entity)?;
+				let agent_id = query.actor_id(actor_entity)?;
 
-		caller
-			.with_state::<ThreadQuery, _>(
-				move |actor_entity,
-				      query|
-				      -> Result<(
-					o11s::RequestBody,
-					ActorId,
-					ThreadId,
-					Option<PostId>,
-				)> {
-					let (_, thread, records) =
-						query.thread_and_records(actor_entity)?;
-					let agent_id = query.actor_id(actor_entity)?;
-
-					// get last received response meta
-					let last_received = if this.use_previous_response_id {
-						records.stored_response(
-							&agent_id,
-							&this.model.provider_slug,
-							&this.model.model_slug,
-						)
-					} else {
-						None
-					};
-
-					// get input items (from last received if caching)
-					let shown = records.shown(..);
-					let items = records
-						.request_posts(
-							&shown,
-							&agent_id,
-							last_received.map(|(_, meta)| meta),
-						)
-						.into_iter()
-						.xtry_map(|post| {
-							o11s_mapper::post_to_o11s_input(
-								&agent_id, post, &blobs,
-							)
-						})?;
-
-					trace!("openresponses items: \n{items:#?}");
-
-					let tools = query
-						.tools(actor_entity)?
-						.into_iter()
-						.map(|(_entity, tool_def)| {
-							o11s_mapper::tool_to_function_param(&tool_def)
-						})
-						.collect::<Vec<_>>();
-
-					// 4. build request body
-					let mut req_body = o11s::RequestBody::new(
-						this.model.model_slug.to_string(),
+				// get last received response meta
+				let last_received = if this.use_previous_response_id {
+					records.stored_response(
+						&agent_id,
+						&this.model.provider_slug,
+						&this.model.model_slug,
 					)
-					.with_input(Input::Items(items))
-					.with_tools(tools)
-					.with_stream(this.stream);
+				} else {
+					None
+				};
 
-					if let Some(tool_choice) = query.tool_choice(actor_entity) {
-						req_body = req_body.with_tool_choice(
-							o11s_mapper::tool_choice(tool_choice),
-						);
-					}
+				// get input items (from last received if caching)
+				let shown = records.shown(..);
+				let items = records
+					.request_posts(
+						&shown,
+						&agent_id,
+						last_received.map(|(_, meta)| meta),
+					)
+					.into_iter()
+					.xtry_map(|post| {
+						o11s_mapper::post_to_o11s_input(&agent_id, post, blobs)
+					})?;
 
-					if let Some((_, last)) = last_received {
-						req_body = req_body.with_previous_response_id(
-							last.response_id.to_string(),
-						);
-					}
-					if let Some(reasoning) = this.reasoning {
-						req_body = req_body.with_reasoning(reasoning);
-					}
+				trace!("openresponses items: \n{items:#?}");
 
-					if let Some(instructions) = this.instructions {
-						req_body = req_body.with_instructions(instructions);
-					}
-					(req_body, agent_id, thread.id(), records.read_through())
-						.xok()
-				},
-			)
-			.await
-			.flatten()
+				let tools = query
+					.tools(actor_entity)?
+					.into_iter()
+					.map(|(_entity, tool_def)| {
+						o11s_mapper::tool_to_function_param(&tool_def)
+					})
+					.collect::<Vec<_>>();
+
+				// 4. build request body
+				let mut req_body =
+					o11s::RequestBody::new(this.model.model_slug.to_string())
+						.with_input(Input::Items(items))
+						.with_tools(tools)
+						.with_stream(this.stream);
+
+				if let Some(tool_choice) = query.tool_choice(actor_entity) {
+					req_body = req_body.with_tool_choice(
+						o11s_mapper::tool_choice(tool_choice),
+					);
+				}
+
+				if let Some((_, last)) = last_received {
+					req_body = req_body.with_previous_response_id(
+						last.response_id.to_string(),
+					);
+				}
+				if let Some(reasoning) = &this.reasoning {
+					req_body = req_body.with_reasoning(reasoning.clone());
+				}
+
+				if let Some(instructions) = &this.instructions {
+					req_body = req_body.with_instructions(instructions.clone());
+				}
+				(req_body, agent_id, thread.id(), records.read_through()).xok()
+			},
+		)
+		.await
 	}
 }
 

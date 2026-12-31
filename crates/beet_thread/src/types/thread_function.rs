@@ -369,13 +369,14 @@ impl ThreadFunction {
 			.rev()
 			.filter(|post| {
 				acting.contains(post.author())
-					&& records.actor(post.author()).is_ok_and(|actor| {
-						actor.kind() != ThreadActorKind::User
-					}) && !post.in_progress()
+					&& records
+						.actor(post.author())
+						.is_ok_and(|actor| actor.role() != ActorRole::User)
+					&& !post.in_progress()
 			})
 			.find_map(|post| match post.as_agent_post()? {
 				AgentPost::Text(text) => Some(Ok(text.to_string())),
-				AgentPost::Error(error) => Some(Err(bevyhow!(
+				AgentPost::ResponseError(error) => Some(Err(bevyhow!(
 					"`{}` ended on an error: {}",
 					post.author(),
 					error.to_string()

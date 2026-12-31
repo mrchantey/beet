@@ -8,17 +8,17 @@ use beet_net::exports::bytes::Bytes;
 pub enum AgentPost<'a> {
 	Text(TextView<'a>),
 	Refusal(TextView<'a>),
-	Url(UrlView<'a>),
-	Media(MediaView<'a>),
-	Error(TextView<'a>),
+	Link(PostLinkView<'a>),
+	Attachments(AttachmentsView<'a>),
+	ResponseError(TextView<'a>),
 	FunctionCall(FunctionCallView<'a>),
 	FunctionCallOutput(FunctionCallOutputView<'a>),
 	ReasoningContent(TextView<'a>),
 	ReasoningSummary(TextView<'a>),
 	/// Something said that no closer view reads, ie a whole scene or a
 	/// downstream's own component: a document, read as an agent's
-	/// [`ReadDocuments`](crate::prelude::ReadDocuments) says.
-	Document(RichView<'a>),
+	/// [`RenderRich`](crate::prelude::RenderRich) says.
+	Rich(RichView<'a>),
 	/// A post its author deleted, a tombstone with nothing to read.
 	Deleted(DeletedView<'a>),
 }
@@ -39,13 +39,15 @@ impl<'a> AgentPost<'a> {
 		match post.content_def() {
 			def if def == &PostText::DEF => Self::Text(text),
 			def if def == &Refusal::DEF => Self::Refusal(text),
-			def if def == &ResponseError::DEF => Self::Error(text),
+			def if def == &ResponseError::DEF => Self::ResponseError(text),
 			def if def == &Reasoning::DEF => Self::ReasoningContent(text),
 			def if def == &ReasoningSummary::DEF => {
 				Self::ReasoningSummary(text)
 			}
-			def if def == &PostLink::DEF => Self::Url(UrlView { post }),
-			def if def == &Attachments::DEF => Self::Media(MediaView { post }),
+			def if def == &PostLink::DEF => Self::Link(PostLinkView { post }),
+			def if def == &Attachments::DEF => {
+				Self::Attachments(AttachmentsView { post })
+			}
 			def if def == &ToolCall::DEF => {
 				Self::FunctionCall(FunctionCallView { post })
 			}
@@ -53,7 +55,7 @@ impl<'a> AgentPost<'a> {
 				Self::FunctionCallOutput(FunctionCallOutputView { post })
 			}
 			_ if post.is_log() => return None,
-			_ => Self::Document(RichView { post }),
+			_ => Self::Rich(RichView { post }),
 		}
 		.xsome()
 	}
@@ -63,14 +65,14 @@ impl<'a> AgentPost<'a> {
 		match self {
 			Self::Text(view)
 			| Self::Refusal(view)
-			| Self::Error(view)
+			| Self::ResponseError(view)
 			| Self::ReasoningContent(view)
 			| Self::ReasoningSummary(view) => view.post,
-			Self::Url(view) => view.post,
-			Self::Media(view) => view.post,
+			Self::Link(view) => view.post,
+			Self::Attachments(view) => view.post,
 			Self::FunctionCall(view) => view.post,
 			Self::FunctionCallOutput(view) => view.post,
-			Self::Document(view) => view.post,
+			Self::Rich(view) => view.post,
 			Self::Deleted(view) => view.post,
 		}
 	}
@@ -131,7 +133,7 @@ impl AgentPost<'static> {
 	}
 
 	/// A link to a file of `media_type` elsewhere.
-	pub fn new_url(
+	pub fn new_link(
 		author: ActorId,
 		thread: ThreadId,
 		url: impl Into<String>,
@@ -151,7 +153,7 @@ impl AgentPost<'static> {
 
 	/// A file: its row holds a [`BlobRef`] to `bytes`, which the post holds
 	/// in memory until they are written to the blob store.
-	pub fn new_media(
+	pub fn new_attachment(
 		author: ActorId,
 		thread: ThreadId,
 		media_type: MediaType,
@@ -308,11 +310,11 @@ impl<'a> TextView<'a> {
 
 /// A link to a file elsewhere.
 #[derive(Deref)]
-pub struct UrlView<'a> {
+pub struct PostLinkView<'a> {
 	post: &'a LoadedPost,
 }
 
-impl<'a> UrlView<'a> {
+impl<'a> PostLinkView<'a> {
 	pub fn url(&self) -> &'a str { self.post.field("url").unwrap_or_default() }
 	/// The linked file's media type.
 	pub fn media_type(&self) -> MediaType {
@@ -331,11 +333,11 @@ impl<'a> UrlView<'a> {
 
 /// A file, its bytes by reference.
 #[derive(Deref)]
-pub struct MediaView<'a> {
+pub struct AttachmentsView<'a> {
 	post: &'a LoadedPost,
 }
 
-impl<'a> MediaView<'a> {
+impl<'a> AttachmentsView<'a> {
 	/// The file the post holds, `None` for a malformed row.
 	pub fn file(&self) -> Option<PostFile> {
 		self.post.files().into_iter().next()

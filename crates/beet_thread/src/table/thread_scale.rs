@@ -90,6 +90,17 @@ async fn measure(count: usize) {
 	}
 	note("append 100, a flush each", clock);
 
+	// a window that held all but those, ie a tab waking
+	let clock = Instant::now();
+	store
+		.read_from(&thread, newest_posts[0], 1_000)
+		.await
+		.unwrap()
+		.posts()
+		.len()
+		.xpect_eq(101);
+	note("sync the 100", clock);
+
 	// a turn ending after its last post landed says what it cost
 	let clock = Instant::now();
 	for post in newest_posts.iter().take(50) {

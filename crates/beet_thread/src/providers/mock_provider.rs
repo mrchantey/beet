@@ -263,9 +263,7 @@ impl MockPostStreamer {
 					// the last text a User actor posted
 					let last_text = records
 						.content_posts()
-						.filter(|view| {
-							view.actor.kind() == ThreadActorKind::User
-						})
+						.filter(|view| view.actor.role() == ActorRole::User)
 						.last()
 						.and_then(|view| view.post.text())
 						.unwrap_or_default()

@@ -21,7 +21,7 @@ use beet_net::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # use beet_thread::prelude::*;
-/// let ann = ThreadActor::new("Ann", ThreadActorKind::User).unwrap();
+/// let ann = ThreadActor::new("Ann", ActorRole::User).unwrap();
 /// let entry = EntryPosts {
 /// 	origin: Some("shop:1042".into()),
 /// 	..EntryPosts::new(ann, ["when do you open?"])
@@ -226,10 +226,10 @@ impl EntryPosts {
 		}
 		let author = self.author.id().clone();
 		match records.actor(&author) {
-			Ok(held) if held.kind() != self.author.kind() => bevybail!(
+			Ok(held) if held.role() != self.author.role() => bevybail!(
 				"the thread's actor `{author}` is of kind {}, so it cannot speak as {}",
-				held.kind(),
-				self.author.kind()
+				held.role(),
+				self.author.role()
 			),
 			// a name is taken as it changes, never lost to an empty one
 			Ok(held)
@@ -338,11 +338,7 @@ mod test {
 	}
 
 	fn ann(name: &str) -> ThreadActor {
-		ThreadActor::new_with_id(
-			actor_id!("shop-ann"),
-			name,
-			ThreadActorKind::User,
-		)
+		ThreadActor::new_with_id(actor_id!("shop-ann"), name, ActorRole::User)
 	}
 
 	/// What Ann says in the message `origin`.
@@ -479,7 +475,7 @@ mod test {
 			&mut app,
 			window,
 			EntryPosts::new(
-				ThreadActor::new("Coach", ThreadActorKind::User).unwrap(),
+				ThreadActor::new("Coach", ActorRole::User).unwrap(),
 				["I am the coach"],
 			),
 		)

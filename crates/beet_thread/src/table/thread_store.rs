@@ -14,7 +14,7 @@ use std::sync::Mutex;
 /// partition of that store: `index` its [`Thread`] and [`Participants`],
 /// `actors/<name>` and `posts/<id>`, each a row of components keyed by its
 /// path. The root partition holds a copy of each `index`, so a folder's
-/// threads are found by the folder their [`Thread`] names, the newest with
+/// threads are found by the mount their [`Thread`] names, the newest with
 /// one read of one row. No query or atomic batch spans two threads.
 ///
 /// Creating a thread writes its actors, seed and index in one batch, then
@@ -146,7 +146,7 @@ impl ThreadStore {
 			.collect(),
 		};
 		let tables = tables.with_indexes([
-			TableIndex::over(Self::BY_FOLDER, &Thread::DEF, ["folder"]),
+			TableIndex::over(Self::BY_MOUNT, &Thread::DEF, ["mount"]),
 			TableIndex::over(Self::BY_SUBJECT, &Post::DEF, ["subject"]),
 			by_content,
 			TableIndex::over(Self::BY_ORIGIN, &Post::DEF, ["origin"]),
@@ -162,7 +162,7 @@ impl ThreadStore {
 		.xok()
 	}
 
-	const BY_FOLDER: &str = "by_folder";
+	const BY_MOUNT: &str = "by_mount";
 	const BY_SUBJECT: &str = "by_subject";
 	const BY_CONTENT: &str = "by_content";
 	const BY_ORIGIN: &str = "by_origin";
@@ -246,7 +246,7 @@ impl ThreadStore {
 		self.read_thread(id)
 			.await?
 			.map(|document| document.thread)
-			.filter(|thread| thread.folder() == &self.folder)
+			.filter(|thread| thread.mount() == &self.folder)
 			.xok()
 	}
 
@@ -258,6 +258,7 @@ impl ThreadStore {
 		let scan = DocScan::beneath(ThreadPaths::posts(thread)?);
 		self.read_posts(scan, None)
 			.await?
+			.0
 			.into_iter()
 			.map(|(post, _)| post)
 			.collect::<Vec<_>>()
@@ -356,9 +357,8 @@ impl ThreadStore {
 			if let Some((after, _)) = posts.last() {
 				scan = scan.after(path(after.id())?);
 			}
-			posts.append(
-				&mut self.read_posts(scan, Some(count - posts.len())).await?,
-			);
+			let left = Some(count - posts.len());
+			posts.append(&mut self.read_posts(scan, left).await?.0);
 		}
 		self.records_of(&lineage, posts, None).await
 	}
@@ -658,14 +658,9 @@ impl ThreadStore {
 		floor: Option<PostId>,
 		count: Option<usize>,
 	) -> Result<(Vec<ReadPost>, bool)> {
-		// one past the count says whether more are left
-		let wanted = count.map(|count| count + 1);
 		let mut found = Vec::new();
+		let mut more = false;
 		for (id, until) in lineage {
-			let remaining = wanted.map(|wanted| wanted - found.len());
-			if remaining == Some(0) {
-				break;
-			}
 			// the tighter of the segment's own end and `before`
 			let (end, inclusive) = match (before, until) {
 				(Some(before), Some(until)) if *until < before => {
@@ -688,11 +683,22 @@ impl ThreadStore {
 			if let Some(floor) = floor {
 				scan = scan.after(path(floor)?);
 			}
-			found.append(&mut self.read_posts(scan, remaining).await?);
-		}
-		let more = wanted.is_some_and(|wanted| found.len() >= wanted);
-		if let Some(count) = count {
-			found.truncate(count);
+			more = match count.map(|count| count - found.len()) {
+				// all read, so only whether one is left, and nothing of it
+				Some(0) => {
+					scan.limit = Some(1);
+					!self.documents.list::<()>(scan).await?.rows.is_empty()
+				}
+				remaining => {
+					let (mut posts, more) =
+						self.read_posts(scan, remaining).await?;
+					found.append(&mut posts);
+					more
+				}
+			};
+			if more {
+				break;
+			}
 		}
 		found.reverse();
 		(found, more).xok()
@@ -729,7 +735,7 @@ impl ThreadStore {
 		};
 		let scan = DocScan::beneath(ThreadPaths::posts(*root)?)
 			.through(ThreadPaths::post(*root, through)?);
-		self.read_posts(scan, None).await
+		self.read_posts(scan, None).await?.0.xok()
 	}
 
 	/// Records holding `posts`, read along `lineage`, with the actors that
@@ -786,17 +792,17 @@ impl ThreadStore {
 	}
 
 	/// The posts `scan` holds, `count` of them at most, each with what is
-	/// known of the response it came in.
+	/// known of the response it came in, and whether more are left.
 	async fn read_posts(
 		&self,
 		mut scan: DocScan,
 		count: Option<usize>,
-	) -> Result<Vec<ReadPost>> {
+	) -> Result<(Vec<ReadPost>, bool)> {
 		let mut posts = Vec::new();
 		loop {
 			scan.limit = count.map(|count| count - posts.len());
 			if scan.limit == Some(0) {
-				return posts.xok();
+				return (posts, true).xok();
 			}
 			let page = self.documents.list(scan.clone()).await?;
 			for document in page.rows {
@@ -804,7 +810,7 @@ impl ThreadStore {
 			}
 			match page.cursor {
 				Some(cursor) => scan.cursor = Some(cursor),
-				None => return posts.xok(),
+				None => return (posts, false).xok(),
 			}
 		}
 	}
@@ -833,7 +839,7 @@ impl ThreadStore {
 		while self.read_thread(flush.thread.id()).await?.is_some() {
 			flush.remint();
 		}
-		flush.thread.set_folder(self.folder.clone());
+		flush.thread.set_mount(self.folder.clone());
 		let mut index = ThreadDocument {
 			thread: flush.thread.clone(),
 			participants: default(),
@@ -1001,7 +1007,7 @@ impl ThreadStore {
 
 	/// A page of the threads this folder lists, within `scan`'s paging.
 	async fn listed(&self, scan: IndexScan) -> Result<TablePage<Thread>> {
-		let find = DocFind::new(default(), Self::BY_FOLDER)
+		let find = DocFind::new(default(), Self::BY_MOUNT)
 			.with_scan(scan.eq([self.folder.as_str()]));
 		self.documents.find(find).await?.try_map(|document| {
 			ThreadDocument::of(document).map(|document| document.thread)
@@ -1600,7 +1606,7 @@ pub(crate) mod thread_store_test {
 			.xpect_eq(vec!["post 0", "post 1", "post 2", "mine", "theirs"]);
 
 		// whoever first speaks is listed among the participants with it
-		let guest = ThreadActor::new("Guest", ThreadActorKind::Agent).unwrap();
+		let guest = ThreadActor::new("Guest", ActorRole::Agent).unwrap();
 		let mut records = ThreadRecords::new();
 		records.insert_actor(guest.clone());
 		let said = post(guest.id(), thread.id(), "hello");
@@ -1611,11 +1617,11 @@ pub(crate) mod thread_store_test {
 			.await
 			.unwrap()
 			.iter()
-			.map(|actor| (actor.id().clone(), actor.kind()))
+			.map(|actor| (actor.id().clone(), actor.role()))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				(guest.id().clone(), ThreadActorKind::Agent),
-				(actor_id.clone(), ThreadActorKind::User),
+				(guest.id().clone(), ActorRole::Agent),
+				(actor_id.clone(), ActorRole::User),
 			]);
 		// and the document they are listed in keeps its name
 		store
@@ -1785,7 +1791,7 @@ pub(crate) mod thread_store_test {
 		.with_blobs(blobs.clone());
 		let thread = Thread::new("Photos");
 		let photo = || {
-			AgentPost::new_media(
+			AgentPost::new_attachment(
 				ActorId::USER,
 				thread.id(),
 				MediaType::Png,
@@ -1891,7 +1897,7 @@ pub(crate) mod thread_store_test {
 		thread.name().xpect_eq("Garden");
 
 		// an agent answers at length, and with a picture
-		let coach = ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap();
+		let coach = ThreadActor::new("Coach", ActorRole::Agent).unwrap();
 		let mut records = ThreadRecords::new();
 		records.insert_actor(coach.clone());
 		let long = "In spring. ".repeat(DocumentRecord::INLINE_MAX / 8);
@@ -1902,7 +1908,7 @@ pub(crate) mod thread_store_test {
 			..default()
 		});
 		records.upsert_post(answer.clone());
-		let photo = AgentPost::new_media(
+		let photo = AgentPost::new_attachment(
 			coach.id().clone(),
 			id,
 			MediaType::Png,
@@ -1940,11 +1946,11 @@ pub(crate) mod thread_store_test {
 			.await
 			.unwrap()
 			.iter()
-			.map(|actor| (actor.name().to_string(), actor.kind()))
+			.map(|actor| (actor.name().to_string(), actor.role()))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				("Ann".to_string(), ThreadActorKind::User),
-				("Coach".to_string(), ThreadActorKind::Agent),
+				("Ann".to_string(), ActorRole::User),
+				("Coach".to_string(), ActorRole::Agent),
 			]);
 		fork.read_blob(photo.files()[0].blob())
 			.await
@@ -1964,8 +1970,9 @@ pub(crate) mod thread_store_test {
 		store.posts(id).await.unwrap().len().xpect_eq(3);
 	}
 
-	/// A post too long for its row reads back whole from its blob, whatever
-	/// its type, and one with nowhere to put it is refused, saying so.
+	/// A post too long for its row reads back whole from its blob, and one
+	/// with nowhere to put it from its row, so what somebody said is stored
+	/// either way.
 	#[beet_core::test]
 	async fn a_long_post_spills() {
 		let blobs = BlobStore::temp();
@@ -1974,22 +1981,20 @@ pub(crate) mod thread_store_test {
 			fwd_path!("threads"),
 		)
 		.unwrap();
-		let thread = Thread::new("Long");
 		let long = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
-		let posts = || vec![post(&ActorId::USER, thread.id(), &long)];
-		store
-			.store_thread(&thread, vec![ThreadActor::user()], posts())
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("no blob store is declared");
-		let store = store.with_blobs(blobs.clone());
-		store
-			.store_thread(&thread, vec![ThreadActor::user()], posts())
-			.await
-			.unwrap();
-		blobs.get_all().await.unwrap().len().xpect_eq(1);
-		texts(&store.posts(thread.id()).await.unwrap()).xpect_eq(vec![long]);
+		for (store, spilled) in
+			[(store.clone(), 0), (store.with_blobs(blobs.clone()), 1)]
+		{
+			let thread = Thread::new("Long");
+			let said = post(&ActorId::USER, thread.id(), &long);
+			store
+				.store_thread(&thread, vec![ThreadActor::user()], vec![said])
+				.await
+				.unwrap();
+			blobs.get_all().await.unwrap().len().xpect_eq(spilled);
+			texts(&store.posts(thread.id()).await.unwrap())
+				.xpect_eq(vec![long.clone()]);
+		}
 	}
 
 	/// Listing a folder's threads and a thread's actors reads no blob, and
@@ -2005,7 +2010,7 @@ pub(crate) mod thread_store_test {
 		.with_blobs(BlobStore::new(counted.clone()));
 		let thread = Thread::new("Photos");
 		let long = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
-		let photo = AgentPost::new_media(
+		let photo = AgentPost::new_attachment(
 			ActorId::USER,
 			thread.id(),
 			MediaType::Png,

@@ -146,31 +146,9 @@ impl Plugin for ThreadPlugin {
 			.register_type::<DocMeta>()
 			.register_type::<Participant>()
 			.register_type::<ThreadActor>()
-			.register_type::<ThreadActorKind>()
+			.register_type::<ActorRole>()
 			.register_type::<Post>()
-			.install_types::<(
-				ContentType<PostText>,
-				ContentType<PostLink>,
-				ContentType<Attachments>,
-				ContentType<Refusal>,
-				ContentType<ResponseError>,
-				ContentType<Reasoning>,
-				ContentType<ReasoningSummary>,
-				ContentType<ToolCall>,
-				ContentType<ToolOutput>,
-			)>()
-			.install_types::<(
-				ContentType<SessionOpened>,
-				ContentType<PostEdited>,
-				ContentType<PostDeleted>,
-				ContentType<Compaction>,
-				ContentType<VoiceOpened>,
-				ContentType<VoiceClosed>,
-				ContentType<VoiceReconnecting>,
-				ContentType<ModelChanged>,
-				ContentType<Choice>,
-				ContentType<Chosen>,
-			)>()
+			.install_types::<BeetContents>()
 			.register_type::<PostStatus>()
 			.register_type::<Timestamp>()
 			.register_type::<ResponseMeta>()
@@ -192,8 +170,8 @@ impl Plugin for ThreadPlugin {
 			.register_type::<StringEnumOptions>()
 			// how many files an agent's context carries
 			.register_type::<KeepBlobs>()
-			// the media type an agent reads documents as
-			.register_type::<ReadDocuments>()
+			// the media type a rich post is rendered as for an agent
+			.register_type::<RenderRich>()
 			.add_observer(reapply_string_enum_options)
 			// _
 			;

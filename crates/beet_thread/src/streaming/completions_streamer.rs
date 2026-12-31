@@ -90,127 +90,115 @@ impl CompletionsStreamer {
 		Option<PostId>,
 	)> {
 		let this = self.clone();
-		let blobs = RequestBlobs::for_agent(&caller).await?;
+		RequestBlobs::build(
+			&caller,
+			move |actor_entity,
+			      query,
+			      blobs|
+			      -> Result<(
+				CreateChatCompletionRequest,
+				ActorId,
+				ThreadId,
+				Option<PostId>,
+			)> {
+				let (_, thread, records) =
+					query.thread_and_records(actor_entity)?;
+				let agent_id = query.actor_id(actor_entity)?;
 
-		caller
-			.with_state::<ThreadQuery, _>(
-				move |actor_entity,
-				      query|
-				      -> Result<(
-					CreateChatCompletionRequest,
-					ActorId,
-					ThreadId,
-					Option<PostId>,
-				)> {
-					let (_, thread, records) =
-						query.thread_and_records(actor_entity)?;
-					let agent_id = query.actor_id(actor_entity)?;
+				let mut messages = Vec::new();
 
-					let mut messages = Vec::new();
-
-					// Inject system instructions as the first message
-					if let Some(instructions) = &this.instructions {
-						use async_openai::types::chat::*;
-						messages.push(
-							ChatCompletionRequestMessage::System(
-								ChatCompletionRequestSystemMessage {
-									content:
-										ChatCompletionRequestSystemMessageContent::Text(
-											instructions.clone(),
-										),
-									name: None,
-								},
-							),
-						);
-					}
-
-					// Convert the thread's posts to completions messages
-					let shown = records.shown(..);
-					for post in records.request_posts(&shown, &agent_id, None) {
-						messages.extend(
-							completions_mapper::post_to_completions_message(
-								&agent_id, post, &blobs,
-							)?,
-						);
-					}
-
-					// Collect tools
-					let tools = query
-						.tools(actor_entity)?
-						.into_iter()
-						.map(|(_entity, tool_def)| {
-							completions_mapper::tool_to_completions_tool(
-								&tool_def,
-							)
-						})
-						.collect::<Result<Vec<_>>>()?;
-
-					let tool_choice =
-						query.tool_choice(actor_entity).map(|choice| {
-							completions_mapper::tool_choice_to_completions(
-								choice,
-							)
-						});
-
-					#[allow(deprecated)]
-					let req = CreateChatCompletionRequest {
-						model: this.model.model_slug.to_string(),
-						messages,
-						stream: Some(this.stream),
-						tools: if tools.is_empty() {
-							None
-						} else {
-							Some(tools)
+				// Inject system instructions as the first message
+				if let Some(instructions) = &this.instructions {
+					use async_openai::types::chat::*;
+					messages.push(ChatCompletionRequestMessage::System(
+						ChatCompletionRequestSystemMessage {
+							content:
+								ChatCompletionRequestSystemMessageContent::Text(
+									instructions.clone(),
+								),
+							name: None,
 						},
-						tool_choice,
-						stream_options: if this.stream {
-							Some(
+					));
+				}
+
+				// Convert the thread's posts to completions messages
+				let shown = records.shown(..);
+				for post in records.request_posts(&shown, &agent_id, None) {
+					messages.extend(
+						completions_mapper::post_to_completions_message(
+							&agent_id, post, blobs,
+						)?,
+					);
+				}
+
+				// Collect tools
+				let tools = query
+					.tools(actor_entity)?
+					.into_iter()
+					.map(|(_entity, tool_def)| {
+						completions_mapper::tool_to_completions_tool(&tool_def)
+					})
+					.collect::<Result<Vec<_>>>()?;
+
+				let tool_choice =
+					query.tool_choice(actor_entity).map(|choice| {
+						completions_mapper::tool_choice_to_completions(choice)
+					});
+
+				#[allow(deprecated)]
+				let req = CreateChatCompletionRequest {
+					model: this.model.model_slug.to_string(),
+					messages,
+					stream: Some(this.stream),
+					tools: if tools.is_empty() { None } else { Some(tools) },
+					tool_choice,
+					stream_options: if this.stream {
+						Some(
 									async_openai::types::chat::ChatCompletionStreamOptions {
 										include_usage: Some(true),
 										include_obfuscation: None,
 									},
 								)
-						} else {
-							None
-						},
-						// Defaults for the rest
-						modalities: None,
-						verbosity: None,
-						reasoning_effort: this
-							.effort
-							.map(completions_mapper::reasoning_effort),
-						max_completion_tokens: None,
-						frequency_penalty: None,
-						presence_penalty: None,
-						web_search_options: None,
-						top_logprobs: None,
-						response_format: None,
-						audio: None,
-						store: None,
-						stop: None,
-						logit_bias: None,
-						logprobs: None,
-						max_tokens: None,
-						n: None,
-						prediction: None,
-						seed: None,
-						service_tier: None,
-						temperature: None,
-						top_p: None,
-						parallel_tool_calls: None,
-						user: None,
-						safety_identifier: None,
-						prompt_cache_key: None,
-						function_call: None,
-						functions: None,
-						metadata: None,
-					};
+					} else {
+						None
+					},
+					// Defaults for the rest
+					modalities: None,
+					verbosity: None,
+					reasoning_effort: this
+						.effort
+						.map(completions_mapper::reasoning_effort),
+					max_completion_tokens: None,
+					frequency_penalty: None,
+					presence_penalty: None,
+					web_search_options: None,
+					top_logprobs: None,
+					response_format: None,
+					audio: None,
+					store: None,
+					stop: None,
+					logit_bias: None,
+					logprobs: None,
+					max_tokens: None,
+					n: None,
+					prediction: None,
+					seed: None,
+					service_tier: None,
+					temperature: None,
+					top_p: None,
+					parallel_tool_calls: None,
+					user: None,
+					safety_identifier: None,
+					prompt_cache_key: None,
+					function_call: None,
+					functions: None,
+					metadata: None,
+				};
 
-					(req, agent_id, thread.id(), records.read_through()).xok()
-				},
-			)
-			.await
-			.flatten()
+				(req, agent_id, thread.id(), records.read_through()).xok()
+			},
+		)
+		.await
 	}
 }
 

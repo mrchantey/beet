@@ -12,7 +12,8 @@ use bytes::Bytes;
 /// - A document too large for its row spills its largest components to
 ///   [`DocBlobs`] ([`DocumentRecord::spill`]), each kept before the row that
 ///   names it is written, so a write cut short leaves the last version
-///   readable. What an index reads never spills.
+///   readable. What an index reads never spills, and with nowhere to spill
+///   to ([`DocBlobs::None`]) a document is whole in its row.
 /// - Under [`DocPartition::Child`] each folder directly beneath is a
 ///   partition of its own, isolated and written in batches of its own. The
 ///   listing above them holds each one's index document, a copy brought up
@@ -310,7 +311,11 @@ impl TableDocStore {
 		path: &FwdPath,
 		mut record: DocumentRecord,
 	) -> Result<StoredRow> {
-		let spilled = record.spill(|def| self.is_indexed(def))?;
+		let spilled = match self.blobs {
+			// whole in its row, the store's own limit the only one
+			DocBlobs::None => Vec::new(),
+			_ => record.spill(|def| self.is_indexed(def))?,
+		};
 		async_ext::try_join_all(
 			spilled.into_iter().map(|blob| self.blobs.insert(blob)),
 		)

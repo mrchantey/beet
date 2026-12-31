@@ -22,9 +22,9 @@ mod post_streamer;
 mod request_blobs;
 // a build with no action builds no request, so nothing asks for a render
 #[cfg_attr(not(feature = "action"), allow(dead_code))]
-pub(crate) mod request_documents;
+pub(crate) mod rich_texts;
 pub use request_blobs::*;
-pub use request_documents::*;
+pub use rich_texts::*;
 #[cfg(feature = "action")]
 mod post_streamer_action;
 #[cfg(all(test, feature = "agent"))]

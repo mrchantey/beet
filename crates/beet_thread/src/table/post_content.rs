@@ -115,32 +115,53 @@ impl ContentTraits {
 	}
 }
 
-/// The traits of each content that is not a plain log, by def id: beet's own,
-/// and any a crate installs. A record is read far from any world, ie as it is
-/// decoded, so these are the process's, as [`LiteralParser`]'s are.
-static INSTALLED: LazyLock<RwLock<HashMap<DefId, ContentTraits>>> =
-	LazyLock::new(|| {
-		fn entry<T: PostContent>() -> (DefId, ContentTraits) {
-			(T::DEF, T::TYPE)
+/// Every content beet has, listed once: installed before any world, since a
+/// record is read far from one, and registered by [`BeetContents`].
+macro_rules! beet_contents {
+	($($content:ty),* $(,)?) => {
+		/// The traits of each content by def id: beet's own, and any a crate
+		/// installs. The process's, as [`LiteralParser`]'s are.
+		static INSTALLED: LazyLock<RwLock<HashMap<DefId, ContentTraits>>> =
+			LazyLock::new(|| {
+				RwLock::new(HashMap::from_iter([
+					$((<$content>::DEF, <$content as PostContent>::TYPE),)*
+					// a whole scene somebody posts
+					(SceneBody::DEF, ContentTraits::SAID),
+				]))
+			});
+
+		/// Installs every content beet has ([`ContentType`]).
+		pub(crate) struct BeetContents;
+
+		impl TypeInstaller for BeetContents {
+			fn install(app: &mut App) {
+				$(ContentType::<$content>::install(app);)*
+			}
 		}
-		RwLock::new(HashMap::from_iter([
-			entry::<PostText>(),
-			entry::<PostLink>(),
-			entry::<Attachments>(),
-			entry::<Refusal>(),
-			entry::<ResponseError>(),
-			entry::<Reasoning>(),
-			entry::<ReasoningSummary>(),
-			entry::<ToolCall>(),
-			entry::<ToolOutput>(),
-			entry::<SessionOpened>(),
-			entry::<PostEdited>(),
-			entry::<PostDeleted>(),
-			entry::<Compaction>(),
-			// a whole scene somebody posts, read as a document
-			(SceneBody::DEF, ContentTraits::SAID),
-		]))
-	});
+	};
+}
+
+beet_contents![
+	PostText,
+	PostLink,
+	Attachments,
+	Refusal,
+	ResponseError,
+	Reasoning,
+	ReasoningSummary,
+	ToolCall,
+	ToolOutput,
+	SessionOpened,
+	PostEdited,
+	PostDeleted,
+	Compaction,
+	VoiceOpened,
+	VoiceClosed,
+	VoiceReconnecting,
+	ModelChanged,
+	Choice,
+	Chosen,
+];
 
 /// Installs the content `T`: registers its type and what a reader must know
 /// of it, `app.install_types::<ContentType<PostText>>()`.

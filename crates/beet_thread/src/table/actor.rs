@@ -14,7 +14,7 @@ pub struct ThreadActor {
 	id: ActorId,
 	/// The name of the actor used when building context
 	name: String,
-	kind: ThreadActorKind,
+	role: ActorRole,
 }
 
 impl ThreadActor {
@@ -23,43 +23,39 @@ impl ThreadActor {
 	/// ## Errors
 	///
 	/// Errors when nothing of the name can be an id, asking for one.
-	pub fn new(name: impl Into<String>, kind: ThreadActorKind) -> Result<Self> {
+	pub fn new(name: impl Into<String>, role: ActorRole) -> Result<Self> {
 		let name = name.into();
-		Self::new_with_id(ActorId::from_name(&name)?, name, kind).xok()
+		Self::new_with_id(ActorId::from_name(&name)?, name, role).xok()
 	}
 	/// An actor with an id of its own, where its name gives none or two
 	/// actors share a name.
 	pub fn new_with_id(
 		id: ActorId,
 		name: impl Into<String>,
-		kind: ThreadActorKind,
+		role: ActorRole,
 	) -> Self {
 		Self {
 			id,
 			name: name.into(),
-			kind,
+			role,
 		}
 	}
 	pub fn system() -> Self {
-		Self::new_with_id(ActorId::SYSTEM, "System", ThreadActorKind::System)
+		Self::new_with_id(ActorId::SYSTEM, "System", ActorRole::System)
 	}
 	pub fn developer() -> Self {
-		Self::new_with_id(
-			ActorId::DEVELOPER,
-			"Developer",
-			ThreadActorKind::Developer,
-		)
+		Self::new_with_id(ActorId::DEVELOPER, "Developer", ActorRole::Developer)
 	}
 	pub fn user() -> Self {
-		Self::new_with_id(ActorId::USER, "User", ThreadActorKind::User)
+		Self::new_with_id(ActorId::USER, "User", ActorRole::User)
 	}
 	pub fn agent() -> Self {
-		Self::new_with_id(ActorId::AGENT, "Agent", ThreadActorKind::Agent)
+		Self::new_with_id(ActorId::AGENT, "Agent", ActorRole::Agent)
 	}
 
 	pub fn id(&self) -> &ActorId { &self.id }
 	pub fn name(&self) -> &str { &self.name }
-	pub fn kind(&self) -> ThreadActorKind { self.kind }
+	pub fn role(&self) -> ActorRole { self.role }
 }
 
 impl ActorId {
@@ -73,10 +69,10 @@ impl ActorId {
 	pub const AGENT: Self = actor_id!("agent");
 }
 
-/// The kind of an actor.
+/// What an actor is in its thread, as its [`Participant`] names it.
 ///
 /// Distinct from [`MessageRole`](crate::o11s::MessageRole) in that
-/// [`ThreadActorKind`] is absolute, whereas the difference between
+/// [`ActorRole`] is absolute, whereas the difference between
 /// `MessageRole::User` and `MessageRole::Assistant` is relative
 /// to the agent reading the post.
 #[derive(
@@ -95,7 +91,7 @@ impl ActorId {
 )]
 #[reflect(Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThreadActorKind {
+pub enum ActorRole {
 	/// Posts by this actor will always be treated as [`MessageRole::System`](crate::o11s::MessageRole::System)
 	System,
 	/// Posts by this actor will always be treated as [`MessageRole::Developer`](crate::o11s::MessageRole::Developer)
@@ -108,18 +104,18 @@ pub enum ThreadActorKind {
 	Agent,
 }
 
-impl std::fmt::Display for ThreadActorKind {
+impl std::fmt::Display for ActorRole {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			ThreadActorKind::System => write!(f, "system"),
-			ThreadActorKind::Developer => write!(f, "developer"),
-			ThreadActorKind::User => write!(f, "human"),
-			ThreadActorKind::Agent => write!(f, "agent"),
+			ActorRole::System => write!(f, "system"),
+			ActorRole::Developer => write!(f, "developer"),
+			ActorRole::User => write!(f, "human"),
+			ActorRole::Agent => write!(f, "agent"),
 		}
 	}
 }
 
-impl ThreadActorKind {
+impl ActorRole {
 	/// What an actor nobody named is called.
 	pub fn name(&self) -> &'static str {
 		match self {
@@ -131,10 +127,10 @@ impl ThreadActorKind {
 	}
 	pub fn input_str(&self) -> &'static str {
 		match self {
-			ThreadActorKind::System => "system",
-			ThreadActorKind::Developer => "developer",
-			ThreadActorKind::User => "human",
-			ThreadActorKind::Agent => "agent",
+			ActorRole::System => "system",
+			ActorRole::Developer => "developer",
+			ActorRole::User => "human",
+			ActorRole::Agent => "agent",
 		}
 	}
 }

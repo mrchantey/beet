@@ -107,7 +107,7 @@ impl ThreadRecords {
 			None => self
 				.actors
 				.iter()
-				.find(|actor| actor.kind() == ThreadActorKind::User)
+				.find(|actor| actor.role() == ActorRole::User)
 				.map(|actor| actor.id().clone())
 				.ok_or_else(|| {
 					bevyhow!(
@@ -1058,7 +1058,7 @@ impl<'a> AuthoredPost<'a> {
 		format!(
 			"<post author=\"{}\" author_kind=\"{}\" author_id=\"{}\"{replying_to}>{}</post>",
 			ModelText::attribute(self.actor.name()),
-			self.actor.kind().input_str(),
+			self.actor.role().input_str(),
 			ModelText::attribute(self.actor.id().as_str()),
 			ModelText::said(text)
 		)
@@ -1293,7 +1293,7 @@ impl ThreadRecords {
 			records.insert_actor(ThreadActor::new_with_id(
 				id,
 				definition.name(),
-				definition.kind(),
+				definition.role(),
 			));
 		}
 	}
@@ -1575,8 +1575,8 @@ mod test {
 		records
 			.actor(author)
 			.unwrap()
-			.kind()
-			.xpect_eq(ThreadActorKind::System);
+			.role()
+			.xpect_eq(ActorRole::System);
 
 		// behavior scene: exactly one ActorRef (the agent), no authored actor or
 		// seed survives, and the survivor keeps its streamer behavior
@@ -1625,7 +1625,7 @@ mod test {
 		records.insert_actor(ThreadActor::new_with_id(
 			author.clone(),
 			"A",
-			ThreadActorKind::Agent,
+			ActorRole::Agent,
 		));
 
 		let mut post =
@@ -1656,9 +1656,9 @@ mod test {
 			[actor_id!("person"), actor_id!("agent"), actor_id!("other")];
 		let mut records = ThreadRecords::new();
 		for (id, name, kind) in [
-			(&person, "Cam", ThreadActorKind::User),
-			(&agent, "Bot", ThreadActorKind::Agent),
-			(&other, "Rob", ThreadActorKind::Agent),
+			(&person, "Cam", ActorRole::User),
+			(&agent, "Bot", ActorRole::Agent),
+			(&other, "Rob", ActorRole::Agent),
 		] {
 			records.insert_actor(ThreadActor::new_with_id(
 				id.clone(),
@@ -1760,12 +1760,12 @@ mod test {
 		records.insert_actor(ThreadActor::new_with_id(
 			person.clone(),
 			"Cam",
-			ThreadActorKind::User,
+			ActorRole::User,
 		));
 		records.insert_actor(ThreadActor::new_with_id(
 			agent.clone(),
 			"Bot",
-			ThreadActorKind::Agent,
+			ActorRole::Agent,
 		));
 		let text = |author: &ActorId, text: &str| {
 			AgentPost::new_text(
@@ -1861,7 +1861,7 @@ mod test {
 		for actor in [ThreadActor::agent(), ThreadActor::user()] {
 			records.insert_actor(actor);
 		}
-		let other = ThreadActor::new("Other", ThreadActorKind::Agent).unwrap();
+		let other = ThreadActor::new("Other", ActorRole::Agent).unwrap();
 		records.insert_actor(other.clone());
 		let call = AgentPost::new_function_call(
 			other.id().clone(),
@@ -1926,8 +1926,8 @@ mod test {
 	fn an_interrupted_text_reads_whole_with_its_note() {
 		let thread = ThreadId::now();
 		let mut records = ThreadRecords::new();
-		let person = ThreadActor::new("Ann", ThreadActorKind::User).unwrap();
-		let agent = ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap();
+		let person = ThreadActor::new("Ann", ActorRole::User).unwrap();
+		let agent = ThreadActor::new("Coach", ActorRole::Agent).unwrap();
 		records.insert_actor(person.clone());
 		records.insert_actor(agent.clone());
 		for (author, text, status) in [
@@ -1976,11 +1976,9 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("holds no User actor");
-		let second = ThreadActor::new("Zed", ThreadActorKind::User).unwrap();
+		let second = ThreadActor::new("Zed", ActorRole::User).unwrap();
 		records.insert_actor(second.clone());
-		records.insert_actor(
-			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
-		);
+		records.insert_actor(ThreadActor::new("Ann", ActorRole::User).unwrap());
 		// authored first, though `ann` sorts before `zed`
 		records.author(None).unwrap().xpect_eq(second.id().clone());
 		records

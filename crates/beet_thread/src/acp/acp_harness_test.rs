@@ -183,7 +183,9 @@ impl Client {
 			.posts()
 			.iter()
 			.filter_map(|post| match AgentPost::new(post)? {
-				AgentPost::Error(error) => error.text().to_string().xsome(),
+				AgentPost::ResponseError(error) => {
+					error.text().to_string().xsome()
+				}
 				_ => None,
 			})
 			.collect()

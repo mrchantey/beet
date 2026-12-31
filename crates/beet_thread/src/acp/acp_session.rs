@@ -454,7 +454,7 @@ impl AcpSession {
 		if self.own.contains(&post.id()) {
 			return Vec::new();
 		}
-		let Ok(kind) = records.actor(post.author()).map(ThreadActor::kind)
+		let Ok(kind) = records.actor(post.author()).map(ThreadActor::role)
 		else {
 			return Vec::new();
 		};
@@ -463,17 +463,17 @@ impl AcpSession {
 				.message_id(MessageId::new(post.id().to_string()))
 		};
 		match (kind, AgentPost::new(post)) {
-			(ThreadActorKind::User, Some(AgentPost::Text(text))) => self
+			(ActorRole::User, Some(AgentPost::Text(text))) => self
 				.grown(post, text.text())
 				.map(|text| SessionUpdate::UserMessageChunk(chunk(text)))
 				.into_iter()
 				.collect(),
 			(
-				ThreadActorKind::Agent,
+				ActorRole::Agent,
 				Some(
 					AgentPost::Text(text)
 					| AgentPost::Refusal(text)
-					| AgentPost::Error(text),
+					| AgentPost::ResponseError(text),
 				),
 			) => self
 				.grown(post, text.text())
@@ -481,7 +481,7 @@ impl AcpSession {
 				.into_iter()
 				.collect(),
 			(
-				ThreadActorKind::Agent,
+				ActorRole::Agent,
 				Some(
 					AgentPost::ReasoningContent(text)
 					| AgentPost::ReasoningSummary(text),

@@ -199,11 +199,11 @@ async fn enter_mounted(app: &mut App) {
 
 /// The kinds of every actor in the reduced records, so a scene's `kind="..."`
 /// attributes are verified to resolve (not silently default to `Agent`).
-fn actor_kinds(app: &mut App) -> Vec<ThreadActorKind> {
+fn actor_kinds(app: &mut App) -> Vec<ActorRole> {
 	let mut threads = app.world_mut().query_filtered::<Entity, With<Thread>>();
 	let thread = threads.iter(app.world()).next().unwrap();
 	let records = app.world().get::<ThreadRecords>(thread).unwrap();
-	records.actors().iter().map(|actor| actor.kind()).collect()
+	records.actors().iter().map(|actor| actor.role()).collect()
 }
 
 /// Count of reduced agents: an `ActorRef` carrying a model streamer.
@@ -238,8 +238,8 @@ async fn chat_scene_reduces() {
 	// the `kind="System"` / `kind="User"` attributes resolve, rather than
 	// silently defaulting to `Agent`
 	let kinds = actor_kinds(&mut app);
-	kinds.contains(&ThreadActorKind::User).xpect_true();
-	kinds.contains(&ThreadActorKind::System).xpect_true();
+	kinds.contains(&ActorRole::User).xpect_true();
+	kinds.contains(&ActorRole::System).xpect_true();
 }
 
 #[beet::test]
@@ -375,8 +375,8 @@ async fn persistent_chat_scene_reduces() {
 	record_counts(&mut app).xpect_eq((3, 1));
 	agent_count(&mut app).xpect_eq(1);
 	let kinds = actor_kinds(&mut app);
-	kinds.contains(&ThreadActorKind::User).xpect_true();
-	kinds.contains(&ThreadActorKind::System).xpect_true();
+	kinds.contains(&ActorRole::User).xpect_true();
+	kinds.contains(&ActorRole::System).xpect_true();
 }
 
 /// The page routes a scene declares, each its path, mount and hold: a page
