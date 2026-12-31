@@ -107,6 +107,8 @@ pub(super) struct Announceable {
 	/// Its metadata: its announcement's text is the `description`, its date
 	/// the `created`.
 	pub meta: DocMeta,
+	/// Who it credits.
+	pub credits: Credits,
 	/// Its page, `None` for a document no route serves.
 	pub page: Option<SyndicationPage>,
 	/// The package document, `None` for a page serving none.
@@ -758,35 +760,6 @@ impl Publishing {
 			.xok()
 	}
 
-	/// The contributors `meta` credits, of the page or document `name`, each
-	/// of its authors matched to a declared account by display name.
-	pub async fn contributors(
-		&self,
-		world: &AsyncWorld,
-		name: &FwdPath,
-		meta: &DocMeta,
-	) -> Result<Vec<Contributor>> {
-		let authors = meta.authors.clone();
-		let path = name.clone();
-		world
-			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
-				authors
-					.iter()
-					.map(|author| {
-						accounts
-							.by_display_name(author)
-							.map(|(_, account)| Contributor::author(account))
-							.map_err(|err| {
-								bevyhow!(
-									"page '{path}' credits {author}: {err}"
-								)
-							})
-					})
-					.collect::<Result<Vec<_>>>()
-			})
-			.await
-	}
-
 	/// Write `record` at its rkey, logging it created, answering the version
 	/// written. For a record no listing must look over, the converge's orphan
 	/// pass being for a collection a publication owns.
@@ -906,7 +879,8 @@ impl PublishingQuery<'_, '_> {
 					})
 					.cloned()
 					.collect();
-				let announceables = Self::announceables(
+				let announceables = self.announceables(
+					entity,
 					listed.iter().filter(|page| claims(&page.path)),
 					mirrors.iter().filter(|mirror| {
 						!served.contains_key(mirror.path())
@@ -914,7 +888,7 @@ impl PublishingQuery<'_, '_> {
 								== Some(&publication.path)
 					}),
 					&mirrors,
-				);
+				)?;
 				let drafts = self
 					.routes
 					.iter()
@@ -1021,11 +995,17 @@ impl PublishingQuery<'_, '_> {
 	/// folder index or dated, and each dated listed document of `pageless`,
 	/// which no route serves, each threaded and dated as its folder's index
 	/// declares, every folder index ahead, shallowest first.
+	///
+	/// # Errors
+	/// Errors where one credits an author who is no actor of the package
+	/// linked at or above `entity`.
 	fn announceables<'a>(
+		&self,
+		entity: Entity,
 		pages: impl Iterator<Item = &'a SyndicationPage>,
 		pageless: impl Iterator<Item = &'a FrontmatterMirror>,
 		mirrors: &[FrontmatterMirror],
-	) -> Vec<Announceable> {
+	) -> Result<Vec<Announceable>> {
 		let mut announceables = pages
 			.filter(|page| {
 				page.is_folder_index() || page.meta.created.is_some()
@@ -1033,27 +1013,33 @@ impl PublishingQuery<'_, '_> {
 			.map(|page| Announceable {
 				name: page.path.clone(),
 				meta: page.meta.clone(),
+				credits: page.credits.clone(),
 				document: page.document.clone(),
 				page: Some(page.clone()),
 				thread: None,
 				date: default(),
 				offset: Duration::ZERO,
 			})
+			.map(Ok)
 			.chain(pageless.filter_map(|mirror| {
 				let meta = mirror.doc()?;
 				(meta.created.is_some()
 					&& RouteMeta::is_listed(Some(mirror.route()), Some(meta)))
-				.then(|| Announceable {
-					name: mirror.path().clone(),
-					meta: meta.clone(),
-					document: Some(mirror.path().clone()),
-					page: None,
-					thread: None,
-					date: default(),
-					offset: Duration::ZERO,
+				.then(|| {
+					Announceable {
+						name: mirror.path().clone(),
+						meta: meta.clone(),
+						credits: self.syndication.credits(entity, meta)?,
+						document: Some(mirror.path().clone()),
+						page: None,
+						thread: None,
+						date: default(),
+						offset: Duration::ZERO,
+					}
+					.xok()
 				})
 			}))
-			.collect::<Vec<_>>();
+			.collect::<Result<Vec<_>>>()?;
 		// the index of the folder listing `document`, and what it declares
 		let listing = |document: &FwdPath| {
 			let folder = FolderMeta::listing_folder(document)?;
@@ -1101,7 +1087,7 @@ impl PublishingQuery<'_, '_> {
 				.len();
 			(!item.is_folder_index(), depth)
 		});
-		announceables
+		announceables.xok()
 	}
 }
 
@@ -1165,6 +1151,9 @@ pub(super) mod test {
 				)
 				.await
 				.unwrap();
+			let (beetlover, document) = BEET_LOVER;
+			let beetlover = FwdPath::new(beetlover).unwrap();
+			store.insert(&beetlover, document).await.unwrap();
 			let linked = test_package::link(&mut world, &store).await;
 			let root = spawn_syndication_router_with(
 				&mut world,
@@ -1180,17 +1169,27 @@ pub(super) mod test {
 					<Redirect path="blog/full-stack" redirect="/blog/full-stack-bevy"/>
 				},
 			);
+			// the package holds whom its posts credit
+			for mut meta in world
+				.query::<&mut DocMeta>()
+				.iter_mut(&mut world)
+				.filter(|meta| meta.byline.is_some())
+			{
+				meta.byline = None;
+				meta.authors = vec![beetlover.clone().into()];
+			}
 			Self::with_accounts(world, root, store, publisher).await
 		}
 
-		/// A site compiled from the package `files`, its `main.bsx` serving a
-		/// router at `https://beetmania.beet.org` beside the fixture's
+		/// A site compiled from the package `files` and [`BEET_LOVER`], its
+		/// `main.bsx` serving a router at `https://beetmania.beet.org` beside the fixture's
 		/// accounts, its publication in `beetmania`'s emulated public repo.
 		#[cfg(feature = "markdown")]
 		pub async fn package(files: &[(&str, &str)]) -> Self {
 			let mut world =
 				syndication_world(Some("https://beetmania.beet.org"));
-			let store = test_package::store(files).await;
+			let files = [files, &[BEET_LOVER]].concat();
+			let store = test_package::store(&files).await;
 			test_package::load(&mut world, &store).await;
 			let root = world
 				.query_filtered::<Entity, With<Router>>()
@@ -2265,7 +2264,7 @@ pub(super) mod test {
 			("routes/blog/index.md", page("Blog", "2025-01-02", "")),
 			(
 				"routes/blog/post.md",
-				page("Post", "2025-05-01", "authors = [\"Beet Lover\"]\n"),
+				page("Post", "2025-05-01", "authors = [\"actors/beetlover.md\"]\n"),
 			),
 			(
 				"routes/talks/index.md",
@@ -2523,7 +2522,11 @@ pub(super) mod test {
 			),
 			(
 				"routes/@lover/notes.md",
-				"+++\ntitle = \"Notes\"\ndescription = \"all about Notes\"\ncreated = \"2025-06-01\"\nauthors = [\"Beetmania\"]\n+++\n\n# Notes",
+				"+++\ntitle = \"Notes\"\ndescription = \"all about Notes\"\ncreated = \"2025-06-01\"\nauthors = [\"actors/beetmania.md\"]\n+++\n\n# Notes",
+			),
+			(
+				"actors/beetmania.md",
+				"+++\ntitle = \"Beetmania\"\n\n[Actor]\nkind = \"group\"\n\n[AtprotoIdentity]\nhandle = \"beetmania.beet.org\"\ndid = \"did:plc:7bxw2ljdoqcny4rio7oiqsru\"\n+++\n",
 			),
 		])
 		.await;
@@ -2674,7 +2677,7 @@ pub(super) mod test {
 			),
 			(
 				"routes/notes/old.md",
-				"+++\ntitle = \"Old\"\ndescription = \"all about Old\"\ncreated = \"2025-02-01\"\nauthors = [\"Beet Lover\"]\n+++\n\n# Old",
+				"+++\ntitle = \"Old\"\ndescription = \"all about Old\"\ncreated = \"2025-02-01\"\nauthors = [\"actors/beetlover.md\"]\n+++\n\n# Old",
 			),
 		])
 		.await

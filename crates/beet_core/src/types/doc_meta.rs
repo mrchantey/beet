@@ -64,7 +64,8 @@ impl Plugin for DocMetaPlugin {
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, LexiconDef,
 )]
-#[reflect(Component, Default, LexiconDef)]
+// naming an author never loads their document
+#[reflect(Component, Default, LexiconDef, LazyReferences)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 // read field by field, as authored: no `ReflectDeserialize`
 #[cfg_attr(feature = "serde", reflect(Frontmatter))]
@@ -100,14 +101,22 @@ pub struct DocMeta {
 		serde(default, skip_serializing_if = "Option::is_none")
 	)]
 	pub updated: Option<PrecisionDate>,
-	/// Who wrote the page, in credit order.
+	/// Who wrote the document, in credit order, each the document of an
+	/// [`Actor`] rather than a name (`beet_ui`'s `Credits` reads theirs).
 	///
-	/// Authored as a list, ie `authors = ["Ada", "Grace"]`.
+	/// Authored as a list, ie `authors = ["actors/ada.md"]`.
 	#[cfg_attr(
 		feature = "serde",
 		serde(default, skip_serializing_if = "Vec::is_empty")
 	)]
-	pub authors: Vec<SmolStr>,
+	pub authors: Vec<DocPath>,
+	/// Whoever is credited by name alone, having no document of their own, as
+	/// a Word file credits its creator: `byline = "Ada Lovelace"`.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
+	pub byline: Option<SmolStr>,
 	/// The topics the page belongs to, lowercase kebab and drawn from the
 	/// vocabulary its site declares (see the module docs' metadata rules).
 	///
@@ -262,34 +271,6 @@ impl DocMeta {
 		})
 	}
 
-	/// The authors as one line, joined by `, `, or `None` when there are none:
-	/// the byline a header, a feed item or a search result shows.
-	pub fn byline(&self) -> Option<String> {
-		(!self.authors.is_empty()).then(|| self.authors.join(", "))
-	}
-
-	/// The [byline](Self::byline) and the [`created`](Self::created) date, each
-	/// where the page declares it, ie `Beet Lover` then `11 July 2025`.
-	pub fn credits(&self) -> Vec<String> {
-		[
-			self.byline(),
-			self.created.map(|created| created.format_long()),
-		]
-		.into_iter()
-		.flatten()
-		.collect()
-	}
-
-	/// The [`credits`](Self::credits) as the one uppercase line set beneath the
-	/// page's title, ie `BEET LOVER · 11 JULY 2025`, or `None` when the page
-	/// declares neither.
-	///
-	/// An article's header, an index entry and a social card all wear it.
-	pub fn credit_line(&self) -> Option<String> {
-		let line = self.credits().join(" · ");
-		(!line.is_empty()).then(|| line.to_uppercase())
-	}
-
 	/// The date a reader judges the page by: its
 	/// [`updated`](Self::updated), else its [`created`](Self::created).
 	pub fn last_modified(&self) -> Option<PrecisionDate> {
@@ -431,34 +412,5 @@ mod test {
 		}
 		.validate(&DocMetaRules::default())
 		.xpect_empty();
-	}
-
-	/// The credit line joins whatever the page declares, so a page with only
-	/// one half wears no dangling separator.
-	#[crate::test]
-	fn joins_the_credit_line() {
-		let meta = DocMeta {
-			created: PrecisionDate::parse("2025-07-11").ok(),
-			authors: vec!["Beet Lover".into(), "Ada Lovelace".into()],
-			..default()
-		};
-		meta.credit_line()
-			.unwrap()
-			.xpect_eq("BEET LOVER, ADA LOVELACE · 11 JULY 2025");
-		DocMeta {
-			authors: default(),
-			..meta.clone()
-		}
-		.credit_line()
-		.unwrap()
-		.xpect_eq("11 JULY 2025");
-		DocMeta {
-			created: None,
-			..meta
-		}
-		.credit_line()
-		.unwrap()
-		.xpect_eq("BEET LOVER, ADA LOVELACE");
-		DocMeta::default().credit_line().xpect_none();
 	}
 }

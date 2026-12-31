@@ -472,7 +472,7 @@ impl ThreadStore {
 		let scan = IndexScan::default()
 			.eq([
 				Value::from(Compaction::DEF.as_str()),
-				Value::from(ThreadPaths::author(agent)),
+				Value::from(ThreadPaths::author(agent)?.as_str()),
 			])
 			.reverse()
 			.limit(1);

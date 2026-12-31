@@ -146,17 +146,19 @@ impl ThreadPaths {
 
 	/// How a post names its author, a path from the post to the actor's
 	/// document.
-	pub fn author(id: &ActorId) -> SmolStr {
-		format!("../{}", Self::actor_within(id)).into()
+	pub fn author(id: &ActorId) -> Result<DocPath> {
+		DocPath::parse(&format!("../{}", Self::actor_within(id)))
 	}
-	/// The author the path `text` of a post names.
-	fn parse_author(text: &str) -> Result<ActorId> {
-		text.strip_prefix("../")
+	/// The author the path `author` of a post names.
+	fn parse_author(author: &DocPath) -> Result<ActorId> {
+		author
+			.as_str()
+			.strip_prefix("../")
 			.and_then(|path| path.strip_prefix(Self::ACTORS))
 			.and_then(|path| path.strip_prefix('/'))
 			.ok_or_else(|| {
 				bevyhow!(
-					"the author `{text}` is no actor of the thread: \
+					"the author `{author}` is no actor of the thread: \
 					 expected `../{}/<name>`",
 					Self::ACTORS
 				)
@@ -332,7 +334,7 @@ impl LoadedPost {
 			)?;
 		}
 		let mut doc = record.try_get::<DocMeta>()?.unwrap_or_default();
-		doc.authors.insert(0, ThreadPaths::author(self.author()));
+		doc.authors.insert(0, ThreadPaths::author(self.author())?);
 		record.insert(&doc)?;
 		record.insert(self.post())?;
 		if let Some(meta) = meta {

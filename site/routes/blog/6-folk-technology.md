@@ -3,7 +3,7 @@ title = "Folk Technology"
 description = "What can folk festival culture teach us about software? Reflections on how malleable software leads to tools of abundance."
 tags = ["malleable-software", "talks"]
 created = "2025-12-04"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/NFjdN8KGkg8"
 
 [RouteMeta]

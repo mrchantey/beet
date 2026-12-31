@@ -2364,6 +2364,103 @@ mod test {
 			.xpect_eq(StatusCode::OK);
 	}
 
+	/// A package run from its folder serves the package's files alone: one it
+	/// ignores, one beside it and one reached by climbing out or through a
+	/// link are not found, nor listed.
+	#[cfg(all(feature = "compile", unix))]
+	#[beet_core::test]
+	async fn a_folder_serves_the_packages_files_alone() {
+		let folder = TempDir::new().unwrap();
+		let package = folder.path().join("package");
+		let write = |path: &str, text: &str| {
+			fs_ext::write(folder.path().join(path), text).unwrap();
+		};
+		write("outside.txt", "outside");
+		write("elsewhere/linked.txt", "outside");
+		write("package/ignored/kept.txt", "kept");
+		write("package/pages/index.html", "<p>page</p>");
+		write(
+			"package/main.bsx",
+			r#"<Package name="shop"/><PackageIgnore paths=["ignored/"]/><Router><Route path="package" {ServePackage}/></Router>"#,
+		);
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = load(
+			&mut world,
+			ResolvedEntry::source(
+				BlobStore::new(FsStore::new(package.clone())),
+				fwd_path!("main.bsx"),
+			),
+		)
+		.await
+		.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		// what comes to the folder as it runs is no file of the package
+		write("package/later.txt", "later");
+		std::os::unix::fs::symlink(
+			folder.path().join("elsewhere"),
+			package.join("link"),
+		)
+		.unwrap();
+		std::os::unix::fs::symlink(
+			folder.path().join("outside.txt"),
+			package.join("link.txt"),
+		)
+		.unwrap();
+		let router = world
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				root,
+			)
+			.unwrap()
+			.unwrap();
+		for (path, status) in [
+			("main.bsx", StatusCode::OK),
+			("pages/index.html", StatusCode::OK),
+			("pages", StatusCode::OK),
+			("ignored/kept.txt", StatusCode::NOT_FOUND),
+			("ignored", StatusCode::NOT_FOUND),
+			("later.txt", StatusCode::NOT_FOUND),
+			("link.txt", StatusCode::NOT_FOUND),
+			("link/linked.txt", StatusCode::NOT_FOUND),
+			("pages/../ignored/kept.txt", StatusCode::NOT_FOUND),
+			(".beet/pds/../../ignored/kept.txt", StatusCode::NOT_FOUND),
+			(".beet/pds/%2e%2e/%2e%2e/later.txt", StatusCode::NOT_FOUND),
+			(".beet/pds.lock", StatusCode::NOT_FOUND),
+		] {
+			let response = world
+				.entity_mut(router)
+				.exchange(Request::get(format!("/package/{path}")))
+				.await;
+			(path, response.status()).xpect_eq((path, status));
+		}
+		for path in ["../outside.txt", "%2e%2e/outside.txt", "..%2foutside.txt"]
+		{
+			world
+				.entity_mut(router)
+				.exchange(Request::get(format!("/package/{path}")))
+				.await
+				.status()
+				.is_ok()
+				.xpect_false();
+		}
+		for (path, listed) in [
+			("package?list", true),
+			("package/ignored?list", false),
+			("package/link?list", false),
+		] {
+			let list = world
+				.entity_mut(router)
+				.exchange(Request::get(path))
+				.await
+				.unwrap_str()
+				.await;
+			list.contains("main.bsx").xpect_eq(listed);
+			for hidden in ["kept.txt", "later.txt", "link", "pds.lock"] {
+				(hidden, list.contains(hidden)).xpect_eq((hidden, false));
+			}
+		}
+	}
+
 	/// A store the process only reads (a replica of a published one here) loads
 	/// the compiled form its publisher wrote beside the sources, compiling
 	/// nothing, so a browser reading a served package fetches no source.

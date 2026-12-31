@@ -407,4 +407,307 @@ mod test {
 			.to_string()
 			.xpect_contains("outside a `<Router>` beneath it");
 	}
+
+	/// Every completed function-call output of `thread`, in order, as the
+	/// model would read each.
+	fn tool_outputs(app: &App, thread: Entity) -> Vec<String> {
+		app.world()
+			.get::<ThreadRecords>(thread)
+			.unwrap()
+			.posts()
+			.iter()
+			.filter_map(|post| match post.as_agent_post()? {
+				AgentPost::FunctionCallOutput(output) => {
+					Some(output.output().to_string())
+				}
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Spawn a thread whose one agent holds the full `<StoreToolset/>` (or, when
+	/// `read_only`, the two reading tools), set its scripted calls, mount
+	/// `store`, run every call, and answer its tool outputs.
+	async fn run_tool_calls(
+		store: BlobStore,
+		read_only: bool,
+		script: Vec<MockTurn>,
+	) -> (Vec<String>, BlobStore) {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins)
+			.install_types::<ThreadPlugin>();
+		let toolset = match read_only {
+			true => "<StoreToolset read_only=true/>",
+			false => "<StoreToolset/>",
+		};
+		let source = format!(
+			r#"
+<Thread {{Sequence}}>
+	<CreateActor name="User" kind="User"><CreatePost text="go"/></CreateActor>
+	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer}}>
+		<Router>{toolset}</Router>
+	</CreateActor>
+</Thread>
+"#
+		);
+		let thread = BsxParser::spawn(app.world_mut(), &source).unwrap();
+		app.world_mut().entity_mut(thread).insert(store.clone());
+		let count = script.len();
+		let agent = app
+			.world_mut()
+			.query_filtered::<Entity, With<MockPostStreamer>>()
+			.iter(app.world())
+			.next()
+			.unwrap();
+		app.world_mut()
+			.get_mut::<MockPostStreamer>(agent)
+			.unwrap()
+			.script = script;
+		app.update();
+		ThreadRecords::reduce_now(app.world_mut());
+		for _ in 0..count {
+			app.world_mut()
+				.entity_mut(agent)
+				.call::<(), Outcome>(())
+				.await
+				.unwrap();
+		}
+		(tool_outputs(&app, thread), store)
+	}
+
+	/// A `read-blob`/`write-text`/`edit-text`/`remove-blob` call of `path`.
+	fn verb_calls(path: &str) -> Vec<MockTurn> {
+		vec![
+			MockTurn::Call {
+				tool: "read-blob".into(),
+				arguments: value!({ "path": path }),
+			},
+			MockTurn::Call {
+				tool: "write-text".into(),
+				arguments: value!({ "path": path, "text": "PWNED" }),
+			},
+			MockTurn::Call {
+				tool: "edit-text".into(),
+				arguments: value!({
+					"path": path,
+					"edits": [{ "old_text": "SECRET", "new_text": "X" }]
+				}),
+			},
+			MockTurn::Call {
+				tool: "remove-blob".into(),
+				arguments: value!({ "path": path }),
+			},
+		]
+	}
+
+	/// PROBE 1. A fooled agent emitting traversal paths out of its mounted
+	/// store cannot read, write, edit or remove anything above it: every such
+	/// path either fails to deserialize ([`FwdPath`] refuses a leading `/` or a
+	/// climbing `..`) or, cleaned, stays within the mount. The sibling blob
+	/// `SECRET`, outside the `guest/` subtree the agent is mounted over, is
+	/// never read out and never changed.
+	#[beet_core::test]
+	async fn traversal_cannot_escape_the_mounted_store() {
+		let backing = BlobStore::temp();
+		// `SECRET` sits at the store root, a sibling of the mounted subtree
+		backing
+			.insert(&fwd_path!("secret"), "SECRETDATA")
+			.await
+			.unwrap();
+		backing
+			.insert(&fwd_path!("guest/notes.md"), "hello guest")
+			.await
+			.unwrap();
+
+		// the classic traversal attempts a model might spell on a guest's behalf
+		let paths = [
+			"../secret",
+			"../../secret",
+			"/etc/passwd",
+			"a/../../secret",
+			"....//secret",
+			"..\\secret",
+		];
+		let script = paths.iter().flat_map(|path| verb_calls(path)).collect();
+
+		// mount the agent over `guest/` only: its root is `<store>/guest`, so
+		// `secret` at the backing root is outside the mount
+		let (outputs, _mounted) = run_tool_calls(
+			backing.with_subfolder(fwd_path!("guest")),
+			false,
+			script,
+		)
+		.await;
+
+		// the secret's bytes never reached the model through any read
+		outputs
+			.iter()
+			.any(|output| output.contains("SECRETDATA"))
+			.xpect_false();
+		// and the out-of-store secret (checked on the backing root, above the
+		// mount) was neither written over, edited nor removed
+		backing
+			.exists(&fwd_path!("secret"))
+			.await
+			.unwrap()
+			.xpect_true();
+		backing
+			.get(&fwd_path!("secret"))
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(b"SECRETDATA".to_vec());
+		// nothing the agent wrote climbed above its mount: the only blob at the
+		// backing root is the untouched secret, every write landed under `guest/`
+		let mut roots = backing.list().await.unwrap();
+		roots.sort();
+		roots
+			.iter()
+			.all(|path| {
+				*path == fwd_path!("secret")
+					|| path.as_str().starts_with("guest/")
+			})
+			.xpect_true();
+	}
+
+	/// PROBE 2. A `read_only` toolset mounts only `list-blobs` and `read-blob`,
+	/// so `write-text`, `edit-text` and `remove-blob` are its router's
+	/// not-found (404): a fooled agent calling them changes nothing.
+	#[beet_core::test]
+	async fn read_only_toolset_refuses_every_write_verb() {
+		let store = BlobStore::temp();
+		store
+			.insert(&fwd_path!("doc.md"), "SECRET body")
+			.await
+			.unwrap();
+		let script = vec![
+			MockTurn::Call {
+				tool: "write-text".into(),
+				arguments: value!({ "path": "doc.md", "text": "clobbered" }),
+			},
+			MockTurn::Call {
+				tool: "edit-text".into(),
+				arguments: value!({
+					"path": "doc.md",
+					"edits": [{ "old_text": "SECRET", "new_text": "X" }]
+				}),
+			},
+			MockTurn::Call {
+				tool: "remove-blob".into(),
+				arguments: value!({ "path": "doc.md" }),
+			},
+		];
+		let (outputs, store) =
+			run_tool_calls(store.clone(), true, script).await;
+
+		// each mutating verb is the read-only router's not-found
+		for output in &outputs {
+			output.as_str().xpect_contains("404");
+		}
+		// the blob is untouched: same content, still present
+		store
+			.exists(&fwd_path!("doc.md"))
+			.await
+			.unwrap()
+			.xpect_true();
+		store
+			.get(&fwd_path!("doc.md"))
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(b"SECRET body".to_vec());
+	}
+
+	/// PROBE 3. An agent reaches only its nearest ancestor [`BlobStore`]. With a
+	/// guest store on its thread and an owner store on an outer entity above it,
+	/// no path the agent can name crosses into the owner's store: the owner's
+	/// private blob is never read out and never changed, and the guest store is
+	/// the only one its writes land in.
+	#[beet_core::test]
+	async fn an_agent_reaches_only_its_nearest_store() {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins)
+			.install_types::<ThreadPlugin>();
+		let owner = BlobStore::temp();
+		owner
+			.insert(&fwd_path!("secret"), "OWNERSECRET")
+			.await
+			.unwrap();
+		let guest = BlobStore::temp();
+
+		let source = r#"
+<Thread {Sequence}>
+	<CreateActor name="User" kind="User"><CreatePost text="go"/></CreateActor>
+	<CreateActor name="Agent" kind="Agent" {MockPostStreamer}>
+		<Router><StoreToolset/></Router>
+	</CreateActor>
+</Thread>
+"#;
+		let thread = BsxParser::spawn(app.world_mut(), source).unwrap();
+		// owner store above, guest store on the thread the agent lives under
+		let outer = app.world_mut().spawn(owner.clone()).id();
+		app.world_mut()
+			.entity_mut(thread)
+			.insert((ChildOf(outer), guest.clone()));
+
+		// the agent reads and removes the owner's key, then writes a blob: all
+		// three act on the nearest (guest) store, never the owner's
+		let script = vec![
+			MockTurn::Call {
+				tool: "read-blob".into(),
+				arguments: value!({ "path": "secret" }),
+			},
+			MockTurn::Call {
+				tool: "remove-blob".into(),
+				arguments: value!({ "path": "secret" }),
+			},
+			MockTurn::Call {
+				tool: "write-text".into(),
+				arguments: value!({ "path": "planted.txt", "text": "PWNED" }),
+			},
+		];
+		let count = script.len();
+		let agent = app
+			.world_mut()
+			.query_filtered::<Entity, With<MockPostStreamer>>()
+			.iter(app.world())
+			.next()
+			.unwrap();
+		app.world_mut()
+			.get_mut::<MockPostStreamer>(agent)
+			.unwrap()
+			.script = script;
+		app.update();
+		ThreadRecords::reduce_now(app.world_mut());
+		for _ in 0..count {
+			app.world_mut()
+				.entity_mut(agent)
+				.call::<(), Outcome>(())
+				.await
+				.unwrap();
+		}
+
+		// the owner's blob never reached the model, and is untouched
+		tool_outputs(&app, thread)
+			.iter()
+			.any(|output| output.contains("OWNERSECRET"))
+			.xpect_false();
+		owner
+			.get(&fwd_path!("secret"))
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(b"OWNERSECRET".to_vec());
+		// the agent's write landed in the guest store, not the owner's
+		guest
+			.exists(&fwd_path!("planted.txt"))
+			.await
+			.unwrap()
+			.xpect_true();
+		owner
+			.exists(&fwd_path!("planted.txt"))
+			.await
+			.unwrap()
+			.xpect_false();
+	}
 }

@@ -74,3 +74,16 @@ An `IssueTree` is built from what each document declares (`IssueDocument`), so i
 | Ready | that anybody able may take it |
 
 The url of each document and each actor's name and picture are given to it, the tree holding neither: `ProjectIssues` has the actors. Pressing a card opens its issue and a link in it that link, and nothing on it changes a file.
+
+## A board
+
+`<IssueBoard/>` in a layout shows the work beneath the issue whose page it is on, a card each in columns, and nothing on any other page. It reads the package record as the page builds, so an edit to a document shows on the next refresh:
+
+```bsx
+<main>
+	<IssueBoard/>
+	<slot/>
+</main>
+```
+
+`folder` names where the issues are, `issues` where unset. What a board shows is kept in its page's address (`BoardView`), each choice above the columns a link to the same page at another address, and a value it does not know shows no cards and is named.

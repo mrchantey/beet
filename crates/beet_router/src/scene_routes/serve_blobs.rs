@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::LinkedPackage;
 
 /// Serves the files of the nearest self-or-ancestor [`BlobStore`] beneath the
 /// route it is mounted on, the rest of the path naming the file.
@@ -37,16 +38,17 @@ pub fn ServeBlobs(
 	#[prop(default)]
 	write: bool,
 ) -> impl Bundle {
-	serve_blobs(cache, write)
+	serve_blobs(cache, ServeBlobsHandler { write, ..default() })
 }
 
 /// Publishes the package the runtime serves, the store a
 /// page's `<Wasm package="/package">` boots its tab through, and a terminal pulling the site
-/// reads: a source launch's directory, with the compiled form the launch
-/// wrote beside its sources, or, for a runtime booted from records, the repo
-/// they were read from ([`PackageRepo`]), its records and blobs by cid, so the
-/// tab boots the same release by record. A secrets document in the package
-/// is never served.
+/// reads: a source launch's package, the files its record holds as its
+/// directory has them with the compiled form the launch wrote beside them
+/// ([`LinkedPackage::publishes`]), or, for a runtime booted from records, the
+/// repo they were read from ([`PackageRepo`]), its records and blobs by cid,
+/// so the tab boots the same release by record. A secrets document in the
+/// package is never served.
 ///
 /// ```bsx
 /// <Route path="package" {ServePackage}/>
@@ -60,13 +62,20 @@ pub fn ServePackage(
 	repos: AncestorQuery<&PackageRepo>,
 ) -> impl Bundle {
 	let repo = repos.get(entity).ok().map(|repo| repo.store().clone());
-	(serve_blobs(cache, false), OnSpawn::insert_option(repo))
+	let handler = ServeBlobsHandler {
+		package: repo.is_none(),
+		..default()
+	};
+	(serve_blobs(cache, handler), OnSpawn::insert_option(repo))
 }
 
 /// The handler and cache policy [`ServeBlobs`] and [`ServePackage`] share.
-fn serve_blobs(cache: Option<Duration>, write: bool) -> impl Bundle {
+fn serve_blobs(
+	cache: Option<Duration>,
+	handler: ServeBlobsHandler,
+) -> impl Bundle {
 	(
-		ServeBlobsHandler { write },
+		handler,
 		OnSpawn::new(move |entity: &mut EntityWorldMut| {
 			if let Some(browser_max_age) = cache {
 				entity.insert(CacheHeaders {
@@ -100,6 +109,10 @@ pub(crate) async fn ServeBlobsHandler(
 	/// Whether the store protocol's writes reach the store, else `405`.
 	#[field]
 	write: bool,
+	/// Whether of a linked package's store only what the package publishes is
+	/// answered, anything else in it not found.
+	#[field]
+	package: bool,
 	/// The path in the store, the store's root when absent.
 	#[param(path, rest)]
 	store_path: Option<FwdPath>,
@@ -135,7 +148,25 @@ pub(crate) async fn ServeBlobsHandler(
 			documents.iter().cloned().collect::<Vec<_>>()
 		})
 		.await?;
-	let hidden = |key: &str| documents.iter().any(|doc| doc.lands_at(key));
+	let linked = match package {
+		true => {
+			cx.caller
+				.with_state::<AncestorQuery<&LinkedPackage>, _>(
+					|entity, linked| linked.get(entity).ok().cloned(),
+				)
+				.await?
+		}
+		false => None,
+	};
+	let hidden = |key: &str| {
+		documents.iter().any(|doc| doc.lands_at(key))
+			|| linked.as_ref().is_some_and(|linked| {
+				!FwdPath::new(key).is_ok_and(|key| {
+					linked.publishes(&key)
+						|| linked.publishes(&key.join(&fwd_path!("index.html")))
+				})
+			})
+	};
 	let method = *cx.input.method();
 	match method {
 		HttpMethod::Get | HttpMethod::Head if list => {
@@ -402,7 +433,7 @@ pub fn AssetsFolder(
 	/// Browser cache TTL for the served files, forwarded to [`ServeBlobs`].
 	cache: Option<Duration>,
 ) -> impl Bundle {
-	(serve_blobs(cache, false), FolderPath(src))
+	(serve_blobs(cache, default()), FolderPath(src))
 }
 
 // the tests assemble a router with a temp store, both adjacent (on an ancestor) and

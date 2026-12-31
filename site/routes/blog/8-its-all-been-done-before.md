@@ -3,7 +3,7 @@ title = "It's All Been Done Before"
 description = "Looking for similarities between the old and new leads to clean abstractions, like one router serving CLIs, sitemaps and agentic tools."
 tags = ["architecture", "ecs"]
 created = "2026-02-01"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/8nokKDoz2_4"
 
 [RouteMeta]

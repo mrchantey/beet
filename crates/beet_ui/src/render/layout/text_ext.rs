@@ -21,10 +21,27 @@ pub fn display_width(s: &str) -> usize {
 }
 
 /// The columns `ch` takes: two for a wide one (CJK, fullwidth, an emoji), none
-/// for one drawn over the character before it (a combining mark, a joiner)
-/// and one for every other.
+/// for one drawn over the character before it (a combining mark, a joiner) or
+/// hidden from a terminal ([`is_terminal_hidden`]), and one for every other.
 pub(crate) fn unicode_width(ch: char) -> u16 {
+	if is_terminal_hidden(ch) {
+		return 0;
+	}
 	UnicodeWidthChar::width(ch).unwrap_or(1).min(2) as u16
+}
+
+/// Whether `ch` must never reach a terminal as itself: a control character
+/// (so a page's text cannot carry an ANSI escape, a bell or a delete) or a
+/// bidirectional-formatting character (so it cannot reorder the line around
+/// it, the "Trojan Source" spoof). Combining marks, joiners and variation
+/// selectors are not hidden, since they compose the glyph before them.
+pub(crate) fn is_terminal_hidden(ch: char) -> bool {
+	ch.is_control()
+		|| matches!(ch,
+			'\u{061C}'              // arabic letter mark
+			| '\u{200E}' | '\u{200F}' // left-to-right, right-to-left mark
+			| '\u{202A}'..='\u{202E}' // embeddings and overrides
+			| '\u{2066}'..='\u{2069}') // isolates
 }
 
 /// Each character of `text` with the column it starts at and the columns it
@@ -49,13 +66,21 @@ pub(crate) fn place_symbols(
 	text: &str,
 ) -> impl Iterator<Item = (SmolStr, u32, u32)> {
 	let mut chars = place_chars(text).peekable();
+	let is_mark = |(ch, ..): &(char, u32, u32)| unicode_width(*ch) == 0;
 	core::iter::from_fn(move || {
-		let is_mark = |(ch, ..): &(char, u32, u32)| unicode_width(*ch) == 0;
+		// a mark or a hidden control before any base is drawn over nothing
 		while chars.next_if(is_mark).is_some() {}
 		let (ch, column, width) = chars.next()?;
 		let symbol = core::iter::once(ch)
 			.chain(core::iter::from_fn(|| {
-				chars.next_if(is_mark).map(|(mark, ..)| mark)
+				// chain the marks drawn over this cell, dropping a hidden
+				// control or bidi character so it never reaches the terminal
+				loop {
+					let (mark, ..) = chars.next_if(is_mark)?;
+					if !is_terminal_hidden(mark) {
+						return Some(mark);
+					}
+				}
 			}))
 			.collect();
 		Some((symbol, column, width))
@@ -103,5 +128,30 @@ mod test {
 				("中".into(), 1, 2),
 				("a".into(), 3, 1),
 			]);
+	}
+
+	/// A control or bidirectional character never becomes or joins a cell, so
+	/// text laid into a terminal cannot carry an escape sequence or reorder
+	/// the line around it. The characters beside it keep their columns.
+	#[beet_core::test]
+	fn drops_control_and_bidi_characters() {
+		// the escape, delete and right-to-left override are gone; the rest of
+		// the would-be escape sequence stays as the inert text it is
+		place_symbols("a\u{1b}[31mb\u{7f}\u{202e}c")
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("a".into(), 0, 1),
+				("[".into(), 1, 1),
+				("3".into(), 2, 1),
+				("1".into(), 3, 1),
+				("m".into(), 4, 1),
+				("b".into(), 5, 1),
+				("c".into(), 6, 1),
+			]);
+		// a joiner is kept, drawn over the glyph before it, not dropped as a
+		// control is: the leading escape goes, the joiner rides on `a`
+		place_symbols("\u{1b}a\u{200d}b")
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![("a\u{200d}".into(), 0, 1), ("b".into(), 1, 1)]);
 	}
 }

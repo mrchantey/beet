@@ -941,4 +941,38 @@ mod test {
 				"you said: there".to_string(),
 			]);
 	}
+
+	/// PROBE 4. A post carrying raw control bytes (an ANSI escape, a delete)
+	/// and a right-to-left override (the "Trojan Source" spoof) is laid into
+	/// the terminal with those bytes dropped: when the owner opens the thread,
+	/// no escape, delete or bidi character reaches the painted frame, so a
+	/// guest cannot smuggle a terminal control sequence or reorder a line
+	/// through what they posted. The visible text around them survives.
+	#[beet_core::test]
+	async fn a_posts_control_and_bidi_bytes_never_reach_the_terminal() {
+		let (mut app, surface, _) = serve_thread(
+			UVec2::new(56, 24),
+			(Thread::default(), Sequence::new(), children![(
+				Actor::PERSON,
+				DocMeta::titled("Mallory"),
+				children![
+					// an ESC, an RTL override and a DEL, as a guest might paste
+					// to repaint or reorder the owner's screen; kept short so
+					// the stripped text stays on one line
+					PostText::new("GUARD\u{1b}\u{202e}\u{7f}WORD")
+				],
+			),]),
+		)
+		.await;
+		ThreadRecords::reduce_now(app.world_mut());
+		// the dangerous bytes are gone, so the text collapses to `GUARDWORD`;
+		// seeing it proves the post was laid into the terminal
+		let frame = drive_until(&mut app, surface, "GUARDWORD");
+		// none of the dangerous bytes survived into a cell
+		frame.contains('\u{1b}').xpect_false(); // escape
+		frame.contains('\u{7f}').xpect_false(); // delete
+		frame.contains('\u{202e}').xpect_false(); // right-to-left override
+		// yet the surrounding, inert text is still there
+		frame.as_str().xpect_contains("GUARD");
+	}
 }

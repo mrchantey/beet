@@ -439,7 +439,7 @@ extra = ["dep:beet_extra"]
 factory = ["router", "ui", "dep:beet_factory"]
 # A project's work as documents (beet_project): a tree of issues, each one's
 # state worked out from it, added to `BeetPlugins` as `ProjectPlugin`.
-project = ["scene", "ui", "dep:beet_project"]
+project = ["router", "ui", "dep:beet_project"]
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime

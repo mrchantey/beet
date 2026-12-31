@@ -938,6 +938,24 @@ mod test {
 		garden.kept.folders().unwrap().is_empty().xpect_true();
 	}
 
+	/// Somebody gone the moment their sign in landed finds what they saved
+	/// before it as they come back.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn what_was_saved_outlives_the_connection() {
+		let mut garden = Garden::serve(&["ada"]).await;
+		let key = SshHostKey::generate().unwrap();
+		let ada = garden.connect(Some(&key)).await;
+		garden.water(ada, 1).await;
+		garden.sign_in(ada, "ada").await;
+		// REGRESSION: what they saved was moved to their account by a task of
+		// their surface's, so the rest of it went with them
+		garden.app.world_mut().entity_mut(ada.surface).despawn();
+
+		let ada = garden.connect(Some(&key)).await;
+		garden.shows(ada, "Watered 1 times").await;
+		garden.hang_up(ada).await;
+	}
+
 	/// The garden's own records service, and the one another server of its
 	/// package has.
 	const GARDEN: &str = "did:web:garden.example#beet_records";

@@ -3,7 +3,7 @@ title = "Application Level Homoiconicity"
 description = "Malleable software bends but doesn't break. Encoding behavior as data allows developers to meaningfully expose the application to changes."
 tags = ["ecs", "behavior-trees", "malleable-software"]
 created = "2026-04-06"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/D-d_mJ9N5mA"
 
 [RouteMeta]

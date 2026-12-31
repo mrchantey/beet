@@ -218,6 +218,7 @@ mod test {
 		SyndicationPage {
 			path: path.clone(),
 			meta: meta(),
+			credits: default(),
 			route: Entity::PLACEHOLDER,
 			document: None,
 		}
@@ -430,6 +431,7 @@ mod test {
 		let page = SyndicationPage {
 			path: fwd_path!("blog/full-stack-bevy"),
 			meta: post("Full Stack Bevy", "2025-07-11"),
+			credits: default(),
 			route,
 			document: None,
 		};
