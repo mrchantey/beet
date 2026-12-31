@@ -893,6 +893,7 @@ impl DiffSide {
 
 #[cfg(test)]
 mod test {
+	use crate::commands::beetmania_copy;
 	use crate::commands::compile::test::*;
 	use beet::prelude::*;
 

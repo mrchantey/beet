@@ -162,7 +162,9 @@ impl AtprotoAccountQuery<'_, '_> {
 	}
 
 	/// Every declared account.
-	pub fn iter(&self) -> impl Iterator<Item = (Entity, &AtprotoAccount, &AtprotoIdentity)> {
+	pub fn iter(
+		&self,
+	) -> impl Iterator<Item = (Entity, &AtprotoAccount, &AtprotoIdentity)> {
 		self.accounts.iter()
 	}
 

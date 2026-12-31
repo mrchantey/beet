@@ -227,9 +227,8 @@ impl PackageCompiler {
 		let mut authorities = Vec::new();
 		for entity in body.entities.values() {
 			if entity.contains_typed::<AtprotoIdentity>() {
-				authorities.push(
-					entity.get_typed::<AtprotoIdentity>()?.authority(),
-				);
+				authorities
+					.push(entity.get_typed::<AtprotoIdentity>()?.authority());
 			}
 			let Some(actor) = entity
 				.get(DefId::of::<AtprotoAccount>().as_str())

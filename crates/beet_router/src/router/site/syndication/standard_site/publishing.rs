@@ -1238,11 +1238,7 @@ pub(super) mod test {
 			// replace
 			world.flush();
 			let beetlover_pds = Pds::new(EmulatorPds::new(
-				world
-					.get::<AtprotoIdentity>(beetlover)
-					.unwrap()
-					.did
-					.clone(),
+				world.get::<AtprotoIdentity>(beetlover).unwrap().did.clone(),
 				BlobStore::temp(),
 			));
 			world.entity_mut(beetmania).insert(publisher.clone());

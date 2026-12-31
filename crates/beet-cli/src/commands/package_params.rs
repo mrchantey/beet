@@ -185,8 +185,7 @@ pub(crate) fn beetmania_copy() -> TempDir {
 		match (entry.is_dir(), name.as_str()) {
 			(_, ".beet" | "runtime") => {}
 			(true, _) => {
-				fs_ext::copy_recursive(&entry, dir.path().join(&name))
-					.unwrap();
+				fs_ext::copy_recursive(&entry, dir.path().join(&name)).unwrap();
 			}
 			(false, _) => {
 				fs_ext::copy(&entry, dir.path().join(&name)).unwrap();

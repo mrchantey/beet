@@ -58,9 +58,7 @@ impl AccountIdentities {
 		};
 		let identity = world
 			.with_state::<LinkedPackageQuery, _>(|linked| {
-				linked
-					.get(entity)?
-					.document_meta::<AtprotoIdentity>(&actor)
+				linked.get(entity)?.document_meta::<AtprotoIdentity>(&actor)
 			})
 			.and_then(|identity| {
 				identity.ok_or_else(|| {
@@ -123,7 +121,7 @@ mod test {
 					true => {
 						world.entity(root).insert(linked).await?;
 						OK
-					},
+					}
 					false => linked.build_entry(&world, root).await,
 				}
 				.map(drop)
@@ -137,10 +135,8 @@ mod test {
 	/// The handle of each account declared, sorted, each with its PDS.
 	fn handles(world: &mut World) -> Vec<String> {
 		let mut handles = world
-			.query_filtered_once::<&AtprotoIdentity, (
-				With<AtprotoAccount>,
-				With<Pds>,
-			)>()
+			.query_filtered_once::<&AtprotoIdentity, (With<AtprotoAccount>, With<Pds>)>(
+			)
 			.into_iter()
 			.map(|identity| identity.handle.to_string())
 			.collect::<Vec<_>>();
@@ -172,15 +168,20 @@ mod test {
 		// nothing fetched the actor to know it
 		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
 		let path = fwd_path!("actors/beetmania.md");
-		let (_, body) =
-			linked.package().scene(&DocPath::from(path.clone())).unwrap();
+		let (_, body) = linked
+			.package()
+			.scene(&DocPath::from(path.clone()))
+			.unwrap();
 		world
 			.resource::<PrefabCache>()
 			.get(&linked.key(), &path, &body)
 			.is_none()
 			.xpect_true();
 
-		source.insert(&path, actor("almanac.beet.org")).await.unwrap();
+		source
+			.insert(&path, actor("almanac.beet.org"))
+			.await
+			.unwrap();
 		load(&mut world, &source, root, true).await.unwrap();
 		handles(&mut world)
 			.xpect_eq(["almanac.beet.org", "beetlover.beet.org"]);

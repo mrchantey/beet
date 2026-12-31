@@ -200,9 +200,10 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
-		let (mut world, _dir) = beetmania(&provider, "beetmania.beet.org", secrets)
-			.await
-			.unwrap();
+		let (mut world, _dir) =
+			beetmania(&provider, "beetmania.beet.org", secrets)
+				.await
+				.unwrap();
 		let collection = nsid!("org.beet.beetmania.note");
 		let note = || {
 			Rkeyed::new(
@@ -218,7 +219,7 @@ mod test {
 		provider
 			.repo(&provider.did)
 			.await
-			.get_record(&collection, &note().rkey)
+			.get_record(&collection, note().rkey())
 			.await
 			.unwrap()
 			.xpect_some();
@@ -243,16 +244,12 @@ mod test {
 		)
 		.await
 		.unwrap();
-		let social = world
-			.query_once::<(Entity, &Stack)>()
-			.into_iter()
-			.find(|(_, stack)| stack.name().as_str() == "beetmania-social")
-			.map(|(entity, _)| entity)
-			.unwrap();
+		let handles =
+			world.query_filtered_once::<Entity, With<AtprotoHandleBlock>>()[0];
 		let config = RenderStage::scoped(
 			&mut world,
 			&StageName::parse("prod").unwrap(),
-			|world| RenderScope::render(world, social),
+			|world| RenderScope::render(world, handles),
 		)
 		.unwrap()
 		.finish()
