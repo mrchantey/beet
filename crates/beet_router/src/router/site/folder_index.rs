@@ -402,9 +402,9 @@ pub struct FolderEntry {
 	/// card ([`SocialCards`](crate::prelude::SocialCards)), so a page in a
 	/// site with cards always has one.
 	pub thumbnail: Option<String>,
-	/// Who the document credits, their names on one line
-	/// ([`Credits::byline`]).
-	pub byline: Option<String>,
+	/// Whom the document credits, their names on one line
+	/// ([`Credits::joined`]).
+	pub credited: Option<String>,
 	/// The document's [`DateRange`] spelled for a reader
 	/// ([`DateRange::format_long`]), ie `March 2016 to 2018`.
 	pub dates: Option<String>,
@@ -451,7 +451,7 @@ impl FolderEntry {
 				.social_image_url()
 				.map(|url| url.to_string())
 				.or_else(|| card.map(str::to_string)),
-			byline: credits.byline(),
+			credited: credits.joined(),
 			dates: entry.get::<DateRange>().map(DateRange::format_long),
 			sorted: sorted.map(|key| key.to_string()),
 			beside,
@@ -644,7 +644,7 @@ fn index_entry(
 	let title = meta
 		.title
 		.clone()
-		.or_else(|| entry_title(entry.path()))
+		.or_else(|| entry.path().file_title())
 		.unwrap_or_default();
 	let heading = match number {
 		Some(number) => format!("#{number} — {title}"),
@@ -656,7 +656,7 @@ fn index_entry(
 		}
 		None => rsx! { <h4>{heading}</h4> },
 	};
-	let byline = article_byline(credits, served);
+	let byline = article_byline(credits, meta.created, served);
 	// the entry's own thumbnail, alt-texted by the title it illustrates
 	let thumbnail = meta.image_url.as_ref().map(|src| {
 		let (src, alt) = (src.to_string(), title.clone());
@@ -688,18 +688,9 @@ fn card_components(
 	entry.insert_into(spawned, &registry.read())?;
 	let mut doc = spawned.entry::<DocMeta>().or_default().into_mut();
 	if doc.title.is_none() {
-		doc.title = entry_title(entry.path());
+		doc.title = entry.path().file_title();
 	}
 	Ok(())
-}
-
-/// A title for a document declaring none, from its file's stem, or its
-/// folder's name for an index.
-fn entry_title(document: &FwdPath) -> Option<String> {
-	match document.file_stem() {
-		Some("index") => document.parent()?.last_segment_title(),
-		_ => document.clone().with_extension("").last_segment_title(),
-	}
 }
 
 #[cfg(all(test, feature = "compile"))]
@@ -1354,7 +1345,7 @@ mod test {
 	async fn reads_the_frontmatter_as_components() {
 		card_listing(
 			r#"<FolderIndex folders=["routes/jobs"] item="templates/Card.bsx"/>"#,
-			r#"<article>{$entity:Instance/DocMeta.title}|{$entity:Instance/DocMeta.created}|{$entity:Instance/FolderEntry.byline}|{$entity:Instance/DateRange.start}|{$entity:Instance/DateRange.end}|{$entity:Instance/FolderMeta.threaded_announce}|{$entity:Instance/FolderEntry.href}</article>"#,
+			r#"<article>{$entity:Instance/DocMeta.title}|{$entity:Instance/DocMeta.created}|{$entity:Instance/FolderEntry.credited}|{$entity:Instance/DateRange.start}|{$entity:Instance/DateRange.end}|{$entity:Instance/FolderMeta.threaded_announce}|{$entity:Instance/FolderEntry.href}</article>"#,
 			&[(
 				"routes/jobs/farmhand.md",
 				"+++\ntitle = \"Farmhand\"\ncreated = \"2016-03\"\nauthors = [\"actors/beetlover.md\"]\nDateRange = \"2016-03/2018\"\ntags = [\"farming\"]\n+++\n",
