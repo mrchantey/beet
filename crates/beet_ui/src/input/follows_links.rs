@@ -79,7 +79,7 @@ impl LinkQuery<'_, '_> {
 		let link = self.elements.get_as::<LinkView>(entity).ok()?;
 		link.element.attribute("href")?;
 		let url = Url::coerce(link.href);
-		(!url.is_external() && !html_ext::is_script(link.href))
+		(!url.is_external() && !html_ext::is_script_address(link.href))
 			.then(|| page.join(url).to_string())
 	}
 

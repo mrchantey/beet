@@ -12,7 +12,7 @@ use alloc::borrow::Cow;
 /// a `blob:` is a file instead.
 ///
 /// Its address names a digest of what it holds, so a browser keeps it for good
-/// and another build's is another file.
+/// and one that changes is another file.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -32,9 +32,10 @@ pub struct BeetFile {
 }
 
 impl BeetFile {
-	/// The first segment of every one's address, reserved from routes.
+	/// The first segment of every one's address. An installed file's name is
+	/// answered ahead of any route, and any other name is a route's to answer.
 	pub const FOLDER: &'static str = "_beet";
-	/// The param naming the build an address was written by.
+	/// The param naming the [`version`](Self::version) an address was written of.
 	pub const VERSION_PARAM: &'static str = "v";
 
 	/// The file `name`, holding `body`.

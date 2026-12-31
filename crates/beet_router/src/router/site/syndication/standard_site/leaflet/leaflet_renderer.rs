@@ -116,11 +116,9 @@ impl LeafletQuery<'_, '_> {
 
 	/// The companion video's block: a YouTube video's embed, else a link card.
 	fn video(url: &Url) -> Result<LeafletBlock> {
-		match DocMeta::youtube_id(url) {
-			Some(id) => LeafletBlock::Iframe(IframeBlock {
-				url: Uri::parse(&format!(
-					"https://www.youtube.com/embed/{id}"
-				))?,
+		match DocMeta::youtube_player(url) {
+			Some(player) => LeafletBlock::Iframe(IframeBlock {
+				url: Uri::parse(&player.to_string())?,
 				aspect_ratio: Some(AspectRatio {
 					width: 16,
 					height: 9,

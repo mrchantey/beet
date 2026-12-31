@@ -92,7 +92,7 @@ pub fn SidebarScript() -> impl Bundle {
 		include_str!("./sidebar.js"),
 	);
 	rsx! {
-		<script {BeetScript::default()}>{body}</script>
+		<script {VouchedScript::new(&body)}>{body}</script>
 	}
 }
 

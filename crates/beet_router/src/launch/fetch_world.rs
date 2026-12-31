@@ -619,7 +619,7 @@ mod test {
 		serves(HttpMethod::Post, "/about").xpect_false();
 		serves(HttpMethod::Get, "/nowhere").xpect_false();
 		serves(HttpMethod::Get, "/_server-islands/about/visits").xpect_false();
-		serves(HttpMethod::Get, &IslandScript::src()).xpect_false();
+		serves(HttpMethod::Get, &IslandScript::library_src()).xpect_false();
 		serves(HttpMethod::Post, "/_server-islands/visits").xpect_false();
 	}
 

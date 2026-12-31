@@ -860,7 +860,7 @@ test-browser *args:
 test-sandbox-browser *args:
 	just test-wasm-browser beet_action {{ args }}
 	just test-wasm-browser beet_action --features quickjs {{ args }} -- --include '*quickjs_backend*'
-	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*script_sandbox*' --include '*page_rule*'
+	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*script_sandbox*' --include '*page_policy*'
 
 # Animated svgs seeked in headless Chromium, each instant agreeing with the
 # sampler's frame: every ease and every kind of change.

@@ -14,7 +14,7 @@ use beet_net::prelude::*;
 /// Beet's own files a page loads, ie the document its scripts run in, are answered
 /// ahead of any route ([`BeetFile`]). Every answer names its type as final
 /// (`x-content-type-options: nosniff`), and one a browser opens as a page the
-/// scripts it runs (`PageRule`).
+/// scripts it runs (`PagePolicy`).
 ///
 /// Middleware is opt-in, [`HelpHandler`] included: a router that should answer
 /// `--help` / `?help` declares it, as a spread in markup (`<Router {HelpHandler}>`)
@@ -164,7 +164,7 @@ impl Router {
 			.parts
 			.headers
 			.set_raw("x-content-type-options", "nosniff");
-		PageRule::write(&mut response);
+		PagePolicy::write(&mut response);
 		response
 	}
 
@@ -326,7 +326,12 @@ impl Router {
 			.call_with_middleware(inner_action, request)
 			.await
 		{
-			Ok(response) => return response.xok(),
+			Ok(response) => {
+				match with_sources(&dispatch_entity, response).await {
+					Ok(response) => return response.xok(),
+					Err(err) => err,
+				}
+			}
 			Err(err) => err,
 		};
 		// a param the request got wrong is the caller's error, named as
@@ -339,9 +344,29 @@ impl Router {
 	}
 }
 
+/// `response`, the answer of `route`, with what it may load of other sites where a
+/// browser opens it as a page, one a router within it answered keeping its own.
+async fn with_sources(
+	route: &AsyncEntity,
+	mut response: Response,
+) -> Result<Response> {
+	if !response.parts.is_page()
+		|| response.parts.extensions.get::<PageSources>().is_some()
+	{
+		return response.xok();
+	}
+	let sources = route
+		.with_state::<PageSourcesQuery, _>(|route, query| query.get(route))
+		.await??;
+	if sources != default() {
+		response.parts.extensions.insert(sources);
+	}
+	response.xok()
+}
+
 /// The answer to a page asking for one of beet's own files ([`BeetFile`]), `None`
-/// where `request` is for no installed one, ie a command line's. One an address
-/// of this build names is cached for good, and another build's never.
+/// where `request` is for no installed one, ie a command line's. An address
+/// naming what the file holds now is cached for good, any other never.
 #[cfg(feature = "std")]
 async fn beet_file(world: &AsyncWorld, request: &Request) -> Option<Response> {
 	let [folder, name] = request.path().as_slice() else {
@@ -362,14 +387,14 @@ async fn beet_file(world: &AsyncWorld, request: &Request) -> Option<Response> {
 				.cloned()
 		})
 		.await?;
-	let is_this_build = request
+	let is_current = request
 		.get_param(BeetFile::VERSION_PARAM)
 		.is_some_and(|version| version == file.version());
 	let mut response =
 		Response::ok_body(file.body().to_string(), file.media_type().clone())
-			.with_header("cache-control", match is_this_build {
-				true => "public, max-age=31536000, immutable",
-				false => "no-store",
+			.xmap(match is_current {
+				true => CacheHeaders::forever,
+				false => CacheHeaders::never,
 			});
 	if let Some(policy) = file.policy() {
 		response.parts.extensions.insert(OwnPolicy);

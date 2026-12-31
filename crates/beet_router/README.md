@@ -206,15 +206,15 @@ script-src 'self' 'wasm-unsafe-eval' 'sha256-..'; object-src 'none'; base-uri 's
 | --- | --- |
 | `<script bx:run>`, `bx:event:click` | always, in its sandbox |
 | `<script src="/scripts/tree.js">`, a file of the page's own origin | in the page |
-| `<script src="https://example.org/tree.js">`, a file of another site | in the page, where its document writes the address itself and the router's `AllowedHosts` hold the site, else the package does not compile |
-| an inline script beet wrote (`BeetScript`), ie the loader of a runtime | in the page, by its digest |
+| `<script src="https://example.org/tree.js">`, a file of another site | in the page, where its document writes the address itself and the router declares the site, `<Router {AllowedHosts{hosts:["example.org"]}}>`, else the package does not compile |
+| an inline script beet wrote (`VouchedScript`), ie the loader of a runtime | in the page, by its digest |
 | any other inline script, an `on*` attribute, a `javascript:` address, `eval` | never |
 
 A document holding one of the last row doesn't compile, the refusal naming what to write instead. What a record or a script adds to a page already standing is left out of it with a warning.
 
-A handler answering html of its own vouches for its script with `PageScripts`, a policy it sets itself is held beside the rule, and an svg opened as a page is held to the same. Every answer carries `x-content-type-options: nosniff`, so a file of another type is never run as a script.
+A handler answering html of its own vouches for its script with `VouchedScripts`, a policy it sets itself is held beside the rule, and an svg opened as a page is held to the same. Every answer carries `x-content-type-options: nosniff`, so a file of another type is never run as a script.
 
-`{(AllowedHostsPolicy, AllowedHosts{hosts:["example.org"]})}` on a router also bounds where its pages' pictures, frames and requests go, each page to the hosts its own documents need. Those hosts are no place a script may come from.
+`AllowedHostsPolicy` beside those hosts, `{(AllowedHostsPolicy, AllowedHosts{hosts:["example.org"]})}`, also bounds where its pages' pictures, frames and requests go, each page to the hosts its own documents need. Those hosts are no place a script may come from.
 
 ### A shell
 
@@ -257,7 +257,7 @@ One declaration, four renders, chosen by the caller of `LivePage::prepare` and n
 
 The island route's response carries the island's own `CacheHeaders`, `no-store` when it has none, never the page's or the router's. Island content carrying a `<script>`, which a swap leaves inert, two islands sharing a name on one page, and an island nested in another are errors.
 
-In a browser fixi owns every island request and swap. It is vendored unchanged (`IslandScript`, its version, source and digest), served by `<ServerIslands/>` from the page's own origin and named with its integrity, beside a small adapter holding beet's policy for its own controls alone: a request is same origin and carries the body beet chooses, never an enclosing form's fields; a response swaps only when it succeeded, is html and names the island it lands in; anything else keeps what the island shows and says why on the console. A booted tab adopts a served placeholder whole, whatever fixi swapped in, and a placeholder it paints fresh is bound by fixi as it lands, installing the script first on a page that carried none, so nothing in the world fetches an island and the service worker answers none.
+In a browser fixi owns every island request and swap. It is vendored unchanged (`IslandScript`, its version, source and digest), served by every router from the page's own origin and named with its integrity, beside a small adapter holding beet's policy for its own controls alone: a request is same origin and carries the body beet chooses, never an enclosing form's fields; a response swaps only when it succeeded, is html and names the island it lands in; anything else keeps what the island shows and says why on the console. A booted tab adopts a served placeholder whole, whatever fixi swapped in, and a placeholder it paints fresh is bound by fixi as it lands, installing the script first on a page that carried none, so nothing in the world fetches an island and the service worker answers none.
 
 An island's browser options are attributes, each an `fx-*` attribute of one managed control (`IslandControl`, the only code spelling them), ignored by every inline render:
 

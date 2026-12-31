@@ -6,26 +6,22 @@ use core::any::TypeId;
 
 /// What a document may hold of script, checked as it compiles.
 ///
-/// A beet script is sandboxed and runs wherever beet does, so markup running one
-/// in the page itself is refused where it is written: an inline `<script>`, an
+/// A beet script is sandboxed and runs wherever beet does, so markup that would
+/// run one in the page itself is refused where it is written: an inline `<script>`, an
 /// `on*` attribute, a `srcdoc` and a literal `javascript:` address, none of which
 /// a browser would run under the policy its router answers it with. A script file
 /// is the exception, for the browser alone.
 ///
-/// Neither a script a type of its element runs ([`RunsScript`], ie `bx:run`) nor
+/// Neither a script a type of its element runs ([`ScriptRunner`], ie `bx:run`) nor
 /// a block of data, ie `application/ld+json`, is one. An element holding a
 /// component this binary never registered is passed over, since that may be what
 /// runs it.
-pub(super) struct DocumentScripts<'a> {
-	body: &'a SceneBody,
-	elements: HashMap<EntityKey, Element>,
-	attributes: HashMap<EntityKey, Attribute>,
-	values: HashMap<EntityKey, Value>,
+pub(super) struct DocumentScripts {
+	written: BodyElements,
 	bound: HashSet<EntityKey>,
-	parents: HashMap<EntityKey, EntityKey>,
 }
 
-impl<'a> DocumentScripts<'a> {
+impl DocumentScripts {
 	/// How to write what was refused.
 	const INSTEAD: &'static str = "a beet script is sandboxed and runs wherever beet does: \
 		answer an event with `bx:event:click=\"..\"` on its element, or run one as the scene \
@@ -37,39 +33,36 @@ impl<'a> DocumentScripts<'a> {
 	pub fn refuse(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
-		body: &'a SceneBody,
+		body: &SceneBody,
 	) -> core::result::Result<(), (EntityKey, BevyError)> {
 		let at_root = |err: BevyError| (EntityKey::ROOT, err);
 		let scripts = Self::new(registry, def_ids, body).map_err(at_root)?;
-		for (key, attribute) in &scripts.attributes {
-			let Some(tag) = scripts
-				.parents
-				.get(key)
-				.and_then(|owner| scripts.elements.get(owner))
-				.map(Element::tag)
-			else {
-				continue;
-			};
+		for (key, attribute, _, element) in scripts.written.attributes() {
 			let text = match scripts.bound.contains(key) {
 				true => default(),
 				false => scripts
-					.values
-					.get(key)
+					.written
+					.value(key)
 					.map(ToString::to_string)
 					.unwrap_or_default(),
 			};
+			let tag = element.tag();
 			if html_ext::attribute_runs_script(tag, attribute, &text) {
+				let name = attribute.as_str();
+				let is = match name.eq_ignore_ascii_case("srcdoc") {
+					true => "is a document that may hold scripts",
+					false => "is a script of the page's own",
+				};
 				return Err((
 					key.clone(),
 					bevyhow!(
-						"the `{}` of a `<{tag}>` runs a script in the page, which no page does: {}",
-						attribute.as_str(),
+						"the `{name}` of a `<{tag}>` {is}, which no page runs: {}",
 						Self::INSTEAD
 					),
 				));
 			}
 		}
-		for (key, element) in &scripts.elements {
+		for (key, element) in scripts.written.elements() {
 			if element.tag().eq_ignore_ascii_case("script")
 				&& !Self::is_run_by_beet(registry, def_ids, body, key)
 				&& scripts.is_inline(key)
@@ -77,7 +70,7 @@ impl<'a> DocumentScripts<'a> {
 				return Err((
 					key.clone(),
 					bevyhow!(
-						"an inline `<script>` runs in the page, which no page does: {}",
+						"this is an inline `<script>`, which no page runs: {}",
 						Self::INSTEAD
 					),
 				));
@@ -89,26 +82,16 @@ impl<'a> DocumentScripts<'a> {
 	fn new(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
-		body: &'a SceneBody,
+		body: &SceneBody,
 	) -> Result<Self> {
 		Self {
-			body,
-			elements: SceneMetaHoist::components(registry, def_ids, body)?
-				.into_iter()
-				.collect(),
-			attributes: SceneMetaHoist::components(registry, def_ids, body)?
-				.into_iter()
-				.collect(),
-			values: SceneMetaHoist::components(registry, def_ids, body)?
-				.into_iter()
-				.collect(),
+			written: BodyElements::new(registry, def_ids, body)?,
 			bound: SceneMetaHoist::components::<FieldRef>(
 				registry, def_ids, body,
 			)?
 			.into_iter()
 			.map(|(key, _)| key)
 			.collect(),
-			parents: SceneMetaHoist::parents(body),
 		}
 		.xok()
 	}
@@ -124,7 +107,7 @@ impl<'a> DocumentScripts<'a> {
 			entity.iter().any(|(name, _)| {
 				match def_ids.resolve_key(registry, name) {
 					Ok(Some(registration)) => {
-						registration.data::<ReflectRunsScript>().is_some()
+						registration.data::<ReflectScriptRunner>().is_some()
 							|| registration.type_id()
 								== TypeId::of::<Unregistered>()
 					}
@@ -135,45 +118,32 @@ impl<'a> DocumentScripts<'a> {
 	}
 
 	/// Whether the `<script>` at `key` holds a program the browser would run: no
-	/// address, no type saying it is data, and text of its own.
+	/// address, which an svg's names by its `href`, no type saying it is data, and
+	/// text of its own.
 	fn is_inline(&self, key: &EntityKey) -> bool {
-		let attribute = |name: &str| {
-			self.attributes.iter().find(|(attribute, held)| {
-				held.as_str().eq_ignore_ascii_case(name)
-					&& self.parents.get(*attribute) == Some(key)
-			})
+		let addresses: &[&str] = match self.written.is_within(key, "svg") {
+			true => &["href", "xlink:href"],
+			false => &["src"],
 		};
-		if ["src", "href", "xlink:href"]
-			.into_iter()
-			.any(|name| attribute(name).is_some())
+		if addresses
+			.iter()
+			.any(|name| self.written.attribute(key, name).is_some())
 		{
 			return false;
 		}
-		let is_data = attribute("type")
-			.filter(|(key, _)| !self.bound.contains(*key))
-			.and_then(|(key, _)| self.values.get(key))
-			.and_then(|value| value.as_str().ok())
+		let is_data = self
+			.written
+			.attribute(key, "type")
+			.filter(|key| !self.bound.contains(*key))
+			.and_then(|key| self.written.text(key))
 			.is_some_and(|name| !html_ext::script_type_runs(name));
 		!is_data
-			&& self.body.entities.keys().any(|part| {
-				self.is_part_of(part, key)
-					&& (self.bound.contains(part)
-						|| self.values.get(part).is_some_and(|value| {
-							!value.to_string().trim().is_empty()
-						}))
+			&& self.written.content(key).any(|part| {
+				self.bound.contains(part)
+					|| self.written.value(part).is_some_and(|value| {
+						!value.to_string().trim().is_empty()
+					})
 			})
-	}
-
-	/// Whether `part` is the entity at `key` or among its content, never an
-	/// attribute.
-	fn is_part_of(&self, part: &EntityKey, key: &EntityKey) -> bool {
-		core::iter::successors(Some(part), |part| {
-			match self.attributes.contains_key(*part) {
-				true => None,
-				false => self.parents.get(*part),
-			}
-		})
-		.any(|part| part == key)
 	}
 }
 
@@ -217,7 +187,16 @@ mod test {
 			(r#"<a href="javascript:run()"/>"#, "`href` of a `<a>`"),
 			(
 				r#"<iframe srcdoc="<p>hi</p>"/>"#,
-				"`srcdoc` of a `<iframe>`",
+				"`srcdoc` of a `<iframe>` is a document",
+			),
+			// an address no element of its kind reads
+			(
+				r#"<script href="/scripts/tree.js">run()</script>"#,
+				"an inline `<script>`",
+			),
+			(
+				r#"<svg><script src="/scripts/tree.js">run()</script></svg>"#,
+				"an inline `<script>`",
 			),
 		] {
 			compile("routes/farm.bsx", text)
@@ -231,11 +210,16 @@ mod test {
 				.xpect_contains("<script bx:run>")
 				.xpect_contains("<script src=");
 		}
-		compile("routes/farm.md", "<script>run()</script>\n")
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("routes/farm.md")
-			.xpect_contains("an inline `<script>`");
+		for (text, named) in [
+			("<script>run()</script>\n", "an inline `<script>`"),
+			("[farm](javascript:run())\n", "`href` of a `<a>`"),
+		] {
+			compile("routes/farm.md", text)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("routes/farm.md")
+				.xpect_contains(named);
+		}
 	}
 
 	/// A script beet runs, a script file, a block of data and one only shown are
@@ -247,6 +231,7 @@ mod test {
 			r#"<button bx:event:click="run()"/>"#,
 			"<script {FarmRunner}>run()</script>",
 			r#"<script src="/scripts/tree.js" defer></script>"#,
+			r#"<svg><script href="/scripts/tree.js"/></svg>"#,
 			r#"<script type="application/ld+json">{"@type":"Farm"}</script>"#,
 			"<script> </script>",
 			r#"<a href=$record:link title="javascript: a history"/>"#,

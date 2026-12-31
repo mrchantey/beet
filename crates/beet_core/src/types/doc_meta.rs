@@ -295,6 +295,20 @@ impl DocMeta {
 		})
 	}
 
+	/// The host of [`youtube_player`](Self::youtube_player).
+	pub const YOUTUBE_PLAYER_HOST: &'static str = "www.youtube.com";
+
+	/// YouTube's own page playing the video at `url`, `None` where
+	/// [`youtube_id`](Self::youtube_id) reads none.
+	pub fn youtube_player(url: &Url) -> Option<Url> {
+		Self::youtube_id(url).map(|id| {
+			Url::coerce(format!(
+				"https://{}/embed/{id}",
+				Self::YOUTUBE_PLAYER_HOST
+			))
+		})
+	}
+
 	/// The video id in a YouTube url: the `7koepBSRoUI` in
 	/// `https://youtu.be/..`, `https://www.youtube.com/watch?v=..` or an
 	/// already-embed url. `None` for any other url, so a video hosted elsewhere

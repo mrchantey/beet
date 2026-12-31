@@ -640,7 +640,8 @@ fn a_keyed_list_reuses_its_rows_authored_or_sugared() {
 // ---- scripts and what renders -------------------------------------------------
 
 /// A script beet runs is behavior, neither rendered nor any part of its
-/// parent's text, where a bare `<script>` is page content for the browser.
+/// parent's text, where any other is an element of the page, whichever of them
+/// its compile and its policy let run.
 #[beet_core::test]
 fn a_run_script_is_not_rendered() {
 	let mut world = world();

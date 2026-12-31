@@ -393,7 +393,7 @@ impl LivePage {
 							.await;
 					}
 					let bytes = live.render(&media_type).await?;
-					let scripts = live.root_component::<PageScripts>().await;
+					let scripts = live.root_component::<VouchedScripts>().await;
 					(bytes, scripts).xok()
 				})
 				.await?;

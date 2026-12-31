@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::PageScripts;
+use beet_net::prelude::VouchedScripts;
 
 /// Renders an entity tree back to an HTML string via [`NodeVisitor`].
 ///
@@ -45,14 +45,12 @@ pub struct HtmlRenderer {
 	/// page awaiting a runtime.
 	key_intents: HashMap<Entity, String>,
 	/// Each `<script>` of the page beet wrote.
-	beet_scripts: HashMap<Entity, BeetScript>,
-	/// Where the text of each is in the buffer, the last growing until its
-	/// element is left.
-	script_texts: Vec<core::ops::Range<usize>>,
-	/// Each script one of them writes.
-	held_scripts: Vec<String>,
-	/// The one being written.
-	open_script: Option<Entity>,
+	vouched_scripts: HashMap<Entity, VouchedScript>,
+	/// Each of them written so far, in order.
+	written_scripts: Vec<VouchedScript>,
+	/// Whether one of them is being written, exactly as it stands: a space more
+	/// is another program.
+	in_vouched_script: bool,
 	/// Where each node was written, kept only for a page a thin runtime may
 	/// serve ([`ThinPage`]).
 	nodes: Option<PageNodes>,
@@ -100,10 +98,9 @@ impl HtmlRenderer {
 			key_shortcuts: default(),
 			key_intents: default(),
 			select_value: None,
-			beet_scripts: default(),
-			script_texts: default(),
-			held_scripts: default(),
-			open_script: None,
+			vouched_scripts: default(),
+			written_scripts: default(),
+			in_vouched_script: false,
 			nodes: None,
 		}
 	}
@@ -161,12 +158,14 @@ impl HtmlRenderer {
 		self.raw_text_elements.iter().any(|el| el == name)
 	}
 
-	fn is_pretty(&self) -> bool { self.indent.is_some() }
+	fn is_pretty(&self) -> bool {
+		self.indent.is_some() && !self.in_vouched_script
+	}
 
 	/// Where the nodes written are recorded, none where whitespace of its own
 	/// is written between them.
 	fn placed_nodes(&mut self) -> Option<&mut PageNodes> {
-		match self.is_pretty() {
+		match self.indent.is_some() {
 			true => None,
 			false => self.nodes.as_mut(),
 		}
@@ -207,7 +206,7 @@ impl HtmlRenderer {
 	fn write_thin_page(
 		&mut self,
 		world: &mut World,
-		vouched: &mut PageScripts,
+		vouched: &mut VouchedScripts,
 	) -> Result {
 		let Some(nodes) = self.nodes.take() else {
 			return Ok(());
@@ -230,28 +229,20 @@ impl HtmlRenderer {
 		let end = nodes.head_end().unwrap_or(self.buffer.len());
 		let mut html = String::new();
 		for script in scripts {
-			script.vouch(vouched)?;
+			if let Some(script) = script.vouched() {
+				script.vouch(vouched)?;
+			}
 			html.push_str(&script.to_html());
 		}
 		self.buffer.insert_str(end, &html);
 		Ok(())
 	}
 
-	/// Vouch for each script beet wrote, as it stands in the page.
-	fn vouch(&mut self) -> Result<PageScripts> {
-		let mut vouched = PageScripts::default();
-		for text in core::mem::take(&mut self.script_texts) {
-			vouched.vouch(&self.buffer[text])?;
-		}
-		for held in core::mem::take(&mut self.held_scripts) {
-			vouched.vouch(&held)?;
-		}
-		vouched.xok()
-	}
-
 	/// Write indentation for the current depth (only in pretty mode).
 	fn write_indent(&mut self) {
-		if let Some(ref indent) = self.indent {
+		if let Some(ref indent) = self.indent
+			&& !self.in_vouched_script
+		{
 			let unit = indent.unit();
 			for _ in 0..self.current_depth {
 				self.buffer.push_str(&unit);
@@ -399,10 +390,9 @@ impl NodeVisitor for HtmlRenderer {
 		if is_raw {
 			self.in_raw_text_element = true;
 		}
-		if let Some(script) = self.beet_scripts.get(&cx.entity) {
-			self.held_scripts.extend(script.holds.clone());
-			self.open_script = Some(cx.entity);
-			self.script_texts.push(self.buffer.len()..self.buffer.len());
+		if let Some(script) = self.vouched_scripts.get(&cx.entity) {
+			self.written_scripts.push(script.clone());
+			self.in_vouched_script = true;
 		}
 
 		if self.is_pretty() {
@@ -437,20 +427,15 @@ impl NodeVisitor for HtmlRenderer {
 		}
 
 		let written = self.buffer.len();
-		if self
-			.open_script
-			.take_if(|open| *open == cx.entity)
-			.is_some()
-			&& let Some(text) = self.script_texts.last_mut()
-		{
-			text.end = written;
-		}
 		if let Some(nodes) = self.placed_nodes() {
 			nodes.close(written);
 		}
 		self.buffer.push_str("</");
 		self.buffer.push_str(element.tag());
 		self.buffer.push('>');
+		if self.vouched_scripts.contains_key(&cx.entity) {
+			self.in_vouched_script = false;
+		}
 		self.write_newline();
 	}
 
@@ -496,15 +481,18 @@ impl DocRenderer for HtmlRenderer {
 			.iter(cx.world)
 			.next()
 			.map(|_| default());
-		self.beet_scripts = cx
+		self.vouched_scripts = cx
 			.world
-			.query::<(Entity, &Element, &BeetScript)>()
+			.query::<(Entity, &Element, &VouchedScript)>()
 			.iter(cx.world)
 			.filter(|(_, element, _)| element.tag() == "script")
 			.map(|(entity, _, script)| (entity, script.clone()))
 			.collect();
 		cx.walk(self);
-		let mut vouched = self.vouch()?;
+		let mut vouched = VouchedScripts::default();
+		for script in core::mem::take(&mut self.written_scripts) {
+			script.vouch(&mut vouched)?;
+		}
 		self.write_thin_page(cx.world, &mut vouched)?;
 		cx.entity_mut().insert(vouched);
 		MediaBytes::new_string(
@@ -767,6 +755,34 @@ mod test {
 		"JavaScript:run()",
 		" java\tscript:run()",
 	];
+
+	/// A script beet wrote is vouched for as it was written, pretty or not, so a
+	/// text changed since is none the page's policy runs.
+	#[beet_core::test]
+	fn vouches_for_what_was_written() {
+		let mut vouched = VouchedScripts::default();
+		vouched.vouch("run()").unwrap();
+		let render = |text: &str, renderer: HtmlRenderer| {
+			let mut world = World::new();
+			let root = world
+				.spawn((
+					Element::new("script"),
+					VouchedScript::new("run()"),
+					children![Value::new(text)],
+				))
+				.id();
+			let html = render_with(&mut world, root, renderer);
+			(html, world.get::<VouchedScripts>(root).cloned().unwrap())
+		};
+		for renderer in [HtmlRenderer::new(), HtmlRenderer::new().pretty()] {
+			let (html, scripts) = render("run()", renderer);
+			html.xpect_contains("<script>run()</script>");
+			scripts.xpect_eq(vouched.clone());
+		}
+		let (html, scripts) = render("steal()", HtmlRenderer::new());
+		html.xpect_contains("steal()");
+		scripts.xpect_eq(vouched);
+	}
 
 	/// An address that would run a script is left out of whatever follows or
 	/// frames it, however it is spelled, and one to a page is written.

@@ -483,7 +483,7 @@ mod test {
 			include_str!("conformance/script.json"),
 			"isScript",
 			|text| {
-				html_ext::is_script(text.as_str().unwrap())
+				html_ext::is_script_address(text.as_str().unwrap())
 					.xmap(Value::Bool)
 					.xsome()
 			},

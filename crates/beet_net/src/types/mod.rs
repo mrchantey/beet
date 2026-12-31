@@ -82,10 +82,10 @@ mod mounted_routes;
 pub use mounted_routes::*;
 #[cfg(feature = "serde")]
 mod page_hosts;
-mod page_scripts;
+mod vouched_scripts;
 #[cfg(feature = "serde")]
 pub use page_hosts::*;
-pub use page_scripts::*;
+pub use vouched_scripts::*;
 mod request_inputs;
 pub use request_inputs::*;
 mod props_projection;

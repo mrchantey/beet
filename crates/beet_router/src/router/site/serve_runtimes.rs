@@ -159,10 +159,6 @@ pub(crate) async fn ServeRuntimesHandler(
 			.await;
 	}
 	let held = shipper.package().files().blob(&path);
-	let immutable = |response: Response| {
-		response
-			.with_header("cache-control", "public, max-age=31536000, immutable")
-	};
 	match (build, held) {
 		(None, Some(_)) => {
 			serve_blob(&store, &path, read).await?.xmap(named).xok()
@@ -171,12 +167,14 @@ pub(crate) async fn ServeRuntimesHandler(
 			serve_blob(&store, &path, read)
 				.await?
 				.xmap(named)
-				.xmap(immutable)
+				.xmap(CacheHeaders::forever)
 				.xok()
 		}
 		(Some(build), _) => {
 			match earlier_build(&shipper, &path, &build, read).await? {
-				Some(response) => response.xmap(named).xmap(immutable).xok(),
+				Some(response) => {
+					response.xmap(named).xmap(CacheHeaders::forever).xok()
+				}
 				None => HttpError::new(
 					StatusCode::NOT_FOUND,
 					format!(

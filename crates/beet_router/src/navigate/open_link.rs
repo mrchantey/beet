@@ -13,7 +13,7 @@
 //! follow ([`FollowLink`]), its surface staying where it is. One with a `target`
 //! names where it opens, so is the surface's.
 //!
-//! One that is a script ([`html_ext::is_script`]) is followed nowhere.
+//! One that is a script ([`html_ext::is_script_address`]) is followed nowhere.
 //!
 //! How an external hand-off happens depends on the surface's terminal, not a
 //! config flag: a remote (SSH) surface (a
@@ -147,7 +147,7 @@ fn on_link_click(
 	else {
 		return Ok(());
 	};
-	if html_ext::is_script(&href) {
+	if html_ext::is_script_address(&href) {
 		warn!("a link that would run a script is not followed");
 		return Ok(());
 	}

@@ -27,9 +27,10 @@ use beet_core::prelude::*;
 /// [`console_rules`] in this module.
 #[template]
 pub fn RenderConsole() -> impl Bundle {
+	const SCRIPT: &str = include_str!("./render_console.js");
 	rsx! {
 		<div id="beet-console" {Classes::new([CONSOLE_PANEL])}>
-			<script {BeetScript::default()}>{include_str!("./render_console.js")}</script>
+			<script {VouchedScript::new(SCRIPT)}>{SCRIPT}</script>
 		</div>
 	}
 }

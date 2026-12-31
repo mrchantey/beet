@@ -135,15 +135,8 @@ impl ServerIsland {
 			.attributes(Some(&Self::address(page, &self.name)))
 	}
 
-	/// Refuse a name that is not one non-empty path segment, or is the
-	/// island script's own file.
+	/// Refuse a name that is not one non-empty path segment.
 	pub(crate) fn assert_name(name: &str) -> Result {
-		if name == IslandScript::FILE {
-			bevybail!(
-				"a server island cannot be named `{name}`, the island script's \
-				 own address"
-			);
-		}
 		match name.is_empty() || name.contains('/') {
 			false => Ok(()),
 			true => bevybail!(
@@ -162,8 +155,7 @@ pub(crate) struct ServerIslandsRoute;
 
 /// The island route, `/_server-islands/<page path>/<name>`: builds the page
 /// at the path as its own route does and answers the named [`ServerIsland`]
-/// alone, as the request accepts. It also serves the island script's library
-/// at [`IslandScript::src`].
+/// alone, as the request accepts.
 ///
 /// Declared once at a router's root, like [`Sitemap`]. A glob with no
 /// [`PageRoute`], so the sitemap, a folder index and syndication never list
@@ -179,7 +171,7 @@ pub fn ServerIslands() -> impl Bundle {
 }
 
 /// The handler behind [`ServerIslands`]: answers the island the path
-/// addresses, or the script's library.
+/// addresses.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -191,9 +183,6 @@ pub(crate) async fn RespondIsland(
 ) -> Result<Response> {
 	let route = cx.caller.clone();
 	let mut request = cx.take();
-	if island_path.len() == 1 && island_path[0] == IslandScript::FILE {
-		return IslandScript::respond().xok();
-	}
 	let Some((name, page)) = island_path.split_last() else {
 		return Err(HttpError::not_found().into());
 	};
@@ -460,7 +449,7 @@ mod test {
 			)
 			.xpect_contains(&format!(
 				"<script src=\"{}\" integrity=\"{}\" defer data-beet-fixi></script>",
-				IslandScript::src(),
+				IslandScript::library_src(),
 				IslandScript::INTEGRITY
 			))
 			.xpect_contains(&format!(
@@ -531,14 +520,17 @@ mod test {
 			.xpect_contains("declares no `<ServerIslands/>`");
 	}
 
-	/// The island route serves the vendored library unchanged, cached for
-	/// good, and no island may take its name.
+	/// A router serves the vendored library unchanged, cached for good.
 	#[beet_core::test]
 	async fn serves_the_library() {
 		let (mut world, router) = site(&default());
-		let response =
-			get(&mut world, router, &IslandScript::src(), MediaType::Html)
-				.await;
+		let response = get(
+			&mut world,
+			router,
+			&IslandScript::library_src(),
+			MediaType::Html,
+		)
+		.await;
 		response
 			.parts
 			.headers
@@ -547,10 +539,6 @@ mod test {
 			.unwrap()
 			.xpect_contains("immutable");
 		response.unwrap_str().await.xpect_eq(IslandScript::FIXI);
-		ServerIsland::assert_name(IslandScript::FILE)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("the island script's own address");
 	}
 
 	/// An island's browser options reach its placeholder alone: an inline

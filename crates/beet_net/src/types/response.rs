@@ -455,6 +455,17 @@ impl Response {
 		self
 	}
 
+	/// This response, a [script](MediaType::is_script)'s type made plain bytes:
+	/// how a file whoever asked put there is answered, so no page of the
+	/// origin runs it.
+	pub fn without_script(self) -> Self {
+		let is_script = self.parts.media_types().any(|media| media.is_script());
+		match is_script {
+			true => self.with_content_type(MediaType::Bytes),
+			false => self,
+		}
+	}
+
 	/// Sets the body and content type based on the given media bytes.
 	pub fn with_media(self, bytes: MediaBytes) -> Self {
 		let (media_type, bytes) = bytes.take();

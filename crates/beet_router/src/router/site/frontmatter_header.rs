@@ -170,8 +170,7 @@ pub fn YouTubeEmbed(
 	#[prop(default)]
 	title: String,
 ) -> impl Bundle {
-	let embed = DocMeta::youtube_id(&url)
-		.map(|id| format!("https://www.youtube.com/embed/{id}"));
+	let embed = DocMeta::youtube_player(&url).map(|url| url.to_string());
 	let url = url.to_string();
 	rsx! {
 		{embed.map(|embed| rsx!{
@@ -191,7 +190,7 @@ pub fn YouTubeEmbed(
 impl ReachesHosts for YouTubeEmbed {
 	fn hosts(&self) -> ReachedHosts {
 		ReachedHosts::Named(AllowedHosts::new([AllowedHost::new(
-			"www.youtube.com",
+			DocMeta::YOUTUBE_PLAYER_HOST,
 		)]))
 	}
 }

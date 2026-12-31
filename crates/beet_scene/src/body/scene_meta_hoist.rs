@@ -391,24 +391,12 @@ impl<'a> SceneMetaHoist<'a> {
 		body: &SceneBody,
 		path: &FwdPath,
 	) -> Result {
-		let attributes =
-			Self::components::<Attribute>(registry, def_ids, body)?;
-		if attributes.is_empty() {
-			return OK;
-		}
-		let elements = Self::components::<Element>(registry, def_ids, body)?
-			.into_iter()
-			.collect::<HashMap<_, _>>();
-		let values = Self::components::<Value>(registry, def_ids, body)?
-			.into_iter()
-			.collect::<HashMap<_, _>>();
-		let parents = Self::parents(body);
-		let text = |key| values.get(key).and_then(|value| value.as_str().ok());
-		let loading_links = attributes
-			.iter()
-			.filter(|(key, attribute)| {
-				attribute.as_str() == "rel"
-					&& text(key).is_some_and(|rel| {
+		let written = BodyElements::new(registry, def_ids, body)?;
+		let loading_links = written
+			.attributes()
+			.filter(|(key, attribute, ..)| {
+				attribute.eq_ignore_ascii_case("rel")
+					&& written.text(key).is_some_and(|rel| {
 						rel.split_whitespace().any(|rel| {
 							Self::LOADING_RELS
 								.iter()
@@ -416,22 +404,18 @@ impl<'a> SceneMetaHoist<'a> {
 						})
 					})
 			})
-			.filter_map(|(key, _)| parents.get(key))
+			.map(|(_, _, owner, _)| owner)
 			.collect::<HashSet<_>>();
-		for (key, attribute) in &attributes {
-			let Some((owner, element)) = parents
-				.get(key)
-				.and_then(|owner| elements.get(owner).map(|el| (owner, el)))
-			else {
-				continue;
-			};
-			if element.tag() == "link" && !loading_links.contains(owner) {
+		for (key, attribute, owner, element) in written.attributes() {
+			if element.tag().eq_ignore_ascii_case("link")
+				&& !loading_links.contains(owner)
+			{
 				continue;
 			}
 			hosts.needed.insert_attribute(
 				element.tag(),
 				attribute,
-				text(key),
+				written.text(key),
 				path,
 			);
 		}

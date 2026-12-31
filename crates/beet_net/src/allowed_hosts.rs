@@ -231,6 +231,24 @@ impl AllowedHost {
 			.unwrap_or(Self::DEFAULT_PORT)
 	}
 
+	/// Its origin over `https:`, as a `Content-Security-Policy` names a source, a
+	/// port other than `443` written out.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// AllowedHost::new("*.example.org:8443")
+	/// 	.origin()
+	/// 	.xpect_eq("https://*.example.org:8443");
+	/// ```
+	pub fn origin(&self) -> String {
+		let host = self.host().url_host();
+		match self.port() {
+			Self::DEFAULT_PORT => format!("https://{host}"),
+			port => format!("https://{host}:{port}"),
+		}
+	}
+
 	/// Whether all that `inner` allows, this allows too.
 	pub fn covers(&self, inner: &AllowedHost) -> bool {
 		self.port() == inner.port() && self.host().covers(&inner.host())
@@ -354,6 +372,9 @@ impl AllowedHostsQuery<'_, '_> {
 	/// The hosts `entity` and everything beneath it reach, `None` where none
 	/// of them declares any.
 	pub fn reached_by(&self, entity: Entity) -> Option<AllowedHosts> {
+		if self.declared.is_empty() {
+			return None;
+		}
 		core::iter::once(entity)
 			.chain(self.children.iter_descendants(entity))
 			.filter_map(|entity| self.declared.get(entity).ok())

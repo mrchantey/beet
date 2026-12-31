@@ -1147,7 +1147,7 @@ mod test {
 		let scripts = listing
 			.parts
 			.extensions
-			.get::<PageScripts>()
+			.get::<VouchedScripts>()
 			.unwrap()
 			.clone();
 		let html = listing.unwrap_str().await;

@@ -468,6 +468,20 @@ impl ResponseParts {
 	/// Returns the status code.
 	pub fn status(&self) -> StatusCode { self.status }
 
+	/// Whether a browser opens this as a page, running the scripts in it.
+	pub fn is_page(&self) -> bool {
+		self.media_types().any(|media| media.holds_scripts())
+	}
+
+	/// Each type this says it is of, a list of them read by a browser as any.
+	pub(crate) fn media_types(&self) -> impl Iterator<Item = MediaType> {
+		self.headers
+			.get_raw(header::ContentType::KEY)
+			.into_iter()
+			.flatten()
+			.flat_map(|types| MediaType::from_accepts(types))
+	}
+
 	/// Use exit code conventions to map a status to an exit code.
 	pub fn status_to_exit_code(&self) -> Result<(), core::num::NonZeroU8> {
 		self.status().to_exit_code()

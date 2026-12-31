@@ -2,16 +2,16 @@
 use crate::prelude::*;
 use bevy::reflect::CreateTypeData;
 
-/// A type that runs the program of the `<script>` it is on itself, so no browser
-/// does: registered as type data (`#[reflect(RunsScript)]`), by which a compile
+/// A type that itself runs the program of the `<script>` it is on, so no browser
+/// does: registered as type data (`#[reflect(ScriptRunner)]`), by which a compile
 /// tells it from a script of the page.
-pub trait RunsScript {}
+pub trait ScriptRunner {}
 
-/// The type data of [`RunsScript`].
+/// The type data of [`ScriptRunner`].
 #[derive(Debug, Clone, Copy)]
-pub struct ReflectRunsScript;
+pub struct ReflectScriptRunner;
 
-impl<T: RunsScript> CreateTypeData<T> for ReflectRunsScript {
+impl<T: ScriptRunner> CreateTypeData<T> for ReflectScriptRunner {
 	fn create_type_data(_input: ()) -> Self { Self }
 }
 
@@ -27,13 +27,13 @@ impl<T: RunsScript> CreateTypeData<T> for ReflectRunsScript {
 /// binary without scripting still loads and saves a scene holding one. A
 /// script is behavior and not content, so it is [`NotRendered`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default, RunsScript)]
+#[reflect(Component, Default, ScriptRunner)]
 #[require(NotRendered)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct RunScript;
 
-impl RunsScript for RunScript {}
+impl ScriptRunner for RunScript {}
 
 /// Names the event a script answers: the child a `bx:event:<event>="source"`
 /// directive lowers to, carrying [`RunScript`] and the source as its
@@ -41,7 +41,7 @@ impl RunsScript for RunScript {}
 /// event runs it when the event reaches the child's parent; an event no
 /// plugin owns leaves it inert.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default, RunsScript)]
+#[reflect(Component, Default, ScriptRunner)]
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[require(RunScript)]
 pub struct OnEvent {
@@ -49,7 +49,7 @@ pub struct OnEvent {
 	pub event: SmolStr,
 }
 
-impl RunsScript for OnEvent {}
+impl ScriptRunner for OnEvent {}
 
 /// An event script runs beside a runtime, a thin one serving a `click`.
 #[cfg(feature = "serde")]

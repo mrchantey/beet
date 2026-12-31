@@ -10,6 +10,7 @@ pub(super) fn own_key_form(
 	visitor: &PdsVisitor,
 	whose: &str,
 ) -> impl Bundle + use<> {
+	const SCRIPT: &str = include_str!("./own_key.js");
 	let key = PdsField::new("Its public half", "key")
 		.with_value(visitor.field("key"))
 		.with_help(
@@ -47,6 +48,6 @@ pub(super) fn own_key_form(
 			{code}
 			<Button variant=ButtonVariant::Filled>"I have kept it, use it"</Button>
 		</form>
-		<script {BeetScript::default()}>{include_str!("./own_key.js")}</script>
+		<script {VouchedScript::new(SCRIPT)}>{SCRIPT}</script>
 	}
 }

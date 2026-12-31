@@ -319,17 +319,17 @@ fn decode_reference(reference: &str) -> Option<char> {
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// html_ext::runs_script("Java&#x53;cript:run()").xpect_true();
-/// html_ext::runs_script("https://example.com/javascript:run").xpect_false();
+/// html_ext::is_unsafe_prose_link("Java&#x53;cript:run()").xpect_true();
+/// html_ext::is_unsafe_prose_link("https://example.com/javascript:run").xpect_false();
 /// ```
-pub fn runs_script(url: &str) -> bool {
+pub fn is_unsafe_prose_link(url: &str) -> bool {
 	// the references of what is dropped or ends a scheme are no typography,
 	// so none [`escape_text`] writes
 	let url = decode_references(scheme_of(url))
 		.replace("&colon;", ":")
 		.replace("&Tab;", "")
 		.replace("&NewLine;", "");
-	is_script(&url) || has_scheme(&url, "data")
+	is_script_address(&url) || has_scheme(&url, "data")
 }
 
 /// Whether `url` is a script, which runs as the page following or framing it:
@@ -339,10 +339,10 @@ pub fn runs_script(url: &str) -> bool {
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// html_ext::is_script(" Java\tScript:run()").xpect_true();
-/// html_ext::is_script("data:image/png;base64,iVBORw0=").xpect_false();
+/// html_ext::is_script_address(" Java\tScript:run()").xpect_true();
+/// html_ext::is_script_address("data:image/png;base64,iVBORw0=").xpect_false();
 /// ```
-pub fn is_script(url: &str) -> bool {
+pub fn is_script_address(url: &str) -> bool {
 	has_scheme(url, "javascript") || has_scheme(url, "vbscript")
 }
 
@@ -387,7 +387,7 @@ pub fn is_boolean_attribute(name: &str) -> bool {
 }
 
 /// Whether the attribute `name` of a `tag` holds an address its element or a
-/// person goes to, so one that must be no script ([`is_script`]).
+/// person goes to, so one that must be no script ([`is_script_address`]).
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -462,8 +462,8 @@ pub fn attribute_runs_script(tag: &str, name: &str, text: &str) -> bool {
 		|| holds_address(tag, name)
 			&& match name.eq_ignore_ascii_case("values") {
 				// an animation's values are a list
-				true => text.split(';').any(is_script),
-				false => is_script(text),
+				true => text.split(';').any(is_script_address),
+				false => is_script_address(text),
 			}
 }
 
@@ -501,7 +501,7 @@ mod test {
 			"vbscript:run",
 			"data:text/html,run",
 		] {
-			(url, runs_script(url)).xpect_eq((url, true));
+			(url, is_unsafe_prose_link(url)).xpect_eq((url, true));
 		}
 		for url in [
 			"",
@@ -512,7 +512,7 @@ mod test {
 			"mailto:javascript@example.com",
 			"at://did:plc:data/org.example.data/self",
 		] {
-			(url, runs_script(url)).xpect_eq((url, false));
+			(url, is_unsafe_prose_link(url)).xpect_eq((url, false));
 		}
 	}
 

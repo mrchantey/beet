@@ -1,7 +1,6 @@
 //! [`ThinPage`]: where a page's head marks it for a thin runtime.
-use crate::prelude::BeetScript;
+use crate::prelude::VouchedScript;
 use beet_core::prelude::*;
-use beet_net::prelude::PageScripts;
 
 /// Marks a page whose package ships a
 /// [`ThinWebRuntime`](super::ThinWebRuntime) and which needs one
@@ -54,8 +53,8 @@ pub struct PageScriptElement {
 	pub src: Option<SmolStr>,
 	/// Its text.
 	pub text: String,
-	/// What it says of itself to the page's policy.
-	pub script: BeetScript,
+	/// The program of a script this one writes into the page.
+	pub written: Option<String>,
 }
 
 impl ThinPage {
@@ -181,18 +180,20 @@ impl PageScriptElement {
 		html
 	}
 
-	/// Vouch for what a browser runs of it from the page itself, a file being its
-	/// address and data nothing.
-	pub(crate) fn vouch(&self, vouched: &mut PageScripts) -> Result {
-		if self.src.is_none()
-			&& matches!(self.r#type, None | Some(ThinPage::MODULE))
+	/// What of it a browser runs from the page itself, `None` where it is a file,
+	/// run by its address, or data.
+	pub(crate) fn vouched(&self) -> Option<VouchedScript> {
+		if self.src.is_some()
+			|| !html_ext::script_type_runs(self.r#type.unwrap_or_default())
 		{
-			vouched.vouch(&self.text)?;
+			return None;
 		}
-		if let Some(held) = &self.script.holds {
-			vouched.vouch(held)?;
+		let script = VouchedScript::new(&self.text);
+		match &self.written {
+			Some(written) => script.with_written(written),
+			None => script,
 		}
-		OK
+		.xsome()
 	}
 }
 
@@ -205,12 +206,13 @@ impl PageLoader {
 		let scripts = self
 			.scripts(boot, false, false)
 			.into_iter()
-			.map(|script| match script.r#type {
+			.map(|script| (script.vouched(), script))
+			.map(|(vouched, script)| match script.r#type {
 				Some(r#type) => rsx! {
-					<script {awaits} {script.script} type=r#type>{script.text}</script>
+					<script {awaits} {vouched} type=r#type>{script.text}</script>
 				},
 				None => rsx! {
-					<script {awaits} {script.script}>{script.text}</script>
+					<script {awaits} {vouched}>{script.text}</script>
 				},
 			})
 			.collect::<Vec<_>>();
@@ -230,9 +232,9 @@ impl PageLoader {
 		use crate::prelude::*;
 		let pre_boot =
 			PreBoot::script(boot, Some(&self.module), is_thin, shortcuts);
-		let (module, script) = match boot {
-			BootPolicy::Immediate => (Some(self.module), default()),
-			_ => (None, BeetScript::holding(self.module)),
+		let (module, written) = match boot {
+			BootPolicy::Immediate => (Some(self.module), None),
+			_ => (None, Some(self.module)),
 		};
 		let typed = |r#type, text| PageScriptElement {
 			r#type: Some(r#type),
@@ -242,7 +244,7 @@ impl PageLoader {
 		[
 			Some(PageScriptElement {
 				text: pre_boot,
-				script,
+				written,
 				..default()
 			}),
 			self.bootstrap

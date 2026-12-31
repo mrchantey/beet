@@ -136,7 +136,7 @@ impl CheckRuntime {
 #[derive(Clone)]
 pub(crate) struct CheckPage {
 	html: String,
-	scripts: PageScripts,
+	scripts: VouchedScripts,
 }
 
 /// A whole document around `body`, rendered through the router's templates so
@@ -158,7 +158,7 @@ pub(crate) fn wasm_page(body: impl Bundle) -> Result<CheckPage> {
 		html: format!(
 			"<!doctype html>\n<html><head><meta charset=\"utf-8\"/></head><body>{body}</body></html>"
 		),
-		scripts: world.get::<PageScripts>(root).cloned().unwrap_or_default(),
+		scripts: world.get::<VouchedScripts>(root).cloned().unwrap_or_default(),
 	}
 	.xok()
 }

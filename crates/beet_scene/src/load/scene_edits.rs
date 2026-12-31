@@ -145,7 +145,7 @@ impl LinkedPackage {
 				.await?;
 		}
 		let shown = patches.shown(path, &compiled.record.body);
-		debug!(
+		info!(
 			"`{path}` written as {} patches, shown as {shown}, in {}",
 			patches.of(path).len(),
 			pds.describe()

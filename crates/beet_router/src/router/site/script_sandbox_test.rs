@@ -46,7 +46,7 @@ async fn every_router_answers_the_document() {
 		.headers
 		.first_raw("cache-control")
 		.unwrap()
-		.xpect_eq("no-store");
+		.xpect_contains("no-store");
 	world
 		.entity_mut(root)
 		.exchange_str(Request::get("/_beet/nothing"))

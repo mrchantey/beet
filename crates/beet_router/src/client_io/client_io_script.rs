@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_ui::prelude::BeetScript;
+use beet_ui::prelude::VouchedScript;
 
 /// Joins the page to the [`ClientIo`] channel of the server that served it
 /// ([`ClientIoRoute`]), an inline `<script>` for a page with no runtime: every
@@ -31,7 +31,7 @@ pub fn ClientIoScript(store_changes: StoreChangesServed) -> Snippet {
 				ClientIoWatch::RUNTIME_ATTRIBUTE,
 				include_str!("./client_io.js")
 			);
-			rsx! { <script {BeetScript::default()}>{body}</script> }
+			rsx! { <script {VouchedScript::new(&body)}>{body}</script> }
 				.any_snippet()
 		}
 	}

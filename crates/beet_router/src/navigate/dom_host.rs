@@ -87,7 +87,7 @@ pub(crate) struct TabHistory(
 
 impl DomHost {
 	/// Load `url` in the tab, the page it shows and the runtime in it given up:
-	/// a navigation the tab's own policy cannot show ([`PagePolicy`]).
+	/// a navigation the tab's own policy cannot show ([`PageSources`]).
 	///
 	/// ## Errors
 	/// Errors outside a tab.

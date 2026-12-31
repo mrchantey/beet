@@ -27,6 +27,10 @@ use core::time::Duration;
 /// no request holds it. A handle naming no account, or an account with no
 /// home or no release of it, answers `404`.
 ///
+/// A hosted page is of the host's own origin, so its package's script files and
+/// runtime run with all that origin's access, the host's storage and sessions
+/// among it: a host keeping any there serves handles from an origin of their own.
+///
 /// ```bsx
 /// <Router><ServeHandles/>..</Router>
 /// ```

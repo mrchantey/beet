@@ -675,7 +675,8 @@ impl<'a> MdTreeBuilder<'a> {
 			Event::Start(
 				Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. },
 			) => {
-				let attributes = match html_ext::runs_script(&dest_url) {
+				let attributes = match html_ext::is_unsafe_prose_link(&dest_url)
+				{
 					true => vec![],
 					false => vec![str_attr("href", &dest_url)],
 				};

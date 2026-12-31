@@ -75,6 +75,7 @@
 use beet_core::prelude::*;
 
 mod body_components;
+mod body_elements;
 mod cfg_prune;
 #[cfg(all(test, feature = "json"))]
 mod conformance;
@@ -91,6 +92,7 @@ mod template_builder;
 mod unregistered_report;
 
 pub use body_components::*;
+pub(crate) use body_elements::*;
 pub(crate) use cfg_prune::*;
 pub use dynamic_template::*;
 pub use loader::LoadTemplateSerde;

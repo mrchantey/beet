@@ -21,14 +21,17 @@ impl CaptureWorklet {
 
 	/// Load it into `context`: from the page's origin, else, on a page no beet
 	/// router answers, from a `blob:` of its own.
+	///
+	/// ## Errors
+	/// Errors with why the served file did not load, where neither does.
 	#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
 	pub(crate) async fn load(context: &web_sys::AudioContext) -> Result {
 		use wasm_bindgen_futures::JsFuture;
 		let worklet = context.audio_worklet().map_jserr()?;
 		let served = worklet.add_module(&Self::file().src()).map_jserr()?;
-		if JsFuture::from(served).await.is_ok() {
+		let Err(refused) = JsFuture::from(served).await.map_jserr() else {
 			return Ok(());
-		}
+		};
 		let options = web_sys::BlobPropertyBag::new();
 		options.set_type(MediaType::Javascript.as_str());
 		let blob = web_sys::Blob::new_with_str_sequence_and_options(
@@ -43,7 +46,7 @@ impl CaptureWorklet {
 			Err(err) => Err(err),
 		};
 		web_sys::Url::revoke_object_url(&url).map_jserr()?;
-		added?;
-		Ok(())
+		// a page's policy refuses every `blob:`, so its own refusal says nothing
+		added.map(|_| ()).map_err(|_| refused)
 	}
 }

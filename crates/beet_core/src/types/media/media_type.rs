@@ -274,14 +274,16 @@ impl MediaType {
 
 	/// Parse a media type from a content-type string.
 	///
-	/// Strips parameters like `; charset=utf-8` before matching.
+	/// Strips parameters like `; charset=utf-8` before matching, in any case,
+	/// as a browser does.
 	pub fn from_content_type(content_type: &str) -> Self {
 		let raw = content_type
 			.split(';')
 			.next()
 			.unwrap_or(content_type)
-			.trim();
-		match raw {
+			.trim()
+			.to_ascii_lowercase();
+		match raw.as_str() {
 			// the Office types first, since their long names carry `xml`
 			val if val.contains(Self::DOCX) => MediaType::Docx,
 			val if val.contains(Self::XLSX) => MediaType::Xlsx,
@@ -719,7 +721,7 @@ impl MediaType {
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
-	/// MediaType::from_content_type("text/ecmascript; charset=utf-8")
+	/// MediaType::from_content_type("Text/ECMAScript; charset=utf-8")
 	/// 	.is_script()
 	/// 	.xpect_true();
 	/// MediaType::Json.is_script().xpect_false();
@@ -727,9 +729,7 @@ impl MediaType {
 	pub fn is_script(&self) -> bool {
 		let name = match self {
 			MediaType::Javascript => return true,
-			MediaType::Other(name) => {
-				name.split(';').next().unwrap_or_default().trim()
-			}
+			MediaType::Other(name) => Self::essence(name),
 			_ => return false,
 		};
 		let Some((kind, name)) = name.split_once('/') else {
@@ -760,20 +760,20 @@ impl MediaType {
 		match self {
 			MediaType::Html | MediaType::Svg | MediaType::Xml => true,
 			MediaType::Other(name) => {
-				let name = name.split(';').next().unwrap_or_default().trim();
+				let name = Self::essence(name);
 				name.ends_with("+xml") || name.ends_with("/xml")
 			}
 			_ => false,
 		}
 	}
 
-	/// This type, a [script](Self::is_script)'s as plain bytes: how a file
-	/// whoever asked put there is answered, so no page of the origin runs it.
-	pub fn without_script(self) -> Self {
-		match self.is_script() {
-			true => MediaType::Bytes,
-			false => self,
-		}
+	/// The type `name` names less its parameters, in lowercase.
+	fn essence(name: &str) -> String {
+		name.split(';')
+			.next()
+			.unwrap_or_default()
+			.trim()
+			.to_ascii_lowercase()
 	}
 
 	/// Whether this is a raster image format suitable for vision model input.
@@ -868,6 +868,19 @@ mod test {
 	#[crate::test]
 	fn from_content_type_html() {
 		MediaType::from_content_type("text/html").xpect_eq(MediaType::Html);
+	}
+
+	/// A type is read in any case, as a browser reads it.
+	#[crate::test]
+	fn reads_any_case() {
+		MediaType::from_content_type("Application/JavaScript")
+			.xpect_eq(MediaType::Javascript);
+		MediaType::from_content_type("TEXT/HTML; Charset=UTF-8")
+			.xpect_eq(MediaType::Html);
+		MediaType::other("Text/ECMAScript").is_script().xpect_true();
+		MediaType::other("Application/XHTML+XML")
+			.holds_scripts()
+			.xpect_true();
 	}
 
 	#[crate::test]

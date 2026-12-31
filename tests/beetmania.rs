@@ -178,7 +178,7 @@ async fn a_page_holds_its_loader() {
 		.xpect_contains(PreBoot::GLOBAL)
 		.xpect_contains("import(\\\"/runtime/beet-ui/browser/main.js")
 		.xpect_contains(
-			">serve --entry=main.bsx --package=http:package --page-policy= --server=dom<",
+			">serve --entry=main.bsx --package=http:package --page-sources= --server=dom<",
 		)
 		.xnot()
 		.xpect_contains("await import(\"/runtime/beet-ui");
@@ -224,17 +224,13 @@ async fn terminal_renders_full_layout() {
 
 /// Each page carries a policy naming the hosts it needs of those the site
 /// declares, so a browser refuses any other: the home page only its own
-/// origin, and a post, whose picture is only known as it renders, any of them.
+/// origin, and a post that names no picture, its comments' avatars' too.
 #[beet::test]
 async fn a_page_reaches_the_hosts_it_needs() {
 	let (mut world, _root, router) = site_world().await;
 	for (path, hosts) in [
 		("/", ""),
-		// its layout's header shows whatever picture its frontmatter names
-		(
-			"/blog/welcome-to-beetmania",
-			" https://beetmania.beet.org https://cdn.bsky.app",
-		),
+		("/blog/welcome-to-beetmania", " https://cdn.bsky.app"),
 	] {
 		world
 			.entity_mut(router)

@@ -64,7 +64,7 @@ pub fn StaticPlayer(
 			<audio src={audio} preload="auto" {StaticForm}>
 				<track kind="captions" src={cues}/>
 			</audio>
-			<script {(StaticForm, BeetScript::default())}>{script}</script>
+			<script {(StaticForm, VouchedScript::new(script))}>{script}</script>
 		</figure>
 	}
 	.xok()

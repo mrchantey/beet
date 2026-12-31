@@ -54,11 +54,11 @@ pub enum FacetFeature {
 impl FacetFeature {
 	/// Where the range links to: a link's own uri, a mention's profile and a
 	/// hashtag's search in the Bluesky web app, `None` for an unknown feature
-	/// and for a link that would run a script ([`html_ext::runs_script`]).
+	/// and for a link that would run a script ([`html_ext::is_unsafe_prose_link`]).
 	pub fn href(&self) -> Option<String> {
 		match self {
 			Self::Link { uri } => {
-				(!html_ext::runs_script(uri)).then(|| uri.to_string())
+				(!html_ext::is_unsafe_prose_link(uri)).then(|| uri.to_string())
 			}
 			Self::Mention { did } => {
 				Some(format!("{}/profile/{did}", FeedPost::WEB_APP))

@@ -141,6 +141,7 @@ impl Plugin for RouterPlugin {
 		{
 			app.register_type::<ScriptSandbox>()
 				.install(beet_av::prelude::CaptureWorklet::file())
+				.install(IslandScript::library())
 				.install(IslandScript::adapter());
 			match SandboxDocument::default().file() {
 				Ok(file) => {

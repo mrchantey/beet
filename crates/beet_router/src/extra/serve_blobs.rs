@@ -41,7 +41,10 @@ pub fn ServeBlobs(
 	/// purge. Unset serves with no cache header (a live dev mount).
 	cache: Option<Duration>,
 	/// Answer the store protocol's writes, `PUT` and `DELETE` on a path or a
-	/// folder, into the served store.
+	/// folder, into the served store, a script file then read back as plain bytes:
+	/// a page of the origin runs none somebody put there. A store knows no file's
+	/// author, so a read only mount over one another mount writes does not know
+	/// to, and is for files the package's author put there alone.
 	#[prop(default)]
 	write: bool,
 ) -> impl Bundle {
@@ -185,7 +188,7 @@ pub(crate) async fn ServeBlobsHandler(
 			)
 			.await?;
 			match write {
-				true => without_script(response),
+				true => response.without_script(),
 				false => response,
 			}
 			.xok()
@@ -203,16 +206,6 @@ pub(crate) async fn ServeBlobsHandler(
 			format!("the store protocol has no `{method}`"),
 		)
 		.into()),
-	}
-}
-
-/// `response` with a script's type made plain bytes.
-fn without_script(response: Response) -> Response {
-	match response.headers.get::<header::ContentType>() {
-		Some(Ok(media_type)) if media_type.is_script() => {
-			response.with_content_type(media_type.without_script())
-		}
-		_ => response,
 	}
 }
 

@@ -91,7 +91,7 @@ use beet_ui::prelude::*;
 ///
 /// A page a policy bounds ([`AllowedHostsPolicy`]) tells its runtime which
 /// hosts it was served with, since a tab holding edits its server lacks would
-/// work out others ([`BootstrapConfig::page_policy`]).
+/// work out others ([`BootstrapConfig::page_sources`]).
 ///
 /// ```bsx
 /// <Wasm package="/package" server="dom"/>
@@ -123,7 +123,7 @@ pub fn Wasm(
 	route: SmolStr,
 	store_changes: StoreChangesServed,
 	page: PageRuntimeQuery,
-	policies: PagePolicyQuery,
+	sources: PageSourcesQuery,
 ) -> Result<impl Bundle> {
 	let named = runtime.is_some() || entry.is_some();
 	let page_mount = page.mount();
@@ -142,9 +142,8 @@ pub fn Wasm(
 			let source_origin = page.commits_files();
 			let url_mount =
 				page_mount.as_ref().map(|mount| mount.as_str().into());
-			let page_policy = policies
-				.get(page.context()?.route())?
-				.map(|policy| policy.to_launch());
+			let page_sources =
+				sources.get(page.context()?.route())?.to_launch();
 			let launch = match (page.repo(), &package) {
 				// served from records: the tab boots the same release by
 				// record, through the repo the page's mount publishes
@@ -153,7 +152,7 @@ pub fn Wasm(
 					watch,
 					source_origin,
 					url_mount,
-					page_policy,
+					page_sources,
 					..repo.launch_at(url, BootstrapConfig::get())?
 				},
 				_ => BootstrapConfig {
@@ -167,7 +166,7 @@ pub fn Wasm(
 					watch,
 					source_origin,
 					url_mount,
-					page_policy,
+					page_sources,
 					..BootstrapConfig::get().served_launch()
 				},
 			};

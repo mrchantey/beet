@@ -85,6 +85,13 @@ impl CacheHeaders {
 		}
 	}
 
+	/// `response`, kept for good by whoever asked, its address naming what it
+	/// holds.
+	pub fn forever(response: Response) -> Response {
+		response
+			.with_header("cache-control", "public, max-age=31536000, immutable")
+	}
+
 	/// `response`, stored by no cache whatever policy it declared.
 	pub fn never(mut response: Response) -> Response {
 		response

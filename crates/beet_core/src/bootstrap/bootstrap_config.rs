@@ -112,8 +112,8 @@ pub struct BootstrapConfig {
 	/// The hosts the page this launch boots in may fetch from, comma
 	/// separated, as the `Content-Security-Policy` it was served under names
 	/// them, empty for its own origin alone: a tab keeps that policy whatever
-	/// its own copy of the package says. Unset where no policy bounds the page.
-	pub page_policy: Option<SmolStr>,
+	/// its own copy of the package says. Unset where nothing bounds the page.
+	pub page_sources: Option<SmolStr>,
 	/// Which of the entry's servers to start, ie `cli,http`.
 	pub server: Option<ServerFilter>,
 	/// The route a terminal or an ssh session opens at.
@@ -158,7 +158,7 @@ impl Default for BootstrapConfig {
 			watch: false,
 			source_origin: false,
 			url_mount: None,
-			page_policy: None,
+			page_sources: None,
 			server: None,
 			path: None,
 			host: None,
@@ -194,7 +194,7 @@ impl BootstrapConfig {
 	/// The knobs a server writes into a page for the runtime it boots there, as
 	/// flags, which nobody types.
 	pub const PAGE_KNOBS: [&'static str; 3] =
-		["source-origin", "url-mount", "page-policy"];
+		["source-origin", "url-mount", "page-sources"];
 
 	/// Parse this process's argv, with the `BEET_*` environment as the fallback for
 	/// every field argv did not set. Strict: a malformed value errors.
@@ -586,7 +586,7 @@ impl BootstrapConfig {
 		push("package_cid", shown(self.package_cid.as_ref()));
 		push("replica", shown(self.replica.as_ref()));
 		push("url_mount", shown(self.url_mount.as_ref()));
-		push("page_policy", shown(self.page_policy.as_ref()));
+		push("page_sources", shown(self.page_sources.as_ref()));
 		push("server", shown(self.server.as_ref()));
 		push("path", shown(self.path.as_ref()));
 		push("host", shown(self.host.as_ref()));
@@ -646,7 +646,7 @@ impl BootstrapConfig {
 	/// (the bind address, the ports, the stage) rides env.
 	///
 	/// The dev-harness fields (`entry`, `watch`, `source_origin`, `url_mount`,
-	/// `page_policy`, `tls_dir`, `headless`, `screenshot*`) belong to neither deploy channel and
+	/// `page_sources`, `tls_dir`, `headless`, `screenshot*`) belong to neither deploy channel and
 	/// are dropped: a deploy has no use for them, and a deployed process probes
 	/// its package store for the entry rather than being told.
 	pub fn split_channels(self) -> (Self, Self) {
@@ -846,7 +846,7 @@ mod test {
 			watch: true,
 			source_origin: true,
 			url_mount: Some("/@beetmania.beet.org".into()),
-			page_policy: Some("example.org,*.example.com:8443".into()),
+			page_sources: Some("example.org,*.example.com:8443".into()),
 			server: Some(ServerFilter::new("http,ssh")),
 			path: Some("/docs".into()),
 			host: Some("0.0.0.0".parse().unwrap()),
@@ -890,13 +890,14 @@ mod test {
 	/// A page allowed its own origin alone says so, where one no policy bounds
 	/// says nothing.
 	#[crate::test]
-	fn an_empty_page_policy_is_said() {
+	fn empty_page_sources_are_said() {
 		let config = BootstrapConfig {
-			page_policy: Some("".into()),
+			page_sources: Some("".into()),
 			..default()
 		};
 		let argv = BootstrapConfig::script_argv(&config.to_script("").unwrap());
-		argv.clone().xpect_eq(vec![SmolStr::from("--page-policy=")]);
+		argv.clone()
+			.xpect_eq(vec![SmolStr::from("--page-sources=")]);
 		BootstrapConfig::parse(&CliArgs::parse_tokens(argv).params, &|_| None)
 			.unwrap()
 			.xpect_eq(config);

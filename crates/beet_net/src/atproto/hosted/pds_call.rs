@@ -291,7 +291,8 @@ impl PdsAnswer {
 	/// and never to run or show, a script's among them answered as plain bytes:
 	/// a page of this origin may name it, whatever policy these arrive with.
 	pub fn bytes(bytes: impl Into<Body>, media: MediaType) -> Response {
-		Response::ok_body(bytes, media.without_script())
+		Response::ok_body(bytes, media)
+			.without_script()
 			.with_header("x-content-type-options", "nosniff")
 			.with_header(
 				"content-security-policy",
@@ -368,6 +369,9 @@ mod test {
 		};
 		media("text/javascript").xpect_eq(MediaType::Bytes);
 		media("application/javascript").xpect_eq(MediaType::Bytes);
+		// a browser reads a type in any case, and the last of a list
+		media("Text/JavaScript").xpect_eq(MediaType::Bytes);
+		media("farm/plan, text/ecmascript").xpect_eq(MediaType::Bytes);
 		media("image/png").xpect_eq(MediaType::Png);
 	}
 }

@@ -12,8 +12,8 @@
 //! compile where a document it serves needs a host its [`AllowedHosts`] lack,
 //! naming the host and what needs it, so no package's widget adds a host to
 //! a site unseen. A script file of another site runs with all its page's access,
-//! so one refuses the compile wherever its site is not declared, a site bounding
-//! nothing too.
+//! so one refuses the compile wherever its site is not among those
+//! [`AllowedHosts`], a site bounding nothing else too.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -50,7 +50,7 @@ impl ReachesHosts for DocMeta {
 			.video_url
 			.as_ref()
 			.and_then(DocMeta::youtube_id)
-			.map(|_| "www.youtube.com");
+			.map(|_| DocMeta::YOUTUBE_PLAYER_HOST);
 		let picture = self.social_image_url();
 		let picture = picture.as_ref().and_then(|url| url.host());
 		player
@@ -350,6 +350,9 @@ impl DocumentHosts {
 		value: Option<&str>,
 		document: &FwdPath,
 	) {
+		// a browser reads either in any case
+		let (tag, key) = (tag.to_ascii_lowercase(), key.to_ascii_lowercase());
+		let (tag, key) = (tag.as_str(), key.as_str());
 		let loads = matches!(
 			(tag, key),
 			(
@@ -362,7 +365,9 @@ impl DocumentHosts {
 			) | ("img" | "source", "srcset")
 				| ("video", "poster")
 				| ("object", "data")
-				| ("link", "href")
+				// an svg's script names its file so
+				| ("link" | "script", "href")
+				| ("script", "xlink:href")
 		);
 		if !loads {
 			return;
@@ -389,7 +394,7 @@ impl DocumentHosts {
 					if tag == "script" {
 						self.push_script(ScriptNeed {
 							host: host.clone(),
-							src: Self::script_src(url),
+							src: Self::script_src(&host, url),
 							needed_by: needed_by.clone(),
 						});
 					}
@@ -403,15 +408,19 @@ impl DocumentHosts {
 		}
 	}
 
-	/// The absolute web `url` of a script file as a policy names it: over
-	/// `https:`, less its query, a character that would end it encoded, and
+	/// The absolute web `url` of a script file of `host` as a policy names it:
+	/// over `https:`, less its query, a character that would end it encoded, and
 	/// with no file named, one no address matches, since a policy reads an
 	/// address ending in `/` as all beneath it.
-	fn script_src(url: &str) -> SmolStr {
-		let rest = url.split_once("//").map_or(url, |(_, rest)| rest);
-		let rest = rest.split(['?', '#']).next().unwrap_or_default();
-		let (site, path) = rest.split_once('/').unwrap_or((rest, ""));
-		let path = path
+	fn script_src(host: &AllowedHost, url: &str) -> SmolStr {
+		let path = url
+			.split_once("//")
+			.map_or(url, |(_, rest)| rest)
+			.split(['?', '#'])
+			.next()
+			.and_then(|rest| rest.split_once('/'))
+			.map(|(_, path)| path)
+			.unwrap_or_default()
 			.replace(';', "%3B")
 			.replace(',', "%2C")
 			.replace(char::is_whitespace, "%20");
@@ -419,7 +428,7 @@ impl DocumentHosts {
 			true => format!("{path}index"),
 			false => path,
 		};
-		format!("https://{site}/{file}").into()
+		format!("{}/{file}", host.origin()).into()
 	}
 
 	/// The host an absolute web url names, one with no scheme of its own, or
@@ -548,21 +557,25 @@ impl PageHosts {
 	}
 
 	/// Refuse the script files of other sites the documents a site in `site`
-	/// serves name, `served`, where it declares no host at all.
+	/// serves name, `served`, that are of none it declares, `declared`.
 	fn refuse_scripts<'a>(
 		site: &FwdPath,
+		declared: Option<&AllowedHosts>,
 		served: impl IntoIterator<Item = &'a DocumentHosts>,
 	) -> Result {
 		let scripts = served
 			.into_iter()
 			.flat_map(|hosts| &hosts.scripts)
+			.filter(|script| {
+				!declared.is_some_and(|declared| declared.covers(&script.host))
+			})
 			.map(|script| format!("- `{}`, {}", script.src, script.needed_by))
 			.collect::<Vec<_>>();
 		if scripts.is_empty() {
 			return OK;
 		}
 		bevybail!(
-			"the pages of the site in `{site}` run script files of other sites, which run in the page with all of its access, so a browser blocks each its site does not declare:\n{}\nDeclare the sites on its router, ie `<Router {{(AllowedHostsPolicy, AllowedHosts{{hosts:[\"example.org\"]}})}}>`, or serve the file from the package.",
+			"the pages of the site in `{site}` run script files of other sites, which run in the page with all of its access, so a browser blocks each its site does not declare:\n{}\nDeclare the sites on its router, ie `<Router {{AllowedHosts{{hosts:[\"example.org\"]}}}}>`, or serve the file from the package.",
 			scripts.join("\n")
 		)
 	}
@@ -623,8 +636,8 @@ impl PackageMeta for PageHosts {
 				.is_some_and(|scene| scene.served.is_bounded);
 			is_bounded |= bounds;
 			let limit =
-				bounds.then(|| hosts.get(&site)?.declared.clone()).flatten();
-			if limit.is_some() {
+				hosts.get(&site).and_then(|hosts| hosts.declared.clone());
+			if bounds && limit.is_some() {
 				Self::refuse_unfound(
 					&site,
 					&served,
@@ -646,22 +659,26 @@ impl PackageMeta for PageHosts {
 				})
 				.collect::<Result<Vec<_>>>()?;
 			let pages = own.chain(of_dependencies).collect::<Vec<_>>();
+			let needed = pages.iter().map(|(_, hosts)| hosts);
 			match limit {
-				Some(limit) => {
-					Self::refuse_beyond(
-						&site,
-						&limit,
-						pages.iter().map(|(_, hosts)| hosts),
-					)?;
-					declared.extend(pages.into_iter().map(|(path, _)| path));
+				Some(limit) if bounds => {
+					Self::refuse_beyond(&site, &limit, needed)?
 				}
-				None if served.is_empty() => {}
-				None => undeclared.push((site, pages)),
+				_ if served.is_empty() => continue,
+				Some(limit) => {
+					Self::refuse_scripts(&site, Some(&limit), needed)?
+				}
+				None => {
+					undeclared.push((site, pages));
+					continue;
+				}
 			}
+			declared.extend(pages.into_iter().map(|(path, _)| path));
 		}
 		for (site, pages) in &undeclared {
 			Self::refuse_scripts(
 				site,
+				None,
 				pages
 					.iter()
 					.filter(|(path, _)| !declared.contains(path))
@@ -837,11 +854,13 @@ mod test {
 			),
 			("https://a.example", "https://a.example/index"),
 			("https://a.example/lib/", "https://a.example/lib/index"),
+			("https://A.example:/b.js", "https://a.example/b.js"),
+			("https://farmer@a.example/b.js", "https://a.example/b.js"),
 		] {
 			let mut hosts = DocumentHosts::default();
 			hosts.insert_attribute(
-				"script",
-				"src",
+				"SCRIPT",
+				"Src",
 				Some(src),
 				&FwdPath::new("page.bsx").unwrap(),
 			);

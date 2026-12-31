@@ -1,4 +1,4 @@
-//! [`PageScripts`]: the inline scripts of a page that a rule lets run.
+//! [`VouchedScripts`]: the inline scripts of a page that a rule lets run.
 use beet_core::prelude::*;
 
 /// The inline scripts of a page beet itself wrote, each by its digest, which the
@@ -20,14 +20,14 @@ use beet_core::prelude::*;
 /// response
 /// 	.parts
 /// 	.extensions
-/// 	.get_or_default::<PageScripts>()
+/// 	.get_or_default::<VouchedScripts>()
 /// 	.vouch("run()")
 /// 	.unwrap();
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component)]
-pub struct PageScripts(Vec<SmolStr>);
+pub struct VouchedScripts(Vec<SmolStr>);
 
-impl PageScripts {
+impl VouchedScripts {
 	/// Vouch for the inline script `text`, exactly as the page holds it.
 	///
 	/// ## Errors

@@ -3,7 +3,6 @@
 use super::IslandControl;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use bevy::platform::sync::LazyLock;
 
 /// What a browser runs for a page's beet managed controls
@@ -16,13 +15,12 @@ use bevy::platform::sync::LazyLock;
 /// island shows and says why on the console.
 ///
 /// fixi is vendored unchanged, its version, source, digest and license in
-/// `fixi/mod.rs`. The [`ServerIslands`] route serves it from the page's own
-/// origin at [`src`](Self::src), immutable, the page's tag naming its integrity so the
-/// browser refuses any other bytes.
+/// `fixi/mod.rs`, the page's tag naming its integrity so the browser refuses any
+/// other bytes.
 ///
 /// A page holding a managed control carries the two tags once, at the end
-/// of its body: fixi, deferred, then the [`adapter`](Self::adapter), a file
-/// every router answers. A booted tab painting a control on a page that carried
+/// of its body: fixi, deferred ([`library`](Self::library)), then the
+/// [`adapter`](Self::adapter), each a file every router answers. A booted tab painting a control on a page that carried
 /// none loads the adapter itself (`IslandScript::ensure`, wasm), which then
 /// loads fixi and scans the document fixi's own load listener missed.
 ///
@@ -44,20 +42,19 @@ impl IslandScript {
 		"sha256-rPuE58bCyMrZ37o4bByX4epgBA1bAeTylp7TxOXVh90=";
 	/// The vendored library.
 	pub const FIXI: &'static str = include_str!("./fixi.js");
-	/// The library's segment under [`ServerIsland::PREFIX`], reserved from
-	/// island names.
-	pub const FILE: &'static str = "fixi.js";
 	/// The global the adapter installs under, once per document.
 	pub const GLOBAL: &'static str = "beetIslands";
 
-	/// Where a page loads fixi from, versioned so a new version is a new url.
-	pub fn src() -> String {
-		format!(
-			"/{}/{}?v={}",
-			ServerIsland::PREFIX,
-			Self::FILE,
-			Self::VERSION
-		)
+	/// The library, fixi unchanged.
+	pub fn library() -> BeetFile {
+		BeetFile::new("fixi.js", MediaType::Javascript, Self::FIXI)
+	}
+
+	/// The library's address.
+	pub fn library_src() -> SmolStr {
+		static SRC: LazyLock<SmolStr> =
+			LazyLock::new(|| IslandScript::library().src());
+		SRC.clone()
 	}
 
 	/// The adapter, its constants before `island_adapter.js`.
@@ -67,7 +64,7 @@ impl IslandScript {
 			 const HEADER={:?};const PAGE_LOAD={:?};const MANAGED={:?};\
 			 const OPTIONAL_TARGET={:?};const TRANSITION={:?};const OPS={:?};\n{}",
 			Self::GLOBAL,
-			Self::src(),
+			Self::library_src().as_str(),
 			Self::INTEGRITY,
 			ServerIsland::HEADER,
 			IslandControl::PAGE_LOAD,
@@ -87,16 +84,9 @@ impl IslandScript {
 		SRC.clone()
 	}
 
-	/// The library as the island route answers it, cached for good since
-	/// its url names its version.
-	pub(crate) fn respond() -> Response {
-		Response::ok_body(Self::FIXI, MediaType::Javascript)
-			.with_header("cache-control", "public, max-age=31536000, immutable")
-	}
-
 	/// The page's two tags, fixi then the adapter.
 	pub(crate) fn tags() -> impl Bundle {
-		let src = Self::src();
+		let src = Self::library_src();
 		let integrity = Self::INTEGRITY;
 		let adapter = Self::adapter_src();
 		rsx! {
@@ -185,9 +175,7 @@ mod test {
 		IslandScript::adapter()
 			.body()
 			.as_ref()
-			.xpect_contains(
-				"const FIXI_SRC=\"/_server-islands/fixi.js?v=0.9.4\";",
-			)
+			.xpect_contains("const FIXI_SRC=\"/_beet/fixi.js?v=")
 			.xpect_contains("const HEADER=\"beet-island\";")
 			.xpect_contains("const PAGE_LOAD=\"beet:page-load\";")
 			.xpect_contains("if (globalThis[GLOBAL]) return;");
@@ -206,6 +194,7 @@ mod test {
 mod browser_test {
 	use super::*;
 	use beet_net::prelude::webdriver::*;
+	use beet_net::prelude::*;
 	use std::sync::Arc;
 	use std::sync::atomic::AtomicUsize;
 	use std::sync::atomic::Ordering;
@@ -221,7 +210,7 @@ mod browser_test {
 			"<!DOCTYPE html><html><head><title>islands</title></head><body>{body}\
 			 <script src=\"{}\" integrity=\"{}\" defer data-beet-fixi></script>\
 			 <script src=\"{}\" data-beet-islands></script></body></html>",
-			IslandScript::src(),
+			IslandScript::library_src(),
 			IslandScript::INTEGRITY,
 			IslandScript::adapter_src()
 		)
@@ -453,7 +442,7 @@ mod browser_test {
 		page.evaluate(&format!(
 			"performance.getEntriesByType('resource').every(entry => entry.name.startsWith(location.origin)) \
 			 && performance.getEntriesByType('resource').some(entry => entry.name.endsWith({:?}))",
-			IslandScript::src()
+			IslandScript::library_src()
 		))
 		.await
 		.unwrap()
