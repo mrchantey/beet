@@ -3,7 +3,6 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
 use beet_thread::prelude::*;
-use beet_ui::prelude::DocMeta;
 
 const PROMPT: &str = r#"
 You are a testing agent. Perform these steps in order using the provided tools:

@@ -10,7 +10,7 @@ pub struct OoxmlPlugin;
 
 impl Plugin for OoxmlPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(StylePlugin, DocMetaPlugin, FormulaPlugin)>()
+		app.install_types::<(StylePlugin, PageMetaPlugin, FormulaPlugin)>()
 			.install((
 				WordParser::default(),
 				WordRenderer,

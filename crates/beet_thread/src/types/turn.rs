@@ -499,7 +499,6 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// A person, posting `seed` first if given, taking turns when `typing`.
 	fn person(seed: Option<&str>, typing: bool) -> impl Bundle {

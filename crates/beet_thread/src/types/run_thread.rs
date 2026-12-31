@@ -184,7 +184,6 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// The folder every scene keeps its thread records under.
 	const RECORDS: FwdPath = fwd_path!("threads");

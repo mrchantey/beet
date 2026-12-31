@@ -2,7 +2,6 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "action")]
 use beet_scene::prelude::*;
-use beet_ui::prelude::*;
 use bevy::ecs::system::SystemParam;
 
 /// What an authored actor is written with, taken off its entity once the

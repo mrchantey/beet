@@ -16,6 +16,7 @@ use crate::prelude::*;
 #[reflect(Component, LexiconDef)]
 // read field by field, as authored: no `ReflectDeserialize`
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", reflect(Frontmatter))]
 pub struct AtprotoIdentity {
 	/// The name the account is known by, ie `beetmania.beet.org`.
 	pub handle: SmolStr,

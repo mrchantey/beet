@@ -13,12 +13,13 @@ use core::any::TypeId;
 
 /// The scene meta of one document's body: its skeleton spawned in a
 /// throwaway world holding only the components with [`SceneMeta`] type data,
-/// the first of each [frontmatter](ReflectFrontmatter) component outside a
-/// `<template>` hoisted onto the meta entity as declared, every apply run in
-/// body order, and the meta entity read back as a record, with the
-/// [`Imports`] its references make. A frontmatter component with an apply of
-/// its own hoists by that apply alone, and a type the package declares by its
-/// schema ([`DefIds::declared`]) hoists as written, from the document's root.
+/// each [frontmatter](ReflectFrontmatter) component of its root hoisted onto
+/// the meta entity as declared, every apply run in body order, and the meta
+/// entity read back as a record, with the [`Imports`] its references make. A
+/// frontmatter component with an apply of its own hoists by that apply alone,
+/// and a type the package declares by its schema ([`DefIds::declared`]) hoists
+/// from the root as written. One on any other entity is that entity's own, ie
+/// the metadata of a route an entry declares, and says nothing of the document.
 ///
 /// A scene's meta is a function of its own body, so the same hoist serves the
 /// compiler and a runtime writing an edit, which holds no parser: an edited
@@ -110,12 +111,13 @@ impl<'a> SceneMetaHoist<'a> {
 
 		// only the components taking part in compilation, so no other hook
 		// runs, the eagerest runtime any type needs, the folders its
-		// derivations write into, and the first of each frontmatter
-		// component outside a `<template>`, read off the values alone
+		// derivations write into, and the root's frontmatter, read off the
+		// values alone
 		let in_templates = Self::in_templates(body);
+		let root = Self::root(body);
 		let mut applies = Vec::new();
 		let mut frontmatter =
-			Vec::<(TypeId, ReflectComponent, Box<dyn PartialReflect>)>::new();
+			Vec::<(ReflectComponent, Box<dyn PartialReflect>)>::new();
 		// what each entity binds, and those holding what follows a binding
 		let mut bounds = Vec::<(&EntityKey, RuntimeNeed)>::new();
 		let mut followers = HashSet::<EntityKey>::default();
@@ -151,12 +153,9 @@ impl<'a> SceneMetaHoist<'a> {
 				let Some(apply) = registration.data::<ReflectSceneMeta>()
 				else {
 					if registration.data::<ReflectFrontmatter>().is_some()
-						&& !in_templates.contains(key)
-						&& !frontmatter.iter().any(|(type_id, ..)| {
-							*type_id == registration.type_id()
-						}) {
+						&& root == Some(key)
+					{
 						frontmatter.push((
-							registration.type_id(),
 							Self::frontmatter_component(registration).map_err(
 								|err| SceneMetaError::new(key.clone(), err),
 							)?,
@@ -220,7 +219,7 @@ impl<'a> SceneMetaHoist<'a> {
 		);
 
 		let meta = world.spawn_empty().id();
-		for (_, component, reflected) in frontmatter {
+		for (component, reflected) in frontmatter {
 			component.insert(
 				&mut world.entity_mut(meta),
 				reflected.as_ref(),
@@ -283,10 +282,8 @@ impl<'a> SceneMetaHoist<'a> {
 		let mut record =
 			Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)?;
 		// a declared type reflects nothing, so its value is copied as it is
-		for (def, value) in body
-			.entities
-			.values()
-			.next()
+		for (def, value) in root
+			.and_then(|root| body.entities.get(root))
 			.into_iter()
 			.flat_map(|root| root.iter())
 			.filter_map(|(name, value)| {
@@ -507,7 +504,8 @@ impl<'a> SceneMetaHoist<'a> {
 	/// makes, `kind` its entity's: an [`Instance`]'s is its entity's, a
 	/// derivation's ([`DerivedOutput`]) lazy, since it reads its sources as
 	/// it derives and never as its document loads, as is that of any type
-	/// marked [`ReflectLazyReferences`], and any other eager.
+	/// marked [`ReflectLazyReferences`]. [Frontmatter](ReflectFrontmatter) only
+	/// names a document, ie its author, so that is lazy too. Any other is eager.
 	pub(crate) fn edge_kind(
 		registration: &bevy_reflect::TypeRegistration,
 		kind: ImportKind,
@@ -516,11 +514,24 @@ impl<'a> SceneMetaHoist<'a> {
 			kind
 		} else if registration.data::<ReflectDerivedOutput>().is_some()
 			|| registration.data::<ReflectLazyReferences>().is_some()
+			|| registration.data::<ReflectFrontmatter>().is_some()
 		{
 			ImportKind::Lazy
 		} else {
 			ImportKind::Eager
 		}
+	}
+
+	/// The key of the document's root, whose components are its metadata: its
+	/// first entity that is no other's child or attribute.
+	pub(crate) fn root(body: &SceneBody) -> Option<&EntityKey> {
+		body.entities
+			.iter()
+			.find(|(_, entity)| {
+				entity.key_of::<ChildOf>().is_none()
+					&& entity.key_of::<AttributeOf>().is_none()
+			})
+			.map(|(key, _)| key)
 	}
 
 	/// Each entity's parent by key, its [`ChildOf`] or the [`AttributeOf`]

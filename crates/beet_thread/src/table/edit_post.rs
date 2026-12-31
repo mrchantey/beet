@@ -358,7 +358,6 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 	use std::sync::Arc;
 
 	const ANN: ActorId = actor_id!("ann");

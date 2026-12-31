@@ -202,9 +202,6 @@ impl Plugin for RouterPlugin {
 				// the diagnostic pages: the help/not-found route list and the
 				// navigation-failure error page, both rendered through the layout.
 				.install_types::<(RouteList, NotFoundPage, ErrorPage)>()
-				// per-route metadata, bindable via the reserved ref, eg
-				// `$entity:PageRoot/DocMeta.title`
-				.register_type::<DocMeta>()
 				// the no-code render-diagnostics config, patchable from markup
 				// like `RuntimeConfig`, eg `<RenderDiagnostics unknown_class="Off"/>`
 				.register_type::<RenderDiagnostics>()

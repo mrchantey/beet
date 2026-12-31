@@ -1,6 +1,6 @@
 //! Folder metadata: how a folder of documents is announced, declared by a
 //! markdown frontmatter `[FolderMeta]` table on the folder's index document,
-//! or a BSX root spread, beside its [`DocMeta`](crate::prelude::DocMeta).
+//! or a BSX root spread, beside its [`DocMeta`](beet_core::prelude::DocMeta).
 //!
 //! ```toml
 //! title = "Presentations"
@@ -11,8 +11,6 @@
 //! ```
 
 use beet_core::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::ReflectFrontmatter;
 
 /// The metadata of a folder, declared by its index document, ie the
 /// `index.md` beside the documents it groups.

@@ -36,6 +36,7 @@ use core::fmt;
 #[lexicon_def(def = "org.beet.ui#dateRange")]
 // read field by field, as authored: no `ReflectDeserialize`
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", reflect(Frontmatter))]
 pub struct DateRange {
 	/// The first unit of the span.
 	pub start: PrecisionDate,

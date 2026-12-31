@@ -14,11 +14,11 @@
 use super::render_diagnostics::DiagnosticsQuery;
 use crate::prelude::*;
 use beet_action::prelude::*;
+use beet_core::prelude::DocMeta;
+use beet_core::prelude::DocMetaRules;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
-use beet_ui::prelude::DocMeta;
-use beet_ui::prelude::DocMetaRules;
 use beet_ui::style::StyleQuery;
 use std::sync::Arc;
 

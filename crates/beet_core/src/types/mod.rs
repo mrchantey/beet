@@ -48,6 +48,12 @@ mod record;
 pub use record::*;
 mod actor;
 pub use actor::*;
+mod doc_meta;
+pub use doc_meta::*;
+#[cfg(feature = "serde")]
+mod reflect_frontmatter;
+#[cfg(feature = "serde")]
+pub use reflect_frontmatter::*;
 mod entity_body;
 pub use entity_body::*;
 mod run_script;

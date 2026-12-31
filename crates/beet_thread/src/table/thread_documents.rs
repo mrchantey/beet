@@ -9,7 +9,6 @@
 //! ```
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_ui::prelude::DocMeta;
 
 /// On a thread's document: each actor in it and the role it plays to a
 /// model.

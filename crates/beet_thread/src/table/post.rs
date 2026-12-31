@@ -1,7 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
-use beet_ui::prelude::DocMeta;
 
 /// What only a post has, beside the components any document may carry: which
 /// of them is its content, its status, its subject and where it was brought

@@ -145,7 +145,6 @@ mod test {
 	use crate::streaming::request_test::model;
 	use crate::streaming::request_test::responses_request;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	const MINUTE: i64 = 60_000;
 	const HOUR: i64 = 60 * MINUTE;

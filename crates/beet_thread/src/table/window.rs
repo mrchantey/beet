@@ -251,7 +251,6 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// An `App` over a store, `windows` spawned beneath it.
 	fn app() -> (App, Entity) {

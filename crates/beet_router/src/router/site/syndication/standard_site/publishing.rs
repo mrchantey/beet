@@ -817,7 +817,7 @@ struct PublishingQuery<'w, 's> {
 	stores: AncestorQuery<'w, 's, &'static BlobStore>,
 	syndication: SyndicationQuery<'w, 's>,
 	trees: AncestorQuery<'w, 's, &'static RouteTree>,
-	routes: Query<'w, 's, (&'static PathPattern, &'static RouteMeta)>,
+	routes: Query<'w, 's, (&'static PathPattern, &'static DocMeta)>,
 	icon_sets: Query<'w, 's, (Entity, &'static IconSet)>,
 	cards: Query<'w, 's, Entity, With<SocialCards>>,
 	redirects: Query<'w, 's, (&'static RedirectTo, &'static PathPattern)>,
@@ -918,7 +918,7 @@ impl PublishingQuery<'_, '_> {
 				let drafts = self
 					.routes
 					.iter()
-					.filter(|(_, meta)| meta.is_draft())
+					.filter(|(_, meta)| meta.draft)
 					.map(|(pattern, _)| pattern.annotated_path().clone())
 					.filter(|path| claims(path))
 					.collect();
@@ -1041,17 +1041,17 @@ impl PublishingQuery<'_, '_> {
 			})
 			.chain(pageless.filter_map(|mirror| {
 				let meta = mirror.doc()?;
-				(meta.created.is_some() && mirror.route().is_listed()).then(
-					|| Announceable {
-						name: mirror.path().clone(),
-						meta: meta.clone(),
-						document: Some(mirror.path().clone()),
-						page: None,
-						thread: None,
-						date: default(),
-						offset: Duration::ZERO,
-					},
-				)
+				(meta.created.is_some()
+					&& RouteMeta::is_listed(Some(mirror.route()), Some(meta)))
+				.then(|| Announceable {
+					name: mirror.path().clone(),
+					meta: meta.clone(),
+					document: Some(mirror.path().clone()),
+					page: None,
+					thread: None,
+					date: default(),
+					offset: Duration::ZERO,
+				})
 			}))
 			.collect::<Vec<_>>();
 		// the index of the folder listing `document`, and what it declares

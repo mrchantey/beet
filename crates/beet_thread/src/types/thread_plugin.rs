@@ -4,7 +4,6 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
-use beet_ui::prelude::*;
 
 #[cfg(feature = "action")]
 use crate::realtime::*;

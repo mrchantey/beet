@@ -417,8 +417,8 @@ async fn find_route(
 }
 
 /// Whether the matched route is a page this process must not serve: a
-/// [`DocMeta`](beet_ui::prelude::DocMeta) marked
-/// [`Draft`](beet_ui::prelude::RouteVisibility::Draft), in a production process.
+/// [`draft`](DocMeta::draft) in production, its package not asking for them
+/// ([`PageFilter`](beet_ui::prelude::PageFilter)).
 ///
 /// The dispatch half of the one draft rule
 /// ([`ActionNode::is_public_page`](crate::prelude::ActionNode::is_public_page),
@@ -434,12 +434,16 @@ pub(crate) async fn hides_draft(
 	entity: Entity,
 	is_prod: bool,
 ) -> bool {
-	use beet_ui::prelude::RouteMeta;
+	use beet_ui::prelude::DraftPolicy;
+	use beet_ui::prelude::PageFilter;
 	is_prod
 		&& world
-			.with_state::<Query<&RouteMeta>, _>(move |metas| {
-				metas.get(entity).is_ok_and(RouteMeta::is_draft)
-			})
+			.with_state::<(Query<&DocMeta>, Res<DraftPolicy>), _>(
+				move |(metas, drafts)| {
+					!PageFilter::new(is_prod, *drafts)
+						.serves(metas.get(entity).ok())
+				},
+			)
 			.await
 }
 
@@ -616,8 +620,8 @@ mod test {
 			.xpect_eq(StatusCode::OK);
 	}
 
-	/// A draft page serves in dev and 404s in prod, the live-serving half of the
-	/// rule the listings apply.
+	/// A draft page serves in dev and 404s in prod, unless its package asks for
+	/// drafts, the live-serving half of the rule the listings apply.
 	///
 	/// The process stage is an immutable global, so the dev side runs through
 	/// real dispatch and the prod side is asserted against [`hides_draft`], the
@@ -633,8 +637,8 @@ mod test {
 				),
 				HttpMethod::Get,
 				PageRoute,
-				RouteMeta {
-					visibility: RouteVisibility::Draft,
+				DocMeta {
+					draft: true,
 					..default()
 				},
 			)]))
@@ -653,13 +657,21 @@ mod test {
 			.xpect_eq(StatusCode::OK);
 		world
 			.run_async_then(async move |world| {
-				(
+				let hidden = (
 					hides_draft(&world, entity, true).await,
 					hides_draft(&world, entity, false).await,
-				)
+				);
+				world
+					.with(|world: &mut World| {
+						world.insert_resource(DraftPolicy {
+							in_production: true,
+						})
+					})
+					.await;
+				(hidden, hides_draft(&world, entity, true).await)
 			})
 			.await
-			.xpect_eq((true, false));
+			.xpect_eq(((true, false), false));
 	}
 
 	#[beet_core::test]

@@ -2,9 +2,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::ReflectFrontmatter;
-use beet_ui::prelude::*;
 
 /// A folder published as a standard.site publication, declared by its index
 /// document's frontmatter beside the [`DocMeta`] naming and describing it, or
@@ -166,7 +163,6 @@ impl FolderPublication {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	use beet_ui::prelude::*;
 
 	/// A folder index's `[StandardSitePub]` table lands on the route a
 	/// `<RoutesFolder/>` serves the index at, beside the `DocMeta` naming the

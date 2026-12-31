@@ -1,23 +1,27 @@
-//! A file's core properties, `docProps/core.xml`, read into and written from
-//! the root's [`DocMeta`], by the mapping the [module docs](super) tabulate.
+//! [`CoreProperties`]: a file's `docProps/core.xml`, read into and written
+//! from the root's [`DocMeta`], by the mapping the [module docs](super)
+//! tabulate.
 use super::xml_part::XmlPart;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use heck::ToKebabCase;
 
-impl DocMeta {
-	/// The path a package's core properties are written at.
-	pub(crate) const CORE_PROPERTIES_PATH: &str = "docProps/core.xml";
+/// A document's [`DocMeta`] as the core properties of an Office file.
+#[derive(Debug, Default, Clone, PartialEq, Deref)]
+pub(crate) struct CoreProperties(pub DocMeta);
 
-	/// The [`DocMeta`] `package`'s core properties declare, empty when it
-	/// relates none.
+impl CoreProperties {
+	/// The path a package's core properties are written at.
+	pub(crate) const PATH: &str = "docProps/core.xml";
+
+	/// The core properties `package` relates, empty when it relates none.
 	pub(crate) fn from_package(package: &OpcPackage) -> Result<Self> {
 		match package
 			.related(None, OpcRelationship::CORE_PROPERTIES)
 			.and_then(|path| package.part(path))
 		{
-			Some(bytes) => Self::from_core_properties(bytes),
+			Some(bytes) => Self::from_xml(bytes),
 			None => Self::default().xok(),
 		}
 	}
@@ -25,7 +29,7 @@ impl DocMeta {
 	/// Reads a core properties part: the title, description, authors split
 	/// on `;`, tags split on `,` and `;` each lowercase kebab, and the days
 	/// the file was created and modified, every other property dropped.
-	pub(crate) fn from_core_properties(bytes: &[u8]) -> Result<Self> {
+	pub(crate) fn from_xml(bytes: &[u8]) -> Result<Self> {
 		let nodes = OpcPackage::read_xml(bytes)?;
 		let Some(root) = BsxNode::document_element(&nodes) else {
 			return Self::default().xok();
@@ -54,7 +58,7 @@ impl DocMeta {
 					.map(|date| date.truncate(DatePrecision::YearMonthDay))
 			})
 		};
-		Self {
+		Self(DocMeta {
 			title: field("title"),
 			description: field("description"),
 			authors: split(field("creator"), &[';'])
@@ -68,32 +72,24 @@ impl DocMeta {
 			created: day("created"),
 			updated: day("modified"),
 			..default()
-		}
+		})
 		.xok()
 	}
 
 	/// Writes the core properties into `package` and relates them from it,
 	/// unless this declares none of them.
 	pub(crate) fn write_package(&self, package: &mut OpcPackage) {
-		let Some(bytes) = self.core_properties() else {
+		let Some(bytes) = self.to_xml() else {
 			return;
 		};
-		package.insert(
-			Self::CORE_PROPERTIES_PATH,
-			OpcPackage::CORE_PROPERTIES_TYPE,
-			bytes,
-		);
-		package.relate(
-			None,
-			OpcRelationship::CORE_PROPERTIES,
-			Self::CORE_PROPERTIES_PATH,
-		);
+		package.insert(Self::PATH, OpcPackage::CORE_PROPERTIES_TYPE, bytes);
+		package.relate(None, OpcRelationship::CORE_PROPERTIES, Self::PATH);
 	}
 
 	/// The core properties part, `None` when this declares none of them:
 	/// authors joined by `; `, tags by `, `, a date as the instant its unit
 	/// begins, UTC.
-	pub(crate) fn core_properties(&self) -> Option<Vec<u8>> {
+	pub(crate) fn to_xml(&self) -> Option<Vec<u8>> {
 		let authors = self.authors.join("; ");
 		let tags = self.tags.join(", ");
 		let day = |date: &Option<PrecisionDate>| {
@@ -178,15 +174,14 @@ impl DocMeta {
 
 #[cfg(test)]
 mod test {
-	use crate::prelude::*;
-	use beet_core::prelude::*;
+	use super::*;
 
 	/// Every mapped field reads and writes back: authors split and joined,
 	/// tags kebab cased, days as their midnight, and a dropped property
 	/// ignored.
 	#[beet_core::test]
 	fn maps_every_field_both_ways() {
-		let meta = DocMeta::from_core_properties(
+		let meta = CoreProperties::from_xml(
 			format!(
 				"<cp:coreProperties xmlns:cp=\"{}\" xmlns:dc=\"{}\" xmlns:dcterms=\"{}\">\
 				 <dc:title>Plan</dc:title><dc:description>The year ahead</dc:description>\
@@ -203,7 +198,7 @@ mod test {
 			.as_bytes(),
 		)
 		.unwrap();
-		meta.clone().xpect_eq(DocMeta {
+		meta.0.clone().xpect_eq(DocMeta {
 			title: Some("Plan".into()),
 			description: Some("The year ahead".into()),
 			authors: vec!["Ada Lovelace".into(), "Grace Hopper".into()],
@@ -212,8 +207,7 @@ mod test {
 			updated: PrecisionDate::parse("2024-04-02").ok(),
 			..default()
 		});
-		let written =
-			String::from_utf8(meta.core_properties().unwrap()).unwrap();
+		let written = String::from_utf8(meta.to_xml().unwrap()).unwrap();
 		written
 			.clone()
 			.xpect_contains("<dc:creator>Ada Lovelace; Grace Hopper</dc:creator>")
@@ -223,9 +217,9 @@ mod test {
 			)
 			.xnot()
 			.xpect_contains("subject");
-		DocMeta::from_core_properties(written.as_bytes())
+		CoreProperties::from_xml(written.as_bytes())
 			.unwrap()
 			.xpect_eq(meta);
-		DocMeta::default().core_properties().xpect_none();
+		CoreProperties::default().to_xml().xpect_none();
 	}
 }

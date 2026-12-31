@@ -30,7 +30,6 @@ use beet_action::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::OperatorOnly;
 use beet_thread::prelude::*;
-use beet_ui::prelude::DocMeta;
 use std::path::Path;
 use std::path::PathBuf;
 

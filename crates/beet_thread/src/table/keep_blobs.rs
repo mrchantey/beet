@@ -85,7 +85,6 @@ mod test {
 	use crate::streaming::request_test;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// A camera posts a photo a turn to a robot carrying two: over many
 	/// turns its requests carry two images and list the rest by post, and

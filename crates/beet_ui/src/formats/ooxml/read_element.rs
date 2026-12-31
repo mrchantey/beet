@@ -1,5 +1,6 @@
 //! [`ReadElement`], an HTML element an Office reader assembles, and
 //! [`ReadBody`], the scene body it lowers into.
+use super::core_properties::CoreProperties;
 use super::office_style::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -262,7 +263,8 @@ impl ReadBody {
 		package: &OpcPackage,
 		parsers: &DocParsers,
 	) -> Result<ParsedDocument, ParseError> {
-		let metadata = DocMeta::from_package(package)?.components(parsers)?;
+		let metadata =
+			CoreProperties::from_package(package)?.components(parsers)?;
 		if let Some(root) = self.body.entities.get_mut(&EntityKey::ROOT) {
 			for (name, value) in Map::from(metadata) {
 				root.insert(name, value);

@@ -774,6 +774,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	#[cfg(feature = "compile")]
 	use beet_ui::prelude::*;
 
 	/// The path of the fixture's article, which wears both layouts.

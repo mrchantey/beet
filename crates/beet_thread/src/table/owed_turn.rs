@@ -133,7 +133,6 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// A stored thread in which the owner said `go` and the coach called
 	/// `wait`, asking permission for it, when the runtime stopped, `later`

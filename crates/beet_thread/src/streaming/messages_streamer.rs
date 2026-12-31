@@ -296,7 +296,6 @@ mod test {
 	use crate::streaming::request_test;
 	use beet_net::exports::eventsource_stream::Event;
 	use beet_router::prelude::*;
-	use beet_ui::prelude::DocMeta;
 	use std::collections::VecDeque;
 	use std::sync::Arc;
 	use std::sync::Mutex;

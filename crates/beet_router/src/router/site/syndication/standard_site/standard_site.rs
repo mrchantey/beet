@@ -305,7 +305,7 @@ impl FolderPublicationQuery<'_, '_> {
 					self.pages.get(node.entity).ok()?;
 				let path = node.path.annotated_path();
 				(page.is_folder_index()
-					&& route_meta.is_none_or(RouteMeta::is_listed)
+					&& RouteMeta::is_listed(route_meta, meta)
 					&& folders
 						.iter()
 						.any(|folder| path.strip_prefix(folder).is_some()))

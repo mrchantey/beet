@@ -1,25 +1,28 @@
-//! Frontmatter: a document's leading metadata block, YAML between `---` fences
-//! or TOML between `+++`, read and written through serde
-//! ([`MediaType::Yaml`], [`MediaType::Toml`]).
+//! Frontmatter: the metadata a document's root entity declares, as opposed to
+//! the scene beneath it. It is what the document's record holds and its
+//! package lists ([`SceneRef::meta`]), so a page of cards fetches no scene.
 //!
-//! The block is the markdown surface for a document's root component
-//! declarations exactly as a root spread is the BSX surface, so both resolve
-//! through one reflect path rather than a hand-written key mapping. Its
-//! unsectioned keys declare the registry's [metadata type](DocParsers::metadata_type),
-//! each table (`[Section]` in TOML, a key holding a map in YAML) the
-//! component it names, and an unsectioned key spelled as a type, a leading
-//! capital, the component it names from its literal (`DateRange = "2016/.."`).
+//! It is components, those whose type data says so, `#[reflect(Frontmatter)]`
+//! ([`ReflectFrontmatter`]), and never a format: a BSX document writes them as
+//! its root's spreads, a structured one as its root's components, and a
+//! markdown document as the block it leads with. They are read from the root
+//! alone. The same component on any other entity is that entity's, ie the
+//! [`DocMeta`] of a route an entry declares.
 //!
-//! What is frontmatter's own is small: the fences, the unsectioned keys
-//! declaring the registry's metadata type, a key naming the component it
-//! declares, and default fields left out when writing. A component is
-//! frontmatter when its type data says so, `#[reflect(Frontmatter)]`
-//! ([`ReflectFrontmatter`]), which is the whole of what it takes: a block
-//! reads and writes it, and a compile hoists the first a document declares
-//! onto its scene record, so a package record lists it with no scene
-//! fetched ([`SceneRef::meta`]). A block is written in the format asked for,
-//! one of the formats [`Frontmatter::fence`] knows, so another format is a
-//! row there rather than a type of its own.
+//! ## The block
+//!
+//! [`Frontmatter`] is the block: YAML between `---` fences or TOML between
+//! `+++`, read and written through serde ([`MediaType::Yaml`],
+//! [`MediaType::Toml`]). It resolves through the reflect path a root spread
+//! does rather than a hand-written key mapping. Its unsectioned keys declare
+//! the registry's [metadata type](DocParsers::metadata_type), each table
+//! (`[Section]` in TOML, a key holding a map in YAML) the component it names,
+//! and an unsectioned key spelled as a type, a leading capital, the component
+//! it names from its literal (`DateRange = "2016/.."`).
+//!
+//! A written block leaves out what a component's default holds, and is in the
+//! format asked for, one of those [`Frontmatter::fence`] knows, so another
+//! format is a row there rather than a type of its own.
 //!
 //! ## A downstream component
 //!
@@ -52,15 +55,14 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::reflect::CreateTypeData;
 use bevy::reflect::FromReflect;
 use bevy::reflect::TypeRegistry;
 use bevy::reflect::Typed;
 use bevy::reflect::std_traits::ReflectDefault;
 use core::ops::Range;
 
-/// Parsed frontmatter metadata from a YAML or TOML block, the root components
-/// of the document it leads ([`components`](Self::components)).
+/// A parsed YAML or TOML block, the frontmatter of the document it leads
+/// ([`components`](Self::components)).
 ///
 /// ## Example
 /// ```rust
@@ -80,49 +82,6 @@ pub struct Frontmatter {
 	/// Where the block's content starts in its document, what an error in it
 	/// counts from.
 	offset: usize,
-}
-
-/// Type data marking a component as frontmatter, derived by
-/// `#[reflect(Frontmatter)]` on a `Component + LexiconDef + Serialize` type:
-/// the root metadata a document declares, which a block reads and writes and
-/// a compile hoists onto its scene record, so a package record lists it
-/// ([`SceneRef::meta`]).
-///
-/// It reads the fields a written block declares, those the component's
-/// default does not hold where it reflects one (`#[reflect(Default)]`), else
-/// every field it holds, in field order.
-///
-/// The markdown renderer asked for frontmatter writes every such component a
-/// root carries, the registry's [metadata type](DocParsers::metadata_type)
-/// unsectioned and every other as its own `[Component]` table, and the parser
-/// reads each back through the key naming it. A site naming its own
-/// unsectioned component sets it on the registry
-/// ([`DocParsers::set_metadata_type`]); the module docs declare one.
-#[derive(Clone)]
-pub struct ReflectFrontmatter {
-	/// The fields of the component on an entity that the default given
-	/// does not hold, `None` when the entity lacks it.
-	fields: fn(
-		EntityRef,
-		Option<&dyn Reflect>,
-	) -> Option<Result<Vec<(SmolStr, Value)>>>,
-}
-
-impl<T: Component + Reflect + LexiconDef + serde::Serialize> CreateTypeData<T>
-	for ReflectFrontmatter
-{
-	fn create_type_data(_input: ()) -> Self {
-		Self {
-			fields: |entity, default| {
-				entity.get::<T>().map(|component| {
-					Frontmatter::fields_of(
-						component,
-						default.and_then(|default| default.downcast_ref::<T>()),
-					)
-				})
-			},
-		}
-	}
 }
 
 /// One `[Component]` group of a frontmatter block.
@@ -432,7 +391,7 @@ impl Frontmatter {
 				.data::<ReflectDefault>()
 				.map(ReflectDefault::default);
 			let Some(fields) =
-				(frontmatter.fields)(world.entity(entity), default.as_deref())
+				frontmatter.fields(world.entity(entity), default.as_deref())
 			else {
 				continue;
 			};
@@ -445,27 +404,6 @@ impl Frontmatter {
 		}
 		block.sections.sort_by(|left, right| left.0.cmp(&right.0));
 		block.xok()
-	}
-
-	/// The fields of `component` that `default` does not hold, every field
-	/// where there is none, in field order, an absent value left out since a
-	/// block has no spelling for it.
-	fn fields_of<T: serde::Serialize>(
-		component: &T,
-		default: Option<&T>,
-	) -> Result<Vec<(SmolStr, Value)>> {
-		let default = default.map(Value::from_serde).transpose()?;
-		Value::from_serde(component)?
-			.as_map()?
-			.into_iter()
-			.filter(|(key, value)| {
-				!value.is_null()
-					&& default.as_ref().and_then(|default| default.get(key))
-						!= Some(*value)
-			})
-			.map(|(key, value)| (key.clone(), value.clone()))
-			.collect::<Vec<_>>()
-			.xok()
 	}
 }
 
@@ -570,9 +508,7 @@ mod test {
 
 	/// The components `frontmatter` declares against no types.
 	fn components(frontmatter: &Frontmatter) -> EntityBody {
-		frontmatter
-			.components(&DocParsers::default().with_metadata_type("DocMeta"))
-			.unwrap()
+		frontmatter.components(&DocParsers::default()).unwrap()
 	}
 
 	/// Every key declares a field of the default component, so nothing
@@ -592,6 +528,36 @@ mod test {
 			)])
 			.into(),
 		);
+	}
+
+	/// A `YYYY-MM-DD` string coerces to the day it names, the rule a BSX
+	/// spread gets for free and frontmatter used to hand-roll.
+	#[beet_core::test]
+	fn frontmatter_reads_article_keys() {
+		let meta = Frontmatter::parse(
+			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"Beet Lover\", \"Ada Lovelace\"]\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]\ndraft = true",
+			MediaType::Toml,
+		)
+		.unwrap()
+		.get::<DocMeta>(&DocParsers::of(&ScenePlugin::world()))
+		.unwrap()
+		.unwrap();
+		meta.draft.xpect_true();
+		meta.tags
+			.xpect_eq(vec![SmolStr::new("bevy"), SmolStr::new("web")]);
+		meta.labels.xpect_eq(vec![SmolStr::new("graphic-media")]);
+		meta.created.unwrap().format_long().xpect_eq("11 July 2025");
+		// the freshness date a sitemap and a feed read, falling back to `created`
+		meta.last_modified()
+			.unwrap()
+			.to_string()
+			.xpect_eq("2025-08-01");
+		meta.authors
+			.xpect_eq(vec![SmolStr::new("Beet Lover"), "Ada Lovelace".into()]);
+		meta.video_url
+			.unwrap()
+			.to_string()
+			.xpect_eq("https://youtu.be/7koepBSRoUI");
 	}
 
 	/// A section declares its own component alongside the default, a TOML
@@ -634,25 +600,6 @@ mod test {
 			.xpect_eq(EntityBody::default());
 	}
 
-	/// Stands in for the component unsectioned keys declare.
-	#[derive(
-		Debug,
-		Default,
-		Clone,
-		PartialEq,
-		Component,
-		Reflect,
-		LexiconDef,
-		serde::Serialize,
-		serde::Deserialize,
-	)]
-	#[reflect(Component, Default, Frontmatter)]
-	struct DocMeta {
-		title: Option<SmolStr>,
-		created: Option<PrecisionDate>,
-		authors: Vec<SmolStr>,
-	}
-
 	/// Stands in for a component declared frontmatter beside `DocMeta`.
 	#[derive(
 		Debug,
@@ -677,9 +624,7 @@ mod test {
 	#[beet_core::test]
 	fn writes_what_it_reads() {
 		let mut app = App::new();
-		app.add_plugins(ScenePlugin)
-			.register_type::<DocMeta>()
-			.register_type::<Course>();
+		app.add_plugins(ScenePlugin).register_type::<Course>();
 		let world = app.world_mut();
 		let meta = DocMeta {
 			title: Some("Plan: one, two".into()),
@@ -718,9 +663,7 @@ mod test {
 			let components = Frontmatter::extract(&block)
 				.unwrap()
 				.unwrap()
-				.components(
-					&DocParsers::of(world).with_metadata_type("DocMeta"),
-				)
+				.components(&DocParsers::of(world))
 				.unwrap();
 			let registry = world.resource::<AppTypeRegistry>().read();
 			BodyComponents::get::<DocMeta>(&components, &registry)
@@ -748,10 +691,6 @@ mod test {
 	#[beet_core::test]
 	fn frontmatter_round_trips_a_year() {
 		let mut world = ScenePlugin::world();
-		world
-			.resource::<AppTypeRegistry>()
-			.write()
-			.register::<DocMeta>();
 		let meta = DocMeta {
 			created: PrecisionDate::parse("2016").ok(),
 			..default()
@@ -773,9 +712,7 @@ mod test {
 			let components = Frontmatter::extract(&block)
 				.unwrap()
 				.unwrap()
-				.components(
-					&DocParsers::of(&world).with_metadata_type("DocMeta"),
-				)
+				.components(&DocParsers::of(&world))
 				.unwrap();
 			let registry = world.resource::<AppTypeRegistry>().read();
 			BodyComponents::get::<DocMeta>(&components, &registry)

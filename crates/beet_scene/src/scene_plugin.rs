@@ -59,7 +59,7 @@ impl Plugin for ScenePlugin {
 		// unregistered and publish a package of no version or runtimes
 		#[cfg(feature = "compile")]
 		app.install_types::<PackageTypesPlugin>();
-		app.install_types::<(CorePlugin, TemplatePlugin)>()
+		app.install_types::<(CorePlugin, TemplatePlugin, DocMetaPlugin)>()
 			.init_resource::<BsxConditions>()
 			.insert_resource(SceneBodyBuilder::new(|body, path, cx| {
 				DynamicTemplate::reflect_document(

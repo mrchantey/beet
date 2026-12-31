@@ -1,5 +1,6 @@
 //! [`WordFixture`], a synthetic Word file for tests, beet's own and a
 //! downstream's, so no real document is ever committed as a fixture.
+use super::core_properties::CoreProperties;
 use super::office_picture::OfficePicture;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -227,7 +228,7 @@ impl WordFixture {
 		}
 		if let Some(properties) = self.properties {
 			package.insert(
-				DocMeta::CORE_PROPERTIES_PATH,
+				CoreProperties::PATH,
 				OpcPackage::CORE_PROPERTIES_TYPE,
 				format!(
 					"<cp:coreProperties xmlns:cp=\"{}\" xmlns:dc=\"{}\">{properties}</cp:coreProperties>",
@@ -238,7 +239,7 @@ impl WordFixture {
 			package.relate(
 				None,
 				OpcRelationship::CORE_PROPERTIES,
-				DocMeta::CORE_PROPERTIES_PATH,
+				CoreProperties::PATH,
 			);
 		}
 		MediaBytes::new(MediaType::Docx, package.to_bytes().unwrap())

@@ -66,7 +66,7 @@ use bevy::reflect::TypeRegistry;
 /// place unless `allow_duplicates` is set, and `limit` caps the whole list,
 /// pins included. A folder lists only documents declaring a [`DocMeta`],
 /// and no listing shows a document a reader browsing the site would not find
-/// ([`RouteMeta::is_browsable`]).
+/// ([`PageFilter::browses`]).
 ///
 /// An entry's `#N` is its place in its own folder under the default sort
 /// ([`SortOrder::default`]), whatever this listing's sort, so post `#1` stays
@@ -149,6 +149,7 @@ pub fn FolderIndex(
 	pages: DocumentPages,
 	cards: SocialCardQuery,
 	types: Res<AppTypeRegistry>,
+	drafts: Res<DraftPolicy>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
 	let linked = linked.get(cx.route())?;
@@ -157,7 +158,7 @@ pub fn FolderIndex(
 		entry: linked.package().entry(),
 		registry: &types.read(),
 		beside: &beside,
-		is_prod: BootstrapConfig::get().is_prod(),
+		filter: PageFilter::of_process(*drafts),
 	};
 	let folders = match folders.is_empty() {
 		false => folders,
@@ -177,11 +178,11 @@ pub fn FolderIndex(
 	let mut entries = Vec::new();
 	for document in &pin {
 		match listing.files.scene(document) {
-			Some(scene) => {
-				entries.extend(listing.mirror(document, scene)?.filter(
-					|entry| entry.route().is_browsable(listing.is_prod),
-				))
-			}
+			Some(scene) => entries.extend(
+				listing.mirror(document, scene)?.filter(|entry| {
+					listing.filter.browses(Some(entry.route()), entry.doc())
+				}),
+			),
 			None => missing.push(format!("pins `{document}`")),
 		}
 	}
@@ -499,7 +500,7 @@ struct FolderListing<'a> {
 	entry: &'a FwdPath,
 	registry: &'a TypeRegistry,
 	beside: &'a [FwdPath],
-	is_prod: bool,
+	filter: PageFilter,
 }
 
 impl FolderListing<'_> {
@@ -561,7 +562,7 @@ impl FolderListing<'_> {
 			};
 			entries.extend(self.mirror(document, scene)?.filter(|entry| {
 				entry.doc().is_some()
-					&& entry.route().is_browsable(self.is_prod)
+					&& self.filter.browses(Some(entry.route()), entry.doc())
 			}));
 		}
 		entries.xok()
@@ -710,11 +711,7 @@ mod test {
 			),
 			(
 				"routes/blog/3-declarative-state.md",
-				post(
-					"Declarative State",
-					"2025-11-03",
-					"[RouteMeta]\nvisibility = \"draft\"\n",
-				),
+				post("Declarative State", "2025-11-03", "draft = true\n"),
 			),
 		]
 	}

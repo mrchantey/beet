@@ -902,7 +902,6 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// Spawn a thread under a root holding `store`, mounting `mount`, its
 	/// System actor seeded with `seed` and a User actor beside it, then enter

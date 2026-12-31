@@ -1547,7 +1547,6 @@ impl ThreadRecordsQuery<'_, '_> {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// The reduction hoists every actor and seed post into the records, despawns
 	/// seed-only actors, and rewrites behavior actors to id-referencing entities.

@@ -287,7 +287,6 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// Two windows on one thread, a person and the agent `Coach` in each, the
 	/// second opened on the newest post alone.

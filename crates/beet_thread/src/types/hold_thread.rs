@@ -895,7 +895,6 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
-	use beet_ui::prelude::DocMeta;
 
 	/// A person and an agent echoing each of their posts, the person first.
 	const ECHO: &str = r#"

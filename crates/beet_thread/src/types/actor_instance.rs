@@ -3,7 +3,6 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
-use beet_ui::prelude::*;
 
 /// The turn of an actor another document defines, on the [`Instance`] naming
 /// it: that document's root is the actor, its action the turn.

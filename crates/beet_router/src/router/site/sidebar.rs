@@ -3,7 +3,7 @@
 //!
 //! [`SidebarState`] walks the route tree, applies per-route [`SidebarInfo`]
 //! overrides (label/order/expanded, sourced from markdown frontmatter via
-//! [`DocMeta`](beet_ui::prelude::DocMeta)), computes active-link +
+//! [`DocMeta`](beet_core::prelude::DocMeta)), computes active-link +
 //! auto-expansion against a `current_path`, sorts siblings in natural order, and
 //! returns the `Vec<SidebarNode>` the widget renders. The widget itself emits
 //! the `<nav>`/`<details>`/`<a>` DOM, so this module no longer hand-rolls bundles.
@@ -34,9 +34,8 @@ use beet_ui::prelude::*;
 /// [`Head`] so its social card previews this page, falling back to
 /// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) per field, along with
 /// this request's own absolute url as the canonical one (none for a page
-/// whose [`PageStatus`] is an error), and an
-/// [`Unlisted`](RouteVisibility::Unlisted) route's [`RouteMeta`] marks it
-/// `noindex`. The declared [`IconSet`], when the world holds one, is linked
+/// whose [`PageStatus`] is an error), and a page no index lists
+/// ([`RouteMeta::is_listed`]) is marked `noindex`. The declared [`IconSet`], when the world holds one, is linked
 /// from its declaration: its icons and its web app manifest. The declared
 /// [`SocialCards`], when the world holds them, hand the head this page's card
 /// (else the root route's) as its social image. A page of a published
@@ -74,9 +73,8 @@ pub fn RouteHead(
 	let omit_canonical =
 		statuses.get(cx.content()).is_ok_and(PageStatus::is_error);
 	let url = pkg.absolute_url(cx.current_path().as_str()).ok();
-	let noindex = route_metas
-		.get(cx.route())
-		.is_ok_and(|route| route.visibility == RouteVisibility::Unlisted);
+	let noindex =
+		!RouteMeta::is_listed(route_metas.get(cx.route()).ok(), Some(&meta));
 	let icons = match icon_sets.iter().collect::<Vec<_>>().as_slice() {
 		[] => None,
 		[icon_set] => Some(icon_links(icon_set)?),
@@ -176,7 +174,7 @@ fn route_title(seed: &str) -> Result<impl Bundle> {
 /// Registered by name (see [`RouterPlugin`](crate::prelude::RouterPlugin)), so
 /// a BSX layout places it with `<RouteSidebar/>`. Builds inside a layout render
 /// (it reads [`RequestContext`]); only [`PageRoute`] routes a reader may browse
-/// to appear ([`RouteMeta::is_browsable`], so infra routes like `/status` and
+/// to appear ([`PageFilter::browses`], so infra routes like `/status` and
 /// unlisted pages are absent), and `exclude` adds site-specific
 /// globs.
 #[template(system)]
@@ -189,10 +187,11 @@ pub fn RouteSidebar(
 	exclude: Vec<String>,
 	stack: Res<RequestContextStack>,
 	trees: Query<&RouteTree>,
-	metas: Query<(Option<&DocMeta>, &RouteMeta)>,
+	metas: Query<(Option<&DocMeta>, Option<&RouteMeta>)>,
+	drafts: Res<DraftPolicy>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
-	let is_prod = BootstrapConfig::get().is_prod();
+	let filter = PageFilter::of_process(*drafts);
 	let nodes = trees
 		.get(cx.router())
 		.map(|tree| {
@@ -206,7 +205,11 @@ pub fn RouteSidebar(
 				if let Ok((meta, route)) = metas.get(node.entity) {
 					state = state.with_info(
 						node.path.annotated_path(),
-						SidebarInfo::of_page(route, meta, is_prod),
+						SidebarInfo::of_page(
+							&route.cloned().unwrap_or_default(),
+							meta,
+							filter,
+						),
 					);
 				}
 			}
@@ -217,7 +220,7 @@ pub fn RouteSidebar(
 }
 
 /// Per-route override for a sidebar entry, derived from the page's
-/// [`DocMeta`](beet_ui::prelude::DocMeta).
+/// [`DocMeta`](beet_core::prelude::DocMeta).
 ///
 /// Unset fields fall back to derived defaults: the label to the route's last
 /// path segment, expansion to "open when the current path is a descendant".
@@ -237,20 +240,20 @@ pub struct SidebarInfo {
 }
 
 impl SidebarInfo {
-	/// The nav slice of a page's route metadata in a process of the given
-	/// stage: the label resolved through [`RouteMeta::sidebar_label`], so an
+	/// The nav slice of a page's metadata in a process showing what `filter`
+	/// lets it: the label resolved through [`RouteMeta::sidebar_label`], so an
 	/// unlabelled page falls back to its document's title, and hidden unless
-	/// [`RouteMeta::is_browsable`].
+	/// [`PageFilter::browses`].
 	pub fn of_page(
 		route: &RouteMeta,
 		doc: Option<&DocMeta>,
-		is_prod: bool,
+		filter: PageFilter,
 	) -> Self {
 		Self {
 			label: route.sidebar_label(doc).map(String::from),
 			order: route.order,
 			expanded: route.expanded,
-			hidden: !route.is_browsable(is_prod),
+			hidden: !filter.browses(Some(route), doc),
 		}
 	}
 
@@ -611,24 +614,31 @@ mod test {
 			])
 			.flush();
 		let tree = tree_of(&mut world, root);
-		let page = |visibility| RouteMeta {
-			visibility,
-			..default()
-		};
+		let production = PageFilter::new(true, default());
 
 		// production: an unlisted page is reachable by its link alone
 		let nodes = SidebarState::new(fwd_path!("about"))
 			.with_info(
 				fwd_path!("about"),
 				SidebarInfo::of_page(
-					&page(RouteVisibility::Unlisted),
+					&RouteMeta {
+						visibility: RouteVisibility::Unlisted,
+						..default()
+					},
 					None,
-					true,
+					production,
 				),
 			)
 			.with_info(
 				fwd_path!("docs"),
-				SidebarInfo::of_page(&page(RouteVisibility::Draft), None, true),
+				SidebarInfo::of_page(
+					&default(),
+					Some(&DocMeta {
+						draft: true,
+						..default()
+					}),
+					production,
+				),
 			)
 			.collect(&tree);
 		nodes

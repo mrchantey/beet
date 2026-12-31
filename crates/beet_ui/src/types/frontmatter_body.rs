@@ -15,10 +15,8 @@
 //! ```
 
 use beet_core::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::ReflectFrontmatter;
 
-/// The [`DocMeta`](crate::prelude::DocMeta) fields a page's body opens with, in
+/// The [`DocMeta`](beet_core::prelude::DocMeta) fields a page's body opens with, in
 /// this order, each rendered only where the page declares the field.
 ///
 /// A layout places them with `<FrontmatterHeader/>`. A page's own declaration

@@ -26,6 +26,7 @@ use crate::prelude::*;
 #[reflect(Component, LexiconDef)]
 // read field by field, as authored: no `ReflectDeserialize`
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", reflect(Frontmatter))]
 pub struct Actor {
 	/// What they are, by variant name in any case, ie `kind = "person"`.
 	pub kind: ActorKind,

@@ -798,6 +798,75 @@ mod test {
 			.xpect_eq(ImportKind::Lazy);
 	}
 
+	/// Frontmatter naming other documents, as a page credits its authors.
+	#[derive(
+		Default, Component, Reflect, LexiconDef, Serialize, Deserialize,
+	)]
+	#[reflect(Component, Default, LexiconDef, Frontmatter)]
+	struct Credits {
+		by: Vec<DocPath>,
+	}
+
+	/// `source` compiled as `page.bsx` beside a document at `actors/ada.md`.
+	fn compile_credits(source: &str) -> Result<CompiledDocument> {
+		let world = (ScenePlugin, RecordPlugin).into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Credits>();
+		CompiledDocument::compile(
+			&DocParsers::of(&world),
+			&Namespace::new(
+				FileIndex::from_iter([(
+					fwd_path!("actors/ada.md"),
+					BlobRef::of(b"# Ada", MediaType::Markdown),
+				)]),
+				default(),
+				default(),
+			),
+			&FwdPath::new("page.bsx").unwrap(),
+			&MediaBytes::new_str(MediaType::Bsx, source),
+		)
+	}
+
+	/// Frontmatter names a document without loading it, with no mark of its
+	/// own, and a path naming none still fails the compile.
+	#[beet_core::test]
+	fn frontmatter_makes_lazy_edges() {
+		compile_credits(r#"<Entity {Credits{by: ["actors/ada.md"]}}/>"#)
+			.unwrap()
+			.record
+			.get::<Imports>()
+			.unwrap()
+			.0[&fwd_path!("actors/ada.md")]
+			.kind
+			.xpect_eq(ImportKind::Lazy);
+		compile_credits(r#"<Entity {Credits{by: ["actors/bob.md"]}}/>"#)
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("actors/bob.md");
+	}
+
+	/// A document's frontmatter is its root's alone: the same component on an
+	/// entity beneath is that entity's own.
+	#[beet_core::test]
+	fn frontmatter_is_the_roots() {
+		let title = |source: &str| {
+			compile_credits(source)
+				.unwrap()
+				.record
+				.try_get::<DocMeta>()
+				.unwrap()
+				.and_then(|meta| meta.title)
+		};
+		title(
+			r#"<main {DocMeta{title:"Page"}}><p {DocMeta{title:"Aside"}}/></main>"#,
+		)
+		.xpect_eq(Some("Page".to_string()));
+		title(r#"<main><p {DocMeta{title:"Aside"}}/></main>"#).xpect_none();
+	}
+
 	/// A plain value sharing a component's short path, as the css
 	/// `Transform` does bevy's.
 	#[derive(Default, Reflect)]

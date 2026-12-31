@@ -278,12 +278,12 @@ fn build_layout(
 mod test {
 	use crate::prelude::*;
 	use beet_action::prelude::*;
+	#[cfg(feature = "compile")]
+	use beet_core::prelude::DocMeta;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	#[cfg(feature = "compile")]
 	use beet_scene::prelude::*;
-	#[cfg(feature = "compile")]
-	use beet_ui::prelude::DocMeta;
 	// the chrome widgets, named rather than glob-imported: `beet_net` has a
 	// `Header` trait too.
 	use beet_ui::prelude::Footer;

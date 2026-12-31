@@ -1,5 +1,6 @@
 //! [`WorkbookRenderer`], any document holding tables written as a workbook,
 //! by the [module docs](super)' workbook mapping.
+use super::core_properties::CoreProperties;
 use super::office_style::*;
 use super::xml_part::XmlPart;
 use crate::prelude::*;
@@ -197,7 +198,7 @@ impl WorkbookRenderer {
 			"xl/theme/theme1.xml",
 		);
 		if let Some(meta) = world.entity(root).get::<DocMeta>() {
-			meta.write_package(&mut package);
+			CoreProperties(meta.clone()).write_package(&mut package);
 		}
 		package.to_bytes()
 	}

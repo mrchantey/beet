@@ -10,10 +10,7 @@
 //! slug = "getting-started"
 //! ```
 
-use crate::prelude::*;
 use beet_core::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::ReflectFrontmatter;
 
 /// The metadata of a document served at a path: its url segment, its order
 /// and label in the nav, and its [`RouteVisibility`].
@@ -35,7 +32,7 @@ pub struct RouteMeta {
 	/// url stays a stable name: `blog/1-full-stack-bevy.md` declaring
 	/// `slug = "full-stack-bevy"` serves at `blog/full-stack-bevy`.
 	pub slug: Option<SmolStr>,
-	/// Who the page is for: everyone, whoever holds the link, or nobody yet.
+	/// Who the page is for: everyone, or whoever holds the link.
 	///
 	/// Authored by variant name, ie `visibility = "unlisted"` (the match is
 	/// case-insensitive, so the Rust spelling works too).
@@ -51,13 +48,8 @@ pub struct RouteMeta {
 	pub expanded: Option<bool>,
 }
 
-/// Who a page is for, ie how far it travels: the one knob every listing,
-/// crawler and export gate reads.
-///
-/// Three states rather than a `draft` flag because "not finished" and "not
-/// advertised" are different intents with different handling: a draft must
-/// never reach production at all, while an unlisted page must serve to whoever
-/// holds its link and appear in no index.
+/// Who a page is for, ie how far it travels. Whether its document is finished
+/// is the document's own to say ([`DocMeta::draft`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 #[reflect(Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -67,31 +59,17 @@ pub enum RouteVisibility {
 	Public,
 	/// Served and exported, but excluded from the sitemap, the feeds and the
 	/// search index, and marked `noindex` for crawlers. Browsable, ie in the
-	/// sidebar, everywhere but production ([`RouteMeta::is_browsable`]).
+	/// sidebar, everywhere but production ([`PageFilter::browses`](crate::prelude::PageFilter::browses)).
 	Unlisted,
-	/// Excluded from production entirely, whether exported or live-served.
-	Draft,
 }
 
 impl RouteMeta {
 	/// Whether the page is listed: in a sitemap, a feed, a search index, and to
-	/// a crawler. False for both [`Unlisted`](RouteVisibility::Unlisted) and
-	/// [`Draft`](RouteVisibility::Draft) pages.
-	pub fn is_listed(&self) -> bool {
-		self.visibility == RouteVisibility::Public
-	}
-
-	/// Whether the page is unfinished, ie must not reach production.
-	pub fn is_draft(&self) -> bool { self.visibility == RouteVisibility::Draft }
-
-	/// Whether a reader browsing the site finds the page, ie it appears in a
-	/// sidebar or a folder index. Outside production every page is browsable,
-	/// so whoever works on the site can find what they are working on; in
-	/// production an [`Unlisted`](RouteVisibility::Unlisted) page is reachable
-	/// by its link alone, and a [`Draft`](RouteVisibility::Draft) not at all,
-	/// matching dispatch.
-	pub fn is_browsable(&self, is_prod: bool) -> bool {
-		!is_prod || self.visibility == RouteVisibility::Public
+	/// a crawler. False for an [`Unlisted`](RouteVisibility::Unlisted) page and
+	/// for a [`draft`](DocMeta::draft), in every process.
+	pub fn is_listed(route: Option<&Self>, doc: Option<&DocMeta>) -> bool {
+		route.is_none_or(|route| route.visibility == RouteVisibility::Public)
+			&& !doc.is_some_and(|doc| doc.draft)
 	}
 
 	/// The sidebar label: explicit [`sidebar_label`](Self::sidebar_label), else
@@ -154,6 +132,7 @@ impl RouteMeta {
 #[cfg(all(test, feature = "scene"))]
 mod test {
 	use super::*;
+	use crate::prelude::*;
 	use beet_scene::prelude::*;
 
 	/// Resolve a frontmatter block exactly as a scan does, its `[RouteMeta]`
@@ -169,10 +148,9 @@ mod test {
 	#[beet_core::test]
 	fn frontmatter_reads_its_table() {
 		let meta = parse(
-			"title = \"Getting Started\"\n\n[RouteMeta]\nvisibility = \"draft\"\norder = 2\nexpanded = true",
+			"title = \"Getting Started\"\n\n[RouteMeta]\nvisibility = \"unlisted\"\norder = 2\nexpanded = true",
 		);
-		meta.is_draft().xpect_true();
-		meta.is_listed().xpect_false();
+		meta.visibility.xpect_eq(RouteVisibility::Unlisted);
 		meta.order.unwrap().xpect_eq(2);
 		meta.expanded.unwrap().xpect_true();
 		let doc = DocMeta {

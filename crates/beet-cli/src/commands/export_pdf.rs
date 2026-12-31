@@ -119,13 +119,10 @@ pub async fn ExportPdf(
 	if let Some(exclude) = &exclude {
 		filter = filter.with_exclude(exclude);
 	}
-	let is_prod = BootstrapConfig::get().is_prod();
 	let paths = cx
 		.world()
 		.with(move |world: &mut World| -> Result<_> {
-			RouteTree::of(world, root)?
-				.public_pages(world, is_prod)
-				.xok()
+			RouteTree::of(world, root)?.public_pages(world).xok()
 		})
 		.await?
 		.into_iter()

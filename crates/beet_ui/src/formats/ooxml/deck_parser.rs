@@ -1053,6 +1053,7 @@ impl DocParser for DeckParser {
 
 #[cfg(test)]
 pub(crate) mod test {
+	use super::super::core_properties::CoreProperties;
 	use super::super::office_picture::test::png;
 	use super::super::office_test::*;
 	use super::*;
@@ -1310,7 +1311,7 @@ pub(crate) mod test {
 			);
 			if let Some(properties) = self.properties {
 				package.insert(
-					DocMeta::CORE_PROPERTIES_PATH,
+					CoreProperties::PATH,
 					OpcPackage::CORE_PROPERTIES_TYPE,
 					format!(
 						"<cp:coreProperties xmlns:cp=\"{}\" xmlns:dc=\"{}\">{properties}</cp:coreProperties>",
@@ -1321,7 +1322,7 @@ pub(crate) mod test {
 				package.relate(
 					None,
 					OpcRelationship::CORE_PROPERTIES,
-					DocMeta::CORE_PROPERTIES_PATH,
+					CoreProperties::PATH,
 				);
 			}
 			MediaBytes::new(MediaType::Pptx, package.to_bytes().unwrap())
