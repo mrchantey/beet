@@ -997,6 +997,25 @@ mod test {
 			.xpect_contains("Available routes");
 	}
 
+	/// A url space serving no help names the miss alone, rather than linking
+	/// to a listing nothing answers.
+	#[beet_core::test]
+	async fn not_found_links_to_no_help_nobody_serves() {
+		router_world()
+			.spawn((Router, children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
+			),]))
+			.exchange(Request::from_cli_str("nonexistent"))
+			.await
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("not found")
+			.xnot()
+			.xpect_contains("help");
+	}
+
 	/// A miss UNDER a scene route points at that route's help rather than the
 	/// root's, so the link lands on the help that covers it.
 	#[beet_core::test]

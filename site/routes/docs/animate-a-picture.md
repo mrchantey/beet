@@ -8,7 +8,7 @@ visibility = "unlisted"
 
 # How to animate a picture
 
-This guide shows you how to take a picture from a still drawing to an animation with a sound, playing on a web page and exported as a video. You need the `beet` binary (`cargo install beet-cli`), any TrueType font, and `ffmpeg` if you want the video. What a timeline is, and why one authored picture plays in so many places, is on the [Timelines](/docs/timelines) page.
+This guide shows you how to take a picture from a still drawing to an animation with a sound, playing on a web page and exported as a video. You need the `beet` binary (`cargo install --locked beet-cli`), any TrueType font, and `ffmpeg` if you want the video. What a timeline is, and why one authored picture plays in so many places, is on the [Timelines](/docs/timelines) page.
 
 ## Set up the package
 

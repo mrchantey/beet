@@ -68,8 +68,12 @@ impl RouteTree {
 			.xsome();
 		}
 		let near = self.closest(path)?;
+		let help = match self.serves_help() {
+			true => "`--help` lists the routes",
+			false => ActionNode::NO_HELP,
+		};
 		HttpError::bad_request(format!(
-			"unknown route `{}`, did you mean `{near}`?\n`--help` lists the routes\n",
+			"unknown route `{}`, did you mean `{near}`?\n{help}\n",
 			path.join("/")
 		))
 		.xsome()
@@ -194,6 +198,28 @@ mod test {
 		));
 		app.run_async().await.is_error().xpect_true();
 		ran.get().xpect_empty();
+	}
+
+	/// A router serving no help never sends a person to `--help`, which it
+	/// would refuse too: each refusal names what adds it.
+	#[beet_core::test]
+	async fn points_at_no_help_nobody_serves() {
+		let mut world = router_world();
+		let root = world
+			.spawn((CliServer::default(), children![(Router, children![
+				route::exchange("deploy", Deploy)
+			])]))
+			.flush();
+		for args in ["--help", "deploy --help", "deploy --elevate", "deplo"] {
+			send(&mut world, root, args)
+				.await
+				.text()
+				.await
+				.unwrap()
+				.xpect_contains("`<Router {HelpHandler}>` adds")
+				.xnot()
+				.xpect_contains("--help` lists");
+		}
 	}
 
 	#[beet_core::test]

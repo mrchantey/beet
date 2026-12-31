@@ -103,7 +103,19 @@ Install the `beet` runtime from crates.io with its default capabilities:
 cargo install --locked beet-cli
 ```
 
-Use `--features` to add capabilities when installing from source. The [CLI documentation](https://docs.rs/beet-cli) describes how the runtime discovers and loads an entry.
+It is compiled on your machine, about twenty minutes on four cores, and needs [Rust](https://rustup.rs), a C compiler and CMake. The [first tutorial](https://beet.org/docs/tutorials/guestbook-scenes) starts from here.
+
+### From Source
+
+What is on `main` installs from a checkout. Beet reads the dependencies it patches from [`beet_fork`](https://github.com/mrchantey/beet_fork), which has to sit beside it:
+
+```sh
+git clone https://github.com/mrchantey/beet
+git clone https://github.com/mrchantey/beet_fork
+cargo install --locked --path beet/crates/beet-cli
+```
+
+Use `--features` to add capabilities. The [CLI documentation](https://docs.rs/beet-cli) describes how the runtime discovers and loads an entry.
 
 From a Beet checkout, run an example by selecting its entry:
 
@@ -124,6 +136,7 @@ To prevent this either run with RUST_MIN_STACK='some_gigantic_number', or just k
 
 ```sh
 git clone https://github.com/mrchantey/beet
+git clone https://github.com/mrchantey/beet_fork
 cd beet
 just init-repo
 just test-core

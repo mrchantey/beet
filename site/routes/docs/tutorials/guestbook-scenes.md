@@ -11,11 +11,13 @@ In this tutorial we will build a guestbook that people can sign, and serve it ov
 
 ## Install the engine
 
-Beet ships as a binary that links a library of capabilities and no behavior at all. Install it once:
+Beet ships as a binary that links a library of capabilities and no behavior at all. It is compiled on your machine, so you need [Rust](https://rustup.rs), a C compiler and CMake. Install it once:
 
 ```sh
-cargo install beet-cli
+cargo install --locked beet-cli
 ```
+
+This builds a whole engine, so leave it running: about twenty minutes on a machine with four cores. Nothing after it in this lesson compiles. Where the released version does not install, [build it from source](https://github.com/mrchantey/beet#from-source) instead.
 
 Now make a directory for the guestbook and move into it:
 
@@ -52,6 +54,8 @@ Guestbook
 
 Nobody has signed yet.
 ```
+
+The page goes to stdout and everything else, a log line each, to stderr. Yours prints a few `DEBUG` lines beside the `INFO` one, left out here and in every listing below. To leave them out too, run `export RUST_LOG=info` first.
 
 Notice that we never told `beet` where to look. It walks up from the current directory until it finds a `main.bsx`, builds it, and lets the tree run itself. Notice too that the heading is drawn large and in color: the page was rendered for a terminal, not converted for one.
 
@@ -127,7 +131,9 @@ beet --server=http
 INFO Mini HTTP server listening on http://127.0.0.1:8080
 ```
 
-The process stays up. Open a second terminal, leave the first one running, and sign the book twice:
+The process stays up. `--server` names the servers to start, and without it `beet` starts every one the file lists, so while this one runs, a command beside it names its own: `beet --server=cli list`. Otherwise it tries to listen on 8080 a second time and prints an error saying so.
+
+Open a second terminal, leave the first one running, and sign the book twice:
 
 ```sh
 curl -X POST -H 'content-type: application/json' \
@@ -158,12 +164,10 @@ curl localhost:8080/
 ```
 
 ```text
-<h1>Guestbook</h1><ul><li><!--bx-ref="entries.0.name"-->Ada<!--bx-end--> says <!--bx-ref="entries.0.message"-->hello<!--bx-end--></li><li><!--bx-ref="entries.1.name"-->Grace<!--bx-end--> says <!--bx-ref="entries.1.message"-->first computer bug<!--bx-end--></li></ul>…
+<h1>Guestbook</h1><ul><li>Ada says hello</li><li>Grace says first computer bug</li></ul>
 ```
 
 Notice that we did not write a template for that list. `bx:for="entries"` binds the `<ul>` to the same `entries` the two routes address, and the `<li>` inside it is the shape of one row. One list, three views of it: a JSON route, an HTML page, and the terminal render we started with.
-
-Notice the comments around each value too. Those are markers saying which field of the book that piece of text came from, so a browser can update one name in place rather than redrawing the page.
 
 ## The same tool on a terminal surface
 
@@ -200,7 +204,7 @@ curl localhost:8080/
 ```
 
 ```text
-<h1>Guestbook</h1><ul><li><!--bx-ref="entries.0.name"-->Ada<!--bx-end--> says <!--bx-ref="entries.0.message"-->hello<!--bx-end--></li></ul>…
+<h1>Guestbook</h1><ul><li>Ada says hello</li></ul>
 ```
 
 Now, with the server still running, edit `main.bsx`. Change the heading and add a line under it:
@@ -218,18 +222,17 @@ Now, with the server still running, edit `main.bsx`. Change the heading and add 
 Save the file and watch the first terminal:
 
 ```text
-DEBUG package store changed, reloading: main.bsx
 INFO Mini HTTP server listening on http://127.0.0.1:8080
 ```
 
-Ask for the page again:
+The file was compiled again and the server restarted from it. Ask for the page again:
 
 ```sh
 curl localhost:8080/
 ```
 
 ```text
-<h1>Ada&apos;s Guestbook</h1><p>Leave a note.</p><ul></ul>…
+<h1>Ada&apos;s Guestbook</h1><p>Leave a note.</p><ul></ul>
 ```
 
 The running tool reshaped itself around the edit. You did not stop it, rebuild it or redeploy it, because there was nothing to rebuild: the tool is the file, and the file changed.
@@ -240,6 +243,8 @@ Notice the other thing that happened. The list is empty. Ada's signature was in 
 
 You have built a guestbook that signs, lists and renders itself, serves the same routes over three interfaces, and rewrites itself while running, out of one file and no code.
 
+Your directory has gained a `.beet` folder beside `main.bsx`. It holds what `beet` compiles your file into, along with any edit made from inside a running tool. If you keep the directory in git, add `.beet/` to its `.gitignore`.
+
 You have also found its two edges. The book forgets: entries live in the running process, so they last exactly as long as it does. And the vocabulary ran out somewhere: the guestbook can push, read and render because those are words the engine ships, and it can do nothing the engine has no word for.
 
-Next, [Teach it new words](/docs/tutorials/guestbook-scripts) takes the second edge, adding behavior the scene has no vocabulary for without recompiling anything.
+Next, [Teach it new words](/docs/tutorials/guestbook-scripts) takes the second edge, adding behavior the scene has no vocabulary for without recompiling anything. The page is plain because nothing styles it yet: [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a whole site made of files like this one, with layouts and a theme.

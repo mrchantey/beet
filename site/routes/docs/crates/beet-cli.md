@@ -7,7 +7,9 @@ visibility = "unlisted"
 
 # beet-cli
 
-`beet-cli` is the `beet` command-line tool, and it is itself a beet runtime whose commands are declared in an entry document. Rather than treating the CLI as a special case, every command is an [`Action`] served as a route on a [beet_router](/docs/crates/beet_router) backed by a `CliServer`. So `beet --help` lists the routes and `beet <command>` dispatches one, the same dispatch a beet HTTP server would use. The command line is just another interface over the same routing tree.
+`beet-cli` is the `beet` command-line tool, and it is itself a beet runtime whose commands are declared in an entry document. Rather than treating the CLI as a special case, every command is an [`Action`] served as a route on a [beet_router](/docs/crates/beet_router) backed by a `CliServer`. So `beet <command>` dispatches a route, the same dispatch a beet HTTP server would use, and `beet --help` lists them wherever the entry's router spreads `{HelpHandler}`. The command line is just another interface over the same routing tree.
+
+The commands are the entry's, so the ones below are there when `beet` runs beet's own `main.bsx`, from a checkout of [the repository](https://github.com/mrchantey/beet). In a directory of your own `beet` has the routes your `main.bsx` declares and no others.
 
 | Command | Description |
 |---|---|
@@ -25,8 +27,7 @@ visibility = "unlisted"
 Serving a site is not a command: a site entry is its own CLI and names its own verb, ie `beet --entry=site serve --server=http`.
 
 ```sh
-cargo binstall beet-cli    # or cargo install beet-cli --all-features
-beet --help
+cargo install --locked beet-cli
 ```
 
 Running an entry is the zero-command path: `beet` discovers a `main.bsx` by walking the cwd and its ancestors, `--entry` names an entry file or a directory holding one, and an entry declares its requirements with `<RequireCfg>`, refused by a binary built without them:
