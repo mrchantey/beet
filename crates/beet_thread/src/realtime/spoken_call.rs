@@ -28,7 +28,7 @@ pub struct SaidPost {
 	/// Its author's kind.
 	pub author_kind: ThreadActorKind,
 	/// What it is, ie a text or a tool call.
-	pub kind: PostKind,
+	pub content: DefId,
 	/// What it says.
 	pub text: String,
 	/// Whether it is in progress, completed or cut short.
@@ -120,7 +120,7 @@ impl SpokenCall {
 				posts.insert(post.id(), SaidPost {
 					author: post.author().to_string(),
 					author_kind,
-					kind: post.kind().clone(),
+					content: post.content_def().clone(),
 					text: post.to_string(),
 					status: post.status(),
 				});
@@ -164,7 +164,7 @@ impl SaidPost {
 		self.author_kind == ThreadActorKind::User
 	}
 	/// Whether it is said text, rather than a tool call or its output.
-	pub fn is_text(&self) -> bool { self.kind == PostKind::Text }
+	pub fn is_text(&self) -> bool { self.content == PostText::DEF }
 	/// How many words it holds.
 	pub fn words(&self) -> usize { self.text.split_whitespace().count() }
 	/// Whether it was said in full.

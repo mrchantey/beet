@@ -221,10 +221,7 @@ mod test {
 			.world_mut()
 			.spawn((route::new("drive", LogDriveForDuration), ChildOf(router)))
 			.id();
-		let agent = app
-			.world_mut()
-			.spawn((ThreadActor::agent(), ChildOf(router)))
-			.id();
+		let agent = app.world_mut().spawn((Actor::AGENT, ChildOf(router))).id();
 		let tools = app.world_mut().spawn((Router, ChildOf(agent))).id();
 		app.world_mut()
 			.spawn((route::new("respond-multi-modal", config), ChildOf(tools)));

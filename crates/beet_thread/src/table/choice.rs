@@ -18,7 +18,19 @@ use beet_core::prelude::*;
 /// The log of a choice put to the actors of a thread, authored by whoever
 /// asks, its subject the post it is about, ie the tool call a permission
 /// gates. Answered by a [`Chosen`] whose subject is this post.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct Choice {
 	/// What is asked, in a sentence.
 	pub question: String,
@@ -30,12 +42,11 @@ pub struct Choice {
 	pub options: Vec<ChoiceOption>,
 }
 
-impl LogKind for Choice {
-	const KIND: &'static str = "choice";
-}
+impl PostContent for Choice {}
 
 /// One option of a [`Choice`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Serialize, Deserialize)]
 pub struct ChoiceOption {
 	/// The option's id, unique in its choice, which a [`Chosen`] names.
 	pub id: SmolStr,
@@ -68,7 +79,10 @@ impl ChoiceOption {
 }
 
 /// What choosing an option of a permission says of the tool call it gates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+	Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect,
+)]
+#[reflect(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Consent {
 	/// Run this call.
@@ -133,15 +147,25 @@ impl From<Consent> for Chosen {
 
 /// The log of an option chosen, authored by the actor choosing, or by the
 /// one asking where nobody did, its subject the [`Choice`].
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct Chosen {
 	/// The id of the option chosen.
 	pub option: SmolStr,
 }
 
-impl LogKind for Chosen {
-	const KIND: &'static str = "chosen";
-}
+impl PostContent for Chosen {}
 
 impl Choice {
 	/// A choice asking `question` between `options`.
@@ -205,7 +229,7 @@ impl Choice {
 		author: ActorId,
 		thread: ThreadId,
 		subject: Option<PostId>,
-	) -> Result<Post> {
+	) -> Result<LoadedPost> {
 		if self.options.is_empty() {
 			bevybail!("the choice `{}` offers no option", self.question);
 		}
@@ -219,7 +243,7 @@ impl Choice {
 				twice.id
 			);
 		}
-		let post = Post::new_log(author, thread, &self)?;
+		let post = LoadedPost::new_log(author, thread, &self)?;
 		match subject {
 			Some(subject) => post.with_subject(subject),
 			None => post,
@@ -236,8 +260,8 @@ impl Chosen {
 		author: ActorId,
 		thread: ThreadId,
 		choice: PostId,
-	) -> Result<Post> {
-		Post::new_log(author, thread, &self)?
+	) -> Result<LoadedPost> {
+		LoadedPost::new_log(author, thread, &self)?
 			.with_subject(choice)
 			.xok()
 	}
@@ -249,7 +273,7 @@ impl ThreadRecords {
 		self.posts()
 			.iter()
 			.filter(|post| post.subject() == Some(choice))
-			.find_map(|post| post.log::<Chosen>())
+			.find_map(|post| post.content::<Chosen>())
 			.map(|chosen| chosen.option)
 	}
 
@@ -260,7 +284,7 @@ impl ThreadRecords {
 			.iter()
 			.filter(|post| post.subject() == Some(call))
 			.find_map(|post| {
-				post.log::<Choice>()?
+				post.content::<Choice>()?
 					.option(&self.chosen(post.id())?)?
 					.consent
 			})
@@ -272,10 +296,10 @@ impl ThreadRecords {
 	/// in the thread.
 	pub fn standing_consent(&self, tool: &str) -> Option<Consent> {
 		self.posts().iter().rev().find_map(|post| {
-			let chosen = post.log::<Chosen>()?;
+			let chosen = post.content::<Chosen>()?;
 			let choice = self.post(post.subject()?)?;
 			let consent = choice
-				.log::<Choice>()?
+				.content::<Choice>()?
 				.option(&chosen.option)?
 				.consent
 				.filter(Consent::always)?;
@@ -309,7 +333,7 @@ mod test {
 			.into_post(actor_id!("agent"), thread, None)
 			.unwrap();
 		asked.is_log().xpect_true();
-		asked.log::<Choice>().xpect_eq(Some(choice));
+		asked.content::<Choice>().xpect_eq(Some(choice));
 		let mut records = ThreadRecords::new();
 		records.upsert_post(asked.clone());
 		records.chosen(asked.id()).xpect_none();

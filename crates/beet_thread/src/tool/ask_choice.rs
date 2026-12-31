@@ -7,9 +7,9 @@ use beet_core::prelude::*;
 /// [`table`](crate::table) module docs, "Choices".
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {ModelStreamer{provider:OpenAi}}>
 /// 	<Router><Route path="ask-choice" {AskChoice}/></Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// Each option is its own label, so the answer is the label chosen. Any

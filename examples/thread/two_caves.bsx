@@ -1,0 +1,40 @@
+<!--
+One agent at work in two threads at once, neither knowing of the other. Run it through
+the one binary:
+
+    beet --entry=examples/thread/two_caves.bsx
+
+The turn is `tool_call.bsx`'s, its parts written as documents of their own. The agent is
+`actors/warrior.bsx`, and running it in a thread is an `<Instance/>` of that, so both
+threads run the one definition, each its own copy whose context is its own thread. What
+both are told first is `seeds/roleplay.md`, a post written in a file, and where each
+is, which differs, is written here. Editing the warrior while it speaks changes its
+next turn, never the one under way.
+-->
+<CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
+	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh && feature:extra"/>
+	<Router {Layout(Template("PageShell"))}>
+		<Route path="/" {FixedPage}>
+			<ThreadView {ThreadRef($entity:cave)}/>
+			<ThreadView {ThreadRef($entity:cellar)}/>
+		</Route>
+		<RepeatTimes total_times=2 {RunThread}>
+			<Thread bx:ref="cave" name="cave" {Sequence}>
+				<Participant role="System">
+					<Instance document="seeds/roleplay.md"/>
+					<PostText text="You enter the cave, and from the ceiling drops a glowing red beet.."/>
+				</Participant>
+				<Instance document="actors/warrior.bsx"/>
+			</Thread>
+		</RepeatTimes>
+		<RepeatTimes total_times=2 {RunThread}>
+			<Thread bx:ref="cellar" name="cellar" {Sequence}>
+				<Participant role="System">
+					<Instance document="seeds/roleplay.md"/>
+					<PostText text="You descend to the cellar, and the turnips have begun to hum.."/>
+				</Participant>
+				<Instance document="actors/warrior.bsx"/>
+			</Thread>
+		</RepeatTimes>
+	</Router>
+</CallOnReady>

@@ -44,7 +44,7 @@ pub struct InterruptOnPost;
 /// in, so one made while another actor works passes it the moment it comes
 /// round. Whose words it waits for is where it is put:
 ///
-/// - on a User actor, `<CreateActor name=".." kind="User" {UserInput}/>`,
+/// - on a User actor, `<Actor kind="Person" {DocMeta{title:".."}} {UserInput}/>`,
 ///   that actor's: it passes once the last word
 ///   ([`ThreadRecords::last_word`]) is theirs and no longer in progress, ie
 ///   an utterance transcribed whole;
@@ -198,7 +198,7 @@ impl TurnGuard {
 								query
 									.records(entity)?
 									.last_post()
-									.map(Post::id),
+									.map(LoadedPost::id),
 							)
 								.xok()
 						},
@@ -326,7 +326,7 @@ impl ThreadRecords {
 		actor: &ActorId,
 		thread: ThreadId,
 		since: Option<PostId>,
-		unrun: impl Fn(&Post) -> bool,
+		unrun: impl Fn(&LoadedPost) -> bool,
 	) {
 		let in_progress = self
 			.in_progress()
@@ -342,7 +342,7 @@ impl ThreadRecords {
 		let turn = self.posts_since(since);
 		let answered = turn
 			.iter()
-			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.filter(|post| post.is::<ToolOutput>())
 			.filter_map(|post| post.subject())
 			.collect::<HashSet<_>>();
 		let unanswered = turn
@@ -382,8 +382,8 @@ impl ThreadRecords {
 	/// So a person speaking while an agent writes is unread, though the
 	/// agent's post ends after theirs. A model call that failed read what it
 	/// was given, so its person is told once and not asked for again.
-	pub fn unread_word(&self) -> Option<&Post> {
-		let is_of = |post: &Post, kind: ThreadActorKind| {
+	pub fn unread_word(&self) -> Option<&LoadedPost> {
+		let is_of = |post: &LoadedPost, kind: ThreadActorKind| {
 			self.actor(post.author())
 				.is_ok_and(|actor| actor.kind() == kind)
 		};
@@ -398,9 +398,8 @@ impl ThreadRecords {
 				// words no model call wrote, ie a seed or a turn cut short,
 				// were written having read what is before them, a tool's
 				// output and what was said elsewhere never
-				None => (post.kind() != &PostKind::ToolOutput
-					&& post.origin().is_none())
-				.then(|| post.id()),
+				None => (!post.is::<ToolOutput>() && post.origin().is_none())
+					.then(|| post.id()),
 			})
 			.max();
 		self.posts_since(read)
@@ -505,17 +504,15 @@ mod test {
 	fn person(seed: Option<&str>, typing: bool) -> impl Bundle {
 		let seed = seed.map(String::from);
 		(
-			ThreadActor::new_with_id(
-				actor_id!("actor-1"),
-				"Person",
-				ThreadActorKind::User,
-			),
+			Actor::PERSON,
+			DocMeta::titled("Person"),
+			ActorRef(actor_id!("actor-1")),
 			OnSpawn::new(move |entity| {
 				if typing {
 					entity.insert(UserInput);
 				}
 				if let Some(seed) = seed {
-					entity.with_child(Post::spawn(seed));
+					entity.with_child(PostText::new(seed));
 				}
 			}),
 		)
@@ -528,11 +525,8 @@ mod test {
 		script: impl IntoIterator<Item = MockTurn>,
 	) -> impl Bundle {
 		(
-			ThreadActor::new_with_id(
-				ActorId::parse(id).unwrap(),
-				"Agent",
-				ThreadActorKind::Agent,
-			),
+			Actor::AGENT,
+			ActorRef(ActorId::parse(id).unwrap()),
 			MockPostStreamer::with_script(script).with_gate(gate.clone()),
 		)
 	}
@@ -605,7 +599,7 @@ mod test {
 			.collect()
 	}
 
-	fn describe(post: &Post) -> String {
+	fn describe(post: &LoadedPost) -> String {
 		let text = match AgentPost::new(post) {
 			Some(AgentPost::FunctionCall(_)) => "call".to_string(),
 			Some(AgentPost::FunctionCallOutput(_)) => "output".to_string(),
@@ -1072,9 +1066,9 @@ mod test {
 <Thread {Sequence}>
 	<Fallback>
 		<LastWord actor="agent"/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Fallback>
-	<CreateActor name="Person" kind="User" {UserInput}><CreatePost text="hi"/></CreateActor>
+	<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}><PostText text="hi"/></Actor>
 </Thread>
 "#;
 
@@ -1188,7 +1182,7 @@ mod test {
 			"hel",
 			PostStatus::InProgress,
 		);
-		let write = |app: &mut App, post: &Post| {
+		let write = |app: &mut App, post: &LoadedPost| {
 			app.world_mut()
 				.get_mut::<ThreadRecords>(window)
 				.unwrap()

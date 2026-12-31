@@ -230,8 +230,9 @@ impl Shape {
 
 	/// The thread, the person speaking first.
 	fn template(self) -> String {
-		let system = r#"<CreateActor name="System" kind="System"><CreatePost text="You are a voice assistant on a call. Keep every answer to one short sentence, unless asked for a story, then tell a long one."/></CreateActor>"#;
-		let person = r#"<CreateActor name="Ann" kind="User" {UserInput}/>"#;
+		let system = r#"<Participant role="System"><PostText text="You are a voice assistant on a call. Keep every answer to one short sentence, unless asked for a story, then tell a long one."/></Participant>"#;
+		let person =
+			r#"<Actor kind="Person" {DocMeta{title:"Ann"}} {UserInput}/>"#;
 		let voice = format!(
 			r#"RealtimeStreamer{{voice:"marin", microphone:"{}", speaker:"{}"{}}}"#,
 			AudioRig::MIC,
@@ -243,7 +244,7 @@ impl Shape {
 		);
 		let agent = |spread: &str| {
 			format!(
-				r#"<CreateActor name="Coach" kind="Agent" {{(ModelStreamer{{provider:OpenAi}}, {voice}{spread})}}/>"#
+				r#"<Actor kind="Agent" {{DocMeta{{title:"Coach"}}}} {{(ModelStreamer{{provider:OpenAi}}, {voice}{spread})}}/>"#
 			)
 		};
 		match self {

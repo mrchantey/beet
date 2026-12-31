@@ -389,15 +389,11 @@ mod test {
 						Thread::default(),
 						MountThreadStore::new(fwd_path!("threads")),
 						children![
-							ThreadActor::system(),
-							ThreadActor::new("Ann", ThreadActorKind::User)
-								.unwrap(),
+							Participant::SYSTEM,
+							(Actor::PERSON, DocMeta::titled("Ann")),
 							(
-								ThreadActor::new(
-									"Claude",
-									ThreadActorKind::Agent
-								)
-								.unwrap(),
+								Actor::AGENT,
+								DocMeta::titled("Claude"),
 								scripted.clone(),
 								children![tools()],
 							),
@@ -425,7 +421,7 @@ mod test {
 			self.app.world().get::<ThreadRecords>(self.window).unwrap()
 		}
 
-		fn push(&mut self, post: Post) -> PostId {
+		fn push(&mut self, post: LoadedPost) -> PostId {
 			let id = post.id();
 			self.app
 				.world_mut()
@@ -471,7 +467,7 @@ mod test {
 		}
 
 		/// Claude's posts, each as its kind, text and status.
-		fn claude_posts(&self) -> Vec<(PostKind, String, PostStatus)> {
+		fn claude_posts(&self) -> Vec<(DefId, String, PostStatus)> {
 			self.records()
 				.posts()
 				.iter()
@@ -483,18 +479,20 @@ mod test {
 						}
 						_ => post.to_string(),
 					};
-					(post.kind().clone(), text, post.status())
+					(post.content_def().clone(), text, post.status())
 				})
 				.collect()
 		}
 
-		fn meta(&self, kind: PostKind) -> ResponseMeta {
+		fn meta(&self, kind: DefId) -> ResponseMeta {
 			let records = self.records();
 			let post = records
 				.posts()
 				.iter()
 				.rev()
-				.find(|post| post.author() == &CLAUDE && post.kind() == &kind)
+				.find(|post| {
+					post.author() == &CLAUDE && post.content_def() == &kind
+				})
 				.unwrap();
 			records.meta(post.id()).unwrap().clone()
 		}
@@ -637,11 +635,11 @@ data: {"type": "message_stop"}
 		chat.say(ANN, "Hello");
 		chat.turn().await;
 		chat.claude_posts().xpect_eq(vec![(
-			PostKind::Text,
+			PostText::DEF,
 			"Hello!".to_string(),
 			PostStatus::Completed,
 		)]);
-		let meta = chat.meta(PostKind::Text);
+		let meta = chat.meta(PostText::DEF);
 		meta.response_id
 			.xpect_eq("msg_1nZdL29xx5MUA1yADyHTEsnR8uuvGzszyY");
 		let usage = meta.usage.unwrap();
@@ -891,7 +889,7 @@ data: {"type": "message_stop"}
 			.unwrap()
 			.id();
 		chat.push(
-			Post::new_log(CLAUDE, thread, &Compaction {
+			LoadedPost::new_log(CLAUDE, thread, &Compaction {
 				text: "Ann said first".into(),
 				from: Some(from),
 				..default()
@@ -926,11 +924,11 @@ data: {"type": "message_stop"}
 			.map(|(kind, _, status)| (kind.clone(), *status))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				(PostKind::Text, PostStatus::Completed),
-				(PostKind::ToolCall, PostStatus::Interrupted),
-				(PostKind::ToolCall, PostStatus::Interrupted),
-				(PostKind::ToolOutput, PostStatus::Interrupted),
-				(PostKind::ToolOutput, PostStatus::Interrupted),
+				(PostText::DEF, PostStatus::Completed),
+				(ToolCall::DEF, PostStatus::Interrupted),
+				(ToolCall::DEF, PostStatus::Interrupted),
+				(ToolOutput::DEF, PostStatus::Interrupted),
+				(ToolOutput::DEF, PostStatus::Interrupted),
 			]);
 		let messages = messages(&chat.request(sonnet()).await);
 		let outputs = messages[2].to_json_string();
@@ -953,7 +951,7 @@ data: {"type": "message_stop"}
 		chat.say(ANN, "one and one?");
 		chat.turn().await;
 		let (kind, text, status) = chat.claude_posts().pop().unwrap();
-		kind.xpect_eq(PostKind::Text);
+		kind.xpect_eq(PostText::DEF);
 		text.xpect_eq("");
 		status.xpect_eq(PostStatus::Interrupted);
 	}
@@ -1005,7 +1003,7 @@ data: {"type": "message_stop"}
 		chat.turn().await;
 		chat.claude_posts()
 			.into_iter()
-			.filter(|(kind, ..)| kind == &PostKind::Text)
+			.filter(|(kind, ..)| kind == &PostText::DEF)
 			.map(|(_, text, status)| (text, status))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
@@ -1078,9 +1076,9 @@ data: {"type": "message_stop"}
 		chat.say(ANN, "no");
 		chat.turn().await;
 		chat.claude_posts().xpect_eq(vec![
-			(PostKind::Text, "Well,".to_string(), PostStatus::Interrupted),
+			(PostText::DEF, "Well,".to_string(), PostStatus::Interrupted),
 			(
-				PostKind::Refusal,
+				Refusal::DEF,
 				"This request was declined.".to_string(),
 				PostStatus::Completed,
 			),
@@ -1130,22 +1128,22 @@ data: {"type": "message_stop"}
 		let change = records
 			.posts()
 			.iter()
-			.find_map(|post| post.log::<ModelChanged>())
+			.find_map(|post| post.content::<ModelChanged>())
 			.unwrap();
 		(change.from.as_str(), change.to.as_str())
 			.xpect_eq(("claude-sonnet-5-6", "claude-sonnet-5"));
 		chat.claude_posts()
 			.into_iter()
 			.filter(|(kind, ..)| {
-				matches!(kind, PostKind::ToolCall | PostKind::ToolOutput)
+				[ToolCall::DEF, ToolOutput::DEF].contains(kind)
 			})
 			.map(|(kind, _, status)| (kind, status))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				(PostKind::ToolCall, PostStatus::Interrupted),
-				(PostKind::ToolCall, PostStatus::Completed),
-				(PostKind::ToolOutput, PostStatus::Interrupted),
-				(PostKind::ToolOutput, PostStatus::Completed),
+				(ToolCall::DEF, PostStatus::Interrupted),
+				(ToolCall::DEF, PostStatus::Completed),
+				(ToolOutput::DEF, PostStatus::Interrupted),
+				(ToolOutput::DEF, PostStatus::Completed),
 			]);
 		chat.say(ANN, "thanks");
 		let messages = messages(&chat.request(sonnet()).await);
@@ -1202,10 +1200,10 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 				.map(|(kind, _, status)| (kind.clone(), *status))
 				.collect::<Vec<_>>()
 				.xpect_eq(vec![
-					(PostKind::Text, PostStatus::Completed),
-					(PostKind::ToolCall, PostStatus::Interrupted),
-					(PostKind::ToolOutput, PostStatus::Interrupted),
-					(PostKind::Error, PostStatus::Completed),
+					(PostText::DEF, PostStatus::Completed),
+					(ToolCall::DEF, PostStatus::Interrupted),
+					(ToolOutput::DEF, PostStatus::Interrupted),
+					(ResponseError::DEF, PostStatus::Completed),
 				]);
 			posts[3].1.as_str().xpect_contains(error);
 		}
@@ -1460,13 +1458,13 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 			streamer
 		};
 		for (streamer, kind, said) in [
-			(at("/v1/messages"), PostKind::Text, "streamed"),
+			(at("/v1/messages"), PostText::DEF, "streamed"),
 			(
 				at("/v1/messages").without_streaming(),
-				PostKind::Text,
+				PostText::DEF,
 				"Start with bounds checks on every copy into a buffer.",
 			),
-			(at("/refused"), PostKind::Error, "no such model"),
+			(at("/refused"), ResponseError::DEF, "no such model"),
 		] {
 			let mut chat = Chat::new(sonnet(), []).await;
 			chat.app

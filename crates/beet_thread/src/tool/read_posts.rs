@@ -8,9 +8,9 @@ use beet_router::prelude::*;
 /// each file a post holds answered with its bytes.
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {ModelStreamer{provider:OpenAi}}>
 /// 	<Router><ReadPosts/></Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// What it reads is decided by where it sits, never by a flag an author
@@ -104,13 +104,16 @@ pub async fn ReadPostsCall(
 		true => run.posts().to_vec(),
 		false => run.shown(..).to_vec(),
 	};
+	let documents =
+		RequestDocuments::of_posts(&world.entity(window), posts.clone())
+			.await?;
 	let lines = posts
 		.iter()
 		.filter_map(|post| {
 			let author = run
 				.actor(post.author())
 				.map_or(post.author().as_str(), |actor| actor.name());
-			Compaction::post_line(post, author, everything)
+			Compaction::post_line(post, author, everything, &documents)
 		})
 		.collect::<Vec<_>>();
 	let listing = match lines.is_empty() {
@@ -120,10 +123,7 @@ pub async fn ReadPostsCall(
 	// each file of what was read, its bytes held or read from the store
 	let mut multipart =
 		Multipart::default().with_part(MediaBytes::new_text(&listing).into());
-	for post in posts
-		.iter()
-		.filter(|post| post.kind() != &PostKind::Compaction)
-	{
+	for post in posts.iter().filter(|post| !post.is::<Compaction>()) {
 		for file in post.files() {
 			let bytes = match post.file_bytes(file.index()) {
 				Some(bytes) => Some(bytes.clone()),
@@ -168,7 +168,7 @@ impl ThreadRecords {
 			if let Some(meta) = self.meta(post.id()) {
 				run.set_meta(meta.clone());
 			}
-			run.upsert_post(Post::clone(post));
+			run.upsert_post(LoadedPost::clone(post));
 		}
 		run
 	}
@@ -185,10 +185,10 @@ mod test {
 
 	/// A conversation whose coach reads posts, keeping `keep` files.
 	const READER: &str = r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {MockPostStreamer}>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Coach"}} {MockPostStreamer}>
 		<Router><ReadPosts/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>"#;
 
 	/// The text of `router`'s answer to reading from `from`.
@@ -301,7 +301,7 @@ mod test {
 				.records()
 				.posts()
 				.iter()
-				.find(|post| post.kind() == &PostKind::ToolOutput)
+				.find(|post| post.is::<ToolOutput>())
 				.unwrap()
 				.clone();
 			output.files().len().xpect_eq(2);

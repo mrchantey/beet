@@ -16,7 +16,7 @@ use beet_net::prelude::*;
 ///
 /// A `#[template]`, so it nests under an agent's [`Router`] in markup, the url
 /// space its tools are the routes of, ie
-/// `<CreateActor name="Coder" kind="Agent" {ModelStreamer{provider:OpenAi}}><Router><StoreToolset/></Router></CreateActor>`,
+/// `<Actor kind="Agent" {DocMeta{title:"Coder"}} {ModelStreamer{provider:OpenAi}}><Router><StoreToolset/></Router></Actor>`,
 /// with a [`BlobStore`] mounted on an ancestor (eg the thread's behavior root).
 /// `<StoreToolset read_only=true/>` mounts the two reading tools alone, for an
 /// agent that may look at a store but never change it: a call of any other

@@ -45,8 +45,8 @@ esp body) are unaffected, and managed deployments (lambda/Fargate) serve plainte
 	<Route path="drive" {LogDriveForDuration}/>
 	<Repeat {RunThread}>
 		<Thread {Sequence}>
-			<CreateActor name="System" kind="System">
-				<CreatePost text='
+			<Participant role="System">
+				<PostText text='
 - You are a robot that perceives the world one photo at a time and act on what you see.
 - Each turn you are shown a fresh photo of what is in front of you.
 - Respond by calling the respond-multi-modal tool exactly once: choose an image to display by its title (pick the one that best fits your character and what you see), one short spoken line, and how to drive next (a forward speed in mm/s, a turn rate in deg/s where positive turns left, and how many seconds to hold them).
@@ -57,13 +57,13 @@ esp body) are unaffected, and managed deployments (lambda/Fargate) serve plainte
 - Never drive in the same direction twice in a row, keep varying the driving patterns and turn frequently
 - Each turn builds on the last as a cohesive story
 '/>
-			</CreateActor>
+			</Participant>
 			<RotateScene/>
-			<CreateActor name="Camera" kind="User" {PostPhoto}/>
-			<CreateActor name="Robot" kind="Agent"
+			<Actor kind="Person" {DocMeta{title:"Camera"}} {PostPhoto}/>
+			<Actor kind="Agent" {DocMeta{title:"Robot"}}
 				{(RobotStreamer{effort:ReasoningEffort::None}, ToolChoice::RequiredAny, KeepBlobs{count:2})}>
 				<Router><Route path="respond-multi-modal" {RespondMultiModal{max_drive_duration:"4s"}} {StringEnumOptions{field:"image"}}/></Router>
-			</CreateActor>
+			</Actor>
 		</Thread>
 	</Repeat>
 </Router>

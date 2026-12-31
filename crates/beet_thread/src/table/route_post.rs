@@ -1,6 +1,5 @@
 //! A seed post read from a route's answer.
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -12,70 +11,57 @@ use beet_net::prelude::*;
 /// ```bsx
 /// <Route path="coach/:claim" {ThreadRoute{source:Document("templates/CoachThread.bsx")}}/>
 /// <!-- CoachThread.bsx -->
-/// <CreateActor name="System" kind="System">
+/// <Participant role="System">
 ///     <RoutePost path="eval/rows?table=claims&key={claim}"/>
-/// </CreateActor>
+/// </Participant>
 /// ```
 ///
-/// A [`SeedSource`], so the route is called by the entry creating the
-/// thread and by nothing else, each `{param}` of `path` filled from the
-/// request entering ([`ThreadEntry::fill`]).
+/// The route is called by the entry creating the thread and by nothing else,
+/// each `{param}` of `path` filled from the request entering
+/// ([`ThreadEntry::fill`]).
 ///
 /// ## Errors
 ///
 /// The entry creating the thread fails when `path` names a param the
 /// request lacks, or the route answers anything but OK, naming the path.
-#[template]
-pub fn RoutePost(
+#[action]
+#[derive(Debug, Clone, Component, Reflect)]
+#[reflect(Component)]
+#[require(Post)]
+pub async fn RoutePost(
+	cx: ActionContext<ThreadEntry>,
 	/// The path of the route, each `{param}` the request's value for it.
-	#[prop(required)]
+	#[field]
 	path: SmolStr,
-) -> impl Bundle {
-	SeedSource::route(path)
+) -> Result<PostText> {
+	let path = cx.input.fill(&path)?;
+	let space = cx
+		.caller
+		.with_state::<(Query<&ChildOf>, Query<&PathPartial>), _>(
+			|entity, (parents, partials)| {
+				PathPattern::namespace_root(entity, &parents, &partials)
+			},
+		)
+		.await?;
+	let response = cx
+		.world()
+		.entity(space)
+		.exchange(Request::get(path.as_str()).with_accept(MediaType::Markdown))
+		.await;
+	let status = response.status();
+	let text = response.text().await?;
+	match status.is_success() {
+		true => PostText::new(text).xok(),
+		false => bevybail!(
+			"the seed route `{path}` answered {status}: {}",
+			text.trim()
+		),
+	}
 }
 
-impl SeedSource {
-	/// A seed reading the answer of the route at `path` in the url space at
-	/// or above the thread, see [`RoutePost`].
-	pub fn route(path: impl Into<SmolStr>) -> Self {
-		let path: SmolStr = path.into();
-		let label = format!("<RoutePost path=\"{path}\">");
-		Self::new(
-			label,
-			Action::new_async(
-				async move |cx: ActionContext<ThreadEntry>| -> Result<String> {
-					let path = cx.input.fill(&path)?;
-					let space = cx
-						.caller
-						.with_state::<(Query<&ChildOf>, Query<&PathPartial>), _>(
-							|entity, (parents, partials)| {
-								PathPattern::namespace_root(
-									entity, &parents, &partials,
-								)
-							},
-						)
-						.await?;
-					let response = cx
-						.world()
-						.entity(space)
-						.exchange(
-							Request::get(path.as_str())
-								.with_accept(MediaType::Markdown),
-						)
-						.await;
-					let status = response.status();
-					let text = response.text().await?;
-					match status.is_success() {
-						true => text.xok(),
-						false => bevybail!(
-							"the seed route `{path}` answered {status}: {}",
-							text.trim()
-						),
-					}
-				},
-			),
-		)
-	}
+impl RoutePost {
+	/// The post answered by the route at `path`.
+	pub fn new(path: impl Into<SmolStr>) -> Self { Self { path: path.into() } }
 }
 
 #[cfg(test)]
@@ -111,8 +97,8 @@ mod test {
 				format!(
 					r#"
 <Thread {{(Sequence, MountThreadStore{{path:"threads"}})}}>
-	<CreateActor name="System" kind="System"><RoutePost path="{path}"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{custom_response:"ok"}}}}/>
+	<Participant role="System"><RoutePost path="{path}"/></Participant>
+	<Actor kind="Agent" {{MockPostStreamer{{custom_response:"ok"}}}}/>
 </Thread>
 "#
 				),

@@ -279,15 +279,18 @@ impl ThreadFunction {
 			.entity(self.root)
 			.with_state::<(
 				Query<&Children>,
-				Query<(Entity, Option<&ThreadActor>), With<UserInput>>,
+				Query<(), With<UserInput>>,
+				AuthoredActorQuery,
 				ThreadRecordsQuery,
-			), _>(|root, (children, inputs, records)| {
+			), _>(|root, (children, inputs, authored, records)| {
 				children
 					.iter_descendants(root)
-					.filter_map(|entity| inputs.get(entity).ok())
-					.map(|(entity, actor)| {
-						actor
-							.or_else(|| records.actor(entity).ok())
+					.filter(|entity| inputs.contains(*entity))
+					.map(|entity| {
+						authored
+							.read(entity)
+							.or_else(|_| records.actor(entity).cloned())
+							.ok()
 							.map(|actor| {
 								format!("the actor `{}`", actor.name())
 							})

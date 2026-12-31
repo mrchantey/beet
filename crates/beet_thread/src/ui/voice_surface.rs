@@ -34,8 +34,8 @@ mod test {
 		(Thread::default(), mock, Repeat::new(), children![(
 			Sequence::new(),
 			children![
-				(ThreadActor::user(), UserInput),
-				(ThreadActor::agent(), MockPostStreamer::default(), agent),
+				(Actor::PERSON, UserInput),
+				(Actor::AGENT, MockPostStreamer::default(), agent),
 			]
 		)])
 	}
@@ -45,9 +45,9 @@ mod test {
 	fn call(mock: MockRealtime) -> impl Bundle {
 		(Thread::default(), mock, Race::new(), children![
 			(Parallel::new(), children![
-				(ThreadActor::user(), UserInput),
+				(Actor::PERSON, UserInput),
 				(
-					ThreadActor::agent(),
+					Actor::AGENT,
 					MockPostStreamer::default(),
 					RealtimeStreamer {
 						respond: Respond::Provider,
@@ -206,7 +206,7 @@ mod test {
 			.to_vec(),
 		);
 		flips(app.world_mut()).xpect_eq(
-			["user: voice_opened", "user: voice_closed"]
+			["user: VoiceOpened", "user: VoiceClosed"]
 				.map(String::from)
 				.to_vec(),
 		);

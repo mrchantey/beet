@@ -1,32 +1,97 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "action")]
+use beet_scene::prelude::*;
+use bevy::ecs::system::SystemParam;
 
-/// Author a [`ThreadActor`] in markup, ie `<CreateActor name="Agent" kind="Agent"/>`.
+/// What an authored actor is written with, taken off its entity once the
+/// thread's records hold it.
+pub(crate) type AuthoredActor = (Actor, Participant, DocMeta);
+
+/// Whoever a thread's scene writes and its records have yet to take, each
+/// read as the [`ThreadActor`] it becomes: an [`Actor`], a [`Participant`] or
+/// both.
 ///
-/// Its id is its name in kebab-case ([`ActorId::from_name`]): set `id` where
-/// the name gives none, or two actors share a name, ie
-/// `<CreateActor name="Ann" id="ann-2"/>`. The id is what its posts, its
-/// joins and an entry's [`ActorRef`] name it by, so it stays when the name
-/// changes.
+/// ```bsx
+/// <Thread {Sequence}>
+/// 	<Participant role="System"><PostText text="be brief"/></Participant>
+/// 	<Actor kind="Person" {(DocMeta{title:"Ann"}, UserInput)}/>
+/// 	<Actor kind="Agent" {(DocMeta{title:"Coach"}, ModelStreamer{provider:OpenAi})}>
+/// 		<Router><StoreToolset/></Router>
+/// 	</Actor>
+/// </Thread>
+/// ```
 ///
-/// Spread behavior and nest seeds as children, and an agent's tools as the
-/// routes of the one `<Router>` beneath it, its own url space, ie
-/// `<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}>
-///   <CreatePost text="hello"/>
-///   <Router><StoreToolset/></Router>
-/// </CreateActor>`.
-#[template]
-pub fn CreateActor(
-	#[prop] name: String,
-	kind: ThreadActorKind,
-	id: Option<ActorId>,
-) -> Result<impl Bundle> {
-	let actor = match id {
-		Some(id) => ThreadActor::new_with_id(id, name, kind),
-		None => ThreadActor::new(name, kind)?,
-	};
-	// forward seed posts / tools as children of the actor entity via `<slot/>`
-	rsx! { <span {actor}><slot/></span> }.xok()
+/// - **Its role** is its [`Participant`]'s, else a person or a group is a user
+///   and an agent an agent.
+/// - **Its name** is its document's [`title`](DocMeta::title), else its
+///   document's file name, else its role, ie `Agent`.
+/// - **Its id** is its document's file name for an instance of one, so a new
+///   title changes no thread, else its name in kebab-case. An [`ActorRef`]
+///   beside it gives any other, ie two people of one name:
+///   `<Actor kind="Person" {(DocMeta{title:"Ann"}, ActorRef("ann-2"))}/>`.
+///
+/// Posts beneath one are its seed, and an agent's tools are the routes of the
+/// one `<Router>` beneath it, its own url space.
+#[derive(SystemParam)]
+pub struct AuthoredActorQuery<'w, 's> {
+	actors: Query<
+		'w,
+		's,
+		(
+			Option<&'static Actor>,
+			Option<&'static Participant>,
+			Option<&'static ActorRef>,
+			Option<&'static DocMeta>,
+		),
+		Or<(With<Actor>, With<Participant>)>,
+	>,
+	#[cfg(feature = "action")]
+	documents: ActivationQuery<'w, 's>,
+}
+
+impl AuthoredActorQuery<'_, '_> {
+	/// Whether `entity` is somebody the records have yet to take.
+	pub fn contains(&self, entity: Entity) -> bool {
+		self.actors.contains(entity)
+	}
+
+	/// The row the actor at `entity` becomes.
+	///
+	/// ## Errors
+	///
+	/// Errors where `entity` is nobody, or nothing they are called can be an
+	/// id.
+	pub fn read(&self, entity: Entity) -> Result<ThreadActor> {
+		let (actor, participant, actor_ref, meta) = self.actors.get(entity)?;
+		let role = match (participant, actor.map(|actor| actor.kind)) {
+			(Some(participant), _) => participant.role,
+			(None, Some(ActorKind::Agent)) => ThreadActorKind::Agent,
+			(None, _) => ThreadActorKind::User,
+		};
+		let stem = self.file_stem(entity);
+		let name = meta
+			.and_then(|meta| meta.title.clone())
+			.or_else(|| stem.clone())
+			.unwrap_or_else(|| role.name().to_string());
+		let id = match actor_ref {
+			Some(actor_ref) => actor_ref.0.clone(),
+			None => ActorId::from_name(stem.as_ref().unwrap_or(&name))?,
+		};
+		ThreadActor::new_with_id(id, name, role).xok()
+	}
+
+	/// The file name of the document `entity` is an instance of, less its
+	/// extension, `None` for one written in place.
+	#[cfg(feature = "action")]
+	fn file_stem(&self, entity: Entity) -> Option<String> {
+		self.documents
+			.of(entity)
+			.and_then(|(_, activation)| activation.path.file_stem())
+			.map(Into::into)
+	}
+	#[cfg(not(feature = "action"))]
+	fn file_stem(&self, _entity: Entity) -> Option<String> { None }
 }
 
 #[cfg(test)]
@@ -82,12 +147,12 @@ mod test {
 		let source = r#"
 <Thread {Sequence}>
 	<TickStep/>
-	<CreateActor name="System" kind="System"><CreatePost text="x"/></CreateActor>
-	<CreateActor name="Camera" kind="User" {TickStep}/>
-	<CreateActor name="Bot" kind="Agent" {ModelStreamer{provider:Ollama}}>
+	<Participant role="System"><PostText text="x"/></Participant>
+	<Actor kind="Person" {DocMeta{title:"Camera"}} {TickStep}/>
+	<Actor kind="Agent" {DocMeta{title:"Bot"}} {ModelStreamer{provider:Ollama}}>
 		<Router><Route path="probe-tool" {ProbeTool}/></Router>
-	</CreateActor>
-</div>
+	</Actor>
+</Thread>
 "#;
 		let root = BsxParser::spawn(app.world_mut(), source).unwrap();
 		ThreadRecords::reduce_now(app.world_mut());
@@ -103,20 +168,23 @@ mod test {
 		}
 	}
 
-	/// A `kind="..."` attribute resolves to the named [`ThreadActorKind`] variant rather
-	/// than silently defaulting to `Agent`: a string attribute coercing to a unit
-	/// enum variant by name (`kind="User"` -> `ThreadActorKind::User`).
+	/// Somebody written in a thread is read by a model as what they are, or
+	/// as the role given them, named by their title and else by that, two of
+	/// one name told apart by an [`ActorRef`].
 	#[beet_core::test]
-	fn kind_attribute_resolves_to_variant() {
+	fn an_actor_is_read_by_what_they_are() {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread>
-	<CreateActor name="Sys" kind="System"/>
-	<CreateActor name="Bot" kind="Agent"/>
-	<CreateActor name="Person" kind="User"/>
-</div>
+	<Participant role="System" {DocMeta{title:"Sys"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Bot"}}/>
+	<Actor kind="Person"/>
+	<Actor kind="Agent" {Participant{role:Developer}}/>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Person" {DocMeta{title:"Ann"}} {ActorRef("ann-2")}/>
+</Thread>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();
 		ThreadRecords::reduce_now(app.world_mut());
@@ -127,17 +195,34 @@ mod test {
 			.iter(app.world())
 			.next()
 			.unwrap();
-		let kinds = app
-			.world()
+		app.world()
 			.get::<ThreadRecords>(thread)
 			.unwrap()
 			.actors()
 			.iter()
-			.map(|actor| actor.kind())
-			.collect::<Vec<_>>();
-		kinds.contains(&ThreadActorKind::System).xpect_true();
-		kinds.contains(&ThreadActorKind::User).xpect_true();
-		kinds.contains(&ThreadActorKind::Agent).xpect_true();
+			.map(|actor| {
+				(
+					actor.id().to_string(),
+					actor.name().to_string(),
+					actor.kind(),
+				)
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(
+				[
+					("sys", "Sys", ThreadActorKind::System),
+					("bot", "Bot", ThreadActorKind::Agent),
+					("user", "User", ThreadActorKind::User),
+					("developer", "Developer", ThreadActorKind::Developer),
+					("ann", "Ann", ThreadActorKind::User),
+					("ann-2", "Ann", ThreadActorKind::User),
+				]
+				.into_iter()
+				.map(|(id, name, kind)| {
+					(id.to_string(), name.to_string(), kind)
+				})
+				.collect::<Vec<_>>(),
+			);
 	}
 
 	/// A route spreading an `#[action(exchange)]` in a runtime `.bsx` equips the
@@ -154,10 +239,10 @@ mod test {
 
 		let source = r#"
 <Thread>
-	<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama}}>
+	<Actor kind="Agent" {ModelStreamer{provider:Ollama}}>
 		<Router><Route path="probe-tool" {ProbeTool}/></Router>
-	</CreateActor>
-</div>
+	</Actor>
+</Thread>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();
 		app.world_mut().flush();
@@ -183,12 +268,12 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let source = "
 <Thread>
-	<CreateActor name=\"System\" kind=\"System\">
-		<CreatePost text='line one
+	<Participant role=\"System\">
+		<PostText text='line one
 respond: \"I open the door..\"
 line three'/>
-	</CreateActor>
-</div>
+	</Participant>
+</Thread>
 ";
 		let thread = BsxParser::spawn(app.world_mut(), source).unwrap();
 		ThreadRecords::reduce_now(app.world_mut());
@@ -200,7 +285,7 @@ line three'/>
 	}
 
 	/// A `.bsx` author scene reduces into a `ThreadRecords` + behavior scene just
-	/// like a Rust one: `<CreateActor>` actors, `<CreatePost>` seeds, a spread
+	/// like a Rust one: its actors, `<PostText>` seeds, a spread
 	/// `{ModelStreamer}` behavior.
 	#[beet_core::test]
 	fn bsx_author_scene_reduces() {
@@ -208,16 +293,13 @@ line three'/>
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
 
-		// the root carries `Thread` via a spread on a lowercase element (which
-		// nests children natively); actors are `<CreateActor>` tags that forward
-		// their seed/tool children through a `<slot/>`.
 		let source = r#"
 <Thread>
-	<CreateActor name="System" kind="System">
-		<CreatePost text="be helpful"/>
-	</CreateActor>
-	<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama}}/>
-</div>
+	<Participant role="System">
+		<PostText text="be helpful"/>
+	</Participant>
+	<Actor kind="Agent" {ModelStreamer{provider:Ollama}}/>
+</Thread>
 "#;
 		let thread = BsxParser::spawn(app.world_mut(), source).unwrap();
 		ThreadRecords::reduce_now(app.world_mut());
@@ -238,7 +320,7 @@ line three'/>
 			.count()
 			.xpect_eq(1);
 		app.world_mut()
-			.query::<&ThreadActor>()
+			.query_filtered::<Entity, Or<(With<Actor>, With<Participant>)>>()
 			.iter(app.world())
 			.count()
 			.xpect_eq(0);

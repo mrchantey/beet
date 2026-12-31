@@ -37,10 +37,10 @@ fn main() {
 					Sequence::new(),
 					BypassErrors(ChildError::NO_ACTION),
 					children![
-						(ThreadActor::system(), children![Post::spawn(PROMPT)]),
+						(Participant::SYSTEM, children![PostText::new(PROMPT)]),
 						(
-							ThreadActor::new("Tester", ThreadActorKind::Agent)
-								.unwrap(),
+							Actor::AGENT,
+							DocMeta::titled("Tester"),
 							OpenAiProvider::gpt_5_4_mini(),
 							// the agent's tools: the routes of its own url space
 							children![(Router, children![

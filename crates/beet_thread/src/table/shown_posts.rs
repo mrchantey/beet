@@ -20,7 +20,7 @@ use std::sync::Arc;
 /// [`ThreadRoute`](crate::prelude::ThreadRoute)'s answer read these; the
 /// records ([`ThreadRecords::posts`]) and the store hold everything.
 #[derive(Debug, Default, Clone, Deref)]
-pub struct ShownPosts(Vec<Arc<Post>>);
+pub struct ShownPosts(Vec<Arc<LoadedPost>>);
 
 impl ShownPosts {
 	/// The files these posts hold, oldest first, a deleted post's gone with
@@ -31,7 +31,7 @@ impl ShownPosts {
 
 	/// The posts of these that `keep` holds, still shown: ie an agent's
 	/// context within the thread.
-	pub fn within(&self, keep: impl Fn(&Post) -> bool) -> Self {
+	pub fn within(&self, keep: impl Fn(&LoadedPost) -> bool) -> Self {
 		self.0
 			.iter()
 			.filter(|post| keep(post))
@@ -41,7 +41,7 @@ impl ShownPosts {
 	}
 
 	/// The post `id`, if shown here.
-	pub fn post(&self, id: PostId) -> Option<&Post> {
+	pub fn post(&self, id: PostId) -> Option<&LoadedPost> {
 		self.0
 			.binary_search_by_key(&id, |post| post.id())
 			.ok()
@@ -51,11 +51,13 @@ impl ShownPosts {
 	/// `post` as shown: a deleted post, an `edited` log and a compaction not
 	/// in `readable` a copy with the body emptied, any other the records'
 	/// own.
-	fn show(post: &Arc<Post>, readable: &HashSet<PostId>) -> Arc<Post> {
+	fn show(
+		post: &Arc<LoadedPost>,
+		readable: &HashSet<PostId>,
+	) -> Arc<LoadedPost> {
 		let emptied = post.is_deleted()
-			|| post.kind() == &PostKind::Edited
-			|| (post.kind() == &PostKind::Compaction
-				&& !readable.contains(&post.id()));
+			|| post.is::<PostEdited>()
+			|| (post.is::<Compaction>() && !readable.contains(&post.id()));
 		match emptied {
 			true => Arc::new(post.emptied()),
 			false => post.clone(),

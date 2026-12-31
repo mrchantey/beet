@@ -1,10 +1,9 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 
-/// A conversation's record, for its whole life, named by its [`ThreadId`]: the
-/// one row of its partition's `thread` table, and a component on each window
-/// open onto it. Its id carries the time it was created.
+/// A conversation's record, for its whole life, named by its [`ThreadId`]: a
+/// component of its folder's `index` document, and of each window open onto
+/// it. Its id carries the time it was created.
 ///
 /// Two relations name another thread's post, each by [`PostRef`] and neither
 /// mirrored by an entity relationship, so the tree of threads reads from
@@ -33,14 +32,20 @@ use beet_net::prelude::*;
 	Deserialize,
 	Reflect,
 	Component,
+	LexiconDef,
 )]
-#[reflect(Default, Serialize, Deserialize, Component)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct Thread {
-	/// The row's key, never in its body: a thread read without one, ie
+	/// Its folder's name, never in its document: a thread read without one, ie
 	/// authored as `<Thread name="Chat"/>`, mints its own.
 	#[serde(skip, default = "ThreadId::now")]
 	id: ThreadId,
+	/// Its document's title once stored.
+	#[serde(default = "Thread::default_name")]
 	name: String,
+	/// The folder of its store it is listed in, set as it is created.
+	#[serde(default, skip_serializing_if = "Thread::is_unlisted")]
+	folder: FwdPath,
 	/// The post whose action started this thread.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	spawned_by: Option<PostRef>,
@@ -56,17 +61,7 @@ pub struct Thread {
 }
 
 impl Default for Thread {
-	fn default() -> Self { Self::new("New Thread") }
-}
-
-impl TableStoreRow for Thread {
-	fn table_name() -> SmolStr { "thread".into() }
-	fn key(&self) -> TableKey { self.id.into() }
-	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
-		let mut thread = row.into_serde::<Self>()?;
-		thread.id = ThreadId::parse(key)?;
-		thread.xok()
-	}
+	fn default() -> Self { Self::new(Self::default_name()) }
 }
 
 impl Thread {
@@ -74,11 +69,31 @@ impl Thread {
 		Self {
 			id: ThreadId::now(),
 			name: name.into(),
+			folder: default(),
 			spawned_by: None,
 			branch_of: None,
 			seed: None,
 			directory: None,
 		}
+	}
+
+	fn default_name() -> String { "New Thread".into() }
+
+	/// Whether `folder` lists nothing, a thread's before it is created.
+	fn is_unlisted(folder: &FwdPath) -> bool { folder.as_str().is_empty() }
+
+	/// This record as read from the document of the thread `id`, `title` its
+	/// title.
+	pub(crate) fn stored(
+		mut self,
+		id: ThreadId,
+		title: Option<String>,
+	) -> Self {
+		self.id = id;
+		if let Some(title) = title {
+			self.name = title;
+		}
+		self
 	}
 
 	pub fn id(&self) -> ThreadId { self.id }
@@ -91,6 +106,12 @@ impl Thread {
 	#[cfg(feature = "ui")]
 	pub(crate) fn set_id(&mut self, id: ThreadId) { self.id = id; }
 	pub fn name(&self) -> &str { &self.name }
+	/// The folder of its store it is listed in, empty until it is created.
+	pub fn folder(&self) -> &FwdPath { &self.folder }
+	#[cfg(feature = "action")]
+	pub(crate) fn set_folder(&mut self, folder: FwdPath) {
+		self.folder = folder;
+	}
 
 	/// The post whose action started this thread.
 	pub fn spawned_by(&self) -> Option<&PostRef> { self.spawned_by.as_ref() }

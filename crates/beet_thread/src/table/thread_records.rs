@@ -2,6 +2,8 @@ use crate::prelude::*;
 #[cfg(feature = "action")]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "action")]
+use beet_scene::prelude::*;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
@@ -34,7 +36,7 @@ pub struct ThreadRecords {
 	actors: Vec<ThreadActor>,
 	/// Every post, in [`PostId`] order, each shared with any [`ShownPosts`]
 	/// or [`ThreadChanges`] holding it unchanged.
-	posts: Vec<Arc<Post>>,
+	posts: Vec<Arc<LoadedPost>>,
 	/// Per-post response metadata, used for `previous_response_id` chaining.
 	metas: HashMap<PostId, ResponseMeta>,
 	/// How each post last changed, for the readers asking since when.
@@ -119,16 +121,16 @@ impl ThreadRecords {
 
 	/// Every post, everything included: a deleted post's body and an edit's
 	/// original are here, so an actor reads [`Self::shown`].
-	pub fn posts(&self) -> &[Arc<Post>] { &self.posts }
+	pub fn posts(&self) -> &[Arc<LoadedPost>] { &self.posts }
 	pub fn is_empty(&self) -> bool { self.posts.is_empty() }
-	pub fn last_post(&self) -> Option<&Post> {
+	pub fn last_post(&self) -> Option<&LoadedPost> {
 		self.posts.last().map(|post| &**post)
 	}
 
 	/// Append a post, or replace the existing post with the same id, for window
 	/// sync to apply to the thread's other windows. New posts keep insertion
 	/// (ie [`PostId`]) order; modified posts update in place.
-	pub fn upsert_post(&mut self, post: Post) {
+	pub fn upsert_post(&mut self, post: LoadedPost) {
 		self.log.local(post.id());
 		self.upsert_quiet(Arc::new(post));
 	}
@@ -179,7 +181,7 @@ impl ThreadRecords {
 		}
 		let offered = self
 			.post(choice)
-			.and_then(|post| post.log::<Choice>())
+			.and_then(|post| post.content::<Choice>())
 			.ok_or_else(|| bevyhow!("{choice} is no choice here"))?;
 		if offered.option(&option).is_none() {
 			bevybail!("`{option}` is no option of `{}`", offered.question);
@@ -191,27 +193,27 @@ impl ThreadRecords {
 
 	/// Upsert `post`, a change this window wrote to the store itself, ie an
 	/// edit: window sync carries it and the flush never writes it again.
-	pub(crate) fn upsert_stored(&mut self, post: Post) {
+	pub(crate) fn upsert_stored(&mut self, post: LoadedPost) {
 		self.log.stored(post.id());
 		self.upsert_quiet(Arc::new(post));
 	}
 
 	/// Upsert `post` loaded from the store or received from another window,
 	/// found by its id and kept in id order.
-	fn upsert_received(&mut self, post: Arc<Post>) {
+	fn upsert_received(&mut self, post: Arc<LoadedPost>) {
 		self.log.received(post.id());
 		self.upsert_quiet(post);
 	}
 
 	/// Upsert `post` without recording a change.
-	fn upsert_quiet(&mut self, post: Arc<Post>) {
+	fn upsert_quiet(&mut self, post: Arc<LoadedPost>) {
 		let id = post.id();
 		if let Some(subject) = post.subject()
-			&& matches!(post.kind(), PostKind::Edited | PostKind::Deleted)
+			&& (post.is::<PostEdited>() || post.is::<PostDeleted>())
 		{
 			self.changes.insert(id, subject);
 		}
-		if post.kind() == &PostKind::Compaction {
+		if post.is::<Compaction>() {
 			self.compactions.insert(id, post.author().clone());
 		}
 		match post.holds_bytes() {
@@ -295,7 +297,7 @@ impl ThreadRecords {
 
 	/// Whether a change to `post` reaches these records: a post they lack
 	/// older than the run is one the window has not loaded, so it is dropped.
-	fn reaches(&self, post: &Post) -> bool {
+	fn reaches(&self, post: &LoadedPost) -> bool {
 		self.run_start.is_none_or(|start| post.id() >= start)
 			|| self.post(post.id()).is_some()
 	}
@@ -312,7 +314,7 @@ impl ThreadRecords {
 	}
 
 	/// The posts after `since`, in [`PostId`] order, every post for `None`.
-	pub fn posts_since(&self, since: Option<PostId>) -> &[Arc<Post>] {
+	pub fn posts_since(&self, since: Option<PostId>) -> &[Arc<LoadedPost>] {
 		let start = since.map_or(0, |since| {
 			self.posts.partition_point(|post| post.id() <= since)
 		});
@@ -320,7 +322,7 @@ impl ThreadRecords {
 	}
 
 	/// The posts still in progress, oldest first.
-	pub fn in_progress(&self) -> impl Iterator<Item = &Post> {
+	pub fn in_progress(&self) -> impl Iterator<Item = &LoadedPost> {
 		self.in_progress.iter().filter_map(|id| self.post(*id))
 	}
 
@@ -337,8 +339,23 @@ impl ThreadRecords {
 		self.authored_posts().filter(|view| !view.post.is_log())
 	}
 
+	/// Whether `actor` has its tools' answers yet to read, the newest thing in
+	/// its name being an answer to a call of its own, so its next call to a
+	/// model goes on with the turn it is in.
+	#[cfg(feature = "action")]
+	pub(crate) fn owes_reading(&self, actor: &ActorId) -> bool {
+		self.posts
+			.iter()
+			.rev()
+			.find(|post| !post.is_log() && post.author() == actor)
+			.is_some_and(|post| {
+				post.is::<ToolOutput>()
+					&& post.status() == PostStatus::Completed
+			})
+	}
+
 	/// The newest post that is not a log.
-	pub fn last_content_post(&self) -> Option<&Post> {
+	pub fn last_content_post(&self) -> Option<&LoadedPost> {
 		self.posts
 			.iter()
 			.rev()
@@ -350,7 +367,7 @@ impl ThreadRecords {
 	/// `tool_output` closing an interrupted call, which nobody said. A note
 	/// that cut a tool call is the last word, though the output closing that
 	/// call was written after it.
-	pub fn last_word(&self) -> Option<&Post> {
+	pub fn last_word(&self) -> Option<&LoadedPost> {
 		self.posts
 			.iter()
 			.rev()
@@ -408,7 +425,7 @@ impl ThreadRecords {
 		let outputs = ordered
 			.iter()
 			.filter_map(|view| Some((view.post.subject()?, *view)))
-			.filter(|(_, view)| view.post.kind() == &PostKind::ToolOutput)
+			.filter(|(_, view)| view.post.is::<ToolOutput>())
 			.collect::<HashMap<_, _>>();
 		// the seed read apart, the compaction's note, then the rest
 		let seed = bounds.and_then(|(seed, _)| seed);
@@ -444,7 +461,7 @@ impl ThreadRecords {
 					continue;
 				}
 			};
-			if view.post.kind().is_noted() {
+			if view.post.content_traits().is_noted {
 				noted.push(view);
 				continue;
 			}
@@ -493,9 +510,9 @@ impl ThreadRecords {
 	fn replied_to<'a>(
 		&'a self,
 		shown: &'a ShownPosts,
-		post: &Post,
+		post: &LoadedPost,
 	) -> Option<RepliedTo<'a>> {
-		if !post.kind().replies() {
+		if !post.content_traits().replies {
 			return None;
 		}
 		let subject = post.subject()?;
@@ -552,12 +569,12 @@ impl ThreadRecords {
 	}
 
 	/// The post `id`, if the records hold it.
-	pub fn post(&self, id: PostId) -> Option<&Post> {
+	pub fn post(&self, id: PostId) -> Option<&LoadedPost> {
 		self.shared(id).map(|post| &**post)
 	}
 
 	/// The post `id` as the records share it.
-	fn shared(&self, id: PostId) -> Option<&Arc<Post>> {
+	fn shared(&self, id: PostId) -> Option<&Arc<LoadedPost>> {
 		self.index_of(id).ok().map(|index| &self.posts[index])
 	}
 
@@ -565,9 +582,7 @@ impl ThreadRecords {
 	pub fn was_edited(&self, id: PostId) -> bool {
 		self.changes.range(id..).any(|(log, subject)| {
 			*subject == id
-				&& self
-					.post(*log)
-					.is_some_and(|log| log.kind() == &PostKind::Edited)
+				&& self.post(*log).is_some_and(|log| log.is::<PostEdited>())
 		})
 	}
 
@@ -590,7 +605,7 @@ impl ThreadRecords {
 		shown: &'a ShownPosts,
 		whole: Option<&ActorId>,
 	) -> Vec<AuthoredPost<'a>> {
-		let response_of = |post: &Post| {
+		let response_of = |post: &LoadedPost| {
 			(Some(post.author()) == whole)
 				.then(|| self.response_of(post.id()))
 				.flatten()
@@ -602,7 +617,7 @@ impl ThreadRecords {
 			.collect::<HashMap<_, _>>();
 		let answered = shown
 			.iter()
-			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.filter(|post| post.is::<ToolOutput>())
 			.filter_map(|post| post.subject())
 			.collect::<HashSet<_>>();
 		let mut unread = shown
@@ -620,29 +635,26 @@ impl ThreadRecords {
 		let mut open = None::<&str>;
 		while let Some(view) = unread.pop_front() {
 			let response = response_of(view.post);
-			let is_held = match view.post.kind() {
+			let is_held = if view.post.is::<ToolOutput>() {
 				// with its call
-				PostKind::ToolOutput => {
-					view.post.subject().is_some_and(|call| {
-						held.iter().any(|view| view.post.id() == call)
-					})
-				}
-				_ if open.is_some() => response != open,
-				PostKind::ToolCall => false,
-				_ => !pending.is_empty(),
+				view.post.subject().is_some_and(|call| {
+					held.iter().any(|view| view.post.id() == call)
+				})
+			} else if open.is_some() {
+				response != open
+			} else {
+				!view.post.is::<ToolCall>() && !pending.is_empty()
 			};
 			if is_held {
 				held.push(view);
 				continue;
 			}
-			match view.post.kind() {
-				PostKind::ToolOutput => {
-					view.post.subject().map(|call| pending.remove(&call));
-				}
-				PostKind::ToolCall if answered.contains(&view.post.id()) => {
-					pending.insert(view.post.id());
-				}
-				_ => {}
+			if view.post.is::<ToolOutput>() {
+				view.post.subject().map(|call| pending.remove(&call));
+			} else if view.post.is::<ToolCall>()
+				&& answered.contains(&view.post.id())
+			{
+				pending.insert(view.post.id());
 			}
 			ordered.push(view);
 			if let Some(response) = response {
@@ -680,18 +692,18 @@ impl ThreadRecords {
 	/// ```
 	pub fn interruption_note(view: &AuthoredPost) -> Option<String> {
 		(view.post.status() == PostStatus::Interrupted
-			&& view.post.kind() == &PostKind::Text)
-			.then(|| {
-				let name = ModelText::name(view.actor.name());
-				match view.post.is_unsaid() {
-					true => format!(
-						"<system>{name} was interrupted before saying anything.</system>"
-					),
-					false => format!(
-						"<system>{name} was interrupted partway through that post.</system>"
-					),
-				}
-			})
+			&& view.post.is::<PostText>())
+		.then(|| {
+			let name = ModelText::name(view.actor.name());
+			match view.post.is_unsaid() {
+				true => format!(
+					"<system>{name} was interrupted before saying anything.</system>"
+				),
+				false => format!(
+					"<system>{name} was interrupted partway through that post.</system>"
+				),
+			}
+		})
 	}
 
 	/// Push the note of the run `noted` onto `items`, if any, leaving none.
@@ -886,7 +898,7 @@ impl ThreadRecords {
 		provider_slug: &str,
 		model_slug: &str,
 	) -> Option<(PostId, &ResponseMeta)> {
-		let floor = self.newest_compaction(agent_id).map(Post::id);
+		let floor = self.newest_compaction(agent_id).map(LoadedPost::id);
 		self.posts
 			.iter()
 			.rev()
@@ -954,7 +966,7 @@ pub struct ThreadChanges {
 	/// The authors of [`Self::posts`].
 	pub actors: Vec<ThreadActor>,
 	/// Each post as it stands, a post in progress included.
-	pub posts: Vec<Arc<Post>>,
+	pub posts: Vec<Arc<LoadedPost>>,
 	/// The metadata of [`Self::posts`].
 	pub metas: Vec<ResponseMeta>,
 }
@@ -970,7 +982,7 @@ impl ThreadChanges {
 /// A post joined with its authoring [`ThreadActor`], sourced from a [`ThreadRecords`].
 #[derive(Debug, Clone, Copy)]
 pub struct AuthoredPost<'a> {
-	pub post: &'a Post,
+	pub post: &'a LoadedPost,
 	pub actor: &'a ThreadActor,
 	/// The post this one replies to, resolved for a model reading it
 	/// ([`ThreadRecords::model_posts`]) and `None` anywhere else.
@@ -982,7 +994,7 @@ pub struct AuthoredPost<'a> {
 pub enum RepliedTo<'a> {
 	/// A post the reader may read, and its author.
 	Post {
-		post: &'a Post,
+		post: &'a LoadedPost,
 		actor: &'a ThreadActor,
 	},
 	/// A post its author deleted.
@@ -1006,13 +1018,13 @@ impl RepliedTo<'_> {
 }
 
 impl std::ops::Deref for AuthoredPost<'_> {
-	type Target = Post;
+	type Target = LoadedPost;
 	fn deref(&self) -> &Self::Target { self.post }
 }
 
 impl<'a> AuthoredPost<'a> {
 	/// `post` by `actor`.
-	pub fn new(post: &'a Post, actor: &'a ThreadActor) -> Self {
+	pub fn new(post: &'a LoadedPost, actor: &'a ThreadActor) -> Self {
 		Self {
 			post,
 			actor,
@@ -1123,53 +1135,6 @@ impl<'a> ModelPost<'a> {
 pub struct ActorRef(pub ActorId);
 
 // ═══════════════════════════════════════════════════════════════════════
-// SeedPost
-// ═══════════════════════════════════════════════════════════════════════
-
-/// An author-time seed post: an unresolved [`IntoPost`] payload spawned as a
-/// child of its `<CreateActor>`, awaiting reduction.
-///
-/// This is the runtime component the author-to-behavior reduction queries
-/// ([`ThreadRecords::reduce`]): it resolves the seed's author (its actor parent)
-/// and thread, hoists the materialized [`Post`] into the [`ThreadRecords`], and
-/// despawns the entity. An entry continuing its thread despawns it unread
-/// ([`Thread::enter`]).
-///
-/// It is the payload, not the tag. `<CreatePost>` is the `#[template]` that
-/// produces a `SeedPost` from markup; the two cannot be merged: a `#[template]`
-/// expands away at build and leaves no component for the runtime `Query<&SeedPost>`
-/// to read, and `content: IntoPost` is not attribute-coercible so `SeedPost`
-/// itself cannot be a tag. The template adapts a coercible `text` into `IntoPost`;
-/// this component is what the world stores and reduces. (Mirrors the
-/// `<CreateActor>`/[`ThreadActor`] tag/payload pair.) Authored via [`Post::spawn`] /
-/// `<CreatePost>`.
-#[derive(Debug, Clone, Component)]
-pub struct SeedPost {
-	pub content: IntoPost,
-	/// The kind of a text seed, ie a refusal, its content's own by default.
-	pub kind: Option<PostKind>,
-	pub status: PostStatus,
-}
-
-impl SeedPost {
-	/// Resolve into a [`Post`] for the given author and thread.
-	pub fn into_post(self, author: ActorId, thread: ThreadId) -> Post {
-		match (self.kind, self.content) {
-			(Some(kind), IntoPost::Text(text)) => Post::new(
-				author,
-				thread,
-				kind,
-				self.status,
-				[(SmolStr::from("text"), Value::from(text))]
-					.into_iter()
-					.collect(),
-			),
-			(_, content) => content.into_post(author, thread, self.status),
-		}
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════════════
 // The reduction: author scene -> ThreadRecords + behavior scene
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -1178,17 +1143,17 @@ impl ThreadRecords {
 	/// a lean behavior scene, keeping its seed posts.
 	///
 	/// For each thread lacking records, walk its descendant actors in author order
-	/// and: hoist each [`ThreadActor`] into `records.actors`, hoist each [`SeedPost`] into
+	/// and: hoist each [`ThreadActor`] into `records.actors`, hoist each [`Post`] into
 	/// `records.posts`, then rewrite the actor entity. An actor that carries behavior
 	/// (an [`Action`]) becomes an [`ActorRef`] keeping its behavior and tools; a
 	/// seed-only actor (eg the system prompt) is despawned, leaving no turn behind.
 	///
 	/// A thread mounting a store ([`MountThreadStore`]) or holding a
-	/// [`SeedSource`] waits for its entry, the one place that knows whether
+	/// seed post yet to be written waits for its entry, the one place that knows whether
 	/// its seed is kept ([`Thread::enter`]). So does a window in a page
 	/// ([`PageWindow`]), whose mount is its route's rather than none, in the
 	/// frames between its page's build and its open, after which it holds
-	/// records.
+	/// records. One naming an actor's document still loading waits for that.
 	///
 	/// Idempotent: gated on `Without<ThreadRecords>`, so it runs once per thread.
 	pub fn reduce(
@@ -1198,16 +1163,13 @@ impl ThreadRecords {
 			(Without<ThreadRecords>, Without<MountThreadStore>),
 		>,
 		reduction: Reduction,
-		#[cfg(feature = "action")] sources: Query<(), With<SeedSource>>,
 		#[cfg(feature = "action")] pages: Query<(), With<PageWindow>>,
 	) -> Result {
 		for (entity, thread) in threads.iter() {
 			#[cfg(feature = "action")]
 			if pages.contains(entity)
-				|| reduction
-					.children
-					.iter_descendants(entity)
-					.any(|child| sources.contains(child))
+				|| reduction.is_loading(entity)
+				|| reduction.seeds.is_unwritten(entity)
 			{
 				continue;
 			}
@@ -1220,7 +1182,7 @@ impl ThreadRecords {
 
 	/// Reduce the thread at `entity` as its join decides, consuming its
 	/// [`MountThreadStore`]: keeping its seed posts when the join creates
-	/// its thread, else despawning them and every [`SeedSource`] unread. A
+	/// its thread, else despawning them unread. A
 	/// thread already reduced, which mounts no store, is left as it is. An
 	/// opened thread ([`OpenedThread`]) keeps its records, the scene's merged
 	/// under them ([`Self::merge_scene`]), unless `replace`, joining another
@@ -1292,6 +1254,50 @@ impl ThreadRecords {
 		}
 	}
 
+	/// Reduce the actor at `actor`, the changed definition of `id` in a
+	/// thread already entered: the records take its name, and its seed posts
+	/// go unread, since the thread has begun.
+	#[cfg(feature = "action")]
+	pub(crate) fn redefine_actor(
+		world: &mut World,
+		actor: Entity,
+		id: ActorId,
+	) {
+		let Ok(definition) = world
+			.with_state::<AuthoredActorQuery, _>(|actors| actors.read(actor))
+		else {
+			return;
+		};
+		world
+			.entity_mut(actor)
+			.remove::<AuthoredActor>()
+			.insert(ActorRef(id.clone()));
+		let seeds = world.with_state::<SeedQuery, _>(|seeds| {
+			seeds
+				.iter(actor)
+				.map(|post| seeds.site(post))
+				.collect::<Vec<_>>()
+		});
+		for seed in seeds {
+			world.entity_mut(seed).despawn();
+		}
+		let window = world.with_state::<ThreadRecordsQuery, _>(|query| {
+			query.thread_entity(actor).ok()
+		});
+		if let Some(window) = window
+			&& let Some(mut records) = world.get_mut::<ThreadRecords>(window)
+			&& records
+				.actor(&id)
+				.is_ok_and(|held| held.name() != definition.name())
+		{
+			records.insert_actor(ThreadActor::new_with_id(
+				id,
+				definition.name(),
+				definition.kind(),
+			));
+		}
+	}
+
 	/// Run [`ThreadRecords::reduce`] immediately and flush, for manual consumers that
 	/// pump the world directly (eg `Post::run_oneshot`, tests) rather than the schedule.
 	pub fn reduce_now(world: &mut World) {
@@ -1326,12 +1332,18 @@ impl ThreadRecords {
 #[derive(SystemParam)]
 pub struct Reduction<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
-	actors: Query<'w, 's, &'static ThreadActor>,
-	seeds: Query<'w, 's, &'static SeedPost>,
-	#[cfg(feature = "action")]
-	sources: Query<'w, 's, (), With<SeedSource>>,
+	actors: AuthoredActorQuery<'w, 's>,
+	seeds: SeedQuery<'w, 's>,
 	#[cfg(feature = "action")]
 	behaviors: Query<'w, 's, (), With<ActionMeta>>,
+	#[cfg(feature = "action")]
+	parents: Query<'w, 's, &'static ChildOf>,
+	#[cfg(feature = "action")]
+	documents: ActivationQuery<'w, 's>,
+	#[cfg(feature = "action")]
+	instances: Query<'w, 's, (), (With<Instance>, Without<Activation>)>,
+	#[cfg(feature = "action")]
+	pending: Query<'w, 's, &'static TemplatePending>,
 }
 
 impl Reduction<'_, '_> {
@@ -1354,41 +1366,47 @@ impl Reduction<'_, '_> {
 			.filter(|child| self.actors.contains(*child))
 			.collect::<Vec<_>>();
 
+		// the documents instanced so far
+		#[cfg(feature = "action")]
+		let mut instanced = HashSet::new();
+
 		for actor_entity in actor_entities {
-			let actor = self.actors.get(actor_entity)?.clone();
-			// two actors of one id would share every post and turn
-			if let Ok(existing) = records.actor(actor.id()) {
+			let actor = self.actors.read(actor_entity)?;
+			// one document in two places of a thread is one actor, its seed
+			// read once, and two actors of one id would share every post
+			#[cfg(feature = "action")]
+			let instance = self.documents.of(actor_entity);
+			#[cfg(feature = "action")]
+			let is_again = instance.is_some_and(|(_, activation)| {
+				!instanced.insert((
+					activation.package.clone(),
+					activation.path.clone(),
+				))
+			});
+			#[cfg(not(feature = "action"))]
+			let is_again = false;
+			if !is_again && let Ok(existing) = records.actor(actor.id()) {
 				bevybail!(
-					"the actors `{}` and `{}` share the id `{}`: give one an id of its own, ie `<CreateActor name=\"{}\" id=\"..\"/>`",
+					"the actors `{}` and `{}` share the id `{}`: give one an id of its own, ie `{{ActorRef(\"{}-2\")}}`",
 					existing.name(),
 					actor.name(),
 					actor.id(),
-					actor.name()
+					actor.id()
 				);
 			}
 			let actor_id = records.insert_actor(actor);
 
-			// hoist or drop this actor's seed posts, despawning their entities.
-			// Scan all descendants (not just direct children) so seeds authored
-			// through a markup `<slot/>` are still found; actors never nest, so
-			// every seed under an actor entity is unambiguously its own.
-			for child in
-				self.children.iter_descendants_depth_first(actor_entity)
-			{
-				if let Ok(seed_post) = self.seeds.get(child) {
-					if keep_seeds {
-						records.upsert_post(
-							seed_post
-								.clone()
-								.into_post(actor_id.clone(), thread),
-						);
-					}
-					commands.entity(child).despawn();
+			// hoist or drop this actor's seed posts, despawning their entities:
+			// actors never nest, so every one beneath it is its own
+			for post in self.seeds.iter(actor_entity) {
+				if keep_seeds && !is_again {
+					records.upsert_post(self.seeds.read(
+						post,
+						actor_id.clone(),
+						thread,
+					)?);
 				}
-				#[cfg(feature = "action")]
-				if !keep_seeds && self.sources.contains(child) {
-					commands.entity(child).despawn();
-				}
+				commands.entity(self.seeds.site(post)).despawn();
 			}
 
 			// rewrite the actor: behavior -> ActorRef, seed-only -> despawn
@@ -1399,18 +1417,43 @@ impl Reduction<'_, '_> {
 			if has_behavior {
 				commands
 					.entity(actor_entity)
-					.remove::<ThreadActor>()
+					.remove::<AuthoredActor>()
 					.insert(ActorRef(actor_id.clone()));
+				#[cfg(feature = "action")]
+				if let Some((site, _)) = instance
+					&& site != actor_entity
+				{
+					commands.entity(site).insert(ActorInstance {
+						actor: Some(actor_id),
+					});
+				}
 			} else {
+				#[cfg(feature = "action")]
+				let actor_entity = instance.map(|(site, _)| site).unwrap_or(actor_entity);
 				commands.entity(actor_entity).despawn();
 			}
 		}
 
 		// a kept seed is every post the records hold before anyone joins
 		if keep_seeds {
-			records.set_seed(records.last_post().map(Post::id));
+			records.set_seed(records.last_post().map(LoadedPost::id));
 		}
 		records.xok()
+	}
+
+	/// Whether the document of an instance beneath `thread` is still loading,
+	/// which the instance or the build it is part of is pending on.
+	#[cfg(feature = "action")]
+	fn is_loading(&self, thread: Entity) -> bool {
+		self.children
+			.iter_descendants(thread)
+			.filter(|child| self.instances.contains(*child))
+			.any(|site| {
+				self.parents
+					.iter_ancestors_inclusive(site)
+					.filter_map(|entity| self.pending.get(entity).ok())
+					.any(|pending| !pending.is_empty())
+			})
 	}
 }
 
@@ -1477,7 +1520,7 @@ impl ThreadRecordsQuery<'_, '_> {
 	}
 
 	/// Append a post to the window's records.
-	pub fn push_post(&mut self, entity: Entity, post: Post) -> Result {
+	pub fn push_post(&mut self, entity: Entity, post: LoadedPost) -> Result {
 		self.records_mut(entity)?.upsert_post(post);
 		Ok(())
 	}
@@ -1509,13 +1552,13 @@ mod test {
 	/// seed-only actors, and rewrites behavior actors to id-referencing entities.
 	#[beet_core::test]
 	fn reduction_hoists_and_rewrites() {
-		let mut world = World::new();
+		let mut world = ThreadPlugin::world();
 		let thread = world
 			.spawn((Thread::default(), children![
 				// seed-only actor: hoisted then despawned
-				(ThreadActor::system(), children![Post::spawn("sys prompt")]),
+				(Participant::SYSTEM, children![PostText::new("sys prompt")]),
 				// behavior actor: kept as an ActorRef
-				(ThreadActor::agent(), MockPostStreamer::default()),
+				(Actor::AGENT, MockPostStreamer::default()),
 			]))
 			.id();
 		world.flush();
@@ -1535,15 +1578,15 @@ mod test {
 			.kind()
 			.xpect_eq(ThreadActorKind::System);
 
-		// behavior scene: exactly one ActorRef (the agent), no ThreadActor or SeedPost
-		// entities survive, and the survivor keeps its streamer behavior
+		// behavior scene: exactly one ActorRef (the agent), no authored actor or
+		// seed survives, and the survivor keeps its streamer behavior
 		world.query::<&ActorRef>().iter(&world).count().xpect_eq(1);
 		world
-			.query::<&ThreadActor>()
+			.query_filtered::<Entity, Or<(With<Actor>, With<Participant>)>>()
 			.iter(&world)
 			.count()
 			.xpect_eq(0);
-		world.query::<&SeedPost>().iter(&world).count().xpect_eq(0);
+		world.query::<&Post>().iter(&world).count().xpect_eq(0);
 		world
 			.query_filtered::<Entity, (With<ActorRef>, With<MockPostStreamer>)>(
 			)
@@ -1557,11 +1600,11 @@ mod test {
 	fn refuses_two_actors_of_one_id() {
 		let mut world = World::new();
 		world.spawn((Thread::default(), children![
-			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
-			ThreadActor::new_with_id(
-				actor_id!("ann"),
-				"Annie",
-				ThreadActorKind::User,
+			(Actor::PERSON, DocMeta::titled("Ann")),
+			(
+				Actor::PERSON,
+				DocMeta::titled("Annie"),
+				ActorRef(actor_id!("ann"))
 			),
 		]));
 		world
@@ -1641,7 +1684,7 @@ mod test {
 				PostStatus::Completed,
 			)
 		};
-		let output = |call: &Post| {
+		let output = |call: &LoadedPost| {
 			AgentPost::new_function_call_output(
 				call.author().clone(),
 				thread,
@@ -1695,13 +1738,13 @@ mod test {
 				&others_call,
 				&others_output,
 			]
-			.map(Post::id)
+			.map(LoadedPost::id)
 			.to_vec(),
 		);
 		// to anyone else only a call and its output stand together
 		ids(None)[..3]
 			.to_vec()
-			.xpect_eq([&go, &opening, &note].map(Post::id).to_vec());
+			.xpect_eq([&go, &opening, &note].map(LoadedPost::id).to_vec());
 	}
 
 	/// A function call is followed at once by its output in what a model
@@ -1742,7 +1785,7 @@ mod test {
 				PostStatus::Completed,
 			)
 		};
-		let output = |call: &Post| {
+		let output = |call: &LoadedPost| {
 			AgentPost::new_function_call_output(
 				agent.clone(),
 				thread,
@@ -1760,8 +1803,12 @@ mod test {
 			go,
 			first_call.clone(),
 			text(&person, "by the way"),
-			Post::new_log(person.clone(), thread, &SessionOpened::default())
-				.unwrap(),
+			LoadedPost::new_log(
+				person.clone(),
+				thread,
+				&SessionOpened::default(),
+			)
+			.unwrap(),
 			output(&first_call),
 			call("unanswered"),
 			text(&person, "still there?"),

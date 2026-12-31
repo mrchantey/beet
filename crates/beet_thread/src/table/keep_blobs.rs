@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// contexts carry, so a camera loop stays bounded however long it runs.
 ///
 /// ```rsx
-/// <CreateActor name="Robot" kind="Agent" {(ModelStreamer{provider:OpenAi}, KeepBlobs{count:2})}/>
+/// <Actor kind="Agent" {DocMeta{title:"Robot"}} {(ModelStreamer{provider:OpenAi}, KeepBlobs{count:2})}/>
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
@@ -66,7 +66,7 @@ pub(crate) fn release_bytes(
 			.map(|(.., keep)| keep.map_or(usize::MAX, |keep| keep.count))
 			.max()
 			.unwrap_or(0);
-		let stored = store.is_some_and(|store| store.blobs().is_some());
+		let stored = store.is_some_and(ThreadStore::keeps_blobs);
 		// a post awaiting its flush keeps its bytes until they are written
 		let unwritten = synced
 			.map(|synced| synced.unwritten(&records).collect::<HashSet<_>>());
@@ -104,9 +104,10 @@ mod test {
 			ChildOf(root),
 			Thread::default(),
 			children![
-				ThreadActor::new("Camera", ThreadActorKind::User).unwrap(),
+				(Actor::PERSON, DocMeta::titled("Camera")),
 				(
-					ThreadActor::new("Robot", ThreadActorKind::Agent).unwrap(),
+					Actor::AGENT,
+					DocMeta::titled("Robot"),
 					MockPostStreamer::default(),
 					KeepBlobs::new(2),
 				),

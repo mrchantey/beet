@@ -121,23 +121,31 @@ impl Dial {
 				tools.into_iter().map(|(_, tool)| tool).collect::<Vec<_>>()
 			})
 		})?;
-		let (priming, seen, person_muted, transport) =
-			world.with_state::<(
-				ThreadRecordsQuery,
-				Query<&VoiceState>,
-				AncestorQuery<&RealtimeTransport>,
-			), _>(|(query, states, transports)| -> Result<_> {
+		let (priming, seen, person_muted, transport) = world.with_state::<(
+			ThreadRecordsQuery,
+			Query<&VoiceState>,
+			AncestorQuery<&RealtimeTransport>,
+			RequestDocumentsQuery,
+		), _>(
+			|(query, states, transports, documents)| -> Result<_> {
 				let actor = query.actor_id(agent)?;
 				let window = query.thread_entity(agent)?;
 				let records = query.records(agent)?;
+				let documents =
+					documents.rendered(agent, window, records, &actor);
 				(
-					RealtimePriming::new(records, &actor),
-					records.revision(),
+					RealtimePriming::new(records, &actor, &documents),
+					// looked at again where a document is still to render
+					match documents.unread() {
+						Some(_) => default(),
+						None => records.revision(),
+					},
 					states.get(window).is_ok_and(|state| state.muted()),
 					transports.get(agent).ok().cloned(),
 				)
 					.xok()
-			})?;
+			},
+		)?;
 		let key = StoredSecret::nearest(world, agent, RealtimeApi::AUTH_ENV);
 		Self {
 			config: streamer.config(priming.instructions, &tools, Some(key))?,
@@ -388,7 +396,7 @@ impl RealtimeCall {
 					}
 				}
 				records.close_interrupted(&actor, thread, None);
-				records.upsert_post(Post::new_log(
+				records.upsert_post(LoadedPost::new_log(
 					actor,
 					thread,
 					&VoiceReconnecting {},
@@ -455,7 +463,7 @@ impl RealtimeCall {
 		let closed = closing.pump.ended();
 		drop(closing);
 		world.with_state::<ThreadRecordsQuery, _>(|mut query| -> Result {
-			let post = Post::new_log(
+			let post = LoadedPost::new_log(
 				query.actor_id(agent)?,
 				query.thread_id(agent)?,
 				&VoiceReconnecting {},
@@ -555,6 +563,9 @@ impl RealtimeCall {
 		agent: Entity,
 		mute: bool,
 	) -> Result<(u64, OnceValueRx<ResponseEnd>)> {
+		Self::opened(world, agent)?;
+		// what landed since is read by the response asked for
+		world.run_system_cached(forward_posts)?;
 		let mut call = Self::opened(world, agent)?;
 		let id = call.next_ask;
 		call.next_ask += 1;
@@ -1089,7 +1100,7 @@ impl RealtimeCall {
 	fn write(
 		&mut self,
 		records: &mut ThreadRecords,
-		post: Post,
+		post: LoadedPost,
 		response: Option<SmolStr>,
 	) {
 		let id = post.id();
@@ -1402,22 +1413,50 @@ pub(crate) fn interrupt_call(
 /// it last looked, as an item ([`RealtimePriming::forwarded`]), ie a typed
 /// note or a delegate's answer.
 pub(crate) fn forward_posts(
+	mut commands: Commands,
 	mut calls: Populated<(Entity, &ActorRef, &mut RealtimeCall)>,
 	query: ThreadRecordsQuery,
+	documents: RequestDocumentsQuery,
 ) {
 	for (entity, actor, mut call) in calls.iter_mut() {
-		let Ok(records) = query.records(entity) else {
+		let (Ok(window), Ok(records)) =
+			(query.thread_entity(entity), query.records(entity))
+		else {
 			continue;
 		};
 		if records.revision() == call.seen {
 			continue;
 		}
 		call.seen = records.revision();
-		let (items, through) =
-			RealtimePriming::forwarded(records, actor, call.through, &call.own);
+		let documents = documents.rendered(entity, window, records, actor);
+		let (items, through) = RealtimePriming::forwarded(
+			records,
+			actor,
+			call.through,
+			&call.own,
+			&documents,
+		);
 		call.through = through;
 		for item in items {
 			call.send(RealtimeClientEvent::ItemCreate { item });
+		}
+		// a document is rendered, then forwarded with what waited on it
+		if documents.unread() > call.through {
+			commands.entity(entity).queue_async_local(
+				async |entity: AsyncEntity| -> Result {
+					RequestDocuments::for_agent(&entity).await?;
+					entity
+						.with(|mut entity| {
+							// the call may have closed since
+							if let Some(mut call) =
+								entity.get_mut::<RealtimeCall>()
+							{
+								call.seen = default();
+							}
+						})
+						.await
+				},
+			);
 		}
 	}
 }
@@ -1442,7 +1481,7 @@ pub(crate) fn forward_progress(
 			};
 			for view in records.content_posts().filter(|view| {
 				view.actor.kind() == ThreadActorKind::Agent
-					&& view.post.kind() == &PostKind::Text
+					&& view.post.is::<PostText>()
 					&& view.post.status() == PostStatus::Completed
 			}) {
 				if forwarded.insert(view.post.id()) {
@@ -1468,6 +1507,7 @@ mod test {
 	use crate::prelude::*;
 	use crate::realtime::realtime_streamer::voice_test::*;
 	use crate::realtime::*;
+	use crate::streaming::request_documents::test::rooms;
 	use crate::types::hold_thread::held_test::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -1475,8 +1515,8 @@ mod test {
 	/// A tool answering once its writer's gate is released, ie slow work.
 	const SLOW: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"slow"})}>
-	<CreateActor name="Asker" kind="User"/>
-	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Hold("checked")]}}/>
+	<Actor kind="Person" {DocMeta{title:"Asker"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Writer"}} {MockPostStreamer{script:[Hold("checked")]}}/>
 </Thread>
 "#;
 
@@ -1484,9 +1524,9 @@ mod test {
 	/// once its gate is released.
 	const WORKER: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"work"})}>
-	<CreateActor name="Asker" kind="User"/>
-	<CreateActor name="Researcher" kind="Agent" {MockPostStreamer{script:[Text("found it")]}}/>
-	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Hold("all done")]}}/>
+	<Actor kind="Person" {DocMeta{title:"Asker"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Researcher"}} {MockPostStreamer{script:[Text("found it")]}}/>
+	<Actor kind="Agent" {DocMeta{title:"Writer"}} {MockPostStreamer{script:[Hold("all done")]}}/>
 </Thread>
 "#;
 
@@ -1529,6 +1569,51 @@ mod test {
 				heard.strip_prefix("output: ").map(String::from)
 			})
 			.collect()
+	}
+
+	/// A document posted to an open call is sent as its render, what is
+	/// posted after it waiting its turn.
+	#[beet_core::test]
+	async fn a_document_is_heard_as_its_render() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken(
+			&store,
+			&chat(1),
+			MockRealtime::with_script([
+				MockVoice::Said("hi".into()),
+				MockVoice::Reply("hello".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "finished", |_| done.get());
+		let rooms = rooms(&mut app, "120");
+		let window = window(app.world_mut());
+		let mut window = app.world_mut().entity_mut(window);
+		let thread = window.get::<Thread>().unwrap().id();
+		let mut records = window.get_mut::<ThreadRecords>().unwrap();
+		let person = actor_id!("person");
+		records.upsert_post(LoadedPost::from_value(
+			person.clone(),
+			thread,
+			SceneBody::DEF,
+			rooms,
+			PostStatus::Completed,
+		));
+		records.upsert_post(AgentPost::new_text(
+			person,
+			thread,
+			"which is cheaper?",
+			PostStatus::Completed,
+		));
+		pump_until(&mut app, "both heard", |world| {
+			heard(world).iter().any(|item| item.contains("cheaper"))
+		});
+		let heard = heard(app.world_mut());
+		heard[heard.len() - 2]
+			.as_str()
+			.xpect_contains("Two are **free** tonight.")
+			.xpect_contains("Garden, 120");
 	}
 
 	/// A spoken agent's tools are its routes, declared with voice's own: a
@@ -1585,7 +1670,7 @@ mod test {
 		records
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.filter(|post| post.is::<ToolOutput>())
 			.count()
 			.xpect_eq(2);
 		// a forwarded call would be an item with no text
@@ -1688,7 +1773,7 @@ mod test {
 		let delegating = records
 			.posts()
 			.iter()
-			.find(|post| post.kind() == &PostKind::ToolCall)
+			.find(|post| post.is::<ToolCall>())
 			.unwrap()
 			.id();
 		let work = stored(&store, "work").await;

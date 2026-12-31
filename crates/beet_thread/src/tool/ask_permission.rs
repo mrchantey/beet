@@ -11,9 +11,9 @@ use beet_router::prelude::*;
 /// [`table`](crate::table) module docs, "Choices".
 ///
 /// ```bsx
-/// <CreateActor name="Coder" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {DocMeta{title:"Coder"}} {ModelStreamer{provider:OpenAi}}>
 /// 	<Router {AskPermission}><StoreToolset/></Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// On an agent's own `<Router>` it gates each of its tools, and on a route
@@ -214,13 +214,13 @@ mod test {
 			app.world_mut(),
 			r#"
 <Thread {Sequence}>
-	<CreateActor name="Owner" kind="User"><CreatePost text="go"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[
+	<Actor kind="Person" {DocMeta{title:"Owner"}}><PostText text="go"/></Actor>
+	<Actor kind="Agent" {MockPostStreamer{script:[
 		Call{tool:"refund", arguments:{order:"42"}},
 		Call{tool:"refund", arguments:{order:"43"}},
 	]}}>
 		<Router><RouteTool path="refund"/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#,
 		)
@@ -237,13 +237,13 @@ mod test {
 	}
 
 	/// The posts of `thread`.
-	fn posts(world: &World, thread: Entity) -> Vec<Post> {
+	fn posts(world: &World, thread: Entity) -> Vec<LoadedPost> {
 		world
 			.get::<ThreadRecords>(thread)
 			.unwrap()
 			.posts()
 			.iter()
-			.map(|post| Post::clone(post))
+			.map(|post| LoadedPost::clone(post))
 			.collect()
 	}
 
@@ -254,7 +254,7 @@ mod test {
 			.posts()
 			.iter()
 			.filter(|post| records.chosen(post.id()).is_none())
-			.find_map(|post| (post.id(), post.log::<Choice>()?).xsome())
+			.find_map(|post| (post.id(), post.content::<Choice>()?).xsome())
 	}
 
 	/// Take a turn of the agent, giving `consent` to the permission its call
@@ -364,7 +364,7 @@ mod test {
 		let id = app.world().get::<Thread>(thread).unwrap().id();
 		let call = posts(app.world(), thread)
 			.iter()
-			.find(|post| post.kind() == &PostKind::ToolCall)
+			.find(|post| post.is::<ToolCall>())
 			.unwrap()
 			.id();
 		let asked = Choice::permission("refund", Consent::ALL)
@@ -461,7 +461,7 @@ mod test {
 		open_choice(app.world(), thread).xpect_none();
 		posts(app.world(), thread)
 			.iter()
-			.find_map(|post| post.log::<Chosen>())
+			.find_map(|post| post.content::<Chosen>())
 			.xpect_eq(Some(Chosen::from(Consent::RejectOnce)));
 	}
 

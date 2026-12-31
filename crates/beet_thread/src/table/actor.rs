@@ -1,21 +1,13 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 
 /// A participant in a thread, a person, an agent or the system, all on equal
-/// footing: one row of its thread's `actor` table, keyed by its [`ActorId`].
+/// footing: a document of its thread's `actors` folder, named by its
+/// [`ActorId`], its role one of the thread's [`Participants`].
 #[derive(
-	Debug,
-	Clone,
-	PartialEq,
-	Eq,
-	Hash,
-	Serialize,
-	Deserialize,
-	Reflect,
-	Component,
+	Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect,
 )]
-#[reflect(Serialize, Deserialize, Component)]
+#[reflect(Serialize, Deserialize)]
 pub struct ThreadActor {
 	/// The row's key, never written in its body, read from the key.
 	#[serde(skip_serializing)]
@@ -81,15 +73,6 @@ impl ActorId {
 	pub const AGENT: Self = actor_id!("agent");
 }
 
-impl TableStoreRow for ThreadActor {
-	fn table_name() -> SmolStr { "actor".into() }
-	fn key(&self) -> TableKey { self.id.clone().into() }
-	fn from_row(key: &TableKey, mut row: Row) -> Result<Self> {
-		row.insert("id", Value::from(key.as_str()));
-		row.into_serde()
-	}
-}
-
 /// The kind of an actor.
 ///
 /// Distinct from [`MessageRole`](crate::o11s::MessageRole) in that
@@ -120,8 +103,7 @@ pub enum ThreadActorKind {
 	/// Posts by this actor will always be treated as [`MessageRole::User`](crate::o11s::MessageRole::User)
 	User,
 	/// Posts by this actor may be treated as [`MessageRole::Assistant`](crate::o11s::MessageRole::Assistant) or [`MessageRole::User`](crate::o11s::MessageRole::User),
-	/// depending on which agent is reading. The default kind, ie the
-	/// common `<CreateActor>` case.
+	/// depending on which agent is reading. The default kind.
 	#[default]
 	Agent,
 }
@@ -138,6 +120,15 @@ impl std::fmt::Display for ThreadActorKind {
 }
 
 impl ThreadActorKind {
+	/// What an actor nobody named is called.
+	pub fn name(&self) -> &'static str {
+		match self {
+			Self::System => "System",
+			Self::Developer => "Developer",
+			Self::User => "User",
+			Self::Agent => "Agent",
+		}
+	}
 	pub fn input_str(&self) -> &'static str {
 		match self {
 			ThreadActorKind::System => "system",

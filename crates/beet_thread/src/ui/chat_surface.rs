@@ -78,8 +78,8 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(40, 12),
 			(Thread::default(), Sequence::new(), children![
-				(ThreadActor::user(), children![Post::spawn("hello")]),
-				(ThreadActor::agent(), MockPostStreamer::default()),
+				(Actor::PERSON, children![PostText::new("hello")]),
+				(Actor::AGENT, MockPostStreamer::default()),
 			]),
 		)
 		.await;
@@ -124,7 +124,7 @@ mod test {
 		scheme_class(&mut app, &classes::DARK_SCHEME).xpect_false();
 	}
 
-	/// Push an error post (of kind `error`) authored by the thread's agent into its
+	/// Push a [`ResponseError`] post authored by the thread's agent into its
 	/// records, so the transcript snapshot exercises the `error` role styling
 	/// without a failing network call.
 	fn push_error_post(app: &mut App, thread: Entity) {
@@ -184,20 +184,15 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(56, 24),
 			(Thread::default(), Sequence::new(), children![
-				(
-					ThreadActor::new("System", ThreadActorKind::System)
-						.unwrap(),
-					children![Post::spawn("you are a friendly robot")],
-				),
-				(
-					ThreadActor::new("Billy", ThreadActorKind::User).unwrap(),
-					children![Post::spawn("hello there robot")],
-				),
-				(
-					ThreadActor::new("BeepBot", ThreadActorKind::Agent)
-						.unwrap(),
-					children![Post::spawn("Beep boop! Greetings, human.")],
-				),
+				(Participant::SYSTEM, children![PostText::new(
+					"you are a friendly robot"
+				)],),
+				(Actor::PERSON, DocMeta::titled("Billy"), children![
+					PostText::new("hello there robot")
+				],),
+				(Actor::AGENT, DocMeta::titled("BeepBot"), children![
+					PostText::new("Beep boop! Greetings, human.")
+				],),
 			]),
 		)
 		.await;
@@ -218,12 +213,8 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(48, 16),
 			(Thread::default(), Sequence::new(), children![
-				(
-					ThreadActor::new("System", ThreadActorKind::System)
-						.unwrap(),
-					children![Post::spawn("be brief")],
-				),
-				(ThreadActor::new("Agent", ThreadActorKind::Agent).unwrap(),),
+				(Participant::SYSTEM, children![PostText::new("be brief")],),
+				(Actor::AGENT,),
 			]),
 		)
 		.await;
@@ -249,12 +240,8 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(48, 16),
 			(Thread::default(), Sequence::new(), children![
-				(
-					ThreadActor::new("System", ThreadActorKind::System)
-						.unwrap(),
-					children![Post::spawn("be brief")],
-				),
-				(ThreadActor::new("Agent", ThreadActorKind::Agent).unwrap(),),
+				(Participant::SYSTEM, children![PostText::new("be brief")],),
+				(Actor::AGENT,),
 			]),
 		)
 		.await;
@@ -336,8 +323,8 @@ mod test {
 	/// exercises both.
 	fn user_then_agent() -> impl Bundle {
 		(Thread::default(), Sequence::new(), children![
-			(ThreadActor::user(), UserInput),
-			(ThreadActor::agent(), MockPostStreamer::default()),
+			(Actor::PERSON, UserInput),
+			(Actor::AGENT, MockPostStreamer::default()),
 		])
 	}
 
@@ -409,7 +396,7 @@ mod test {
 				Thread::default(),
 				TableStore::new(InMemoryTableStore::new()),
 				MountThreadStore::new(fwd_path!("group_chat")),
-				children![ThreadActor::user()],
+				children![Actor::PERSON],
 			),
 		)
 		.await;
@@ -467,7 +454,7 @@ mod test {
 				Thread::default(),
 				TableStore::new(InMemoryTableStore::new()),
 				mount,
-				children![ThreadActor::user()],
+				children![Actor::PERSON],
 			),
 		)
 		.await;
@@ -662,15 +649,12 @@ mod test {
 	async fn draws_markdown_and_folds_tool_calls() {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(60, 30),
-			(Thread::default(), children![
-				ThreadActor::user(),
-				ThreadActor::agent()
-			]),
+			(Thread::default(), children![Actor::PERSON, Actor::AGENT]),
 		)
 		.await;
 		drive_until(&mut app, surface, "Send");
 		let id = app.world().get::<Thread>(thread).unwrap().id();
-		let upsert = |app: &mut App, post: Post| {
+		let upsert = |app: &mut App, post: LoadedPost| {
 			app.world_mut()
 				.get_mut::<ThreadRecords>(thread)
 				.unwrap()
@@ -731,10 +715,7 @@ mod test {
 	async fn a_click_answers_a_choice() {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(60, 20),
-			(Thread::default(), children![
-				ThreadActor::user(),
-				ThreadActor::agent()
-			]),
+			(Thread::default(), children![Actor::PERSON, Actor::AGENT]),
 		)
 		.await;
 		drive_until(&mut app, surface, "Send");
@@ -774,10 +755,7 @@ mod test {
 	async fn the_composer_edits_and_deletes_its_own_posts() {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(48, 20),
-			(Thread::default(), children![
-				ThreadActor::user(),
-				ThreadActor::agent()
-			]),
+			(Thread::default(), children![Actor::PERSON, Actor::AGENT]),
 		)
 		.await;
 		drive_until(&mut app, surface, "Send");
@@ -869,9 +847,9 @@ mod test {
 		(Thread::default(), Repeat::new(), children![(
 			Sequence::new(),
 			children![
-				(ThreadActor::user(), UserInput, children![Post::spawn("go")]),
+				(Actor::PERSON, UserInput, children![PostText::new("go")]),
 				(
-					ThreadActor::agent(),
+					Actor::AGENT,
 					MockPostStreamer::with_script([MockTurn::Hold(
 						"thinking".into()
 					)])
@@ -975,12 +953,13 @@ mod test {
 		let (mut app, surface, _) = serve_thread(
 			UVec2::new(56, 24),
 			(Thread::default(), Sequence::new(), children![(
-				ThreadActor::new("Mallory", ThreadActorKind::User).unwrap(),
+				Actor::PERSON,
+				DocMeta::titled("Mallory"),
 				children![
 					// an ESC, an RTL override and a DEL, as a guest might paste
 					// to repaint or reorder the owner's screen; kept short so
 					// the stripped text stays on one line
-					Post::spawn("GUARD\u{1b}\u{202e}\u{7f}WORD")
+					PostText::new("GUARD\u{1b}\u{202e}\u{7f}WORD")
 				],
 			),]),
 		)

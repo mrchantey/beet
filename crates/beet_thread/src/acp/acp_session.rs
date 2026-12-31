@@ -422,7 +422,7 @@ impl AcpSession {
 			let Some(post) = records.post(id) else {
 				continue;
 			};
-			if post.kind() == &PostKind::Choice {
+			if post.is::<Choice>() {
 				if records.chosen(id).is_none() && self.asked.insert(id) {
 					choices.push(id);
 				}
@@ -449,7 +449,7 @@ impl AcpSession {
 	fn updates(
 		&mut self,
 		records: &ThreadRecords,
-		post: &Post,
+		post: &LoadedPost,
 	) -> Vec<SessionUpdate> {
 		if self.own.contains(&post.id()) {
 			return Vec::new();
@@ -530,7 +530,7 @@ impl AcpSession {
 
 	/// What `text`, the text of `post`, grew by since the client was last
 	/// sent it, `None` when it has all of it.
-	fn grown(&mut self, post: &Post, text: &str) -> Option<String> {
+	fn grown(&mut self, post: &LoadedPost, text: &str) -> Option<String> {
 		let sent = self.streamed.entry(post.id()).or_default();
 		// an edit rewriting what was sent is not a growth
 		if text.len() <= *sent || !text.is_char_boundary(*sent) {
@@ -604,7 +604,7 @@ impl AcpSession {
 				let post = records
 					.post(choice)
 					.ok_or_else(|| bevyhow!("no choice {choice}"))?;
-				let put = post.log::<Choice>().ok_or_else(|| {
+				let put = post.content::<Choice>().ok_or_else(|| {
 					bevyhow!("the post {choice} is no choice")
 				})?;
 				let call = post.subject().and_then(|subject| {
@@ -865,14 +865,14 @@ pub(crate) fn settle_prompts(
 						}
 						false => {
 							let last =
-								session_records.last_word().map(Post::id);
+								session_records.last_word().map(LoadedPost::id);
 							let answered = last.is_some_and(|last| {
 								last > prompt.post
 									&& records
 										.get(canonical)
 										.ok()
 										.and_then(ThreadRecords::last_word)
-										.map(Post::id) == Some(last)
+										.map(LoadedPost::id) == Some(last)
 							});
 							(quiet
 								&& answered && under()

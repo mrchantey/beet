@@ -71,8 +71,16 @@ impl Plugin for DocMetaPlugin {
 #[cfg_attr(feature = "serde", reflect(Frontmatter, LazyReferences))]
 pub struct DocMeta {
 	/// Document title; overrides the package title in a page's head.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub title: Option<String>,
 	/// Document description; overrides the package description in a page's head.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub description: Option<String>,
 	/// When the page was published, at the precision its author knows it.
 	///
@@ -80,45 +88,81 @@ pub struct DocMeta {
 	/// (`created = "2026-08-28"`, `created = "2016"`) or a BSX spread
 	/// (`{DocMeta{created:".."}}`), through [`PrecisionDate`]'s literal parser,
 	/// so it sorts and formats as a date rather than as text.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub created: Option<PrecisionDate>,
 	/// The day of the last substantive edit, the one a reader judges the
 	/// page's freshness by. Authored exactly like [`created`](Self::created),
 	/// and unset on a page that has not changed since publication.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub updated: Option<PrecisionDate>,
 	/// Who wrote the document, in credit order, each the document of an
 	/// [`Actor`] rather than a name (`beet_ui`'s `Credits` reads theirs).
 	///
 	/// Authored as a list, ie `authors = ["actors/ada.md"]`.
-	#[cfg_attr(feature = "serde", serde(default))]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
 	pub authors: Vec<DocPath>,
 	/// Whoever is credited by name alone, having no document of their own, as
 	/// a Word file credits its creator: `byline = "Ada Lovelace"`.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub byline: Option<SmolStr>,
 	/// The topics the page belongs to, lowercase kebab and drawn from the
 	/// vocabulary its site declares (see the module docs' metadata rules).
 	///
 	/// Authored as a list, ie `tags = ["ecs", "web"]`.
-	#[cfg_attr(feature = "serde", serde(default))]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
 	pub tags: Vec<SmolStr>,
 	/// The self labels a syndicated record of the page carries, effectively
 	/// content warnings, normally none.
 	///
 	/// Authored as a list, ie `labels = ["graphic-media"]`.
-	#[cfg_attr(feature = "serde", serde(default))]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
 	pub labels: Vec<SmolStr>,
 	/// Whether the document is unfinished. A production process hides it
 	/// wherever a router serves or lists pages, unless its package asks for
 	/// drafts, and no syndicated listing names it anywhere. A `DocStore`
 	/// answers it as any other.
-	#[cfg_attr(feature = "serde", serde(default))]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "core::ops::Not::not")
+	)]
 	pub draft: bool,
 	/// The page's thumbnail / social card image.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub image_url: Option<Url>,
 	/// The page's companion video, eg the YouTube watch url a post embeds.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub video_url: Option<Url>,
 	/// Where the document points elsewhere, ie a talk's event page: what a
 	/// listing links a document with no page of its own to, before its
 	/// [`video_url`](Self::video_url) and [`image_url`](Self::image_url).
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub link_url: Option<Url>,
 }
 
@@ -177,6 +221,14 @@ pub enum DocMetaViolation {
 }
 
 impl DocMeta {
+	/// A document saying only what it is called.
+	pub fn titled(title: impl Into<String>) -> Self {
+		Self {
+			title: Some(title.into()),
+			..default()
+		}
+	}
+
 	/// Every way this page breaks `rules`, empty when it satisfies them.
 	pub fn validate(&self, rules: &DocMetaRules) -> Vec<DocMetaViolation> {
 		let too_long = |field: &'static str, limit: TextLimit, text: &str| {

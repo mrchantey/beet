@@ -118,9 +118,9 @@ mod test {
 			app.world_mut(),
 			r#"
 <Thread>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer}>
+	<Actor kind="Agent" {MockPostStreamer}>
 		<Router><RouteTool path="refund"/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#,
 		)

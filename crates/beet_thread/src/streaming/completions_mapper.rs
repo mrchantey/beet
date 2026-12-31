@@ -161,6 +161,12 @@ pub fn post_to_completions_message(
 		| AgentPost::ReasoningSummary(view) => {
 			build_text_message(&post, view.text(), kind, is_self)
 		}
+		AgentPost::Document(_) => build_text_message(
+			&post,
+			&blobs.document_text(post.post),
+			kind,
+			is_self,
+		),
 		AgentPost::Deleted(_) => {
 			bevybail!("the deleted post {} is no model input", post.post.id())
 		}
@@ -170,7 +176,7 @@ pub fn post_to_completions_message(
 
 /// The parts carrying each file of `post` completions carries, all of one
 /// call's files in one user message.
-fn carried_parts(blobs: &RequestBlobs, post: &Post) -> Vec<UserPart> {
+fn carried_parts(blobs: &RequestBlobs, post: &LoadedPost) -> Vec<UserPart> {
 	blobs.files(post).iter().filter_map(carried_part).collect()
 }
 
@@ -710,7 +716,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// The text of the user message a post by a person maps to.
-	fn user_text(post: Post) -> String {
+	fn user_text(post: LoadedPost) -> String {
 		let mut records = ThreadRecords::new();
 		records.insert_actor(ThreadActor::user());
 		records.upsert_post(post);

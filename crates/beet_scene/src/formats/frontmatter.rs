@@ -59,6 +59,7 @@ use bevy::reflect::FromReflect;
 use bevy::reflect::TypeRegistry;
 use bevy::reflect::Typed;
 use bevy::reflect::std_traits::ReflectDefault;
+use core::ops::Range;
 
 /// A parsed YAML or TOML block, the frontmatter of the document it leads
 /// ([`components`](Self::components)).
@@ -124,29 +125,47 @@ impl Frontmatter {
 	/// standalone form serves scan-time metadata readers (eg route discovery)
 	/// that must not pay for a content parse.
 	pub fn extract(source: &str) -> Result<Option<Self>> {
+		Self::leading_block(source)
+			.map(|(media_type, content, _)| {
+				Self::parse_at(
+					&source[content.clone()],
+					media_type,
+					content.start,
+				)
+			})
+			.transpose()
+	}
+
+	/// The document beneath its leading block, as written: the whole of one
+	/// with no block.
+	pub fn strip(source: &str) -> &str {
+		match Self::leading_block(source) {
+			Some((_, _, end)) => source[end..].trim_start_matches(['\r', '\n']),
+			None => source,
+		}
+	}
+
+	/// The leading block of `source`, its format, where its content is and
+	/// where the block ends.
+	fn leading_block(source: &str) -> Option<(MediaType, Range<usize>, usize)> {
 		let trimmed = source.trim_start();
-		let Some((media_type, fence)) = Self::FORMATS
+		let (media_type, fence) = Self::FORMATS
 			.iter()
-			.find(|(_, fence)| trimmed.starts_with(fence))
-		else {
-			return Ok(None);
-		};
+			.find(|(_, fence)| trimmed.starts_with(fence))?;
 		// the fence must be a whole line, ie not a thematic break `--- foo`
 		let body = &trimmed[fence.len()..];
 		if !body.starts_with('\n') && !body.starts_with("\r\n") {
-			return Ok(None);
+			return None;
 		}
-		let Some(end) = body.find(&format!("\n{fence}")) else {
-			return Ok(None);
-		};
+		let end = body.find(&format!("\n{fence}"))?;
 		// the content is the lines between the fences, less the first's break
 		let start = body.find('\n').map_or(0, |newline| newline + 1);
-		Self::parse_at(
-			body.get(start..end).unwrap_or_default(),
+		let offset = source.len() - body.len();
+		Some((
 			media_type.clone(),
-			source.len() - body.len() + start,
-		)
-		.map(Some)
+			offset + start..offset + end.max(start),
+			offset + end + 1 + fence.len(),
+		))
 	}
 
 	/// The components a markdown document's leading block declares, and none
@@ -251,7 +270,8 @@ impl Frontmatter {
 	///
 	/// The one lowering a root spread takes, so a frontmatter key coerces to
 	/// its field type as a markup literal does, `created = "2025-07-11"` a
-	/// [`PrecisionDate`]. A key with no value declares nothing.
+	/// [`PrecisionDate`]. A key with no value declares nothing, and a section
+	/// with no key its component at its defaults.
 	pub fn components(&self, parsers: &DocParsers) -> Result<EntityBody> {
 		let mut declarations = Vec::new();
 		for section in &self.sections {
@@ -765,5 +785,30 @@ mod test {
 		components(&Frontmatter::parse("", MediaType::Yaml).unwrap())
 			.is_empty()
 			.xpect_true();
+	}
+
+	/// A section declares its component whether or not it sets a field, a
+	/// marker's whole declaration being its name.
+	#[beet_core::test]
+	fn an_empty_section_declares_its_component() {
+		components(&Frontmatter::parse("[Extra]", MediaType::Toml).unwrap())
+			.xpect_eq(Map::new([("Extra", value!({}))]).into());
+	}
+
+	/// What is beneath a block is the document as written, and the whole of
+	/// one with none.
+	#[beet_core::test]
+	fn strips_a_leading_block() {
+		for (source, text) in [
+			(
+				"+++\n[Post]\n+++\n\nopen at **nine**\n",
+				"open at **nine**\n",
+			),
+			("---\ntitle: Hello\n---\n# Body", "# Body"),
+			("+++\n+++\nhi", "hi"),
+			("# Body\n\n---\n", "# Body\n\n---\n"),
+		] {
+			Frontmatter::strip(source).xpect_eq(text);
+		}
 	}
 }

@@ -183,6 +183,8 @@ impl TableBackup {
 			}
 			// in the repo already, which each is asked of
 			DocBlobs::Pds(_) => backup,
+			// nothing spills
+			DocBlobs::None => backup,
 		}
 	}
 

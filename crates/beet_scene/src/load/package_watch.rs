@@ -17,7 +17,8 @@
 //!    metadata, and reloads every live instance of a document whose scene changed,
 //!    or which references a changed plain file (a stylesheet, a seed),
 //!    outermost first, so an instance nested in another goes with it
-//!    ([`Activation::reload`]). A document referenced any other way than by an
+//!    ([`Activation::reload`]), one at work keeping its scene until it is done
+//!    ([`HoldReload`]). A document referenced any other way than by an
 //!    [`Instance`] (a layout) is read through its prefab by whatever uses it,
 //!    each instance binding the scene its package now names.
 //!
@@ -597,7 +598,9 @@ impl PackageReload {
 			let sites = targets.iter().map(|(site, _)| *site).collect();
 			let mut root = root;
 			for (site, key) in targets {
-				if !outermost(world, site, &sites) {
+				if !outermost(world, site, &sites)
+					|| HoldReload::defer(world, site, &prefabs[&key])
+				{
 					continue;
 				}
 				let reloaded =
@@ -1451,6 +1454,55 @@ mod test {
 			.xpect_eq("<main><em></em><em></em><b></b></main>");
 		built(&mut world, "Other.bsx").xpect_eq(other);
 		self::root(&mut world).xpect_eq(root);
+	}
+
+	/// An instance at work keeps its scene however its document or one it
+	/// nests changes, and shows the newest of each as its hold is removed, one
+	/// changed back since among them.
+	#[beet_core::test]
+	async fn a_held_instance_reloads_once_let_go() {
+		let (mut world, source, root) = load(
+			&[
+				("Leaf.bsx", "<i/>"),
+				("Card.bsx", r#"<p><Instance document="./Leaf"/></p>"#),
+				("Other.bsx", "<b/>"),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Card"/><Instance document="./Other"/></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		let card = built(&mut world, "Card.bsx")[0];
+		let site = world.get::<ChildOf>(card).unwrap().parent();
+		world.entity_mut(site).insert(HoldReload);
+		edit(&mut world, &source, "Leaf.bsx", "<em/>").await;
+		edit(&mut world, &source, "Other.bsx", "<u/>").await;
+		outline(&world, root).xpect_eq("<main><p><i></i></p><u></u></main>");
+		// a nested change alone reloads what it is nested in no further
+		world.entity_mut(site).remove::<HoldReload>();
+		outline(&world, root).xpect_eq("<main><p><em></em></p><u></u></main>");
+		built(&mut world, "Card.bsx").xpect_eq(vec![card]);
+
+		world.entity_mut(site).insert(HoldReload);
+		let nested = r#"<Instance document="./Leaf"/>"#;
+		for card in [format!("<h1>{nested}</h1>"), format!("<h2>{nested}</h2>")]
+		{
+			edit(&mut world, &source, "Card.bsx", &card).await;
+		}
+		outline(&world, root).xpect_eq("<main><p><em></em></p><u></u></main>");
+		world.entity_mut(site).remove::<HoldReload>();
+		outline(&world, root)
+			.xpect_eq("<main><h2><em></em></h2><u></u></main>");
+
+		world.entity_mut(site).insert(HoldReload);
+		for card in ["<h3/>".to_string(), format!("<h2>{nested}</h2>")] {
+			edit(&mut world, &source, "Card.bsx", &card).await;
+		}
+		world.entity_mut(site).remove::<HoldReload>();
+		outline(&world, root)
+			.xpect_eq("<main><h2><em></em></h2><u></u></main>");
 	}
 
 	/// The content authored under an instance moves into the new scene's slots,

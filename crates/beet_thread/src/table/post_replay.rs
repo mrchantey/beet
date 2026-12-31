@@ -2,8 +2,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// What the provider of a `reasoning` or `model_changed` post needs to have
-/// it back on a later request, the post's `replay` field: opaque to every
+/// What the provider of a [`Reasoning`] or [`ModelChanged`] needs to have it
+/// back on a later request: opaque to every
 /// other provider and view, which read the post's other fields alone.
 ///
 /// Reasoning answers what its model had read, so it stands only behind that
@@ -11,7 +11,8 @@ use beet_core::prelude::*;
 /// compaction, or a tool changes, the [`Self::prefix_digest`] a request comes
 /// to no longer matches and the reasoning is not sent. A change of model is
 /// sent back wherever it stands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Serialize, Deserialize)]
 pub struct PostReplay {
 	/// The provider that wrote it.
 	pub provider_slug: SmolStr,
@@ -24,24 +25,19 @@ pub struct PostReplay {
 	pub block: Value,
 }
 
-impl Post {
-	const REPLAY: &str = "replay";
-
+impl LoadedPost {
 	/// What this post's provider needs to have it back, `None` for a post
 	/// holding nothing a provider reads back.
 	pub fn replay(&self) -> Option<PostReplay> {
-		self.body()
-			.get(Self::REPLAY)
-			.ok()?
-			.clone()
-			.into_serde()
-			.ok()
+		match self.content::<ModelChanged>() {
+			Some(change) => change.replay,
+			None => self.content::<Reasoning>()?.replay,
+		}
 	}
 
 	/// Set what this post's provider needs to have it back.
 	pub(crate) fn set_replay(&mut self, replay: &PostReplay) -> Result {
-		self.body_mut()
-			.insert(Self::REPLAY, Value::from_serde(replay)?);
+		self.set_field("replay", Value::from_serde(replay)?);
 		Ok(())
 	}
 

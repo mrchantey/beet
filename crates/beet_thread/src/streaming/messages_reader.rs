@@ -25,7 +25,7 @@ use std::task::Poll;
 /// | its turn, or a stop sequence | completed |
 /// | tool calls | the calls completed, so they are run |
 /// | a limit, of tokens, context or time | every call interrupted and the text it ends on, an empty text where it ends on neither |
-/// | a refusal | every call and the text it ends on interrupted, then a `refusal` post saying why |
+/// | a refusal | every call and the text it ends on interrupted, then a [`Refusal`] post saying why |
 /// | an `error` event, or no `message_stop` | an error, which the turn posts |
 ///
 /// Where the model asked refuses and another takes over, the calls the first

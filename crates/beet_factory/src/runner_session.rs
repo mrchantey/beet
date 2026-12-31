@@ -150,15 +150,21 @@ impl SessionState {
 
 /// The log of a review's reply delivered to its session, authored by the
 /// operator, the prompt to read it following.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	serde::Serialize,
+	serde::Deserialize,
+	LexiconDef,
+)]
 struct ReplyDelivered {
 	/// The reply's path under the factory.
 	reply: SmolStr,
 }
 
-impl LogKind for ReplyDelivered {
-	const KIND: &'static str = "beet_factory/reply_delivered";
-}
+impl PostContent for ReplyDelivered {}
 
 /// Why a session's run failed, ie its thread did not open.
 #[derive(Debug, Clone, Component)]
@@ -324,19 +330,15 @@ impl RunnerSessions {
 			MountThreadStore::new(FwdPath::new(path).unwrap_or_default()),
 			children![
 				(
-					ThreadActor::new_with_id(
-						OPERATOR,
-						"Operator",
-						ThreadActorKind::User
-					),
+					Actor::PERSON,
+					DocMeta::titled("Operator"),
+					ActorRef(OPERATOR),
 					UserInput,
 				),
 				(
-					ThreadActor::new_with_id(
-						HARNESS,
-						"Harness",
-						ThreadActorKind::Agent
-					),
+					Actor::AGENT,
+					DocMeta::titled("Harness"),
+					ActorRef(HARNESS),
 					harness
 				),
 			]
@@ -443,9 +445,10 @@ impl RunnerSession {
 			.get::<Thread>(window)
 			.ok_or_else(|| bevyhow!("the session {session} holds no thread"))?
 			.id();
-		let delivered = Post::new_log(OPERATOR, thread, &ReplyDelivered {
-			reply: reply.into(),
-		})?;
+		let delivered =
+			LoadedPost::new_log(OPERATOR, thread, &ReplyDelivered {
+				reply: reply.into(),
+			})?;
 		world
 			.get_mut::<ThreadRecords>(window)
 			.ok_or_else(|| bevyhow!("the session {session} holds no thread"))?
@@ -474,7 +477,7 @@ impl RunnerSession {
 		let records = world.get::<ThreadRecords>(window);
 		let asking = records.is_some_and(|records| {
 			records.posts().iter().any(|post| {
-				post.log::<Choice>().is_some()
+				post.content::<Choice>().is_some()
 					&& records.chosen(post.id()).is_none()
 			})
 		});
@@ -751,7 +754,7 @@ impl RunnerSession {
 			.and_then(|window| world.get::<ThreadRecords>(window))
 			.is_some_and(|records| {
 				records.posts().iter().any(|post| {
-					post.log::<ReplyDelivered>()
+					post.content::<ReplyDelivered>()
 						.is_some_and(|delivered| delivered.reply == reply)
 				})
 			})
@@ -1046,7 +1049,7 @@ mod test {
 			records
 				.posts()
 				.iter()
-				.filter(|post| post.kind() == &PostKind::SessionOpened)
+				.filter(|post| post.is::<SessionOpened>())
 				.count() >= 2
 		})
 	}

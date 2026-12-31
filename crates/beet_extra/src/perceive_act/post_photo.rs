@@ -12,7 +12,7 @@ use beet_router::prelude::*;
 /// turn. Scene rotation is its own preceding step
 /// ([`RotateScene`](super::RotateScene)).
 ///
-/// Spread onto a `User`-kind `<CreateActor>` before the agent actor, so each
+/// Spread onto a person's `<Actor>` before the agent actor, so each
 /// `Sequence` iteration begins with a fresh photo in the records as a user-role
 /// image message. The records keep every photo: the agent's [`KeepBlobs`]
 /// bounds how many it carries, listing the older ones, and with them what the
@@ -145,7 +145,7 @@ mod test {
 			.id();
 		let camera = app
 			.world_mut()
-			.spawn((ThreadActor::user(), PostPhoto::default(), ChildOf(thread)))
+			.spawn((Actor::PERSON, PostPhoto::default(), ChildOf(thread)))
 			.id();
 		app.world_mut().flush();
 		ThreadRecords::reduce_now(app.world_mut());

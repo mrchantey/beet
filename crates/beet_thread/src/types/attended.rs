@@ -93,10 +93,10 @@ mod test {
 	const RACE: &str = r#"
 <Thread {Sequence}>
 	<Race>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+		<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 		<UntilUnattended linger="0s"/>
 	</Race>
-	<CreateActor name="Scribe" kind="Agent" {MockPostStreamer{custom_response:"notes"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Scribe"}} {MockPostStreamer{custom_response:"notes"}}/>
 </Thread>
 "#;
 
@@ -105,7 +105,7 @@ mod test {
 <Thread {Sequence}>
 	<Fallback>
 		<Repeat><Sequence>
-			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("one"), Hold("two")]}}/>
+			<Actor kind="Agent" {MockPostStreamer{script:[Hold("one"), Hold("two")]}}/>
 			<Attended/>
 		</Sequence></Repeat>
 		<EndWith/>
@@ -175,7 +175,7 @@ mod test {
 		let thread = app
 			.world_mut()
 			.spawn((Thread::default(), Sequence::new(), RunThread, children![
-				ThreadActor::user(),
+				Actor::PERSON,
 				Attended
 			]))
 			.id();

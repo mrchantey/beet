@@ -16,8 +16,8 @@ use beet_router::prelude::*;
 const ECHO: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -26,11 +26,11 @@ const ECHO: &str = r#"
 const TOOL: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
 		<RepeatWhileFunctionCallOutput>
-			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
+			<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
 				<Router><StoreToolset read_only=true/></Router>
-			</CreateActor>
+			</Actor>
 		</RepeatWhileFunctionCallOutput>
 	</Sequence></Repeat>
 </Thread>
@@ -40,11 +40,11 @@ const TOOL: &str = r#"
 const PERMISSION: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
 		<RepeatWhileFunctionCallOutput>
-			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
+			<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
 				<Router {AskPermission}><StoreToolset read_only=true/></Router>
-			</CreateActor>
+			</Actor>
 		</RepeatWhileFunctionCallOutput>
 	</Sequence></Repeat>
 </Thread>
@@ -54,8 +54,8 @@ const PERMISSION: &str = r#"
 const HOLD: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -123,24 +123,14 @@ impl Client {
 				Sequence::new(),
 				children![
 					(
-						ThreadActor::new_with_id(
-							actor_id!("operator"),
-							"Operator",
-							ThreadActorKind::User
-						),
+						Actor::PERSON,
+						DocMeta::titled("Operator"),
 						UserInput,
 						OnSpawn::new(move |entity| {
-							entity.with_child(Post::spawn(seed));
+							entity.with_child(PostText::new(seed));
 						}),
 					),
-					(
-						ThreadActor::new_with_id(
-							actor_id!("harness"),
-							"Harness",
-							ThreadActorKind::Agent
-						),
-						harness,
-					),
+					(Actor::AGENT, DocMeta::titled("Harness"), harness,),
 				]
 			)]))
 			.id();
@@ -204,7 +194,7 @@ impl Client {
 		self.records(world)
 			.posts()
 			.iter()
-			.find(|post| post.log::<Choice>().is_some())
+			.find(|post| post.content::<Choice>().is_some())
 			.map(|post| post.id())
 	}
 
@@ -308,14 +298,14 @@ async fn a_permission_is_a_choice_in_the_thread() {
 			.records(world)
 			.posts()
 			.iter()
-			.any(|post| post.log::<Choice>().is_some())
+			.any(|post| post.content::<Choice>().is_some())
 	});
 	let (choice, option) = client
 		.records(app.world())
 		.posts()
 		.iter()
 		.find_map(|post| {
-			let put = post.log::<Choice>()?;
+			let put = post.content::<Choice>()?;
 			let allow = put
 				.options
 				.iter()

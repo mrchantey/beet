@@ -170,10 +170,10 @@ async fn compaction_refresh_on_a_local_model() {
 			r#"<RepeatWhileFunctionCallOutput>
 	<Thread {Sequence}>
 		<CompactInstructions/>
-		<CreateActor name="Reader" kind="User"/>
-		<CreateActor name="Compactor" kind="Agent" {ModelStreamer{provider:Ollama, size:Large, effort:None}}>
+		<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+		<Actor kind="Agent" {DocMeta{title:"Compactor"}} {ModelStreamer{provider:Ollama, size:Large, effort:None}}>
 			<Router><ReadPosts/></Router>
-		</CreateActor>
+		</Actor>
 	</Thread>
 </RepeatWhileFunctionCallOutput>"#,
 		)
@@ -186,8 +186,8 @@ async fn compaction_refresh_on_a_local_model() {
 	let window = BsxParser::spawn(
 		app.world_mut(),
 		r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {(MockPostStreamer{custom_response:"noted"}, Compact{template:Document("Compactor.bsx"), threshold:80, keep:20})}/>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Coach"}} {(MockPostStreamer{custom_response:"noted"}, Compact{template:Document("Compactor.bsx"), threshold:80, keep:20})}/>
 </Thread>"#,
 	)
 	.unwrap();
@@ -211,7 +211,7 @@ async fn compaction_refresh_on_a_local_model() {
 		.find(|(_, actor)| actor.0 == actor_id!("coach"))
 		.unwrap()
 		.0;
-	let say = |app: &mut App, text: &str| -> Post {
+	let say = |app: &mut App, text: &str| -> LoadedPost {
 		let mut entity = app.world_mut().entity_mut(window);
 		let thread = entity.get::<Thread>().unwrap().id();
 		let post = AgentPost::new_text(
@@ -251,7 +251,7 @@ async fn compaction_refresh_on_a_local_model() {
 			.unwrap()
 			.posts()
 			.iter()
-			.filter_map(|post| post.log::<Compaction>())
+			.filter_map(|post| post.content::<Compaction>())
 			.map(|body| body.text)
 			.collect::<Vec<_>>()
 	};

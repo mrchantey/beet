@@ -541,9 +541,12 @@ impl DocPlace<'_> {
 			mut record,
 		} = document;
 		let path = self.folder.join(&path);
-		self.fetch(&mut record, &T::defs())
-			.await
-			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
+		// most documents spill nothing, so a page asks no more of them
+		if record.get_value(&Spilled::DEF).is_some() {
+			self.fetch(&mut record, &T::defs())
+				.await
+				.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
+		}
 		LoadedDocument::new(path, cid, record)
 	}
 }

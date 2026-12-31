@@ -8,16 +8,16 @@ its top, so on coming back to a topic where the agent spoke last, the guard pass
 the person's turn comes first.
 -->
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System">
-		<CreatePost text="You are a friendly expert. Discuss the topic the person names, briefly."/>
-	</CreateActor>
+	<Participant role="System">
+		<PostText text="You are a friendly expert. Discuss the topic the person names, briefly."/>
+	</Participant>
 	<Repeat>
 		<Sequence>
 			<Fallback>
 				<LastWord actor="agent"/>
-				<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}/>
+				<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}/>
 			</Fallback>
-			<CreateActor name="User" kind="User" {UserInput}/>
+			<Actor kind="Person" {UserInput}/>
 		</Sequence>
 	</Repeat>
 </Thread>

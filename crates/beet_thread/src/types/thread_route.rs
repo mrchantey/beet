@@ -162,11 +162,11 @@ mod test {
 	const REVIEW_THREAD: &str = r#"
 <RepeatWhileFunctionCallOutput>
 	<Thread {(Sequence, MountThreadStore{path:"threads/{document}"})}>
-		<CreateActor name="Author" kind="User"/>
-		<CreateActor name="Editor" kind="User"/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}]}}>
+		<Actor kind="Person" {DocMeta{title:"Author"}}/>
+		<Actor kind="Person" {DocMeta{title:"Editor"}}/>
+		<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}]}}>
 			<Router><StoreToolset read_only=true/></Router>
-		</CreateActor>
+		</Actor>
 	</Thread>
 </RepeatWhileFunctionCallOutput>
 "#;
@@ -176,25 +176,25 @@ mod test {
 	const DELEGATE_THREAD: &str = r#"
 <RepeatWhileFunctionCallOutput>
 	<Thread {(Sequence, MountThreadStore{path:"delegates"})}>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"review", arguments:{
+		<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"review", arguments:{
 			document:"product",
-			spawned_by:"2222222222222/2222222222223",
+			spawned_by:"2222222222222/posts/2222222222223",
 		}}]}}>
 			<Router><RouteTool path="review"/></Router>
-		</CreateActor>
+		</Actor>
 	</Thread>
 </RepeatWhileFunctionCallOutput>
 "#;
 
 	/// The post [`DELEGATE_THREAD`]'s call names.
 	fn delegating_post() -> PostRef {
-		PostRef::parse("2222222222222/2222222222223").unwrap()
+		PostRef::parse("2222222222222/posts/2222222222223").unwrap()
 	}
 
 	/// A thread with no person in it, whose behavior errors once entered.
 	const FAILING_THREAD: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"failures"})}>
-	<CreateActor name="Agent" kind="Agent" {Bail}/>
+	<Actor kind="Agent" {Bail}/>
 </Thread>
 "#;
 
@@ -202,31 +202,31 @@ mod test {
 	/// key does.
 	const ERRING_THREAD: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"erring"})}>
-	<CreateActor name="Drafter" kind="Agent" {MockPostStreamer{script:[Text("an earlier reply")]}}/>
-	<CreateActor name="Checker" kind="Agent" {MockPostStreamer{script:[Fail("401 Unauthorized")]}}/>
+	<Actor kind="Agent" {DocMeta{title:"Drafter"}} {MockPostStreamer{script:[Text("an earlier reply")]}}/>
+	<Actor kind="Agent" {DocMeta{title:"Checker"}} {MockPostStreamer{script:[Fail("401 Unauthorized")]}}/>
 </Thread>
 "#;
 
 	/// A thread whose agent holds its turn until the test releases it.
 	const HOLDING_THREAD: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"held"})}>
-	<CreateActor name="Agent" kind="Agent" {Hold}/>
+	<Actor kind="Agent" {Hold}/>
 </Thread>
 "#;
 
 	/// A thread mounting no store, so its route names it.
 	const MOUNTLESS_THREAD: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Author" kind="User"/>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+	<Actor kind="Person" {DocMeta{title:"Author"}}/>
+	<Actor kind="Agent" {MockPostStreamer}/>
 </Thread>
 "#;
 
 	/// A thread a person types into.
 	const SITTING_THREAD: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Owner" kind="User" {UserInput}/>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+	<Actor kind="Person" {DocMeta{title:"Owner"}} {UserInput}/>
+	<Actor kind="Agent" {MockPostStreamer}/>
 </Thread>
 "#;
 
@@ -327,7 +327,7 @@ mod test {
 	}
 
 	/// The text posts of `posts`, the tool calls and joins aside.
-	fn texts(posts: &[Post]) -> Vec<String> {
+	fn texts(posts: &[LoadedPost]) -> Vec<String> {
 		posts
 			.iter()
 			.filter(|post| {
@@ -338,7 +338,10 @@ mod test {
 	}
 
 	/// The one thread stored under `path`.
-	async fn only_thread(store: &BlobStore, path: &str) -> (Thread, Vec<Post>) {
+	async fn only_thread(
+		store: &BlobStore,
+		path: &str,
+	) -> (Thread, Vec<LoadedPost>) {
 		let records = thread_store(store, path);
 		let threads = records.threads().await.unwrap();
 		threads.len().xpect_eq(1);
@@ -356,8 +359,8 @@ mod test {
 		let thread = app
 			.world_mut()
 			.spawn((Thread::default(), children![
-				ThreadActor::user(),
-				(ThreadActor::agent(), MockPostStreamer::default()),
+				Actor::PERSON,
+				(Actor::AGENT, MockPostStreamer::default()),
 			]))
 			.id();
 		app.update();
@@ -546,7 +549,7 @@ mod test {
 		posts
 			.iter()
 			.filter_map(|post| {
-				post.log::<SessionOpened>()
+				post.content::<SessionOpened>()
 					.map(|opened| (post.author().clone(), opened.spawned_by))
 			})
 			.collect::<Vec<_>>()

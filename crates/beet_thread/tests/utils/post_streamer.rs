@@ -12,14 +12,14 @@ pub async fn basic_text_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(ThreadActor::user(), children![Post::spawn(
+		(Actor::PERSON, children![PostText::new(
 			"complete the sequence: one, two, three, ____"
 		)]),
-		(ThreadActor::agent(), streamer),
+		(Actor::AGENT, streamer),
 	])
 	.await
 	.into_iter()
-	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.find(|post| post.is::<PostText>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.xmap(|said| expect_says(&said, "four"));
@@ -30,14 +30,14 @@ pub async fn streaming_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(ThreadActor::user(), children![Post::spawn(
+		(Actor::PERSON, children![PostText::new(
 			"Count from 1 to 5."
 		)]),
-		(ThreadActor::agent(), streamer),
+		(Actor::AGENT, streamer),
 	])
 	.await
 	.into_iter()
-	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.find(|post| post.is::<PostText>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.is_empty()
@@ -47,17 +47,17 @@ pub async fn streaming_response(
 /// Use a system prompt and verify the response follows it.
 pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 	oneshot(children![
-		(ThreadActor::system(), children![Post::spawn(
+		(Participant::SYSTEM, children![PostText::new(
 			"You are a pirate. Always respond in pirate speak, beginning with 'ahoy'."
 		)]),
-		(ThreadActor::user(), children![Post::spawn(
+		(Actor::PERSON, children![PostText::new(
 			"Say hello in exactly 5 words."
 		)]),
-		(ThreadActor::agent(), streamer),
+		(Actor::AGENT, streamer),
 	])
 	.await
 	.into_iter()
-	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.filter(|post| post.is::<PostText>() || post.is::<Refusal>())
 	.map(|post| post.to_string())
 	.collect::<String>()
 	.xmap(|said| expect_says(&said, "ahoy"));
@@ -83,13 +83,10 @@ pub async fn tool_calling(streamer: impl Component + PostStreamer + Clone) {
 	.into();
 
 	let (name, args) = oneshot(children![
-		(ThreadActor::user(), children![Post::spawn(
+		(Actor::PERSON, children![PostText::new(
 			"What's the weather like in San Francisco?"
 		)]),
-		(ThreadActor::agent(), streamer, children![(
-			Router,
-			children![tool]
-		)]),
+		(Actor::AGENT, streamer, children![(Router, children![tool])]),
 	])
 	.await
 	.into_iter()
@@ -112,35 +109,9 @@ pub async fn image_input(streamer: impl Component + PostStreamer + Clone) {
 		return;
 	}
 
-	// 1x1 blue pixel PNG https://png-pixel.com/
-	let image_bytes = base64::Engine::decode(
-		&base64::prelude::BASE64_STANDARD,
-		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==",
-	)
-	.unwrap();
-
-	oneshot(children![
-		(
-			ThreadActor::user(),
-			children![
-				Post::spawn(
-					"What color is this image? Answer in one word, either 'red' 'green' or 'blue'."
-				),
-				Post::spawn(IntoPost::Bytes {
-					media_type: MediaType::Png,
-					bytes: image_bytes,
-					file_stem: None,
-				}),
-			]
-		),
-		(ThreadActor::agent(), streamer),
-	])
-	.await
-	.into_iter()
-	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
-	.map(|post| post.to_string())
-	.collect::<String>()
-	.xmap(|said| expect_says(&said, "blue"));
+	name_image_color(streamer, MediaType::Png, blue_pixel())
+		.await
+		.xmap(|said| expect_says(&said, "blue"));
 }
 
 /// Multi-turn conversation: verify the model retains context across turns.
@@ -180,56 +151,64 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 
 	// Step 1: ask the agent to generate a blue image
 	let posts = oneshot(children![
-		(ThreadActor::user(), children![Post::spawn(
+		(Actor::PERSON, children![PostText::new(
 			"Create a solid blue 1x1 pixel image. Return only the image."
 		)]),
-		(ThreadActor::agent(), streamer.clone()),
+		(Actor::AGENT, streamer.clone()),
 	])
 	.await;
 
 	// Step 2: extract the generated image, falling back to a known blue pixel
 	// if the model or pipeline doesn't support image generation responses yet
-	let image_post = posts
+	let (media_type, image_bytes) = posts
 		.iter()
 		.find_map(|post| match post.as_agent_post()? {
 			AgentPost::Media(view) if view.media_type().is_image() => {
-				Some(IntoPost::Bytes {
-					media_type: view.media_type(),
-					bytes: post.file_bytes(0)?.to_vec(),
-					file_stem: None,
-				})
+				Some((view.media_type(), post.file_bytes(0)?.to_vec()))
 			}
 			_ => None,
 		})
-		.unwrap_or_else(|| IntoPost::Bytes {
-			media_type: MediaType::Png,
-			bytes: base64::Engine::decode(
-				&base64::prelude::BASE64_STANDARD,
-				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==",
-			)
-			.unwrap(),
-			file_stem: None,
-		});
+		.unwrap_or_else(|| (MediaType::Png, blue_pixel()));
 
 	// Step 3: ask the agent to interpret the image
-	oneshot(children![
-		(
-			ThreadActor::user(),
-			children![
-				Post::spawn(
-					"What color is this image? Answer in one word, either 'red' 'green' or 'blue'."
-				),
-				Post::spawn(image_post),
-			]
-		),
-		(ThreadActor::agent(), streamer),
-	])
-	.await
-	.into_iter()
-	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	name_image_color(streamer, media_type, image_bytes)
+		.await
+		.xmap(|said| expect_says(&said, "blue"));
+}
+
+/// A 1x1 blue pixel, <https://png-pixel.com/>.
+fn blue_pixel() -> Vec<u8> {
+	base64::Engine::decode(
+		&base64::prelude::BASE64_STANDARD,
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==",
+	)
 	.unwrap()
-	.to_string()
-	.xmap(|said| expect_says(&said, "blue"));
+}
+
+/// Post an image as a person asking its color: what the agent said.
+async fn name_image_color(
+	streamer: impl Component + PostStreamer + Clone,
+	media_type: MediaType,
+	bytes: Vec<u8>,
+) -> String {
+	reply_after_joining(streamer, |records, thread, person, _| {
+		records.upsert_post(AgentPost::new_text(
+			person.clone(),
+			thread,
+			"What color is this image? Answer in one word, either 'red' 'green' or 'blue'.",
+			PostStatus::Completed,
+		));
+		records.upsert_post(AgentPost::new_media(
+			person,
+			thread,
+			media_type,
+			bytes,
+			None,
+			PostStatus::Completed,
+		));
+		Ok(())
+	})
+	.await
 }
 
 /// A thread opening with a note, the joins of its person and its agent ahead
@@ -315,7 +294,7 @@ pub async fn reads_a_tools_answer(
 		.records()
 		.posts()
 		.iter()
-		.filter(|post| post.kind() == &PostKind::ToolOutput)
+		.filter(|post| post.is::<ToolOutput>())
 		.map(|post| post.to_string())
 		.collect::<String>()
 		.xpect_contains("7391");
@@ -326,7 +305,7 @@ pub async fn reads_a_tools_answer(
 /// says: the posts it came to.
 pub async fn edited_thread(
 	streamer: impl Component + PostStreamer + Clone,
-) -> Vec<Post> {
+) -> Vec<LoadedPost> {
 	let mut joined = JoinedThread::new(streamer).await;
 	let secret = joined.say("The secret number is 17. Remember it.");
 	joined.say(
@@ -386,7 +365,7 @@ pub async fn reads_from_cache(streamer: impl Component + PostStreamer + Clone) {
 
 /// The posts a run of `scene` made ([`Post::run_oneshot`]), which may not
 /// fail.
-async fn oneshot(scene: impl Bundle) -> Vec<Post> {
+async fn oneshot(scene: impl Bundle) -> Vec<LoadedPost> {
 	Post::run_oneshot(scene)
 		.await
 		.unwrap()
@@ -400,10 +379,10 @@ fn expect_says(said: &str, word: &str) {
 }
 
 /// Fail with what the provider said where `posts` hold an error.
-fn assert_answered<'a>(posts: impl IntoIterator<Item = &'a Post>) {
+fn assert_answered<'a>(posts: impl IntoIterator<Item = &'a LoadedPost>) {
 	posts
 		.into_iter()
-		.filter(|post| post.kind() == &PostKind::Error)
+		.filter(|post| post.is::<ResponseError>())
 		.map(|post| post.to_string())
 		.collect::<Vec<_>>()
 		.xpect_empty();
@@ -446,15 +425,13 @@ impl JoinedThread {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
-		let (person, agent) = (ThreadActor::user(), ThreadActor::agent());
-		let (person_id, agent_id) = (person.id().clone(), agent.id().clone());
 		let window = app
 			.world_mut()
 			.spawn((
 				Thread::default(),
 				Sequence::new(),
 				BypassErrors(ChildError::NO_ACTION),
-				children![person, (agent, streamer, tools)],
+				children![Actor::PERSON, (Actor::AGENT, streamer, tools)],
 			))
 			.id();
 		app.world_mut()
@@ -473,8 +450,8 @@ impl JoinedThread {
 			app,
 			window,
 			thread,
-			person: person_id,
-			agent: agent_id,
+			person: ActorId::USER,
+			agent: ActorId::AGENT,
 		}
 	}
 
@@ -515,9 +492,7 @@ impl JoinedThread {
 		assert_answered(answered.iter().map(|post| &**post));
 		answered
 			.iter()
-			.filter(|post| {
-				matches!(post.kind(), PostKind::Text | PostKind::Refusal)
-			})
+			.filter(|post| post.is::<PostText>() || post.is::<Refusal>())
 			.map(|post| post.to_string())
 			.collect()
 	}

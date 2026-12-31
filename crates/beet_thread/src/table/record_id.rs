@@ -160,7 +160,7 @@ impl ActorId {
 		let kebab = kebab.trim_matches('-');
 		if kebab.is_empty() || kebab == "." || kebab == ".." {
 			bevybail!(
-				"the actor `{name}` has no id its name can give: give it one, ie `<CreateActor name=\"{name}\" id=\"..\"/>`"
+				"the actor `{name}` has no id its name can give: give it one, ie `{{ActorRef(\"..\")}}`"
 			);
 		}
 		Self::parse(kebab)

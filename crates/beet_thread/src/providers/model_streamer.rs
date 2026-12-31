@@ -244,7 +244,7 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread>
-	<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama, instructions:"be terse"}}/>
+	<Actor kind="Agent" {ModelStreamer{provider:Ollama, instructions:"be terse"}}/>
 </div>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();

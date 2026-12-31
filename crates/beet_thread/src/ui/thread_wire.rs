@@ -64,7 +64,7 @@ pub struct ThreadPosts {
 	run_start: Option<PostId>,
 }
 
-/// A [`ThreadActor`] with the id its row leaves to its key.
+/// An [`ThreadActor`] as a tab is sent it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WireActor {
 	id: ActorId,
@@ -72,12 +72,14 @@ struct WireActor {
 	kind: ThreadActorKind,
 }
 
-/// A [`Post`] with the id and thread its row leaves to its key.
+/// A [`LoadedPost`] as a tab is sent it, without its files' bytes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WirePost {
 	id: PostId,
 	thread: ThreadId,
+	author: ActorId,
 	post: Post,
+	body: EntityBody,
 }
 
 impl ThreadPosts {
@@ -114,7 +116,9 @@ impl ThreadPosts {
 				.map(|post| WirePost {
 					id: post.id(),
 					thread: post.thread(),
-					post: (*post).clone(),
+					author: post.author().clone(),
+					post: post.post().clone(),
+					body: post.body().clone(),
 				})
 				.collect(),
 			run_start: records.run_start(),
@@ -129,7 +133,7 @@ impl ThreadPosts {
 	/// theirs, so what lies between is read as older posts are.
 	pub(super) fn apply(self, records: &mut ThreadRecords) {
 		let held = records.posts().first().map(|post| post.id());
-		let newest = records.last_post().map(Post::id);
+		let newest = records.last_post().map(LoadedPost::id);
 		let start = match (self.run_start, held) {
 			(Some(start), Some(held))
 				if held < start && newest >= Some(start) =>
@@ -150,10 +154,14 @@ impl ThreadPosts {
 			posts: self
 				.posts
 				.into_iter()
-				.map(|WirePost { id, thread, post }| {
-					let mut post = post.with_id(id);
-					post.set_thread(thread);
-					Arc::new(post)
+				.map(|post| {
+					Arc::new(LoadedPost::from_parts(
+						post.id,
+						post.thread,
+						post.author,
+						post.post,
+						post.body,
+					))
 				})
 				.collect(),
 			metas: Vec::new(),

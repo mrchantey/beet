@@ -78,8 +78,8 @@ pub(super) fn scalar_to_reflect(
 	}
 
 	// a string targeting an enum field coerces to that unit variant, so a markup
-	// attribute `kind="User"` resolves to `ThreadActorKind::User` (the quoted twin of
-	// the `{Foo{kind:User}}` spread's bare-variant form). A name spelling no
+	// attribute `kind="Agent"` resolves to `ActorKind::Agent` (the quoted twin of
+	// the `{Foo{kind:Agent}}` spread's bare-variant form). A name spelling no
 	// unit variant errors there rather than falling through to `String`, whose
 	// `from_reflect` miss would keep the field's DEFAULT — eg a
 	// `records="identity-only"` leaving `MailRecords::All` in place, which on a

@@ -84,10 +84,10 @@ impl ModelText {
 
 	/// The start of `post` as a reply to it quotes it: its words, or the
 	/// line of its file.
-	pub fn quote(post: &Post) -> String {
+	pub fn quote(post: &LoadedPost) -> String {
 		let text = match post.files().first() {
 			Some(file) if post.text().is_none_or(str::is_empty) => file.line(),
-			_ => Compaction::post_text(post),
+			_ => Compaction::post_text(post, &default()),
 		};
 		let line = Self::one_line(&text);
 		match line.char_indices().nth(Self::QUOTED) {

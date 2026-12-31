@@ -19,7 +19,8 @@ pub struct ThreadQuery<'w, 's> {
 	pub tool_choices: Query<'w, 's, &'static ToolChoice>,
 	pub tools: Query<'w, 's, (Entity, &'static ToolDefinition)>,
 	pub routers: Query<'w, 's, (), With<Router>>,
-	pub actors: Query<'w, 's, (), Or<(With<ThreadActor>, With<ActorRef>)>>,
+	pub actors:
+		Query<'w, 's, (), Or<(With<Actor>, With<Participant>, With<ActorRef>)>>,
 	pub path_partials: Query<'w, 's, &'static PathPartial>,
 	/// The [`RouteTool`] routes, whose definitions are read off the routes they
 	/// forward to.
@@ -117,7 +118,7 @@ impl<'w, 's> ThreadQuery<'w, 's> {
 			bevybail!(
 				"agent {actor} holds the tools `{}` outside a `<Router>` beneath it, \
 				which is the url space its calls are answered in: mount its \
-				toolsets in one, ie `<CreateActor ..><Router><StoreToolset/></Router></CreateActor>`",
+				toolsets in one, ie `<Actor ..><Router><StoreToolset/></Router></Actor>`",
 				stray.join("`, `")
 			);
 		}

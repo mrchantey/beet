@@ -12,13 +12,16 @@ use beet_net::exports::bytes::Bytes;
 /// file whatever post holds them, their bytes held in memory on the post or
 /// read from the window's [`ThreadStore`]; any older one is listed. A carried
 /// file that cannot be read is unavailable, a warning and never a failed
-/// turn. The default carries every file a post holds in memory.
+/// turn. A post that is a document is rendered as its agent reads one
+/// ([`RequestDocuments`]). The default carries every file a post holds in memory.
 #[derive(Debug, Default, Clone)]
 pub struct RequestBlobs {
 	/// The bytes read from the store, by content.
 	read: HashMap<Cid, Bytes>,
 	/// The files listed rather than carried.
 	listed: HashSet<FileKey>,
+	/// The posts that are documents, as the agent reads them.
+	documents: RequestDocuments,
 }
 
 /// One file as a request sends it ([`RequestBlobs::files`]).
@@ -89,6 +92,7 @@ impl RequestBlobs {
 		let blobs = Self {
 			read: default(),
 			listed,
+			documents: default(),
 		};
 		(blobs, missing)
 	}
@@ -146,13 +150,23 @@ impl RequestBlobs {
 				},
 			)
 			.await??;
-		blobs.read(&caller.world().entity(thread), missing).await
+		Self {
+			documents: RequestDocuments::for_agent(caller).await?,
+			..blobs.read(&caller.world().entity(thread), missing).await?
+		}
+		.xok()
+	}
+
+	/// What a request sends of `post`, a document
+	/// ([`RequestDocuments::read`]).
+	pub fn document_text(&self, post: &LoadedPost) -> String {
+		self.documents.read(post)
 	}
 
 	/// The text a tool's output reads as where its files' bytes are not
 	/// sent: its answer's text, then each file's text
 	/// ([`RequestFile::text`]), a line each.
-	pub fn output_text(&self, output: &Post) -> String {
+	pub fn output_text(&self, output: &LoadedPost) -> String {
 		output
 			.field("text")
 			.filter(|text| !text.is_empty())
@@ -164,7 +178,7 @@ impl RequestBlobs {
 	}
 
 	/// How a request sends each file `post` holds, in order.
-	pub fn files(&self, post: &Post) -> Vec<RequestFile> {
+	pub fn files(&self, post: &LoadedPost) -> Vec<RequestFile> {
 		post.files()
 			.into_iter()
 			.map(|file| {
@@ -209,10 +223,10 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread {Sequence}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Looker" kind="Agent" {(MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"{path}"}}]}, KeepBlobs{count:1})}>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Looker"}} {(MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"{path}"}}]}, KeepBlobs{count:1})}>
 		<Router><StoreToolset read_only=true/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#
 		.replace("{path}", path);

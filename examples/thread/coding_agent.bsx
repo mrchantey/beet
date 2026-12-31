@@ -18,8 +18,8 @@ terminal holds it until Ctrl+C.
 		</Route>
 		<RepeatWhileFunctionCallOutput {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, FsStore{path:"target/examples/coding_agent"})}>
-				<CreateActor name="System" kind="System">
-					<CreatePost text='
+				<Participant role="System">
+					<PostText text='
 You are a coding agent with access to a file store.
 Your available tools are: list-blobs, read-blob, write-text, edit-text, remove-blob.
 
@@ -35,10 +35,10 @@ Please perform the following steps in order:
 7. Use list-blobs to confirm it was deleted
 8. Finally, write a brief summary of what happened and whether all tools worked correctly
 '/>
-				</CreateActor>
-				<CreateActor name="Coder" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+				</Participant>
+				<Actor kind="Agent" {DocMeta{title:"Coder"}} {ModelStreamer{provider:OpenAi}}>
 					<Router><StoreToolset/></Router>
-				</CreateActor>
+				</Actor>
 			</Thread>
 		</RepeatWhileFunctionCallOutput>
 	</Router>

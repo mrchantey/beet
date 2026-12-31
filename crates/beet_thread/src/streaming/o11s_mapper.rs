@@ -154,6 +154,9 @@ pub fn post_to_o11s_input(
 		| AgentPost::Error(view)
 		| AgentPost::ReasoningContent(view)
 		| AgentPost::ReasoningSummary(view) => message(role, text(view.text())),
+		AgentPost::Document(_) => {
+			message(role, text(&blobs.document_text(post.post)))
+		}
 		AgentPost::Deleted(_) => {
 			bevybail!("the deleted post {} is no model input", post.post.id())
 		}
@@ -163,7 +166,7 @@ pub fn post_to_o11s_input(
 
 /// The content parts carrying each file of `post` that `blobs` carries, as
 /// one call's several parts.
-fn carried_parts(blobs: &RequestBlobs, post: &Post) -> Vec<ContentPart> {
+fn carried_parts(blobs: &RequestBlobs, post: &LoadedPost) -> Vec<ContentPart> {
 	blobs
 		.files(post)
 		.iter()

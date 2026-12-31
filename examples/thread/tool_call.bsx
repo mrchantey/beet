@@ -7,7 +7,8 @@ A finite dungeon turn whose agent is equipped with the inline `{AgentChoiceActio
 tool (registered by the binary), a route of the url space its own `<Router>`
 roots, looped twice by `{RepeatTimes}` and run by
 `{RunThread}`. The run is finite, so the transcript settles once the two turns
-complete and the terminal holds it until Ctrl+C.
+complete and the terminal holds it until Ctrl+C. `two_caves.bsx` runs the same agent
+from a document of its own.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh && feature:extra"/>
@@ -17,8 +18,8 @@ complete and the terminal holds it until Ctrl+C.
 		</Route>
 		<RepeatTimes total_times=2 {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>
-				<CreateActor name="System" kind="System">
-					<CreatePost text='
+				<Participant role="System">
+					<PostText text='
 This is a tool call test. You will get two responses.
 
 For the first, respond in the first person:
@@ -34,10 +35,10 @@ This will be your final response so do not attempt to continue the conversation.
 
 You enter the cave, and from the ceiling drops a glowing red beet..
 '/>
-				</CreateActor>
-				<CreateActor name="Fearless Warrior" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+				</Participant>
+				<Actor kind="Agent" {DocMeta{title:"Fearless Warrior"}} {ModelStreamer{provider:OpenAi}}>
 					<Router><Route path="make-choice" {AgentChoiceAction}/></Router>
-				</CreateActor>
+				</Actor>
 			</Thread>
 		</RepeatTimes>
 	</Router>

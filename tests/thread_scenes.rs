@@ -40,27 +40,36 @@ async fn reduce_in(source: &str, package: Option<BlobStore>) -> App {
 		.register_type::<AgentChoiceAction>();
 	app.world_mut().spawn(cli_registration());
 	AsyncRunner::settle_async_tasks(app.world_mut()).await;
-	let scene = match &package {
-		Some(_) => BsxParser::spawn(app.world_mut(), source),
-		None => BsxParser::spawn_checked(app.world_mut(), source),
-	}
-	.unwrap();
-	if let Some(package) = package {
-		// compiled and linked, so a document it names binds to its scene
-		let linked = {
-			let package = package.clone();
-			app.world_mut()
+	// compiled and linked, and the scene built beneath it, so a document it
+	// names binds to its scene
+	let root = match package {
+		Some(package) => {
+			let source = package.clone();
+			let linked = app
+				.world_mut()
 				.run_async_local_then(async move |world| {
-					LinkedPackage::compile_documents(&world, &package).await
+					LinkedPackage::compile_documents(&world, &source).await
 				})
 				.await
-				.unwrap()
-		};
-		let root = app
-			.world_mut()
-			.spawn((PackageFiles::new(package.clone()), package, linked))
-			.id();
-		app.world_mut().entity_mut(scene).insert(ChildOf(root));
+				.unwrap();
+			app.world_mut()
+				.spawn((PackageFiles::new(package.clone()), package, linked))
+				.id()
+				.xmap(Some)
+		}
+		None => None,
+	};
+	match root {
+		Some(root) => {
+			let scene = BsxParser::body(app.world(), source).unwrap();
+			app.world_mut()
+				.spawn(ChildOf(root))
+				.insert_template(scene)
+				.unwrap();
+		}
+		None => {
+			BsxParser::spawn_checked(app.world_mut(), source).unwrap();
+		}
 	}
 	ThreadRecords::reduce_now(app.world_mut());
 	app.world_mut().flush();
@@ -256,6 +265,83 @@ async fn tool_call_scene_reduces() {
 	tool_count(&mut app).xpect_eq(1);
 }
 
+/// One agent's document at work in two threads at once: each hears its own
+/// thread and nothing of the other, over a seed both read from one file.
+#[beet::test]
+async fn two_caves_share_an_agent_and_no_context() {
+	let package = BlobStore::temp();
+	for (path, source) in [
+		(
+			"actors/warrior.bsx",
+			include_str!("../examples/thread/actors/warrior.bsx").replace(
+				r#"ModelStreamer{provider:OpenAi, instructions:"You are a fearless warrior, more so of beets than of anything else."}"#,
+				"MockPostStreamer",
+			),
+		),
+		(
+			"seeds/roleplay.md",
+			include_str!("../examples/thread/seeds/roleplay.md").to_string(),
+		),
+	] {
+		package
+			.insert(&FwdPath::new(path).unwrap(), source)
+			.await
+			.unwrap();
+	}
+	let mut app = reduce_in(
+		include_str!("../examples/thread/two_caves.bsx"),
+		Some(package),
+	)
+	.await;
+	assert_crate_check_passed(&mut app);
+	// the entry's start runs both for two turns, a mock calling the agent's
+	// tool on each: the two seeds, then each call and its output
+	app_ext::update_until(&mut app, |world| {
+		let threads = world.query_once::<&ThreadRecords>();
+		threads.len() == 2
+			&& threads
+				.into_iter()
+				.all(|records| records.content_posts().count() == 6)
+	})
+	.await
+	.xpect_true();
+	let warrior = actor_id!("warrior");
+	for (name, own, other) in [
+		("cave", "red beet", "turnips"),
+		("cellar", "turnips", "red beet"),
+	] {
+		let threads = app.world_mut().query_once::<(&Thread, &ThreadRecords)>();
+		let (_, records) = threads
+			.into_iter()
+			.find(|(thread, _)| thread.name() == name)
+			.unwrap();
+		records
+			.actor(&warrior)
+			.unwrap()
+			.name()
+			.xpect_eq("Fearless Warrior");
+		let shown = records.shown(..);
+		records
+			.model_posts(&shown, &warrior, None)
+			.into_iter()
+			.map(|item| match item {
+				ModelPost::Note(note) => note,
+				ModelPost::Post(view) => view.post.to_string(),
+				ModelPost::Call { call, .. } => call.post.to_string(),
+			})
+			.collect::<Vec<_>>()
+			.join("\n")
+			.as_str()
+			.xpect_starts_with("This is a tool call test.")
+			.xpect_contains(own)
+			.xpect_contains("catchphrase")
+			.xnot()
+			.xpect_contains(other);
+	}
+	// each copy holds the agent's own tool
+	tool_count(&mut app).xpect_eq(2);
+}
+
 #[beet::test]
 async fn self_evolving_scene_reduces() {
 	let mut app =
@@ -341,11 +427,11 @@ async fn group_chat_scene_serves_two_pages() {
 	held::<PageWindow>(&mut app).len().xpect_eq(2);
 	// people alone: no actor takes a turn, and nothing runs the thread
 	app.world_mut()
-		.query_filtered_once::<Entity, (With<ThreadActor>, With<ActionMeta>, Allow<Held>)>(
+		.query_filtered_once::<Entity, (With<Actor>, With<ActionMeta>, Allow<Held>)>(
 		)
 		.len()
 		.xpect_eq(0);
-	held::<ThreadActor>(&mut app).len().xpect_eq(2);
+	held::<Actor>(&mut app).len().xpect_eq(2);
 	held::<RunThread>(&mut app).xpect_empty();
 	app.world_mut()
 		.query_filtered_once::<&CreatePostForm, Allow<Held>>()
@@ -525,7 +611,7 @@ async fn long_chat_compacts_on_the_mock() {
 	let records = app.world().get::<ThreadRecords>(window).unwrap();
 	let compaction = records.compaction(&actor_id!("agent")).unwrap().clone();
 	compaction
-		.log::<Compaction>()
+		.content::<Compaction>()
 		.unwrap()
 		.text
 		.xpect_eq("THE-SUMMARY");

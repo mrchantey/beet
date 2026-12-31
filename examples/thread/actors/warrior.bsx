@@ -1,0 +1,8 @@
+<!--
+The agent of `../two_caves.bsx`, and all it is: its name, the model answering, what it
+is told wherever it works, and its tools. A thread runs it by an
+`<Instance document="actors/warrior.bsx"/>`, its context that thread alone.
+-->
+<Actor kind="Agent" {(DocMeta{title:"Fearless Warrior"}, ModelStreamer{provider:OpenAi, instructions:"You are a fearless warrior, more so of beets than of anything else."})}>
+	<Router><Route path="make-choice" {AgentChoiceAction}/></Router>
+</Actor>

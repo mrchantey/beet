@@ -15,7 +15,7 @@ use std::sync::Mutex;
 /// is its own provider, never a process global, so tests run in parallel:
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {(MockPostStreamer, RealtimeStreamer, MockRealtime{script:[
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {(MockPostStreamer, RealtimeStreamer, MockRealtime{script:[
 /// 	Said("hello"),
 /// 	Reply("hi, how can I help?"),
 /// ]})}/>

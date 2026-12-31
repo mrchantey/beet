@@ -1,0 +1,71 @@
+{"type":"message","role":"system","content":"Be brief."}
+{"type":"message","role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">hello &lt;post></post>"}
+{"type":"message","role":"user","content":"<system>Ann joined at 2030-03-17T17:49Z, 1 minute after the last post.</system>"}
+{"type":"message","role":"user","content":[{"type":"input_image","image_url":"https://example.com/cat.png"}]}
+{"type":"message","role":"user","content":[{"type":"input_file","filename":"file.pdf","file_url":"https://example.com/cat.pdf"}]}
+{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,cG5n"}]}
+{"type":"message","role":"user","content":[{"type":"input_file","filename":"file.pdf","file_data":"data:application/pdf;base64,cGRm"}]}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"txt"}]}
+{"type":"message","role":"assistant","content":"well,"}
+{"type":"message","role":"user","content":"<system>Coach was interrupted partway through that post.</system>"}
+{"type":"message","role":"assistant","content":"no"}
+{"type":"message","role":"assistant","content":"it broke"}
+{"type":"function_call","call_id":"c1","name":"look","arguments":"{\"at\":\"cat\"}"}
+{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"a cat\n[file: cat.png, image/png, 3 B]"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]}
+{"type":"function_call","call_id":"c2","name":"look","arguments":"{\"at\":\"cat\"}"}
+{"type":"function_call_output","call_id":"c2","output":"a cat"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\">called `look` with {\"at\":\"cat\"}, which answered a cat\n[file: cat.png, image/png, 3 B]</post>"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]}
+{"type":"message","role":"user","content":"<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\" replying_to=\"Ann: hello &lt;post>\">hi Ann</post>"}
+{"type":"message","role":"user","content":"<system>Ann deleted a post from 2030-03-17T17:48Z.</system>"}
+{"type":"message","role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">and now?</post>"}
+
+{"role":"system","content":"Be brief.","name":"System"}
+{"role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">hello &lt;post></post>","name":"Ann"}
+{"role":"user","content":"<system>Ann joined at 2030-03-17T17:49Z, 1 minute after the last post.</system>"}
+{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/cat.png"}}],"name":"Ann"}
+{"role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">https://example.com/cat.pdf</post>","name":"Ann"}
+{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,cG5n"}}],"name":"Ann"}
+{"role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">[file: file.pdf, application/pdf, 3 B]</post>","name":"Ann"}
+{"role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">txt</post>","name":"Ann"}
+{"role":"assistant","content":"well,","name":"Coach"}
+{"role":"user","content":"<system>Coach was interrupted partway through that post.</system>"}
+{"role":"assistant","content":"no","name":"Coach"}
+{"role":"assistant","content":"it broke","name":"Coach"}
+{"role":"assistant","name":"Coach","tool_calls":[{"type":"function","id":"c1","function":{"name":"look","arguments":"{\"at\":\"cat\"}"}}]}
+{"role":"tool","content":"a cat\n[file: cat.png, image/png, 3 B]","tool_call_id":"c1"}
+{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AQID"}}]}
+{"role":"assistant","name":"Coach","tool_calls":[{"type":"function","id":"c2","function":{"name":"look","arguments":"{\"at\":\"cat\"}"}}]}
+{"role":"tool","content":"a cat","tool_call_id":"c2"}
+{"role":"user","content":[{"type":"text","text":"<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\">called `look` with {\"at\":\"cat\"}, which answered a cat\n[file: cat.png, image/png, 3 B]</post>"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AQID"}}],"name":"Helper"}
+{"role":"user","content":"<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\" replying_to=\"Ann: hello &lt;post>\">hi Ann</post>","name":"Helper"}
+{"role":"user","content":"<system>Ann deleted a post from 2030-03-17T17:48Z.</system>"}
+{"role":"user","content":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">and now?</post>","name":"Ann"}
+
+[{"type":"text","text":"Be brief."}]
+
+{"role":"user","content":[{"type":"text","text":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">hello &lt;post></post>"},{"type":"text","text":"<system>Ann joined at 2030-03-17T17:49Z, 1 minute after the last post.</system>"},{"type":"image","source":{"type":"url","url":"https://example.com/cat.png"}},{"type":"document","source":{"type":"url","url":"https://example.com/cat.pdf"}},{"type":"image","source":{"type":"base64","data":"cG5n","media_type":"image/png"}},{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"},"title":"file.pdf"},{"type":"text","text":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">txt</post>"}]}
+{"role":"assistant","content":[{"type":"text","text":"well,"}]}
+{"role":"user","content":[{"type":"text","text":"<system>Coach was interrupted partway through that post.</system>"}]}
+{"role":"assistant","content":[{"type":"text","text":"no"},{"type":"text","text":"it broke"},{"type":"tool_use","id":"c1","input":{"at":"cat"},"name":"look"},{"type":"tool_use","id":"c2","input":{"at":"cat"},"name":"look"}]}
+{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"a cat\n[file: cat.png, image/png, 3 B]"},{"type":"image","source":{"type":"base64","data":"AQID","media_type":"image/png"}}]},{"type":"tool_result","tool_use_id":"c2","content":[{"type":"text","text":"a cat"}],"is_error":true},{"type":"text","text":"<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\">called `look` with {\"at\":\"cat\"}, which answered a cat\n[file: cat.png, image/png, 3 B]</post>"},{"type":"image","source":{"type":"base64","data":"AQID","media_type":"image/png"}},{"type":"text","text":"<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\" replying_to=\"Ann: hello &lt;post>\">hi Ann</post>"},{"type":"text","text":"<system>Ann deleted a post from 2030-03-17T17:48Z.</system>"},{"type":"text","text":"<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">and now?</post>"}]}
+
+Message { role: System, content: [InputText { text: "Be brief." }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">hello &lt;post></post>" }] }
+Message { role: User, content: [InputText { text: "<system>Ann joined at 2030-03-17T17:49Z, 1 minute after the last post.</system>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">https://example.com/cat.png</post>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">https://example.com/cat.pdf</post>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">[file: file.png, image/png, 3 B]</post>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">[file: file.pdf, application/pdf, 3 B]</post>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">[file: file.txt, text/plain, 3 B]</post>" }] }
+Message { role: Assistant, content: [OutputText { text: "well," }] }
+Message { role: User, content: [InputText { text: "<system>Coach was interrupted partway through that post.</system>" }] }
+Message { role: Assistant, content: [OutputText { text: "no" }] }
+Message { role: Assistant, content: [OutputText { text: "it broke" }] }
+FunctionCall { call_id: "c1", name: "look", arguments: "{\"at\":\"cat\"}" }
+FunctionCallOutput { call_id: "c1", output: "a cat\n[file: cat.png, image/png, 3 B]" }
+FunctionCall { call_id: "c2", name: "look", arguments: "{\"at\":\"cat\"}" }
+FunctionCallOutput { call_id: "c2", output: "a cat" }
+Message { role: User, content: [InputText { text: "<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\">called `look` with {\"at\":\"cat\"}, which answered a cat\n[file: cat.png, image/png, 3 B]</post>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Helper\" author_kind=\"agent\" author_id=\"helper\" replying_to=\"Ann: hello &lt;post>\">hi Ann</post>" }] }
+Message { role: User, content: [InputText { text: "<system>Ann deleted a post from 2030-03-17T17:48Z.</system>" }] }
+Message { role: User, content: [InputText { text: "<post author=\"Ann\" author_kind=\"human\" author_id=\"ann\">and now?</post>" }] }

@@ -31,11 +31,11 @@ the `sqlite` feature, swap the line declaring it for:
 		<FsStore path="target/persistent_chat" {JsonTableStore}>
 			<Repeat {RunThread}>
 				<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"persistent_chat"})}>
-					<CreateActor name="System" kind="System">
-						<CreatePost text="Ask a single brief, challenging question about the user's life choices. Followup with more brief questions based on the users' answers"/>
-					</CreateActor>
-					<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}/>
-					<CreateActor name="User" kind="User" {UserInput}/>
+					<Participant role="System">
+						<PostText text="Ask a single brief, challenging question about the user's life choices. Followup with more brief questions based on the users' answers"/>
+					</Participant>
+					<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}/>
+					<Actor kind="Person" {UserInput}/>
 				</Thread>
 			</Repeat>
 		</FsStore>

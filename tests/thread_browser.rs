@@ -36,8 +36,8 @@ const ECHO_TAB: &str = r#"<Route path="echo" {PrefabPage}>
 
 const ECHO: &str = r#"<Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Sequence></Repeat>
 </Thread>"#;
 

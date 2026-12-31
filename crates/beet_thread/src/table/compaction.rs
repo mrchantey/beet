@@ -12,7 +12,19 @@ use beet_core::prelude::*;
 /// folded in a `previous` compaction, everything that one covers: a chain
 /// back to the first compaction, whose `from` is the thread's first post
 /// unless `backfill` cut it, in which case its text says where it starts.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct Compaction {
 	/// The summary.
 	pub text: String,
@@ -28,8 +40,8 @@ pub struct Compaction {
 	pub seed: bool,
 }
 
-impl LogKind for Compaction {
-	const KIND: &'static str = "compaction";
+impl PostContent for Compaction {
+	const TYPE: ContentTraits = ContentTraits::LOG.with_text("text");
 }
 
 impl Compaction {
@@ -40,48 +52,43 @@ impl Compaction {
 	/// and an edit's original. `None` for what no model reads, reasoning, a
 	/// compaction and any other log.
 	pub fn post_line(
-		post: &Post,
+		post: &LoadedPost,
 		author: &str,
 		everything: bool,
+		documents: &RequestDocuments,
 	) -> Option<String> {
-		let text = match post.kind() {
-			PostKind::SessionOpened => "(joined)".to_string(),
-			PostKind::Edited if everything => {
-				let was = post
-					.log::<PostEdited>()
-					.map(|edited| {
-						edited
-							.was
-							.get("text")
-							.ok()
-							.and_then(|text| text.as_str().ok())
-							.map(str::to_string)
-							.unwrap_or_else(|| {
-								Value::Map(edited.was).to_json_string()
-							})
-					})
-					.unwrap_or_default();
-				format!(
-					"(edited post {}, which said: {was})",
-					post.subject().map(|id| id.to_string()).unwrap_or_default()
-				)
-			}
-			PostKind::Deleted if everything => format!(
-				"(deleted post {})",
-				post.subject().map(|id| id.to_string()).unwrap_or_default()
-			),
-			kind if kind.is_log() => return None,
-			PostKind::Reasoning | PostKind::ReasoningSummary => return None,
-			_ if everything && post.is_deleted() => {
-				let mut said = post.clone();
-				said.set_status(PostStatus::Completed);
-				format!("(deleted) {}", Self::post_text(&said))
-			}
-			_ => Self::post_text(post),
+		let subject =
+			|| post.subject().map(|id| id.to_string()).unwrap_or_default();
+		let text = if post.is::<SessionOpened>() {
+			"(joined)".to_string()
+		} else if everything && post.is::<PostEdited>() {
+			let was = post
+				.content::<PostEdited>()
+				.map(|edited| {
+					edited
+						.was
+						.get_typed::<PostText>()
+						.map(|said| said.text)
+						.unwrap_or_else(|_| {
+							Value::Map(edited.was.into()).to_json_string()
+						})
+				})
+				.unwrap_or_default();
+			format!("(edited post {}, which said: {was})", subject())
+		} else if everything && post.is::<PostDeleted>() {
+			format!("(deleted post {})", subject())
+		} else if post.is_log() || post.is_reasoning() {
+			return None;
+		} else if everything && post.is_deleted() {
+			let mut said = post.clone();
+			said.set_status(PostStatus::Completed);
+			format!("(deleted) {}", Self::post_text(&said, documents))
+		} else {
+			Self::post_text(post, documents)
 		};
 		let replying_to = post
 			.subject()
-			.filter(|_| post.kind().replies())
+			.filter(|_| post.content_traits().replies)
 			.map(|subject| format!(" replying_to=\"{subject}\""))
 			.unwrap_or_default();
 		format!(
@@ -96,8 +103,12 @@ impl Compaction {
 
 	/// The text of a post as a compaction thread reads it: what was said, a
 	/// call as what it called, an output with each file's listing, a file
-	/// its listing, so a reader names each by its post.
-	pub fn post_text(post: &Post) -> String {
+	/// its listing, so a reader names each by its post, a document as
+	/// `documents` reads it.
+	pub fn post_text(
+		post: &LoadedPost,
+		documents: &RequestDocuments,
+	) -> String {
 		match post.as_agent_post() {
 			Some(AgentPost::Deleted(_)) => "(deleted)".to_string(),
 			Some(AgentPost::FunctionCall(call)) => {
@@ -117,22 +128,26 @@ impl Compaction {
 				.map(PostFile::listing)
 				.collect::<Vec<_>>()
 				.join("\n"),
-			_ => post.to_string(),
+			_ => documents.read(post),
 		}
 	}
 }
 
 impl ThreadRecords {
 	/// How many tokens `post` costs a context, the one estimate used
-	/// everywhere a count is not measured: a quarter of its row's length as
-	/// json, rounded up, and a thousand for each file it holds.
-	pub fn estimate(post: &Post) -> u64 {
-		let row = Value::Map(post.body().clone()).to_json_string().len() as u64;
-		row.div_ceil(4) + 1000 * post.files().len() as u64
+	/// everywhere a count is not measured: a quarter of its components'
+	/// length as json, rounded up, and a thousand for each file it holds.
+	pub fn estimate(post: &LoadedPost) -> u64 {
+		let held = post
+			.body()
+			.values()
+			.map(|component| component.to_json_string().len() as u64)
+			.sum::<u64>();
+		held.div_ceil(4) + 1000 * post.files().len() as u64
 	}
 
 	/// The newest compaction `author` wrote, stale or not.
-	pub fn newest_compaction(&self, author: &ActorId) -> Option<&Post> {
+	pub fn newest_compaction(&self, author: &ActorId) -> Option<&LoadedPost> {
 		self.compactions()
 			.rev()
 			.find(|(_, by)| *by == author)
@@ -143,14 +158,17 @@ impl ThreadRecords {
 	/// than the newest post its message was built at (its
 	/// [`ResponseMeta::read`]) names a post it covers, a branch's inherited
 	/// logs included. A stale compaction is never read.
-	pub fn is_stale(&self, compaction: &Post) -> bool {
+	pub fn is_stale(&self, compaction: &LoadedPost) -> bool {
 		!self.changes_under(compaction).is_empty()
 	}
 
 	/// The posts changed under `compaction` since its message was built,
 	/// each once, with the first log changing it since, in post order: a
 	/// change to a post it does not cover is no change to it.
-	pub fn changes_under(&self, compaction: &Post) -> Vec<(PostId, PostId)> {
+	pub fn changes_under(
+		&self,
+		compaction: &LoadedPost,
+	) -> Vec<(PostId, PostId)> {
 		let Some(subject) = compaction.subject() else {
 			return Vec::new();
 		};
@@ -172,7 +190,7 @@ impl ThreadRecords {
 
 	/// The compaction the context of `reader` opens with: its newest, unless
 	/// stale, which nothing reads until it is refreshed.
-	pub fn compaction(&self, reader: &ActorId) -> Option<&Post> {
+	pub fn compaction(&self, reader: &ActorId) -> Option<&LoadedPost> {
 		self.newest_compaction(reader)
 			.filter(|compaction| !self.is_stale(compaction))
 	}
@@ -201,10 +219,10 @@ impl ThreadRecords {
 		&self,
 		shown: &'a ShownPosts,
 		reader: &ActorId,
-	) -> Option<(Option<PostId>, &'a Post)> {
+	) -> Option<(Option<PostId>, &'a LoadedPost)> {
 		let compaction = self.compaction(reader)?;
 		let compaction = shown.post(compaction.id())?;
-		let body = compaction.log::<Compaction>()?;
+		let body = compaction.content::<Compaction>()?;
 		let seed = (!body.seed).then_some(self.seed()).flatten();
 		(seed, compaction).xsome()
 	}
@@ -213,8 +231,8 @@ impl ThreadRecords {
 	/// ([`Self::context_bounds`]): a seed post read apart, or a post after the
 	/// compaction's subject.
 	pub(crate) fn in_context(
-		post: &Post,
-		bounds: Option<(Option<PostId>, &Post)>,
+		post: &LoadedPost,
+		bounds: Option<(Option<PostId>, &LoadedPost)>,
 	) -> bool {
 		match bounds {
 			None => true,
@@ -229,9 +247,9 @@ impl ThreadRecords {
 
 	/// The note a compaction is read as, opening its author's context: the
 	/// summary, and through when it stands in for the posts.
-	pub fn compaction_note(compaction: &Post) -> String {
+	pub fn compaction_note(compaction: &LoadedPost) -> String {
 		let text = compaction
-			.log::<Compaction>()
+			.content::<Compaction>()
 			.map(|body| ModelText::said(&body.text))
 			.unwrap_or_default();
 		let through = compaction
@@ -263,9 +281,9 @@ impl ThreadRecords {
 		&self,
 		shown: &ShownPosts,
 		reader: &ActorId,
-		bounds: Option<(Option<PostId>, &Post)>,
+		bounds: Option<(Option<PostId>, &LoadedPost)>,
 	) -> u64 {
-		let floor = self.newest_compaction(reader).map(Post::id);
+		let floor = self.newest_compaction(reader).map(LoadedPost::id);
 		let measured = self
 			.posts()
 			.iter()
@@ -291,7 +309,7 @@ impl ThreadRecords {
 		base + shown
 			.iter()
 			.filter(|post| after.is_none_or(|after| post.id() > after))
-			.filter(|post| post.kind() != &PostKind::Compaction)
+			.filter(|post| !post.is::<Compaction>())
 			.filter(|post| Self::in_context(post, bounds))
 			.map(|post| Self::estimate(post))
 			.sum::<u64>()
@@ -322,13 +340,14 @@ mod test {
 		let covered = said("covered");
 		let after = said("after");
 		records.upsert_post(covered.clone());
-		let compaction = Post::new_log(ActorId::AGENT, thread, &Compaction {
-			text: "summary".into(),
-			from: Some(covered.id()),
-			..default()
-		})
-		.unwrap()
-		.with_subject(covered.id());
+		let compaction =
+			LoadedPost::new_log(ActorId::AGENT, thread, &Compaction {
+				text: "summary".into(),
+				from: Some(covered.id()),
+				..default()
+			})
+			.unwrap()
+			.with_subject(covered.id());
 		records.set_meta(ResponseMeta {
 			post_id: compaction.id(),
 			read: Some(covered.id()),
@@ -337,8 +356,8 @@ mod test {
 		records.upsert_post(compaction.clone());
 		records.upsert_post(after.clone());
 		records.compaction(&ActorId::AGENT).xpect_some();
-		let edit = |post: &Post| {
-			Post::new_log(ActorId::USER, thread, &PostEdited {
+		let edit = |post: &LoadedPost| {
+			LoadedPost::new_log(ActorId::USER, thread, &PostEdited {
 				was: post.body().clone(),
 			})
 			.unwrap()

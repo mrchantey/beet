@@ -781,7 +781,9 @@ pub(crate) mod held_test {
 
 	/// Each post of `posts` that is not a log, as `text`, or `text (status)`
 	/// when not completed.
-	pub fn texts<'a>(posts: impl IntoIterator<Item = &'a Post>) -> Vec<String> {
+	pub fn texts<'a>(
+		posts: impl IntoIterator<Item = &'a LoadedPost>,
+	) -> Vec<String> {
 		posts
 			.into_iter()
 			.filter(|post| !post.is_log())
@@ -806,7 +808,7 @@ pub(crate) mod held_test {
 
 	/// How many joins `actor` posted in `posts`.
 	pub fn joins<'a>(
-		posts: impl IntoIterator<Item = &'a Post>,
+		posts: impl IntoIterator<Item = &'a LoadedPost>,
 		actor: &str,
 	) -> usize {
 		posts
@@ -874,7 +876,7 @@ pub(crate) mod held_test {
 	pub async fn stored(
 		store: &BlobStore,
 		path: &str,
-	) -> Vec<(Thread, Vec<Post>)> {
+	) -> Vec<(Thread, Vec<LoadedPost>)> {
 		let threads = thread_store(store, path);
 		let mut stored = Vec::new();
 		for thread in threads.threads().await.unwrap() {
@@ -897,10 +899,10 @@ mod test {
 	/// A person and an agent echoing each of their posts, the person first.
 	const ECHO: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+	<Participant role="System"><PostText text="be brief"/></Participant>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -908,22 +910,22 @@ mod test {
 	/// An agent streaming a reply held until its gate is released.
 	const STREAM: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+	<Participant role="System"><PostText text="be brief"/></Participant>
+	<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;
 
 	/// An agent answering once, so its behavior finishes.
 	const ONCE: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{custom_response:"done"}}/>
+	<Actor kind="Agent" {MockPostStreamer{custom_response:"done"}}/>
 </Thread>
 "#;
 
 	/// A thread run as a function on the echo route's threads.
 	const ASK: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"echo/{topic}"})}>
-	<CreateActor name="Asker" kind="Agent" {MockPostStreamer}/>
+	<Actor kind="Agent" {DocMeta{title:"Asker"}} {MockPostStreamer}/>
 </Thread>
 "#;
 
@@ -931,15 +933,15 @@ mod test {
 	/// as long as the test holds the route.
 	const SEEDED: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><RoutePost path="slow"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+	<Participant role="System"><RoutePost path="slow"/></Participant>
+	<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;
 
 	/// An agent whose turn errors.
 	const FAILING: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Agent" kind="Agent" {Bail}/>
+	<Actor kind="Agent" {Bail}/>
 </Thread>
 "#;
 
@@ -1394,10 +1396,10 @@ mod test {
 					ChildOf(router),
 					Thread::default(),
 					MountThreadStore::new(fwd_path!("people")),
-					children![ThreadActor::new_with_id(
-						id,
-						name,
-						ThreadActorKind::User
+					children![(
+						Actor::PERSON,
+						DocMeta::titled(name),
+						ActorRef(id)
 					)],
 				))
 				.id()
@@ -1409,7 +1411,7 @@ mod test {
 		for window in [ann, bob] {
 			let actor = app.world().get::<Children>(window).unwrap()[0];
 			app.world_mut()
-				.spawn((ChildOf(actor), SeedSource::route("slow")));
+				.spawn((ChildOf(actor), RoutePost::new("slow")));
 		}
 		app.world_mut()
 			.run_async_local_then(async move |world: AsyncWorld| -> Result {

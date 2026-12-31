@@ -81,7 +81,7 @@ async fn edited_thread() {
 	)
 	.await
 	.iter()
-	.any(|post| post.kind() == &PostKind::Reasoning && post.replay().is_some())
+	.any(|post| post.is::<Reasoning>() && post.replay().is_some())
 	.xpect_true();
 }
 

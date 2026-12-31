@@ -52,7 +52,10 @@ pub struct ThreadWindows<'w, 's> {
 		'w,
 		's,
 		(),
-		(With<ActionMeta>, Or<(With<ThreadActor>, With<ActorRef>)>),
+		(
+			With<ActionMeta>,
+			Or<(With<Actor>, With<Participant>, With<ActorRef>)>,
+		),
 	>,
 	#[cfg(feature = "action")]
 	actor_refs: Query<'w, 's, &'static ActorRef, With<ActionMeta>>,
@@ -268,19 +271,16 @@ mod test {
 			ChildOf(root),
 			Thread::default(),
 			MountThreadStore::new(fwd_path!("threads")),
-			children![ThreadActor::new_with_id(
-				actor_id!("actor-1"),
-				"Person",
-				ThreadActorKind::User,
+			children![(
+				Actor::PERSON,
+				DocMeta::titled("Person"),
+				ActorRef(actor_id!("actor-1"))
 			)],
 		));
 		if agent {
 			window.with_child((
-				ThreadActor::new_with_id(
-					actor_id!("actor-2"),
-					"Agent",
-					ThreadActorKind::Agent,
-				),
+				Actor::AGENT,
+				ActorRef(actor_id!("actor-2")),
 				MockPostStreamer::default(),
 			));
 		}

@@ -26,21 +26,18 @@ impl ThreadRecords {
 		let answered = self
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.filter(|post| post.is::<ToolOutput>())
 			.filter_map(|post| post.subject())
 			.collect::<HashSet<_>>();
 		let owed = self
 			.last_word()
 			.filter(|post| {
 				let mid_turn = self.meta(post.id()).map(|meta| meta.mid_turn);
-				match post.kind() {
-					PostKind::ToolCall if !answered.contains(&post.id()) => {
-						true
-					}
-					// one with no metadata is beet's answer to a model
-					PostKind::ToolOutput => mid_turn.unwrap_or(true),
-					_ => mid_turn.unwrap_or(false),
-				}
+				let is_unanswered =
+					post.is::<ToolCall>() && !answered.contains(&post.id());
+				// an output with no metadata is beet's answer to a model
+				is_unanswered
+					|| mid_turn.unwrap_or_else(|| post.is::<ToolOutput>())
 			})
 			.map(|post| OwedTurn(post.author().clone()));
 		let dangling = self
@@ -113,7 +110,7 @@ impl ThreadRecords {
 			.iter()
 			.filter(|post| {
 				post.subject() == Some(call)
-					&& post.kind() == &PostKind::Choice
+					&& post.is::<Choice>()
 					&& self.chosen(post.id()).is_none()
 			})
 			.filter_map(|post| {
@@ -190,8 +187,12 @@ mod test {
 				Sequence::new(),
 				MountThreadStore::new(fwd_path!("threads")),
 				children![
-					(owner, UserInput),
-					(coach, MockPostStreamer::with_response("carried on")),
+					(Actor::PERSON, DocMeta::titled("Owner"), UserInput),
+					(
+						Actor::AGENT,
+						DocMeta::titled("Coach"),
+						MockPostStreamer::with_response("carried on")
+					),
 				]
 			)]))
 			.id();
@@ -243,7 +244,7 @@ mod test {
 		records(app.world(), window)
 			.posts()
 			.iter()
-			.find_map(|post| post.log::<Chosen>())
+			.find_map(|post| post.content::<Chosen>())
 			.xpect_eq(Some(Chosen::from(Consent::RejectOnce)));
 		app.world()
 			.get::<OwedTurn>(window)

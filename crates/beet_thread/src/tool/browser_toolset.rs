@@ -15,9 +15,9 @@ use serde::Serialize;
 /// ```bsx
 /// <WebDriverBrowser>
 /// 	<Thread>
-/// 		<CreateActor name="Clerk" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// 		<Actor kind="Agent" {DocMeta{title:"Clerk"}} {ModelStreamer{provider:OpenAi}}>
 /// 			<Router><BrowserToolset/></Router>
-/// 		</CreateActor>
+/// 		</Actor>
 /// 	</Thread>
 /// </WebDriverBrowser>
 /// ```
@@ -808,10 +808,10 @@ mod test {
 			&format!(
 				r#"
 <Thread {{Sequence}}>
-	<CreateActor name="Owner" kind="User"><CreatePost text="go"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{script:[{}]}}}}>
+	<Actor kind="Person" {{DocMeta{{title:"Owner"}}}}><PostText text="go"/></Actor>
+	<Actor kind="Agent" {{MockPostStreamer{{script:[{}]}}}}>
 		<Router>{toolset}</Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#,
 				script
@@ -886,7 +886,7 @@ mod test {
 			.posts()
 			.iter()
 			.filter(|post| records.chosen(post.id()).is_none())
-			.find_map(|post| (post.id(), post.log::<Choice>()?).xsome())
+			.find_map(|post| (post.id(), post.content::<Choice>()?).xsome())
 	}
 
 	const OPEN: &str = r#"tool:"browser/open", arguments:{url:"https://guests.example.org/book"}"#;

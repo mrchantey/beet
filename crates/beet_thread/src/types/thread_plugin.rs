@@ -1,5 +1,4 @@
 use crate::o11s::ReasoningEffort;
-use crate::o11s::ReasoningSummary;
 use crate::o11s::request::ReasoningParam;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -22,7 +21,6 @@ impl Plugin for ThreadPlugin {
 		ThreadId::register_literal();
 		ActorId::register_literal();
 		PostId::register_literal();
-		PostKind::register_literal();
 
 		#[cfg(feature = "action")]
 		app.install_types::<ActionPlugin>()
@@ -56,7 +54,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<RouteToolCall>()
 			.install_types::<RouteTool>()
 			// a seed post read from a route's answer
-			.install_types::<RoutePost>()
+			.register_type::<RoutePost>()
 			// the OpenResponses streamer is an action
 			.register_type::<O11sStreamer>()
 			// turns: a person's waits on the records, an agent's may be cut
@@ -75,6 +73,8 @@ impl Plugin for ThreadPlugin {
 			.install_types::<(CompactInstructions, ReadPosts)>()
 			.register_type::<ReadPostsCall>()
 			.add_observer(interrupt_turn)
+			// an actor run from its own document
+			.add_observer(link_actor_instance)
 			// voice: an agent's voice, its thread's voice flipped from any
 			// window, and the scripted provider
 			.register_type::<RealtimeStreamer>()
@@ -140,10 +140,37 @@ impl Plugin for ThreadPlugin {
 			.register_type::<PostId>()
 			// ── Table types ───────────────────────────────────────────────
 			.register_type::<Thread>()
+			.register_type::<Participants>()
+			// ── Who a scene writes ────────────────────────────────────────
+			.register_type::<Actor>()
+			.register_type::<DocMeta>()
+			.register_type::<Participant>()
 			.register_type::<ThreadActor>()
 			.register_type::<ThreadActorKind>()
 			.register_type::<Post>()
-			.register_type::<PostKind>()
+			.install_types::<(
+				ContentType<PostText>,
+				ContentType<PostLink>,
+				ContentType<Attachments>,
+				ContentType<Refusal>,
+				ContentType<ResponseError>,
+				ContentType<Reasoning>,
+				ContentType<ReasoningSummary>,
+				ContentType<ToolCall>,
+				ContentType<ToolOutput>,
+			)>()
+			.install_types::<(
+				ContentType<SessionOpened>,
+				ContentType<PostEdited>,
+				ContentType<PostDeleted>,
+				ContentType<Compaction>,
+				ContentType<VoiceOpened>,
+				ContentType<VoiceClosed>,
+				ContentType<VoiceReconnecting>,
+				ContentType<ModelChanged>,
+				ContentType<Choice>,
+				ContentType<Chosen>,
+			)>()
 			.register_type::<PostStatus>()
 			.register_type::<Timestamp>()
 			.register_type::<ResponseMeta>()
@@ -155,7 +182,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<ModelDef>()
 			// ── Reasoning sub-types ───────────────────────────────────────
 			.register_type::<ReasoningEffort>()
-			.register_type::<ReasoningSummary>()
+			.register_type::<o11s::ReasoningSummary>()
 			.register_type::<ReasoningParam>()
 			// ── Tool definition types ─────────────────────────────────────
 			.register_type::<ToolDefinition>()
@@ -165,8 +192,8 @@ impl Plugin for ThreadPlugin {
 			.register_type::<StringEnumOptions>()
 			// how many files an agent's context carries
 			.register_type::<KeepBlobs>()
-			// ── Markup templates ──────────────────────────────────────────
-			.install_types::<(CreatePost, CreateActor)>()
+			// the media type an agent reads documents as
+			.register_type::<ReadDocuments>()
 			.add_observer(reapply_string_enum_options)
 			// _
 			;
