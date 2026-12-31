@@ -603,5 +603,9 @@ impl<S: PaintedSurface> SurfaceHost for EntryHost<S> {
 		ExampleStore::document(&self.store, path).await
 	}
 
+	fn allow_faults(&mut self, needle: &str) {
+		TestScope::excuse_escapes(needle);
+	}
+
 	async fn close(self) {}
 }

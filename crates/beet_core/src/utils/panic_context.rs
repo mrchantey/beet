@@ -76,7 +76,8 @@ struct Escape {
 	/// The test whose code it fired in, `None` outside every test.
 	#[cfg(feature = "testing")]
 	scope: Option<TestScope>,
-	/// Fired inside a [`TestScope::expect_escapes`] scope.
+	/// Fired inside a [`TestScope::expect_escapes`] scope, or since
+	/// [excused](TestScope::excuse_escapes).
 	#[cfg(feature = "testing")]
 	expected: bool,
 }
@@ -367,6 +368,21 @@ impl PanicContext {
 	#[cfg(feature = "testing")]
 	pub fn escaped_in(scope: TestScope) -> Vec<FaultBody> {
 		Self::escapes(|escape| !escape.expected && escape.scope == Some(scope))
+	}
+
+	/// Mark expected each escape fired in `scope` whose fault says `needle`.
+	#[cfg(feature = "testing")]
+	pub fn excuse_escaped(scope: Option<TestScope>, needle: &str) {
+		for escape in ESCAPED
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.iter_mut()
+			.filter(|escape| {
+				escape.scope == scope
+					&& escape.fault.to_string().contains(needle)
+			}) {
+			escape.expected = true;
+		}
 	}
 
 	/// The unexpected escapes fired outside every test at or after `start`,

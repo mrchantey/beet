@@ -112,6 +112,12 @@ impl TestScope {
 		func()
 	}
 
+	/// Excuse each escape already fired in the calling test that says `needle`,
+	/// for a test driving a refusal raised in a task of its world.
+	pub fn excuse_escapes(needle: &str) {
+		PanicContext::excuse_escaped(Self::current(), needle);
+	}
+
 	/// Whether a [`Self::expect_escapes`] scope is open.
 	pub(crate) fn expecting() -> bool { EXPECTING.load(Ordering::SeqCst) > 0 }
 
