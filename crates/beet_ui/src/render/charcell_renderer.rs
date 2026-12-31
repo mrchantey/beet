@@ -113,6 +113,23 @@ mod test {
 			.xpect_contains("\x1b");
 	}
 
+	/// A page's text is a guest's to write, so its control and bidi characters
+	/// must not reach the terminal: the glyphs render, the escape, delete and
+	/// right-to-left override are gone, and the rest of a would-be escape
+	/// sequence is left as the inert text it is.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn a_page_cannot_carry_an_escape_to_the_terminal() {
+		let rendered = render(
+			"a\u{1b}[31mRED\u{1b}[0m\u{7f}\u{202e}done",
+			RequestParts::default(),
+		);
+		rendered.contains("a[31mRED[0mdone").xpect_true();
+		rendered.contains('\u{1b}').xpect_false();
+		rendered.contains('\u{7f}').xpect_false();
+		rendered.contains('\u{202e}').xpect_false();
+	}
+
 	/// `--cols` sets the layout width, so a long line wraps at it rather than
 	/// at the terminal's.
 	#[cfg(feature = "scene")]
