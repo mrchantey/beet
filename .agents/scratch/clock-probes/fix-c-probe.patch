@@ -1,0 +1,178 @@
+diff --git i/crates/beet_router/src/scene_routes/shell.rs w/crates/beet_router/src/scene_routes/shell.rs
+index f3d44291b..f6cd63b51 100644
+--- i/crates/beet_router/src/scene_routes/shell.rs
++++ w/crates/beet_router/src/scene_routes/shell.rs
+@@ -608,8 +608,8 @@ mod test {
+ 				Reading::open(&router, shell.info.key, start).await;
+ 			shell
+ 				.write(
+-					"for i in {1..60}; do echo line$i; sleep 0.002; done; \
+-					 echo finis''hed\n",
++					"for i in {1..60}; do echo line$i; \
++					 [ $i = 20 ] && read; done; echo finis''hed\n",
+ 				)
+ 				.await;
+ 			shell.reading.until("line20\r\n").await;
+@@ -617,6 +617,162 @@ mod test {
+ 			let before = shell.reading.entries.clone();
+ 			shell.reading = Reading::open(&router, shell.info.key, left).await;
+ 			shell.resize(70, 10).await;
++			// held at its twentieth line until told, however long that took
++			shell.write("\n").await;
++			shell.reading.until("finished\r\n").await;
++
++			let returned = before
++				.into_iter()
++				.chain(shell.reading.entries.clone())
++				.filter(|entry| entry.seq > start)
++				.collect::<Vec<_>>();
++			beside.until("finished\r\n").await;
++			beside.entries.clone().xpect_eq(returned);
++			beside
++				.entries
++				.iter()
++				.map(|entry| entry.seq)
++				.collect::<Vec<_>>()
++				.xpect_eq((start + 1..=beside.cursor()).collect::<Vec<_>>());
++			beside
++				.entries
++				.iter()
++				.filter(|entry| matches!(entry.event, PtyEvent::Resized(_)))
++				.count()
++				.xpect_eq(1);
++			let lines = beside
++				.entries
++				.iter()
++				.filter_map(|entry| match &entry.event {
++					PtyEvent::Output(bytes) => {
++						Some(String::from_utf8_lossy(bytes).to_string())
++					}
++					_ => None,
++				})
++				.collect::<String>();
++			lines
++				.lines()
++				.filter(|line| line.starts_with("line"))
++				.count()
++				.xpect_eq(60);
++
++			let pid = shell.info.pid.unwrap();
++			shell
++				.run("echo $$ $PWD")
++				.await
++				.xpect_eq(format!("{pid} /tmp"));
++		})
++		.await;
++	}
++
++	/// PROBE
++	static LEAVING: std::sync::atomic::AtomicBool =
++		std::sync::atomic::AtomicBool::new(false);
++
++	/// PROBE
++	#[beet_core::test(timeout_ms = 90_000)]
++	async fn probe_holds_as_it_leaves() {
++		while !LEAVING.load(std::sync::atomic::Ordering::SeqCst) {
++			async_ext::yield_now().await;
++		}
++		std::thread::sleep(Duration::from_secs(1));
++		cross_log!("PROBE held");
++	}
++
++	/// A reader that leaves while a command runs comes back to the same
++	/// shell with every line it printed told once, as another beside it was,
++	/// a size given between them in its place.
++	#[beet_core::test]
++	async fn probe_old_return() {
++		with_shell(BASH, async |router| {
++			let mut shell = Working::open(&router).await;
++			shell.run("cd /tmp").await;
++			let start = shell.reading.cursor();
++			let mut beside =
++				Reading::open(&router, shell.info.key, start).await;
++			shell
++				.write(
++					"for i in {1..60}; do echo line$i; sleep 0.002; done; \
++					 echo finis''hed\n",
++				)
++				.await;
++			LEAVING.store(true, std::sync::atomic::Ordering::SeqCst);
++			shell.reading.until("line20\r\n").await;
++			let left = shell.reading.cursor();
++			let before = shell.reading.entries.clone();
++			shell.reading = Reading::open(&router, shell.info.key, left).await;
++			shell.resize(70, 10).await;
++			shell.reading.until("finished\r\n").await;
++
++			let returned = before
++				.into_iter()
++				.chain(shell.reading.entries.clone())
++				.filter(|entry| entry.seq > start)
++				.collect::<Vec<_>>();
++			beside.until("finished\r\n").await;
++			beside.entries.clone().xpect_eq(returned);
++			beside
++				.entries
++				.iter()
++				.map(|entry| entry.seq)
++				.collect::<Vec<_>>()
++				.xpect_eq((start + 1..=beside.cursor()).collect::<Vec<_>>());
++			beside
++				.entries
++				.iter()
++				.filter(|entry| matches!(entry.event, PtyEvent::Resized(_)))
++				.count()
++				.xpect_eq(1);
++			let lines = beside
++				.entries
++				.iter()
++				.filter_map(|entry| match &entry.event {
++					PtyEvent::Output(bytes) => {
++						Some(String::from_utf8_lossy(bytes).to_string())
++					}
++					_ => None,
++				})
++				.collect::<String>();
++			lines
++				.lines()
++				.filter(|line| line.starts_with("line"))
++				.count()
++				.xpect_eq(60);
++
++			let pid = shell.info.pid.unwrap();
++			shell
++				.run("echo $$ $PWD")
++				.await
++				.xpect_eq(format!("{pid} /tmp"));
++		})
++		.await;
++	}
++
++	/// A reader that leaves while a command runs comes back to the same
++	/// shell with every line it printed told once, as another beside it was,
++	/// a size given between them in its place.
++	#[beet_core::test]
++	async fn probe_new_return() {
++		with_shell(BASH, async |router| {
++			let mut shell = Working::open(&router).await;
++			shell.run("cd /tmp").await;
++			let start = shell.reading.cursor();
++			let mut beside =
++				Reading::open(&router, shell.info.key, start).await;
++			shell
++				.write(
++					"for i in {1..60}; do echo line$i; \
++					 [ $i = 20 ] && read; done; echo finis''hed\n",
++				)
++				.await;
++			LEAVING.store(true, std::sync::atomic::Ordering::SeqCst);
++			shell.reading.until("line20\r\n").await;
++			let left = shell.reading.cursor();
++			let before = shell.reading.entries.clone();
++			shell.reading = Reading::open(&router, shell.info.key, left).await;
++			shell.resize(70, 10).await;
++			// held at its twentieth line until told, however long that took
++			shell.write("\n").await;
+ 			shell.reading.until("finished\r\n").await;
+ 
+ 			let returned = before

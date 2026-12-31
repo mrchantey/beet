@@ -1,0 +1,162 @@
+diff --git i/crates/beet_core/src/bootstrap/pty.rs w/crates/beet_core/src/bootstrap/pty.rs
+index 4c6109052..94065f7d5 100644
+--- i/crates/beet_core/src/bootstrap/pty.rs
++++ w/crates/beet_core/src/bootstrap/pty.rs
+@@ -7,6 +7,18 @@
+ //! ([`Pseudoterminal::program_side`]). Unix alone has them.
+ use crate::prelude::*;
+ 
++/// PROBE: appends a timed line to `$STALL_LOG`.
++#[cfg(all(feature = "fs", unix))]
++pub fn stall_note(text: impl core::fmt::Display) {
++	use std::io::Write;
++	let Ok(path) = std::env::var("STALL_LOG") else { return };
++	let now = std::time::SystemTime::now()
++		.duration_since(std::time::UNIX_EPOCH).unwrap().as_micros();
++	let line = format!("{now} {} {text}\n", std::process::id());
++	std::fs::OpenOptions::new().append(true).create(true).open(path)
++		.unwrap().write_all(line.as_bytes()).unwrap();
++}
++
+ /// The size of a terminal in cells.
+ #[derive(
+ 	Debug, Clone, Copy, PartialEq, Eq, Hash, Get, SetWith, Component, Reflect,
+@@ -51,6 +63,7 @@ pub use unix::*;
+ #[cfg(all(feature = "fs", unix))]
+ mod unix {
+ 	use super::PtySize;
++	use super::stall_note;
+ 	use crate::prelude::*;
+ 	use futures_lite::AsyncRead;
+ 	use futures_lite::AsyncWrite;
+@@ -127,7 +140,9 @@ mod unix {
+ 		/// output and its end.
+ 		pub async fn status(&mut self) -> Result<std::process::ExitStatus> {
+ 			let status = self.child.status().await?;
++			stall_note(format_args!("{} reaped", self.child.id()));
+ 			let ended = self.terminal.end().await;
++			stall_note(format_args!("{} scanned ok={}", self.child.id(), ended.is_ok()));
+ 			self.terminal.close();
+ 			ended?;
+ 			status.xok()
+@@ -447,6 +462,7 @@ mod unix {
+ 			if gone(Duration::ZERO).await {
+ 				return OK;
+ 			}
++			stall_note(format_args!("{:?} SURVIVORS {:?}", self.session(), self.members().into_iter().map(|pid| (pid, std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default())).collect::<Vec<_>>()));
+ 			self.hangup();
+ 			if gone(Self::HANGUP_GRACE).await {
+ 				return OK;
+diff --git i/crates/beet_core/src/testing/runner/runner_stalls.rs w/crates/beet_core/src/testing/runner/runner_stalls.rs
+index dd7308b5c..7a86922f9 100644
+--- i/crates/beet_core/src/testing/runner/runner_stalls.rs
++++ w/crates/beet_core/src/testing/runner/runner_stalls.rs
+@@ -104,6 +104,8 @@ impl RunnerStalls {
+ 		let mut log = self.0.lock().unwrap();
+ 		*log.frame.entry(test.to_string()).or_default() += held;
+ 		if held >= Self::THRESHOLD {
++			#[cfg(all(feature = "fs", unix))]
++			crate::prelude::stall_note(format_args!("HOLD {held:?} by {test}"));
+ 			log.stalls.push((Instant::now(), RunnerStall {
+ 				test: test.to_string(),
+ 				held,
+diff --git i/crates/beet_net/src/pty/pty_session.rs w/crates/beet_net/src/pty/pty_session.rs
+index 4acb70b70..b0ffd578a 100644
+--- i/crates/beet_net/src/pty/pty_session.rs
++++ w/crates/beet_net/src/pty/pty_session.rs
+@@ -271,12 +271,16 @@ impl PtySessionProcess {
+ 		} = process;
+ 		let read = async {
+ 			let mut buffer = vec![0u8; Self::READ];
++			let (mut reads, mut total, mut widest) = (0, 0, Duration::ZERO);
++			let mut last = Instant::now();
+ 			loop {
+ 				match output.read(&mut buffer).await {
+ 					Ok(0) => break,
+-					Ok(read) => log.push(PtyEvent::Output(
+-						Bytes::copy_from_slice(&buffer[..read]),
+-					)),
++					Ok(read) => {
++						reads += 1;
++						total += read;
++						log.push(PtyEvent::Output(Bytes::copy_from_slice(&buffer[..read])));
++					}
+ 					Err(err) => {
+ 						warn!("a PTY session's output was lost: {err}");
+ 						break;
+@@ -285,7 +289,10 @@ impl PtySessionProcess {
+ 				log.paced().await;
+ 				// a program that never stops printing is always ready
+ 				async_ext::yield_now().await;
++				if total > 1000 { widest = widest.max(last.elapsed()); }
++				last = Instant::now();
+ 			}
++			stall_note(format_args!("read-end reads={reads} bytes={total} widest={widest:?}"));
+ 		};
+ 		// a program that has closed its terminal is typed nothing more, and
+ 		// what waits is refused as the channel closes
+@@ -314,6 +321,7 @@ impl PtySessionProcess {
+ 			})
+ 			.await
+ 			.ok();
++		stall_note("marked");
+ 		drop(tell_end);
+ 		drop(ending);
+ 	}
+diff --git i/crates/beet_router/src/scene_routes/shell.rs w/crates/beet_router/src/scene_routes/shell.rs
+index f3d44291b..fe01f343b 100644
+--- i/crates/beet_router/src/scene_routes/shell.rs
++++ w/crates/beet_router/src/scene_routes/shell.rs
+@@ -663,24 +663,48 @@ mod test {
+ 		.await;
+ 	}
+ 
++	/// PROBE
++	static WRITTEN: std::sync::atomic::AtomicBool =
++		std::sync::atomic::AtomicBool::new(false);
++
++	/// PROBE: holds the runner's thread as a neighbour computing would.
++	#[beet_core::test(timeout_ms = 90_000)]
++	async fn probe_neighbour_holds_the_thread() {
++		let Ok(held) = std::env::var("PROBE_HOLD_MS") else { return };
++		while !WRITTEN.load(std::sync::atomic::Ordering::SeqCst) {
++			async_ext::yield_now().await;
++		}
++		stall_note("neighbour holds");
++		std::thread::sleep(Duration::from_millis(held.parse().unwrap()));
++		stall_note("neighbour lets go");
++	}
++
+ 	/// A cursor the shell has printed past is told what is left.
+-	#[beet_core::test]
++	#[beet_core::test(timeout_ms = 90_000)]
+ 	async fn tells_an_overflowed_cursor() {
+ 		// what is let go of goes a whole read at a time, up to 16 KiB, so this
+ 		// holds the last of them and never all 128 KB printed
+ 		with_shell(&format!("{BASH} history=65536"), async |router| {
+ 			let mut shell = Working::open(&router).await;
+ 			// far past what is kept, told or not as it is printed
++			stall_note(format_args!("{:?} write", shell.info.pid));
+ 			shell.write("seq 1 20000; exit\n").await;
+-			poll_ext::poll_async(async || {
+-				match list(&router, None).await[0].ended.is_some() {
++			let started = Instant::now();
++			stall_note("written");
++			WRITTEN.store(true, std::sync::atomic::Ordering::SeqCst);
++			poll_ext::poll_async_with(async || {
++				let asked = Instant::now();
++				let listed = list(&router, None).await;
++				stall_note(format_args!("list took={:?} latest={} ended={}", asked.elapsed(), listed[0].latest, listed[0].ended.is_some()));
++				match listed[0].ended.is_some() {
+ 					true => ControlFlow::Break(()),
+ 					false => ControlFlow::Continue(()),
+ 				}
+ 				.xok()
+-			})
++			}, poll_ext::DEFAULT_TIMEOUT, poll_ext::DEFAULT_INTERVAL)
+ 			.await
+ 			.unwrap();
++			stall_note(format_args!("TOTAL {:?}", started.elapsed()));
+ 			shell.reading = Reading::open(&router, shell.info.key, 2).await;
+ 			let Some(PtyRead::Outdated { oldest }) = shell.reading.next().await
+ 			else {

@@ -1,0 +1,64 @@
+diff --git i/crates/beet_router/src/scene_routes/shell.rs w/crates/beet_router/src/scene_routes/shell.rs
+index f3d44291b..5d4614947 100644
+--- i/crates/beet_router/src/scene_routes/shell.rs
++++ w/crates/beet_router/src/scene_routes/shell.rs
+@@ -663,15 +663,28 @@ mod test {
+ 		.await;
+ 	}
+ 
+-	/// A cursor the shell has printed past is told what is left.
++	/// PROBE
++	static TYPED: std::sync::atomic::AtomicBool =
++		std::sync::atomic::AtomicBool::new(false);
++
++	/// PROBE
++	#[beet_core::test(timeout_ms = 90_000)]
++	async fn probe_holds_the_thread() {
++		let Ok(held) = std::env::var("PROBE_HOLD_MS") else { return };
++		while !TYPED.load(std::sync::atomic::Ordering::SeqCst) {
++			async_ext::yield_now().await;
++		}
++		std::thread::sleep(Duration::from_millis(held.parse().unwrap()));
++		cross_log!("PROBE held {held}ms");
++	}
++
++	/// PROBE: the wait as it was.
+ 	#[beet_core::test]
+-	async fn tells_an_overflowed_cursor() {
+-		// what is let go of goes a whole read at a time, up to 16 KiB, so this
+-		// holds the last of them and never all 128 KB printed
++	async fn probe_old_wait() {
+ 		with_shell(&format!("{BASH} history=65536"), async |router| {
+-			let mut shell = Working::open(&router).await;
+-			// far past what is kept, told or not as it is printed
++			let shell = Working::open(&router).await;
+ 			shell.write("seq 1 20000; exit\n").await;
++			TYPED.store(true, std::sync::atomic::Ordering::SeqCst);
+ 			poll_ext::poll_async(async || {
+ 				match list(&router, None).await[0].ended.is_some() {
+ 					true => ControlFlow::Break(()),
+@@ -681,6 +694,24 @@ mod test {
+ 			})
+ 			.await
+ 			.unwrap();
++		})
++		.await;
++	}
++
++	/// A cursor the shell has printed past is told what is left.
++	#[beet_core::test]
++	async fn tells_an_overflowed_cursor() {
++		// what is let go of goes a whole read at a time, up to 16 KiB, so this
++		// holds the last of them and never all 128 KB printed
++		with_shell(&format!("{BASH} history=65536"), async |router| {
++			let mut shell = Working::open(&router).await;
++			// far past what is kept, told or not as it is printed
++			shell.write("seq 1 20000; exit\n").await;
++			TYPED.store(true, std::sync::atomic::Ordering::SeqCst);
++			// by its end and never a deadline, whose clock runs on while another
++			// test holds the thread they share
++			while shell.reading.next().await.is_some() {}
++			list(&router, None).await[0].ended.is_some().xpect_true();
+ 			shell.reading = Reading::open(&router, shell.info.key, 2).await;
+ 			let Some(PtyRead::Outdated { oldest }) = shell.reading.next().await
+ 			else {
