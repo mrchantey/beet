@@ -18,6 +18,8 @@
 //! - [`SqliteBlobStore`]: blobs in a SQLite database file (requires `sqlite`)
 //! - [`JsonTableStore`]: tables as json files in any blob store, for trying
 //!   things in a small binary and for a browser tab (requires `json`)
+//! - [`RowFileTableStore`]: tables as a json file for each row in any blob
+//!   store, which git merges (requires `json`)
 //! - [`InMemoryTableStore`]: tables in process memory, for a test or a
 //!   runtime whose rows need not outlive it (requires `json`)
 //! - [`DurableObjectStore`]: tables whose every partition is a Cloudflare
@@ -355,11 +357,11 @@ impl Plugin for StorePlugin {
 			.register_type::<PublicTableStore>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
-			.add_observer(on_insert_json_tables)
-			.add_observer(on_insert_json_table_blobs)
-			.add_observer(on_parent_json_tables)
-			.add_observer(on_remove_json_table_blobs)
-			.add_observer(on_remove_json_tables);
+			.register_type::<RowFileTableStore>()
+			.add_plugins((
+				BlobTablesPlugin::<JsonTableStore>::default(),
+				BlobTablesPlugin::<RowFileTableStore>::default(),
+			));
 
 		// a user's tables tell the origin's other runtimes what lands, and
 		// the next page what to paint
