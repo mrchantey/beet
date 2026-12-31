@@ -247,18 +247,19 @@ fn load(markup: &str) -> Result<World> {
 #[beet_core::test]
 fn authors_from_markup() {
 	let mut world = load(
-		r#"<AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"
-			display_name="Beetmania" secret="BEETMANIA_BEET_ORG_OAUTH"
-			session_store="User"/>"#,
+		r#"<AtprotoAccount secret="BEETMANIA_BEET_ORG_OAUTH" session_store="User"
+			{AtprotoIdentity{handle:"beetmania.beet.org", did:"did:plc:7bxw2ljdoqcny4rio7oiqsru"}}/>"#,
 	)
 	.unwrap();
-	let (entity, account) = world
-		.query::<(Entity, &AtprotoAccount)>()
+	let (entity, account, identity) = world
+		.query::<(Entity, &AtprotoAccount, &AtprotoIdentity)>()
 		.single(&world)
-		.map(|(entity, account)| (entity, account.clone()))
+		.map(|(entity, account, identity)| {
+			(entity, account.clone(), identity.clone())
+		})
 		.unwrap();
-	account
-		.did()
+	identity
+		.did
 		.as_str()
 		.xpect_eq("did:plc:7bxw2ljdoqcny4rio7oiqsru");
 	account
@@ -277,7 +278,7 @@ fn authors_from_markup() {
 #[beet_core::test]
 fn refuses_a_malformed_did() {
 	load(
-		r#"<AtprotoAccount handle="beetmania.beet.org" did="beetmania.beet.org"/>"#,
+		r#"<AtprotoAccount {AtprotoIdentity{handle:"beetmania.beet.org", did:"beetmania.beet.org"}}/>"#,
 	)
 	.unwrap_err()
 	.to_string()

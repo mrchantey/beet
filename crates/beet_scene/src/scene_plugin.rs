@@ -81,6 +81,10 @@ impl Plugin for ScenePlugin {
 			.register_type::<Show>()
 			.register_type::<Cfg>()
 			.register_type::<CfgExcluded>()
+			// `beet_core`'s, which cannot name frontmatter: whose handle and
+			// did an entry's accounts take
+			.register_type::<AtprotoIdentity>()
+			.register_type_data::<AtprotoIdentity, ReflectFrontmatter>()
 			.add_systems(
 				RecordSync,
 				crate::body::sync_scene_documents.in_set(RecordSyncSet::Apply),
@@ -145,6 +149,8 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::instance::activate_on_insert)
 			.add_observer(crate::instance::scope_slotted)
 			.add_observer(crate::load::load_located_scenes)
+			.add_observer(AccountIdentities::declared)
+			.add_observer(AccountIdentities::relinked)
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()
 			.init_resource::<RecordFailures>()

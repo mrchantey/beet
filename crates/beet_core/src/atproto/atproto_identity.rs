@@ -11,7 +11,8 @@ use crate::prelude::*;
 /// ```
 ///
 /// The did is who they are and the handle the name it is known by, which may
-/// move. It says nothing of how a package signs in as them.
+/// move. It says nothing of how a package signs in as them, which its
+/// `<AtprotoAccount actor="actors/beetmania.md"/>` does.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Component, Reflect, LexiconDef)]
 #[reflect(Component, LexiconDef)]
 // read field by field, as authored: no `ReflectDeserialize`
@@ -21,4 +22,20 @@ pub struct AtprotoIdentity {
 	pub handle: SmolStr,
 	/// The account's permanent identity.
 	pub did: Did,
+}
+
+impl AtprotoIdentity {
+	/// The account `did`, known as `handle`.
+	pub fn new(handle: impl Into<SmolStr>, did: Did) -> Self {
+		Self {
+			handle: handle.into(),
+			did,
+		}
+	}
+
+	/// The authority the handle names, itself reversed, ie
+	/// `org.beet.beetmania`: what the account's collections are named under.
+	pub fn authority(&self) -> String {
+		self.handle.split('.').rev().collect::<Vec<_>>().join(".")
+	}
 }

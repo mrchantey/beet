@@ -177,9 +177,12 @@ impl Contributor {
 	pub const AUTHOR: &'static str = "author";
 
 	/// `account` credited as an author of the document.
-	pub fn author(account: &AtprotoAccount) -> Self {
+	pub fn author(
+		account: &AtprotoAccount,
+		identity: &AtprotoIdentity,
+	) -> Self {
 		Self {
-			did: account.did().clone(),
+			did: identity.did.clone(),
 			role: Some(SmolStr::new_static(Self::AUTHOR)),
 			display_name: Some(account.display_name().clone()),
 		}
@@ -253,10 +256,10 @@ mod test {
 			route: Entity::PLACEHOLDER,
 			document: None,
 		};
-		let author = AtprotoAccount::new(
+		let author = AtprotoAccount::default().with_display_name("Beet Lover");
+		let identity = AtprotoIdentity::new(
 			"beetlover.beet.org",
 			Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
-			"Beet Lover",
 		);
 		let post = StrongRef::new(
 			AtUri::parse(
@@ -278,7 +281,7 @@ mod test {
 				)
 				.unwrap(),
 			),
-			contributors: vec![Contributor::author(&author)],
+			contributors: vec![Contributor::author(&author, &identity)],
 			bsky_post_ref: Some(post),
 			..StandardSiteDocument::from_page(
 				&harvest(),

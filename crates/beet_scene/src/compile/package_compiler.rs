@@ -1091,7 +1091,7 @@ impl PackageCompiler {
 			let leftover = Self::check_collections(
 				&documents,
 				&collections,
-				&scenes.schema_defs,
+				&scenes,
 				&entry_path,
 				&seeds,
 			)
@@ -2454,6 +2454,7 @@ pub(super) mod test {
 			registry.register::<UserTableStore>();
 			// the account every name an entry declares is under
 			registry.register::<AtprotoAccount>();
+			registry.register::<AtprotoIdentity>();
 		}
 		world
 	}
