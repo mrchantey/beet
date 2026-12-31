@@ -819,16 +819,12 @@ impl LinkedPackage {
 	/// Whether `path` of a compiled form is of the package: any but a record
 	/// of another collection.
 	fn is_compiled(path: &FwdPath) -> bool {
-		path.as_str()
-			.split('/')
-			.skip_while(|segment| *segment != "records")
-			.nth(1)
-			.is_none_or(|collection| {
-				PackageProjection::COMPILED
-					.iter()
-					.chain([&PatchRecord::COLLECTION])
-					.any(|compiled| compiled.as_str() == collection)
-			})
+		EmulatorPds::collection_at(path).is_none_or(|collection| {
+			PackageProjection::COMPILED
+				.iter()
+				.chain([&PatchRecord::COLLECTION])
+				.any(|compiled| compiled.as_str() == collection)
+		})
 	}
 
 	/// The prefab `document` names, if its set has been loaded, a

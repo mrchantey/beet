@@ -2525,7 +2525,8 @@ mod test {
 	/// A package run from its folder serves the package's files alone: one it
 	/// ignores, one beside it, one reached by climbing out or through a link
 	/// and a record its user keeps beside its compiled form are not found,
-	/// nor listed.
+	/// nor listed, and its compiled form is, though the package is named as
+	/// the folder of its records is.
 	#[cfg(all(feature = "compile", unix))]
 	#[beet_core::test]
 	async fn a_folder_serves_the_packages_files_alone() {
@@ -2540,7 +2541,7 @@ mod test {
 		write("package/pages/index.html", "<p>page</p>");
 		write(
 			"package/main.bsx",
-			r#"<Package name="shop"/><PackageIgnore paths=["ignored/"]/><Router><Route path="package" {ServePackage}/></Router>"#,
+			r#"<Package name="records"/><PackageIgnore paths=["ignored/"]/><Router><Route path="package" {ServePackage}/></Router>"#,
 		);
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = load(
@@ -2556,7 +2557,7 @@ mod test {
 		// what comes to the folder as it runs is no file of the package
 		write("package/later.txt", "later");
 		let records =
-			".beet/pds/space/self/org.beet.space.package/shop/self/records";
+			".beet/pds/space/self/org.beet.space.package/records/self/records";
 		let note = format!("{records}/com.example.note/a.cbor");
 		write(&format!("package/{note}"), "note");
 		std::os::unix::fs::symlink(
