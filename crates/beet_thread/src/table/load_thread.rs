@@ -316,7 +316,8 @@ impl ThreadEntry {
 	}
 
 	/// The stored thread this entry continues, `None` when it creates one.
-	/// Reads only: a store not created yet lists no thread.
+	/// Reads only, a store not created yet listing no thread, once each
+	/// thread a process died before listing is listed.
 	///
 	/// ## Errors
 	///
@@ -330,6 +331,9 @@ impl ThreadEntry {
 		store: &ThreadStore,
 	) -> Result<Option<Thread>> {
 		let exists = store.exists().await?;
+		if exists {
+			store.settle().await?;
+		}
 		match (&self.params.thread, &self.params.branch_of) {
 			(Some(_), Some(_)) => bevybail!(
 				"`--branch-of` creates a thread, so it cannot continue `--thread`"
@@ -1062,6 +1066,56 @@ mod test {
 			.xpect_eq(stored.id());
 		texts(world.get::<ThreadRecords>(thread).unwrap())
 			.xpect_eq(vec!["be brief".to_string()]);
+	}
+
+	/// What a store notes before it lists a thread, see
+	/// [`TableDocStore::settle`].
+	#[derive(Clone, Serialize, Deserialize, TypePath)]
+	struct OwedListing {
+		write: Tid,
+		folder: SmolStr,
+		path: FwdPath,
+	}
+
+	impl TableStoreRow for OwedListing {
+		fn table_name() -> SmolStr { "document_copies_owed".into() }
+		fn key(&self) -> TableKey { self.write.to_string().into() }
+	}
+
+	/// REGRESSION: a thread its process died before listing is the one the
+	/// next entry continues, where a new one was made in its place.
+	#[beet_core::test]
+	async fn continues_a_thread_never_listed() {
+		let store = BlobStore::temp();
+		let seed = || PostText::new("be brief");
+		let (created, _) =
+			enter(&store, mount("threads"), seed(), request(&[]))
+				.await
+				.unwrap();
+		// what the process leaves dying between the thread and its listing
+		let folder = created.id().to_string();
+		for path in store.list().await.unwrap() {
+			if !path.as_str().contains(&folder) {
+				store.remove(&path).await.unwrap();
+			}
+		}
+		stored(&store, "threads").await.xpect_empty();
+		JsonTableStore::over(store.clone())
+			.unwrap()
+			.table::<OwedListing>()
+			.put(OwedListing {
+				write: Tid::from_parts(1, 0),
+				folder: folder.into(),
+				path: fwd_path!("index"),
+			})
+			.await
+			.unwrap();
+		enter(&store, mount("threads"), seed(), request(&[]))
+			.await
+			.unwrap()
+			.0
+			.id()
+			.xpect_eq(created.id());
 	}
 
 	/// A mount at `path`.
