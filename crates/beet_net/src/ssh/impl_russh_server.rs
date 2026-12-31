@@ -21,7 +21,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 /// Info passed from the russh tokio task to the beet accept loop per connection.
 pub(crate) struct NewConnectionInfo {
-	pub to_client: async_channel::Sender<SshEvent>,
+	pub to_client: SshOutbox,
 	pub from_client: async_channel::Receiver<SshEvent>,
 	pub username: Option<String>,
 	pub peer_addr: Option<std::net::SocketAddr>,
@@ -92,8 +92,9 @@ pub(crate) async fn start_russh_server_with_tcp(
 	let (new_conn_tx, new_conn_rx) =
 		async_channel::unbounded::<NewConnectionInfo>();
 
-	// Spawn the russh server on the shared tokio runtime (fire-and-forget).
-	async_ext::tokio().spawn(run_russh_server_inner(
+	// the russh server runs on the shared tokio runtime for as long as this
+	// future does, which the server's entity owns
+	let _listening = Listening::start(run_russh_server_inner(
 		listener,
 		new_conn_tx,
 		login,
@@ -120,6 +121,42 @@ pub(crate) async fn start_russh_server_with_tcp(
 	Ok(())
 }
 
+/// The russh server's own task, stopped as this is dropped and the port it
+/// listened on released by then, so a server declared again on the same port,
+/// ie a package reloaded, finds it free.
+struct Listening {
+	task: tokio::task::AbortHandle,
+	/// Held open by the task until it has dropped its listener.
+	released: std::sync::mpsc::Receiver<()>,
+}
+
+impl Listening {
+	/// How long a drop waits for the port, which is released at the task's
+	/// next step.
+	const RELEASE: Duration = Duration::from_secs(1);
+
+	fn start(server: impl 'static + Send + Future<Output = ()>) -> Self {
+		let (holding, released) = std::sync::mpsc::channel::<()>();
+		let task = async_ext::tokio().spawn(async move {
+			// dropped after the server and the listener it holds
+			let _holding = holding;
+			server.await;
+		});
+		Self {
+			task: task.abort_handle(),
+			released,
+		}
+	}
+}
+
+impl Drop for Listening {
+	fn drop(&mut self) {
+		self.task.abort();
+		// nothing is ever sent: this ends as the task drops its half
+		self.released.recv_timeout(Self::RELEASE).ok();
+	}
+}
+
 /// Spawns the connection entity with [`SshPeerInfo`] and wires up bidirectional
 /// data flow, for the whole life of the connection.
 async fn handle_connection(
@@ -133,9 +170,6 @@ async fn handle_connection(
 	let username = info.username.map(|u| u.into());
 	let peer_addr = info.peer_addr;
 	let key = info.key;
-
-	// Clone for the send observer (the recv loop takes the original).
-	let to_client_obs = to_client.clone();
 
 	// Spawn the connection entity, announce it, and start its recv loop, all in
 	// one world scope: the loop cannot deliver a close (or despawn the entity)
@@ -151,6 +185,7 @@ async fn handle_connection(
 						peer_addr,
 						key,
 					},
+					to_client,
 					ChildOf(server_id),
 					// the pty requirement, if this server sets one, starts ticking
 					// from the moment the channel opens.
@@ -160,19 +195,11 @@ async fn handle_connection(
 						}
 					}),
 				))
-				.observe_any(
-					move |ev: On<SshSend>, commands: AsyncCommands| -> Result {
-						let to_client = to_client_obs.clone();
-						let data = ev.event().clone();
-						commands.run_local(async move |_| {
-							to_client
-								.send(data.take())
-								.await
-								.unwrap_or_else(|err| error!("{:?}", err));
-						});
-						Ok(())
-					},
-				)
+				.observe_any(|ev: On<SshSend>, outboxes: Query<&SshOutbox>| {
+					if let Ok(outbox) = outboxes.get(ev.target()) {
+						outbox.send(ev.event().inner().clone());
+					}
+				})
 				// auto_propagate carries this up to the server entity, so server
 				// observers get original_target() == the connection.
 				.trigger_target(SshRecv(SshEvent::Connect))
@@ -415,8 +442,7 @@ impl russh::server::Handler for BeetSshHandler {
 		reply: ChannelOpenHandle,
 		session: &mut Session,
 	) -> std::result::Result<(), Self::Error> {
-		let (to_client_tx, to_client_rx) =
-			async_channel::unbounded::<SshEvent>();
+		let (to_client_tx, to_client_rx) = SshOutbox::channel();
 		let (from_client_tx, from_client_rx) =
 			async_channel::unbounded::<SshEvent>();
 
