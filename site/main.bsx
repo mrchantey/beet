@@ -15,8 +15,8 @@ served site is ONE of them: `serve`. `always=true` makes the dispatcher run on e
 boot regardless of `--server`, since `--server` selects the *served site's*
 transports, not this entry's. A `CliServer` is strict by requirement, refusing a
 flag the command does not take, so `all/deploy --elevate` answers `did you mean
---elevated?` rather than running a plain deploy; the site `serve` serves is its
-own url space and keeps accepting whatever a link carries (`?utm_source=..`). The box launches
+--elevated?` rather than running a plain deploy, while a page keeps accepting
+whatever a link carries (`?utm_source=..`). The box launches
 `app --server=http,ssh serve` with its release's `BEET_PACKAGE` and a developer launches
 `beet --entry=site serve --server=http`: one process, one argv, the same verb,
 so local and deployed take the same path.

@@ -310,7 +310,7 @@ mod test {
 	}
 
 	/// A page's picture answers `image/png` at an instant, its frame params
-	/// on the route so a strict url space takes them and refuses a typo.
+	/// on the route so a command line's are taken and its typo refused.
 	#[cfg(feature = "vector")]
 	#[beet_core::test]
 	async fn a_strict_page_answers_image_png_at_an_instant() {
@@ -331,16 +331,16 @@ mod test {
 				}),
 			]))
 			.flush();
-		let mut get = async |url: &str| {
+		let mut send = async |args: &str| {
 			world
 				.entity_mut(router)
 				.exchange(
-					Request::get(url)
+					Request::from_cli_str(args)
 						.with_header::<header::Accept>(vec![MediaType::Png]),
 				)
 				.await
 		};
-		get("/logo?time=1.2s&width=20")
+		send("logo --time=1.2s --width=20")
 			.await
 			.into_result()
 			.await
@@ -350,7 +350,7 @@ mod test {
 			.unwrap()
 			.starts_with(b"\x89PNG")
 			.xpect_true();
-		get("/logo?tme=1.2s")
+		send("logo --tme=1.2s")
 			.await
 			.status()
 			.xpect_eq(StatusCode::BAD_REQUEST);

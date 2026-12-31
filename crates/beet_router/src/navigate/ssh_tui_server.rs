@@ -334,7 +334,9 @@ fn caller_signed_in(
 /// Start a session once its client asks for one: a shell (`ssh -t <host>`)
 /// opens at the server's opening route, an exec at the path it names
 /// (`ssh -t <host> /docs/design/counter`), so an unlisted page is reachable by
-/// its url here as on the web.
+/// its url here as on the web. Whoever typed it, the peer or the operator
+/// starting the server, a param it misspells is refused as any command line's
+/// is ([`TypedAddress`]).
 ///
 /// A session without a pty (`ssh -T <host>`, or a path without `-t`) has no
 /// terminal to draw into, so it is told on stderr to ask for one and exits 1,
@@ -395,6 +397,7 @@ fn start_session(
 			let navigator =
 				Navigator::in_world(router, SessionTheme::strip(url))
 					.with_country(country)
+					.with_typed_home(true)
 					.with_arrived_by(ArrivedBy::Server);
 			entity
 				.insert((ConnectedUser, SessionTheme::surface(pinned)))
@@ -1120,6 +1123,29 @@ pub(super) mod test {
 	fn exec_session(app: &mut App, server: Entity, path: &str) -> Entity {
 		let start = SshEvent::RequestExec(path.into());
 		open_session(app, server, UVec2::new(40, 8), "xterm", start)
+	}
+
+	/// The path an ssh client names is a command line, so what it misspells is
+	/// refused where the url space is strict, while a page it moves on to, ie a
+	/// link holding a param nobody reads, opens.
+	#[beet_core::test]
+	async fn a_misspelt_command_is_refused() {
+		let mut app = ssh_tui_app();
+		let server = spawn_server(&mut app);
+		app.world_mut()
+			.entity_mut(server)
+			.insert(RejectUnknownParams);
+		app.world_mut().flush();
+		let session = exec_session(&mut app, server, "/beta?slid=3");
+		drive_until(&mut app, session, "unknown param").await;
+		let session = exec_session(&mut app, server, "/bta");
+		drive_until(&mut app, session, "did you mean").await;
+		app.world_mut()
+			.entity_mut(session)
+			.run_async_local(|entity| {
+				Navigator::navigate_to(entity, "/beta?utm_source=feed")
+			});
+		drive_until(&mut app, session, "Beta page").await;
 	}
 
 	/// The `<p>` the page bound to `connection` shows.
