@@ -899,7 +899,7 @@ mod test {
 	/// A person and an agent echoing each of their posts, the person first.
 	const ECHO: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
 	<Repeat><Sequence>
 		<CreateActor name="Person" kind="User" {UserInput}/>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
@@ -910,7 +910,7 @@ mod test {
 	/// An agent streaming a reply held until its gate is released.
 	const STREAM: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
 	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;

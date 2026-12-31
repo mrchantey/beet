@@ -33,7 +33,7 @@ pub async fn RoutePost(
 	/// The path of the route, each `{param}` the request's value for it.
 	#[field]
 	path: SmolStr,
-) -> Result<Text> {
+) -> Result<PostText> {
 	let path = cx.input.fill(&path)?;
 	let space = cx
 		.caller
@@ -51,7 +51,7 @@ pub async fn RoutePost(
 	let status = response.status();
 	let text = response.text().await?;
 	match status.is_success() {
-		true => Text::new(text).xok(),
+		true => PostText::new(text).xok(),
 		false => bevybail!(
 			"the seed route `{path}` answered {status}: {}",
 			text.trim()

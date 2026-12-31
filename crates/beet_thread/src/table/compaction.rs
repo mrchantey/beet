@@ -67,7 +67,7 @@ impl Compaction {
 				.map(|edited| {
 					edited
 						.was
-						.get_typed::<Text>()
+						.get_typed::<PostText>()
 						.map(|said| said.text)
 						.unwrap_or_else(|_| {
 							Value::Map(edited.was.into()).to_json_string()

@@ -1481,7 +1481,7 @@ pub(crate) fn forward_progress(
 			};
 			for view in records.content_posts().filter(|view| {
 				view.actor.kind() == ActorKind::Agent
-					&& view.post.is::<Text>()
+					&& view.post.is::<PostText>()
 					&& view.post.status() == PostStatus::Completed
 			}) {
 				if forwarded.insert(view.post.id()) {

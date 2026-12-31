@@ -78,7 +78,7 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(40, 12),
 			(Thread::default(), Sequence::new(), children![
-				(Actor::user(), children![Text::new("hello")]),
+				(Actor::user(), children![PostText::new("hello")]),
 				(Actor::agent(), MockPostStreamer::default()),
 			]),
 		)
@@ -185,13 +185,13 @@ mod test {
 			UVec2::new(56, 24),
 			(Thread::default(), Sequence::new(), children![
 				(Actor::new("System", ActorKind::System).unwrap(), children![
-					Text::new("you are a friendly robot")
+					PostText::new("you are a friendly robot")
 				],),
 				(Actor::new("Billy", ActorKind::User).unwrap(), children![
-					Text::new("hello there robot")
+					PostText::new("hello there robot")
 				],),
 				(Actor::new("BeepBot", ActorKind::Agent).unwrap(), children![
-					Text::new("Beep boop! Greetings, human.")
+					PostText::new("Beep boop! Greetings, human.")
 				],),
 			]),
 		)
@@ -214,7 +214,7 @@ mod test {
 			UVec2::new(48, 16),
 			(Thread::default(), Sequence::new(), children![
 				(Actor::new("System", ActorKind::System).unwrap(), children![
-					Text::new("be brief")
+					PostText::new("be brief")
 				],),
 				(Actor::new("Agent", ActorKind::Agent).unwrap(),),
 			]),
@@ -243,7 +243,7 @@ mod test {
 			UVec2::new(48, 16),
 			(Thread::default(), Sequence::new(), children![
 				(Actor::new("System", ActorKind::System).unwrap(), children![
-					Text::new("be brief")
+					PostText::new("be brief")
 				],),
 				(Actor::new("Agent", ActorKind::Agent).unwrap(),),
 			]),
@@ -851,7 +851,7 @@ mod test {
 		(Thread::default(), Repeat::new(), children![(
 			Sequence::new(),
 			children![
-				(Actor::user(), UserInput, children![Text::new("go")]),
+				(Actor::user(), UserInput, children![PostText::new("go")]),
 				(
 					Actor::agent(),
 					MockPostStreamer::with_script([MockTurn::Hold(

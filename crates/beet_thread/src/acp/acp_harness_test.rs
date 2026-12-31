@@ -130,7 +130,7 @@ impl Client {
 						),
 						UserInput,
 						OnSpawn::new(move |entity| {
-							entity.with_child(Text::new(seed));
+							entity.with_child(PostText::new(seed));
 						}),
 					),
 					(

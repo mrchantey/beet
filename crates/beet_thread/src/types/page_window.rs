@@ -273,7 +273,7 @@ pub(crate) mod page_test {
 	/// A person and an agent echoing each of their posts, the person first.
 	const ECHO: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
 	<Repeat><Sequence>
 		<CreateActor name="Person" kind="User" {UserInput}/>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
@@ -284,7 +284,7 @@ pub(crate) mod page_test {
 	/// An agent streaming a reply held until its gate is released.
 	const STREAM: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
 	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;
@@ -301,7 +301,7 @@ pub(crate) mod page_test {
 	/// A spoken chat, the person first, its agent carrying a voice.
 	const SPOKEN: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
 	<Repeat><Sequence>
 		<CreateActor name="Person" kind="User" {UserInput}/>
 		<CreateActor name="Agent" kind="Agent" {(MockPostStreamer, RealtimeStreamer)}/>
@@ -931,7 +931,7 @@ mod test {
 				"HeldChat.bsx",
 				r#"<Thread {Sequence}>
 					<CreateActor name="System" kind="System">
-						<Text text="You are a friendly expert. Discuss the topic the person names, briefly."/>
+						<PostText text="You are a friendly expert. Discuss the topic the person names, briefly."/>
 					</CreateActor>
 					<Repeat>
 						<Sequence>

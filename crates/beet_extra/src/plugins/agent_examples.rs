@@ -5,7 +5,7 @@
 //! <RepeatWhileFunctionCallOutput {RunThread}>
 //!   <Thread {Sequence}>
 //!     <CreateActor name="System" kind="System">
-//!       <Text text="You are great at using a calculator.."/>
+//!       <PostText text="You are great at using a calculator.."/>
 //!     </CreateActor>
 //!     <CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama, size:Large}}>
 //!       <Router><CalculatorToolset/></Router>

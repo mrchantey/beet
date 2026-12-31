@@ -508,7 +508,7 @@ mod test {
 					entity.insert(UserInput);
 				}
 				if let Some(seed) = seed {
-					entity.with_child(Text::new(seed));
+					entity.with_child(PostText::new(seed));
 				}
 			}),
 		)
@@ -1067,7 +1067,7 @@ mod test {
 		<LastWord actor="agent"/>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
 	</Fallback>
-	<CreateActor name="Person" kind="User" {UserInput}><Text text="hi"/></CreateActor>
+	<CreateActor name="Person" kind="User" {UserInput}><PostText text="hi"/></CreateActor>
 </Thread>
 "#;
 

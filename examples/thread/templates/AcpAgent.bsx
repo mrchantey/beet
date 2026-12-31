@@ -9,7 +9,7 @@ stands for the rest of the session.
 -->
 <Thread {Sequence}>
 	<CreateActor name="System" kind="System">
-		<Text text="You are a helpful coding agent with a file store of your own. Use list-blobs, read-blob, write-text, edit-text and remove-blob to work in it, and answer briefly."/>
+		<PostText text="You are a helpful coding agent with a file store of your own. Use list-blobs, read-blob, write-text, edit-text and remove-blob to work in it, and answer briefly."/>
 	</CreateActor>
 	<Repeat>
 		<Sequence>

@@ -26,7 +26,7 @@ fn setup(mut commands: Commands) {
 			BypassErrors(ChildError::NO_ACTION),
 			Sequence::new(),
 			children![
-				(Actor::system(), children![Text::new(
+				(Actor::system(), children![PostText::new(
 					"you are robot, make beep boop noises"
 				)]),
 				(Actor::agent(), OllamaProvider::default_12gb()),
@@ -45,7 +45,7 @@ fn assert_and_exit(
 		.records(input.id())?
 		.authored_posts()
 		.find(|view| {
-			(view.is::<Text>() || view.is::<Refusal>())
+			(view.is::<PostText>() || view.is::<Refusal>())
 				&& view.actor.kind() == ActorKind::Agent
 		})
 		.unwrap()

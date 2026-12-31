@@ -634,11 +634,11 @@ data: {"type": "message_stop"}
 		chat.say(ANN, "Hello");
 		chat.turn().await;
 		chat.claude_posts().xpect_eq(vec![(
-			Text::DEF,
+			PostText::DEF,
 			"Hello!".to_string(),
 			PostStatus::Completed,
 		)]);
-		let meta = chat.meta(Text::DEF);
+		let meta = chat.meta(PostText::DEF);
 		meta.response_id
 			.xpect_eq("msg_1nZdL29xx5MUA1yADyHTEsnR8uuvGzszyY");
 		let usage = meta.usage.unwrap();
@@ -923,7 +923,7 @@ data: {"type": "message_stop"}
 			.map(|(kind, _, status)| (kind.clone(), *status))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				(Text::DEF, PostStatus::Completed),
+				(PostText::DEF, PostStatus::Completed),
 				(ToolCall::DEF, PostStatus::Interrupted),
 				(ToolCall::DEF, PostStatus::Interrupted),
 				(ToolOutput::DEF, PostStatus::Interrupted),
@@ -950,7 +950,7 @@ data: {"type": "message_stop"}
 		chat.say(ANN, "one and one?");
 		chat.turn().await;
 		let (kind, text, status) = chat.claude_posts().pop().unwrap();
-		kind.xpect_eq(Text::DEF);
+		kind.xpect_eq(PostText::DEF);
 		text.xpect_eq("");
 		status.xpect_eq(PostStatus::Interrupted);
 	}
@@ -1002,7 +1002,7 @@ data: {"type": "message_stop"}
 		chat.turn().await;
 		chat.claude_posts()
 			.into_iter()
-			.filter(|(kind, ..)| kind == &Text::DEF)
+			.filter(|(kind, ..)| kind == &PostText::DEF)
 			.map(|(_, text, status)| (text, status))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
@@ -1075,7 +1075,7 @@ data: {"type": "message_stop"}
 		chat.say(ANN, "no");
 		chat.turn().await;
 		chat.claude_posts().xpect_eq(vec![
-			(Text::DEF, "Well,".to_string(), PostStatus::Interrupted),
+			(PostText::DEF, "Well,".to_string(), PostStatus::Interrupted),
 			(
 				Refusal::DEF,
 				"This request was declined.".to_string(),
@@ -1199,7 +1199,7 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 				.map(|(kind, _, status)| (kind.clone(), *status))
 				.collect::<Vec<_>>()
 				.xpect_eq(vec![
-					(Text::DEF, PostStatus::Completed),
+					(PostText::DEF, PostStatus::Completed),
 					(ToolCall::DEF, PostStatus::Interrupted),
 					(ToolOutput::DEF, PostStatus::Interrupted),
 					(ResponseError::DEF, PostStatus::Completed),
@@ -1457,10 +1457,10 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 			streamer
 		};
 		for (streamer, kind, said) in [
-			(at("/v1/messages"), Text::DEF, "streamed"),
+			(at("/v1/messages"), PostText::DEF, "streamed"),
 			(
 				at("/v1/messages").without_streaming(),
-				Text::DEF,
+				PostText::DEF,
 				"Start with bounds checks on every copy into a buffer.",
 			),
 			(at("/refused"), ResponseError::DEF, "no such model"),

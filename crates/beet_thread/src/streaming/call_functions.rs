@@ -291,7 +291,7 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread {Sequence}>
-	<CreateActor name="User" kind="User"><Text text="go"/></CreateActor>
+	<CreateActor name="User" kind="User"><PostText text="go"/></CreateActor>
 	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Call{tool:"write-text", arguments:{path:"a.txt", text:"hi"}}]}}>
 		<Router><StoreToolset/></Router>
 	</CreateActor>
@@ -385,7 +385,7 @@ mod test {
 		let source = r#"
 <Router>
 	<Thread {Sequence}>
-		<CreateActor name="User" kind="User"><Text text="go"/></CreateActor>
+		<CreateActor name="User" kind="User"><PostText text="go"/></CreateActor>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}><StoreToolset/></CreateActor>
 	</Thread>
 </Router>

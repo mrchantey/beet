@@ -12,14 +12,14 @@ pub async fn basic_text_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(Actor::user(), children![Text::new(
+		(Actor::user(), children![PostText::new(
 			"complete the sequence: one, two, three, ____"
 		)]),
 		(Actor::agent(), streamer),
 	])
 	.await
 	.into_iter()
-	.find(|post| post.is::<Text>() || post.is::<Refusal>())
+	.find(|post| post.is::<PostText>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.xmap(|said| expect_says(&said, "four"));
@@ -30,12 +30,14 @@ pub async fn streaming_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(Actor::user(), children![Text::new("Count from 1 to 5.")]),
+		(Actor::user(), children![PostText::new(
+			"Count from 1 to 5."
+		)]),
 		(Actor::agent(), streamer),
 	])
 	.await
 	.into_iter()
-	.find(|post| post.is::<Text>() || post.is::<Refusal>())
+	.find(|post| post.is::<PostText>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.is_empty()
@@ -45,17 +47,17 @@ pub async fn streaming_response(
 /// Use a system prompt and verify the response follows it.
 pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 	oneshot(children![
-		(Actor::system(), children![Text::new(
+		(Actor::system(), children![PostText::new(
 			"You are a pirate. Always respond in pirate speak, beginning with 'ahoy'."
 		)]),
-		(Actor::user(), children![Text::new(
+		(Actor::user(), children![PostText::new(
 			"Say hello in exactly 5 words."
 		)]),
 		(Actor::agent(), streamer),
 	])
 	.await
 	.into_iter()
-	.filter(|post| post.is::<Text>() || post.is::<Refusal>())
+	.filter(|post| post.is::<PostText>() || post.is::<Refusal>())
 	.map(|post| post.to_string())
 	.collect::<String>()
 	.xmap(|said| expect_says(&said, "ahoy"));
@@ -81,7 +83,7 @@ pub async fn tool_calling(streamer: impl Component + PostStreamer + Clone) {
 	.into();
 
 	let (name, args) = oneshot(children![
-		(Actor::user(), children![Text::new(
+		(Actor::user(), children![PostText::new(
 			"What's the weather like in San Francisco?"
 		)]),
 		(Actor::agent(), streamer, children![(Router, children![
@@ -151,7 +153,7 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 
 	// Step 1: ask the agent to generate a blue image
 	let posts = oneshot(children![
-		(Actor::user(), children![Text::new(
+		(Actor::user(), children![PostText::new(
 			"Create a solid blue 1x1 pixel image. Return only the image."
 		)]),
 		(Actor::agent(), streamer.clone()),
@@ -494,7 +496,7 @@ impl JoinedThread {
 		assert_answered(answered.iter().map(|post| &**post));
 		answered
 			.iter()
-			.filter(|post| post.is::<Text>() || post.is::<Refusal>())
+			.filter(|post| post.is::<PostText>() || post.is::<Refusal>())
 			.map(|post| post.to_string())
 			.collect()
 	}

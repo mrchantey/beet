@@ -230,7 +230,7 @@ impl Shape {
 
 	/// The thread, the person speaking first.
 	fn template(self) -> String {
-		let system = r#"<CreateActor name="System" kind="System"><Text text="You are a voice assistant on a call. Keep every answer to one short sentence, unless asked for a story, then tell a long one."/></CreateActor>"#;
+		let system = r#"<CreateActor name="System" kind="System"><PostText text="You are a voice assistant on a call. Keep every answer to one short sentence, unless asked for a story, then tell a long one."/></CreateActor>"#;
 		let person = r#"<CreateActor name="Ann" kind="User" {UserInput}/>"#;
 		let voice = format!(
 			r#"RealtimeStreamer{{voice:"marin", microphone:"{}", speaker:"{}"{}}}"#,

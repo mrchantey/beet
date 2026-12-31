@@ -232,7 +232,7 @@ enum RowShape {
 impl RowShape {
 	fn of(post: &LoadedPost) -> Self {
 		match post.as_agent_post() {
-			_ if post.is::<Text>() => Self::Prose,
+			_ if post.is::<PostText>() => Self::Prose,
 			_ if post.is::<ToolCall>() || post.is::<ToolOutput>() => Self::Fold,
 			None => Self::Divider,
 			_ => Self::Plain,
@@ -564,7 +564,7 @@ impl ThreadRowsDraw<'_, '_> {
 						.check_change(editor, thread.id())
 						.is_ok()
 						.then_some(RowControls::Change {
-							edit: post.is::<Text>(),
+							edit: post.is::<PostText>(),
 						}),
 				}
 			});

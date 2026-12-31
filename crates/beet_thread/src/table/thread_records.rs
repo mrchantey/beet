@@ -692,7 +692,7 @@ impl ThreadRecords {
 	/// ```
 	pub fn interruption_note(view: &AuthoredPost) -> Option<String> {
 		(view.post.status() == PostStatus::Interrupted
-			&& view.post.is::<Text>())
+			&& view.post.is::<PostText>())
 		.then(|| {
 			let name = ModelText::name(view.actor.name());
 			match view.post.is_unsaid() {
@@ -1561,7 +1561,7 @@ mod test {
 		let thread = world
 			.spawn((Thread::default(), children![
 				// seed-only actor: hoisted then despawned
-				(Actor::system(), children![Text::new("sys prompt")]),
+				(Actor::system(), children![PostText::new("sys prompt")]),
 				// behavior actor: kept as an ActorRef
 				(Actor::agent(), MockPostStreamer::default()),
 			]))

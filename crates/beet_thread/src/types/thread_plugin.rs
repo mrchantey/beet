@@ -145,8 +145,8 @@ impl Plugin for ThreadPlugin {
 			.register_type::<ActorKind>()
 			.register_type::<Post>()
 			.install_types::<(
-				ContentType<Text>,
-				ContentType<Link>,
+				ContentType<PostText>,
+				ContentType<PostLink>,
 				ContentType<Attachments>,
 				ContentType<Refusal>,
 				ContentType<ResponseError>,

@@ -1,5 +1,5 @@
 //! What a post holds, each kind of content a component of its own
-//! ([`PostContent`]): something said ([`Text`], [`Link`], [`Attachments`]), a
+//! ([`PostContent`]): something said ([`PostText`], [`PostLink`], [`Attachments`]), a
 //! model's [`Refusal`], [`ResponseError`], [`Reasoning`] or [`ToolCall`], a
 //! [`ToolOutput`], or a log of what happened ([`post_log`](super)).
 //!
@@ -32,7 +32,7 @@ use bevy::platform::sync::RwLock;
 /// let post = LoadedPost::new_log(ActorId::USER, ThreadId::now(), &decided).unwrap();
 /// post.is_log().xpect_true();
 /// post.content::<Decided>().xpect_eq(Some(decided));
-/// post.content::<Text>().xpect_none();
+/// post.content::<PostText>().xpect_none();
 /// ```
 pub trait PostContent:
 	LexiconDef + Serialize + serde::de::DeserializeOwned
@@ -124,8 +124,8 @@ static INSTALLED: LazyLock<RwLock<HashMap<DefId, ContentTraits>>> =
 			(T::DEF, T::TYPE)
 		}
 		RwLock::new(HashMap::from_iter([
-			entry::<Text>(),
-			entry::<Link>(),
+			entry::<PostText>(),
+			entry::<PostLink>(),
 			entry::<Attachments>(),
 			entry::<Refusal>(),
 			entry::<ResponseError>(),
@@ -143,7 +143,7 @@ static INSTALLED: LazyLock<RwLock<HashMap<DefId, ContentTraits>>> =
 	});
 
 /// Installs the content `T`: registers its type and what a reader must know
-/// of it, `app.install_types::<ContentType<Text>>()`.
+/// of it, `app.install_types::<ContentType<PostText>>()`.
 pub struct ContentType<T>(core::marker::PhantomData<T>);
 
 impl<T: PostContent + Component + bevy::reflect::GetTypeRegistration>
@@ -191,18 +191,18 @@ macro_rules! post_content {
 
 post_content! {
 	/// Something said.
-	pub struct Text {
+	pub struct PostText {
 		pub text: String,
 	} = ContentTraits::SAID.with_text("text");
 }
 
-impl Text {
+impl PostText {
 	pub fn new(text: impl Into<String>) -> Self { Self { text: text.into() } }
 }
 
 post_content! {
 	/// A link to a file elsewhere.
-	pub struct Link {
+	pub struct PostLink {
 		pub url: String,
 		/// The linked file's media type.
 		pub media_type: MediaType,
@@ -295,7 +295,7 @@ mod test {
 	/// Each content is named by its type, the name a stored post holds.
 	#[beet_core::test]
 	fn content_is_named_by_its_type() {
-		Text::DEF.as_str().xpect_eq("org.beet.thread#text");
+		PostText::DEF.as_str().xpect_eq("org.beet.thread#postText");
 		ToolCall::DEF.as_str().xpect_eq("org.beet.thread#toolCall");
 		Attachments::DEF
 			.as_str()
@@ -307,6 +307,6 @@ mod test {
 	fn unknown_content_is_a_log() {
 		ContentTraits::of(&def_id!("com.example.shop#order"))
 			.xpect_eq(ContentTraits::LOG);
-		ContentTraits::of(&Text::DEF).is_log.xpect_false();
+		ContentTraits::of(&PostText::DEF).is_log.xpect_false();
 	}
 }

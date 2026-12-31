@@ -376,7 +376,7 @@ mod test {
 		let source = format!(
 			r#"
 <Thread {{Sequence}}>
-	<CreateActor name="User" kind="User"><Text text="go"/></CreateActor>
+	<CreateActor name="User" kind="User"><PostText text="go"/></CreateActor>
 	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{script:[{script}]}}}}>
 		<Router>
 			<RouteTool path="eval/grade"/>

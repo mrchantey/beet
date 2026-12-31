@@ -15,7 +15,7 @@ holds it until Ctrl+C; process lifetime belongs to the servers, not the thread.
 		</Route>
 		<Thread bx:ref="thread" {(Sequence, RunThread)}>
 			<CreateActor name="System" kind="System">
-				<Text text="make like a duck and quack"/>
+				<PostText text="make like a duck and quack"/>
 			</CreateActor>
 			<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}/>
 		</Thread>

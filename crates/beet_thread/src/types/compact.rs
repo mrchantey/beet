@@ -902,7 +902,7 @@ pub(crate) mod test {
 		fn scene(compact: &str) -> String {
 			format!(
 				r#"<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-	<CreateActor name="System" kind="System"><Text text="SEED-RULE"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="SEED-RULE"/></CreateActor>
 	<CreateActor name="Ann" kind="User"/>
 	<CreateActor name="Coach" kind="Agent" {{(MockPostStreamer{{custom_response:"ok"}}, {compact})}}/>
 </Thread>"#
@@ -1678,7 +1678,7 @@ pub(crate) mod test {
 	fn scene(template: &str) -> String {
 		format!(
 			r#"<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-	<CreateActor name="System" kind="System"><Text text="SEED-RULE"/></CreateActor>
+	<CreateActor name="System" kind="System"><PostText text="SEED-RULE"/></CreateActor>
 	<CreateActor name="Ann" kind="User"/>
 	<CreateActor name="Coach" kind="Agent" {{(MockPostStreamer{{custom_response:"ok"}}, Compact{{template:Document("{template}"), threshold:200, keep:60}})}}/>
 </Thread>"#

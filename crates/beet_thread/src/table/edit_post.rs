@@ -292,9 +292,9 @@ impl LoadedPost {
 				self.thread()
 			);
 		}
-		if !(self.is::<Text>() || self.is::<Attachments>()) {
+		if !(self.is::<PostText>() || self.is::<Attachments>()) {
 			bevybail!(
-				"the post {id} is a `{}`: only a `Text` or its `Attachments` is changed",
+				"the post {id} is a `{}`: only a `PostText` or its `Attachments` is changed",
 				self.content_label()
 			);
 		}
@@ -501,7 +501,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("only a `Text` or its `Attachments`");
+			.xpect_contains("only a `PostText` or its `Attachments`");
 		// a post still streaming
 		let thread = app.world().get::<Thread>(window).unwrap().id();
 		let streaming =
@@ -539,7 +539,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not edited into a `Text`");
+			.xpect_contains("not edited into a `PostText`");
 		// a branch's inherited post is its parent's
 		let point = PostRef::new(thread, photo.id());
 		let branch = super::test::window(&mut app, root, &[(
@@ -596,7 +596,7 @@ mod test {
 					log.content::<PostEdited>()
 						.unwrap()
 						.was
-						.get_typed::<Text>()
+						.get_typed::<PostText>()
 						.unwrap()
 						.text
 				})

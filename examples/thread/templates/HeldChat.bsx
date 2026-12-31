@@ -9,7 +9,7 @@ the person's turn comes first.
 -->
 <Thread {Sequence}>
 	<CreateActor name="System" kind="System">
-		<Text text="You are a friendly expert. Discuss the topic the person names, briefly."/>
+		<PostText text="You are a friendly expert. Discuss the topic the person names, briefly."/>
 	</CreateActor>
 	<Repeat>
 		<Sequence>

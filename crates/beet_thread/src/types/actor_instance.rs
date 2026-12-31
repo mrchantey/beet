@@ -333,7 +333,7 @@ mod test {
 		let thread = |name: &str, text: &str| {
 			format!(
 				r#"<Thread name="{name}" {{Sequence}}>
-	<CreateActor name="Ann" kind="User"><Text text="{text}"/></CreateActor>
+	<CreateActor name="Ann" kind="User"><PostText text="{text}"/></CreateActor>
 	<Instance document="actors/echo.bsx"/>
 	<Instance document="actors/warrior.bsx"/>
 </Thread>"#
@@ -545,9 +545,9 @@ mod test {
 				"main.bsx",
 				r#"<Thread name="cave" {Sequence}>
 	<CreateActor name="System" kind="System">
-		<Text text="be brief"/>
+		<PostText text="be brief"/>
 		<Instance document="seeds/procedure.md"/>
-		<Text text="be kind"/>
+		<PostText text="be kind"/>
 	</CreateActor>
 </Thread>"#,
 			),

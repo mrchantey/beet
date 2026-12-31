@@ -18,7 +18,7 @@ pub enum AgentPost<'a> {
 	/// Something said that no closer view reads, ie a whole scene or a
 	/// downstream's own component: a document, read as an agent's
 	/// [`ReadDocuments`](crate::prelude::ReadDocuments) says.
-	Document(DocumentView<'a>),
+	Document(RichView<'a>),
 	/// A post its author deleted, a tombstone with nothing to read.
 	Deleted(DeletedView<'a>),
 }
@@ -37,14 +37,14 @@ impl<'a> AgentPost<'a> {
 			return Self::Deleted(DeletedView { post }).xsome();
 		}
 		match post.content_def() {
-			def if def == &Text::DEF => Self::Text(text),
+			def if def == &PostText::DEF => Self::Text(text),
 			def if def == &Refusal::DEF => Self::Refusal(text),
 			def if def == &ResponseError::DEF => Self::Error(text),
 			def if def == &Reasoning::DEF => Self::ReasoningContent(text),
 			def if def == &ReasoningSummary::DEF => {
 				Self::ReasoningSummary(text)
 			}
-			def if def == &Link::DEF => Self::Url(UrlView { post }),
+			def if def == &PostLink::DEF => Self::Url(UrlView { post }),
 			def if def == &Attachments::DEF => Self::Media(MediaView { post }),
 			def if def == &ToolCall::DEF => {
 				Self::FunctionCall(FunctionCallView { post })
@@ -53,7 +53,7 @@ impl<'a> AgentPost<'a> {
 				Self::FunctionCallOutput(FunctionCallOutputView { post })
 			}
 			_ if post.is_log() => return None,
-			_ => Self::Document(DocumentView { post }),
+			_ => Self::Document(RichView { post }),
 		}
 		.xsome()
 	}
@@ -117,7 +117,7 @@ impl AgentPost<'static> {
 		text: impl Into<String>,
 		status: PostStatus,
 	) -> LoadedPost {
-		Self::new_text_of(author, thread, Text::DEF, text, status)
+		Self::new_text_of(author, thread, PostText::DEF, text, status)
 	}
 
 	/// A model's refusal.
@@ -146,7 +146,7 @@ impl AgentPost<'static> {
 		if let Some(stem) = file_stem {
 			body.insert("file_stem", stem);
 		}
-		LoadedPost::from_value(author, thread, Link::DEF, body, status)
+		LoadedPost::from_value(author, thread, PostLink::DEF, body, status)
 	}
 
 	/// A file: its row holds a [`BlobRef`] to `bytes`, which the post holds
@@ -285,11 +285,11 @@ impl<'a> DeletedView<'a> {
 
 /// A post whose content is a document of its own, read by rendering it.
 #[derive(Deref)]
-pub struct DocumentView<'a> {
+pub struct RichView<'a> {
 	post: &'a LoadedPost,
 }
 
-impl<'a> DocumentView<'a> {
+impl<'a> RichView<'a> {
 	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 

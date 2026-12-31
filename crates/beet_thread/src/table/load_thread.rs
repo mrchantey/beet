@@ -1011,7 +1011,7 @@ mod test {
 	async fn resolving_and_opening_write_nothing() {
 		let store = BlobStore::temp();
 		let (mut app, thread) =
-			spawned(&store, mount("threads"), Text::new("be brief"));
+			spawned(&store, mount("threads"), PostText::new("be brief"));
 		opened(&mut app, thread, request(&[]))
 			.await
 			.unwrap()
@@ -1029,7 +1029,7 @@ mod test {
 		let (stored, _) = enter(
 			&store,
 			mount("threads"),
-			Text::new("be brief"),
+			PostText::new("be brief"),
 			request(&[]),
 		)
 		.await
@@ -1040,7 +1040,7 @@ mod test {
 			.unwrap()
 			.len();
 		let (mut app, thread) =
-			spawned(&store, mount("threads"), Text::new("unread"));
+			spawned(&store, mount("threads"), PostText::new("unread"));
 		opened(&mut app, thread, request(&[]))
 			.await
 			.unwrap()
@@ -1110,7 +1110,7 @@ mod test {
 		let (app, thread) = entered(
 			&BlobStore::temp(),
 			mount("threads/{claim}"),
-			Text::new("be brief"),
+			PostText::new("be brief"),
 			request(&[("claim", "per-weekend")]),
 		)
 		.await
@@ -1131,7 +1131,7 @@ mod test {
 		let (first, _) = enter(
 			&store,
 			mount("threads"),
-			Text::new("be brief"),
+			PostText::new("be brief"),
 			request(&[]),
 		)
 		.await
@@ -1175,7 +1175,7 @@ mod test {
 			let (thread, _) = enter(
 				&store,
 				mount("threads/{claim}"),
-				Text::new("hi"),
+				PostText::new("hi"),
 				request(&[("claim", claim)]),
 			)
 			.await
@@ -1196,9 +1196,14 @@ mod test {
 		let mut captures = PathCaptures::new();
 		captures.push("rubric", ["acme".into(), "01-plan".into()]);
 		request.request_parts_mut().set_captures(captures);
-		enter(&store, mount("threads/{rubric}"), Text::new("hi"), request)
-			.await
-			.unwrap();
+		enter(
+			&store,
+			mount("threads/{rubric}"),
+			PostText::new("hi"),
+			request,
+		)
+		.await
+		.unwrap();
 		stored(&store, "threads/acme/01-plan")
 			.await
 			.len()
@@ -1217,7 +1222,7 @@ mod test {
 			enter(
 				&BlobStore::temp(),
 				mount("threads/{claim}"),
-				Text::new("hi"),
+				PostText::new("hi"),
 				request(&[("claim", value)]),
 			)
 			.await
@@ -1237,7 +1242,7 @@ mod test {
 			enter(
 				&store,
 				MountThreadStore::new(fwd_path!("threads")).always_new(),
-				Text::new("hi"),
+				PostText::new("hi"),
 				request(&[]),
 			)
 			.await
@@ -1252,9 +1257,14 @@ mod test {
 	async fn new_and_thread_pick_the_thread() {
 		let store = BlobStore::temp();
 		let enter = async |params: &[(&str, &str)]| {
-			enter(&store, mount("threads"), Text::new("hi"), request(params))
-				.await
-				.map(|(thread, _)| thread.id())
+			enter(
+				&store,
+				mount("threads"),
+				PostText::new("hi"),
+				request(params),
+			)
+			.await
+			.map(|(thread, _)| thread.id())
 		};
 		let first = enter(&[]).await.unwrap();
 		let second = enter(&[("new", "true")]).await.unwrap();
@@ -1279,7 +1289,7 @@ mod test {
 		let (parent, records) = enter(
 			&store,
 			mount("threads"),
-			Text::new("be brief"),
+			PostText::new("be brief"),
 			request(&[]),
 		)
 		.await
@@ -1295,9 +1305,14 @@ mod test {
 			.seed()
 			.xpect_eq(Some(point.post()));
 		// a second entry joins the parent after the branch point
-		enter(&store, mount("threads"), Text::new("unread"), request(&[]))
-			.await
-			.unwrap();
+		enter(
+			&store,
+			mount("threads"),
+			PostText::new("unread"),
+			request(&[]),
+		)
+		.await
+		.unwrap();
 		let (branch, records) = enter(
 			&store,
 			mount("threads"),
@@ -1329,19 +1344,24 @@ mod test {
 	async fn a_branch_is_refused() {
 		let store = BlobStore::temp();
 		let enter_helper = async |store: &BlobStore, path: &str| {
-			enter(store, mount(path), Text::new("hi"), request(&[]))
+			enter(store, mount(path), PostText::new("hi"), request(&[]))
 				.await
 				.unwrap()
 		};
 		let (parent, _) =
-			enter(&store, mount("threads"), Text::new("hi"), request(&[]))
+			enter(&store, mount("threads"), PostText::new("hi"), request(&[]))
 				.await
 				.unwrap();
 		let enter = async |params: &[(&str, &str)]| {
-			enter(&store, mount("threads"), Text::new("hi"), request(params))
-				.await
-				.unwrap_err()
-				.to_string()
+			enter(
+				&store,
+				mount("threads"),
+				PostText::new("hi"),
+				request(params),
+			)
+			.await
+			.unwrap_err()
+			.to_string()
 		};
 		let lost_post = PostRef::new(parent.id(), PostId::now());
 		enter(&[("branch-of", &lost_post.to_string())])

@@ -199,7 +199,7 @@ mod test {
 			children![
 				(
 					Actor::new_with_id(system, "System", ActorKind::System),
-					children![Text::new("be brief")],
+					children![PostText::new("be brief")],
 				),
 				(
 					Actor::new_with_id(agent, "Agent", ActorKind::Agent),
@@ -380,7 +380,7 @@ mod test {
 		let mut app = app();
 		let ephemeral = || {
 			(Thread::default(), Sequence::new(), RunThread, children![
-				(Actor::user(), children![Text::new("hello")]),
+				(Actor::user(), children![PostText::new("hello")]),
 				(Actor::agent(), MockPostStreamer::default()),
 			])
 		};

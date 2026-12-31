@@ -26,7 +26,7 @@
 //!   message, a reasoning step, a tool call, its output, or a log of
 //!   something that happened, which is its content (Posts, below).
 //! - **Seed.** The posts a template opens a new thread with, authored as
-//!   posts beneath its actors, ie `<Text text="be brief"/>`, each credited to
+//!   posts beneath its actors, ie `<PostText text="be brief"/>`, each credited to
 //!   the actor it is beneath. It is written once, by the entry creating the
 //!   thread, as the thread's first posts, and the thread's document names the last
 //!   of them ([`Thread::seed`]); nothing else marks them. A template is built
@@ -107,15 +107,15 @@
 //! {"$type": "org.beet.document",
 //!  "org.beet.ui#docMeta": {"authors": ["../actors/ann"]},
 //!  "org.beet.thread#post": {
-//!    "content": "org.beet.thread#text", "status": "completed"},
-//!  "org.beet.thread#text": {"text": "hi"}}
+//!    "content": "org.beet.thread#postText", "status": "completed"},
+//!  "org.beet.thread#postText": {"text": "hi"}}
 //! ```
 //!
 //! - **Status.** `in_progress` while it streams, then `completed`,
 //!   `interrupted` where an interrupt closed it, or `deleted`.
 //! - **Subject.** The post this one is about: the call an output answers, the
 //!   post edited or deleted, the last post a compaction covers, the post a
-//!   [`Text`], [`Link`] or [`Attachments`] replies to.
+//!   [`PostText`], [`PostLink`] or [`Attachments`] replies to.
 //! - **Origin.** What a post said elsewhere was brought from, ie a chat
 //!   product's message, unique to it and shared by the posts it became
 //!   ([`Post::origin`]), or the call whose tool answers with words from outside
@@ -132,8 +132,8 @@
 //!
 //! | content | its fields | a model reads | a view shows |
 //! | --- | --- | --- | --- |
-//! | [`Text`] | `text` | its text, in its author's role; interrupted, its whole text then a note saying so, empty, the note alone | its text, empty and interrupted `(interrupted)` |
-//! | [`Link`] | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text, on messages a pdf as a document and any other as its url in text | its url |
+//! | [`PostText`] | `text` | its text, in its author's role; interrupted, its whole text then a note saying so, empty, the note alone | its text, empty and interrupted `(interrupted)` |
+//! | [`PostLink`] | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text, on messages a pdf as a document and any other as its url in text | its url |
 //! | [`Attachments`] | `files`, each `blob` and `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it, on messages a png, jpeg, gif or webp image of 10 MB at most once encoded as an image, a pdf as a document, a text file as its text and any other as a line naming it | its media type and size |
 //! | [`Refusal`] | `text` | its text, in its author's role | its text |
 //! | [`ResponseError`] | `text` | its text, in its author's role | its text, as an error |

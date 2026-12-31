@@ -20,7 +20,7 @@ use core::any::TypeId;
 ///
 /// ```bsx
 /// <CreateActor name="System" kind="System">
-/// 	<Text text="be brief"/>
+/// 	<PostText text="be brief"/>
 /// 	<RoutePost path="notes?about={topic}"/>
 /// 	<Instance document="seeds/procedure.md"/>
 /// </CreateActor>
@@ -31,7 +31,7 @@ use core::any::TypeId;
 /// first posts being stored:
 ///
 /// - a post whose entity has an action, ie [`RoutePost`], is what that answers
-///   for the [`ThreadEntry`], an `Action<ThreadEntry, Text>`;
+///   for the [`ThreadEntry`], an `Action<ThreadEntry, PostText>`;
 /// - a document declaring `[Post]` in its frontmatter is its Markdown as
 ///   written, less that.
 #[derive(SystemParam)]
@@ -106,7 +106,7 @@ impl SeedQuery<'_, '_> {
 	#[cfg(feature = "action")]
 	fn writer(&self, entity: Entity) -> Option<SeedWriter> {
 		let (post, named) = self.posts.get(entity).ok()?;
-		if named.content != Text::DEF || post.contains::<Text>() {
+		if named.content != PostText::DEF || post.contains::<PostText>() {
 			None
 		} else if post.contains::<ActionMeta>() {
 			Some(SeedWriter::Action)
@@ -146,10 +146,10 @@ impl SeedQuery<'_, '_> {
 			let post = world.entity(post);
 			let text = match writer {
 				SeedWriter::Action => {
-					post.call::<ThreadEntry, Text>(entry.clone()).await?
+					post.call::<ThreadEntry, PostText>(entry.clone()).await?
 				}
 				SeedWriter::Document(document) => {
-					Text::new(Self::source(&post, &document).await?)
+					PostText::new(Self::source(&post, &document).await?)
 				}
 			};
 			post.insert(text).await?;

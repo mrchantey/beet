@@ -214,7 +214,7 @@ mod test {
 			app.world_mut(),
 			r#"
 <Thread {Sequence}>
-	<CreateActor name="Owner" kind="User"><Text text="go"/></CreateActor>
+	<CreateActor name="Owner" kind="User"><PostText text="go"/></CreateActor>
 	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[
 		Call{tool:"refund", arguments:{order:"42"}},
 		Call{tool:"refund", arguments:{order:"43"}},

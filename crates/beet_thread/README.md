@@ -14,7 +14,7 @@ use beet_thread::prelude::*;
 
 # async_ext::block_on(async {
 let replies = Post::run_oneshot(children![
-	(Actor::user(), children![Text::new("hi")]),
+	(Actor::user(), children![PostText::new("hi")]),
 	(Actor::agent(), MockPostStreamer::default()),
 ])
 .await

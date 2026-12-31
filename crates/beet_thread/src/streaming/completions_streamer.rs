@@ -432,7 +432,7 @@ mod test {
 			..request_test::model()
 		});
 		Post::run_oneshot(children![
-			(Actor::user(), children![Text::new("hi")]),
+			(Actor::user(), children![PostText::new("hi")]),
 			(Actor::agent(), streamer),
 		])
 		.await
@@ -469,7 +469,11 @@ mod test {
 			(value!({}), value!("stop")),
 		])
 		.await
-		.xpect_eq(vec![(Text::DEF, "Hello".into(), PostStatus::Completed)]);
+		.xpect_eq(vec![(
+			PostText::DEF,
+			"Hello".into(),
+			PostStatus::Completed,
+		)]);
 	}
 
 	#[beet_core::test]
@@ -520,7 +524,7 @@ mod test {
 		.map(|(kind, _, status)| (kind, status))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![
-			(Text::DEF, PostStatus::Interrupted),
+			(PostText::DEF, PostStatus::Interrupted),
 			(ToolCall::DEF, PostStatus::Interrupted),
 			(ToolOutput::DEF, PostStatus::Interrupted),
 		]);

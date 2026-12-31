@@ -1855,10 +1855,10 @@ pub(crate) mod thread_store_test {
 					"$type": "org.beet.document",
 					"org.beet.ui#docMeta": {"authors": ["../actors/ann"]},
 					"org.beet.thread#post": {
-						"content": "org.beet.thread#text",
+						"content": "org.beet.thread#postText",
 						"status": "completed"
 					},
-					"org.beet.thread#text": {"text": "when do we plant?"}
+					"org.beet.thread#postText": {"text": "when do we plant?"}
 				}
 			}
 		});

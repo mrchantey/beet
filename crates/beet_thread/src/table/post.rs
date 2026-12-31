@@ -56,7 +56,7 @@ impl Post {
 		}
 	}
 
-	fn default_content() -> DefId { Text::DEF }
+	fn default_content() -> DefId { PostText::DEF }
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -340,7 +340,7 @@ impl LoadedPost {
 	/// ([`ThreadRecords::interruption_note`]).
 	pub fn is_unsaid(&self) -> bool {
 		self.status() == PostStatus::Interrupted
-			&& self.is::<Text>()
+			&& self.is::<PostText>()
 			&& self.text().is_none_or(str::is_empty)
 	}
 
@@ -751,10 +751,10 @@ mod test {
 			PostStatus::Completed,
 		);
 		let mut record = post.to_record(None).unwrap();
-		record.remove(&Text::DEF).unwrap();
+		record.remove(&PostText::DEF).unwrap();
 		PostComponents::read(&record)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("org.beet.thread#text");
+			.xpect_contains("org.beet.thread#postText");
 	}
 }

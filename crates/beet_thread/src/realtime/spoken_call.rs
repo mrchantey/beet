@@ -160,7 +160,7 @@ impl SaidPost {
 	/// Whether a person said it.
 	pub fn is_person(&self) -> bool { self.author_kind == ActorKind::User }
 	/// Whether it is said text, rather than a tool call or its output.
-	pub fn is_text(&self) -> bool { self.content == Text::DEF }
+	pub fn is_text(&self) -> bool { self.content == PostText::DEF }
 	/// How many words it holds.
 	pub fn words(&self) -> usize { self.text.split_whitespace().count() }
 	/// Whether it was said in full.

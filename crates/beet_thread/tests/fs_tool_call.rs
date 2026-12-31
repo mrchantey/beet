@@ -37,7 +37,7 @@ fn main() {
 					Sequence::new(),
 					BypassErrors(ChildError::NO_ACTION),
 					children![
-						(Actor::system(), children![Text::new(PROMPT)]),
+						(Actor::system(), children![PostText::new(PROMPT)]),
 						(
 							Actor::new("Tester", ActorKind::Agent).unwrap(),
 							OpenAiProvider::gpt_5_4_mini(),

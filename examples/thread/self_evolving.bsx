@@ -18,7 +18,7 @@ run is finite, so the transcript settles and the terminal holds it until Ctrl+C.
 		<RepeatTimes total_times=10 {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, FsStore{path:"target/examples/self_evolving"})}>
 				<CreateActor name="System" kind="System">
-					<Text text="
+					<PostText text="
 You are a self-evolving agent whose only memory is a persistent blob store.
 Each turn, evolve your own knowledge base in small, concrete steps:
 
