@@ -100,6 +100,24 @@
 //! and prints the seed and the simplest failing input it finds, which then
 //! becomes a test of its own. `BEET_PROPTEST_CASES` sets how many inputs each
 //! rule is checked against.
+//!
+//! To check a rule over a type of your own, implement
+//! [`Arbitrary`](property::Arbitrary) for it, building it from the leaves and
+//! offering simpler versions to [`shrink`](property::Arbitrary::shrink) so a
+//! failure cuts down to a small case. A newtype keeps the impl local:
+//!
+//! ```rust,ignore
+//! #[derive(Clone, Debug)]
+//! struct Name(String);
+//! impl Arbitrary for Name {
+//!     fn arbitrary(source: &mut PropGen) -> Self {
+//!         Self(String::arbitrary(source))
+//!     }
+//!     fn shrink(&self) -> Vec<Self> {
+//!         self.0.shrink().into_iter().map(Self).collect()
+//!     }
+//! }
+//! ```
 
 mod matchers;
 pub use matchers::*;

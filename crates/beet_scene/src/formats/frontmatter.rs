@@ -706,6 +706,108 @@ mod test {
 		FrontmatterBlock::parse("{}", MediaType::Json).xpect_err();
 	}
 
+	/// Stands in for a frontmatter component with toml-safe fields, generated
+	/// at random for the round-trip property below.
+	#[derive(
+		Debug,
+		Default,
+		Clone,
+		PartialEq,
+		Component,
+		Reflect,
+		LexiconDef,
+		serde::Serialize,
+		serde::Deserialize,
+	)]
+	#[reflect(Component, Default, Frontmatter)]
+	struct Props {
+		name: Option<SmolStr>,
+		count: u32,
+		flag: bool,
+		tags: Vec<SmolStr>,
+	}
+
+	impl Arbitrary for Props {
+		fn arbitrary(source: &mut PropGen) -> Self {
+			Self {
+				name: Option::<SmolStr>::arbitrary(source),
+				count: u32::arbitrary(source),
+				flag: bool::arbitrary(source),
+				tags: Vec::<SmolStr>::arbitrary(source),
+			}
+		}
+		fn shrink(&self) -> Vec<Self> {
+			let mut out = Vec::new();
+			if self.name.is_some() {
+				out.push(Self {
+					name: None,
+					..self.clone()
+				});
+			}
+			if self.count != 0 {
+				out.push(Self {
+					count: 0,
+					..self.clone()
+				});
+			}
+			if self.flag {
+				out.push(Self {
+					flag: false,
+					..self.clone()
+				});
+			}
+			if !self.tags.is_empty() {
+				out.push(Self {
+					tags: Vec::new(),
+					..self.clone()
+				});
+			}
+			out
+		}
+	}
+
+	/// A document's TOML front matter read, written and read again is the same:
+	/// an arbitrary frontmatter component, written as the toml block a document
+	/// leads with and read back off a fresh root, is the component it started
+	/// as. A field at its default is left out of the block and read back as the
+	/// default, so every value round-trips, the strings carrying the control
+	/// and bidirectional characters the char generator bites with. Where toml
+	/// cannot hold a value it refuses the write, which the rule passes over: a
+	/// limit of the format, not a fault in the round-trip.
+	#[beet_core::test]
+	fn toml_front_matter_read_written_and_read_is_the_same()
+	-> Result<(), String> {
+		check(|props: &Props| {
+			let mut app = App::new();
+			app.add_plugins(ScenePlugin).register_type::<Props>();
+			let world = app.world_mut();
+			let entity = world.spawn(props.clone()).id();
+			let Ok(block) = FrontmatterBlock::write(
+				world,
+				entity,
+				&"DocMeta".into(),
+				&MediaType::Toml,
+			) else {
+				return;
+			};
+			let read = match block {
+				Some(block) => {
+					let components = FrontmatterBlock::extract(&block)
+						.unwrap()
+						.unwrap()
+						.components(&DocParsers::of(world))
+						.unwrap();
+					let registry = world.resource::<AppTypeRegistry>().read();
+					BodyComponents::get::<Props>(&components, &registry)
+						.unwrap()
+						.unwrap_or_default()
+				}
+				None => Props::default(),
+			};
+			read.xpect_eq(props.clone());
+		})
+	}
+
 	/// A date writes back at the precision it was authored, in each format,
 	/// so an authored `2016` never becomes a day or a number.
 	#[beet_core::test]
