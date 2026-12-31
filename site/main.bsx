@@ -238,9 +238,10 @@ tearing down stays per stack (`site/destroy`).
 `beet.org` and `pete.beet.org` are atproto (Bluesky) handles because
 `_atproto.<handle>` holds a `did=` TXT record, and that record is the WHOLE of
 a handle's infrastructure: the accounts live on bsky.social and keep their dids
-across every rename. Each account is declared once, as a top-level
-`<AtprotoAccount/>` outside every `bx:cfg`, since both the served site and the
-deploy verbs read them, and they are plain data in every build.
+across every rename. Each is described by its actor document, `actors/beet.md`
+and `actors/pete.md`, which holds its handle and did, and is named by one
+top-level `<AtprotoAccount/>` outside every `bx:cfg`, since both the served site
+and the deploy verbs read them, and they are plain data in every build.
 `<Route path="social">` holds the handles as their own
 `<Stack name="beet-social">`, since they share nothing with the site but the
 zone: no compute, no region, one record per account its
@@ -527,12 +528,12 @@ binary serves the records and the comments (`atproto`).
 	     confidential client this site serves (`client`, its key in
 	     `BEET_ORG_CLIENT_KEY`); `pete.beet.org` reposts every
 	     announcement it authored. -->
-	<AtprotoAccount bx:ref="beet_org" handle="beet.org"
-		did="did:plc:vgxy56shhs3t3b2mu2avizjf" display_name="Beet"
+	<AtprotoAccount bx:ref="beet_org" actor="actors/beet.md"
+		display_name="Beet"
 		secret="BEET_ORG_OAUTH" session_store="User"
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
-	<AtprotoAccount bx:ref="pete" handle="pete.beet.org"
-		did="did:plc:hnv7bd4gtxrf7iigjo22qukp" display_name="Pete Hayman"
+	<AtprotoAccount bx:ref="pete" actor="actors/pete.md"
+		display_name="Pete Hayman"
 		secret="PETE_BEET_ORG_OAUTH" session_store="User" auto_repost=true
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
 	<!-- the ssh terminal presents the host key `$entity:ssh_host_key` declares: the
