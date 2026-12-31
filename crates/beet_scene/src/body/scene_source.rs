@@ -380,12 +380,51 @@ mod test {
 			"a.xml",
 			MediaBytes::new_str(MediaType::Xml, "<a>\n  <b>\n</a>"),
 		)
-		.xpect_starts_with("a.xml:3:");
+		.xpect_starts_with("a.xml:2:3: `<b>` is never closed");
 		// a document read with no path names the place alone
 		BsxParser::body(&ScenePlugin::world(), "<main>\n<Slot/></main>")
 			.unwrap_err()
 			.to_string()
 			.xpect_starts_with("2:1: `<Slot>`");
+	}
+
+	/// Markup in mdx is bsx, so its tags pair, and in markdown html, where one
+	/// closes with the prose it is in.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	fn mdx_pairs_its_tags() {
+		let mdx = |source: &str| {
+			refused("a.mdx", MediaBytes::new_str(MediaType::Mdx, source))
+		};
+		// open to the end of the page, and past the prose it began in
+		mdx("# Hi\n\n<div>\n\nprose\n")
+			.xpect_starts_with("a.mdx:3:1: `<div>` is never closed");
+		mdx("- a <b>bold\n- next\n")
+			.xpect_starts_with("a.mdx:1:5: `<b>` is never closed");
+		mdx("<main>\n\n<div>\n\nprose\n\n</main>\n").xpect_starts_with(
+			"a.mdx:3:1: `<div>` is never closed: `</main>` closes a tag",
+		);
+		// closing nothing, by a mistyped name or none
+		mdx("<div>\n\nprose\n\n</dvi>\n")
+			.xpect_starts_with("a.mdx:5:1: `</dvi>` closes no open tag");
+		mdx("some prose</b> here\n")
+			.xpect_starts_with("a.mdx:1:11: `</b>` closes no open tag");
+		// the paragraph's end is not the tag's
+		mdx("<div>\n\nprose</div>\n")
+			.xpect_starts_with("a.mdx:3:6: `</div>` is within a `<p>`");
+		for source in [
+			"<div>\n\n*prose*\n\n- <b>a</b>\n\n</div>\n",
+			"some <b>bold *and*</b> prose<br>\n",
+		] {
+			ScenePlugin::parsers()
+				.body(&MediaBytes::new_str(MediaType::Mdx, source))
+				.unwrap();
+		}
+		for source in ["<div>\n\nprose\n", "a <b>bold\n", "prose</b>\n"] {
+			ScenePlugin::parsers()
+				.body(&MediaBytes::new_markdown(source))
+				.unwrap();
+		}
 	}
 
 	#[cfg(feature = "markdown")]

@@ -60,9 +60,6 @@ impl<'a> Cursor<'a> {
 		&self.source[start..end]
 	}
 
-	/// The byte offset the range ends at.
-	pub fn end(&self) -> usize { self.end }
-
 	/// Read the whole of a nested cursor by `read`, its error placed: a
 	/// remainder past trailing whitespace is refused rather than dropped.
 	pub fn read<T>(

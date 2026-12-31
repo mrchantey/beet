@@ -536,7 +536,10 @@ impl<'a> MdTreeBuilder<'a> {
 			}
 			Event::End(TagEnd::HtmlBlock) => self.in_html_block = false,
 			Event::Html(_) if self.in_html_block => {}
-			Event::End(_) => self.handle_end(),
+			Event::End(_) => {
+				self.check_closed()?;
+				self.handle_end()
+			}
 			Event::Text(text) => {
 				if self.in_metadata {
 					// accumulate metadata text
@@ -1001,7 +1004,9 @@ impl<'a> MdTreeBuilder<'a> {
 						self.push(frame);
 					}
 				}
-				BsxFragmentToken::Close { tag } => self.pop_named(tag, &span),
+				BsxFragmentToken::Close { tag } => {
+					self.pop_named(tag, &span)?
+				}
 				BsxFragmentToken::Text(text) => {
 					self.push_leaf(text_node(text, span))
 				}
@@ -1040,10 +1045,55 @@ impl<'a> MdTreeBuilder<'a> {
 		self.pop();
 	}
 
+	/// Refuse a tag markup left open here, where its dialect
+	/// [pairs](BsxParseConfig::pairs_tags) its tags.
+	fn check_closed(&self) -> Result {
+		match self
+			.stack
+			.last()
+			.filter(|frame| frame.embedded && self.fragment.markup.pairs_tags())
+		{
+			Some(frame) => {
+				Err(OpenTag::new(frame.name, frame.span.clone()).never_closed())
+			}
+			None => Ok(()),
+		}
+	}
+
+	/// Check that a closing tag `name` at `close` closes the last tag markup
+	/// opened, which the prose around it may not be within.
+	fn check_close(&self, name: &str, close: &SourceSpan) -> Result {
+		let prose = self
+			.stack
+			.iter()
+			.rposition(|frame| !frame.embedded)
+			.unwrap_or(0);
+		let open = self.stack[prose + 1..]
+			.iter()
+			.map(|frame| OpenTag::new(frame.name, frame.span.clone()))
+			.collect::<Vec<_>>();
+		// markup opened around a block of prose is never closed inside it
+		let around = self.stack[..prose]
+			.iter()
+			.any(|frame| frame.embedded && frame.name == name);
+		if open.is_empty() && around {
+			return Err(close.locate(bevyhow!(
+				"`</{name}>` is within a `<{}>` that its opening tag is \
+				 outside of: leave a blank line before it",
+				self.stack[prose].name
+			)));
+		}
+		OpenTag::check_close(&open, name, close.clone())
+	}
+
 	/// Pop the top frame only when its tag matches `name`, building its element
-	/// and appending it to the parent. A mismatched close tag is ignored so a
-	/// stray `</p>` cannot unwind the surrounding markdown structure.
-	fn pop_named(&mut self, name: &str, close: &SourceSpan) {
+	/// and appending it to the parent. In html a mismatched close tag is
+	/// ignored, so a stray `</p>` cannot unwind the surrounding markdown
+	/// structure, and in bsx refused.
+	fn pop_named(&mut self, name: &str, close: &SourceSpan) -> Result {
+		if self.fragment.markup.pairs_tags() {
+			self.check_close(name, close)?;
+		}
 		let matches = self.stack.len() > 1
 			&& self
 				.stack
@@ -1055,6 +1105,7 @@ impl<'a> MdTreeBuilder<'a> {
 			}
 			self.pop();
 		}
+		Ok(())
 	}
 
 	/// Try to find a substring within the source slice, returning a
@@ -1161,6 +1212,7 @@ impl<'a> MdTreeBuilder<'a> {
 
 	/// Consume the builder and produce the final result.
 	fn finish(mut self) -> Result<MarkdownTree> {
+		self.check_closed()?;
 		// Drain any unclosed elements
 		while self.stack.len() > 1 {
 			self.pop();

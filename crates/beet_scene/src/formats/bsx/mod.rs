@@ -25,7 +25,11 @@
 //! entities; text becomes a [`Value`]. A `{..}` block in text position is the
 //! value grammar: a `{literal}` lowers to a [`Value`], a `{$scheme:address}`
 //! binding to its reactive sync components. `<script>` and `<style>` read
-//! their body as raw text, HTML's own rule. An uppercase tag or a spread
+//! their body as raw text, HTML's own rule. Every tag but a void one, ie `<br>`,
+//! is closed by its own name, and one that is not refuses the document at the
+//! line to mend ([`OpenTag`]), where HTML lets a `</p>` be left out: a tag here
+//! may be a route or a server, which a missing close would move into another.
+//! An uppercase tag or a spread
 //! nothing is registered under is not an error:
 //! it is held with its value in the entity's [`Unregistered`] and, for
 //! a tag, builds its children anyway, so a lean binary loads the same document

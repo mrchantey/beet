@@ -10,11 +10,13 @@
 mod ast;
 mod cursor;
 mod fragment;
+mod open_tag;
 mod parse;
 mod span;
 mod value;
 
 pub use ast::*;
 pub use fragment::*;
+pub use open_tag::*;
 pub use parse::*;
 pub use span::*;

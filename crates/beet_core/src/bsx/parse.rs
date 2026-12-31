@@ -12,6 +12,7 @@
 
 use super::ast::*;
 use super::cursor::Cursor;
+use super::open_tag::OpenTag;
 use super::span::*;
 use super::value::*;
 use crate::prelude::*;
@@ -32,17 +33,19 @@ pub enum MarkupDialect {
 	/// spreads) and `bx:` directives. Where the two collide BSX's reading
 	/// wins: a `{` in text opens an expression, and an unquoted attribute
 	/// value is always one (`align=Center`), so HTML's unquoted string
-	/// (`charset=utf-8`) is refused and must be quoted.
+	/// (`charset=utf-8`) is refused and must be quoted. Every tag but a void
+	/// one is closed, by its own name, where HTML lets a `</p>` be left out.
 	#[default]
 	Bsx,
 	/// HTML: the BSX surface disabled, so lowercase tags, string attributes,
-	/// text and comments, with void and raw text elements as HTML has them.
+	/// text and comments, with void and raw text elements as HTML has them. A
+	/// closing tag may be left out, any one closing whatever is open.
 	Html,
 	/// XML: HTML's markup read exactly as written. Tags keep their case and
 	/// may carry a `.`, no element is void or raw text, whitespace is kept
 	/// wherever it falls, a literal tab or line break in an attribute value
-	/// is the space the specification normalizes it to, and a closing tag
-	/// must close the element it names.
+	/// is the space the specification normalizes it to, and every tag is
+	/// closed by its own name.
 	Xml,
 }
 
@@ -80,6 +83,8 @@ impl BsxParseConfig {
 	}
 	/// Whether the BSX surface is enabled.
 	pub fn is_bsx(&self) -> bool { self.dialect == MarkupDialect::Bsx }
+	/// Whether every tag must be closed by its own name, all but HTML's.
+	pub fn pairs_tags(&self) -> bool { self.dialect != MarkupDialect::Html }
 	/// Whether markup is read as XML.
 	pub fn is_xml(&self) -> bool { self.dialect == MarkupDialect::Xml }
 }
@@ -113,18 +118,15 @@ impl BsxNode {
 		let mut cursor = Cursor::new(source);
 		// a byte order mark announces the encoding, it is no content
 		cursor.eat("\u{FEFF}");
-		let nodes = parse_nodes(&mut cursor, config, None);
+		let nodes = parse_nodes(&mut cursor, config, &mut Vec::new());
 		let mut nodes = cursor.locate(nodes)?;
-		match config.is_xml() {
-			// xml keeps every character, and a stray closing tag is malformed
-			true if !cursor.is_eof() => {
-				return cursor.locate(Err(bevyhow!(
-					"a closing tag at {} closes no open element",
-					cursor.offset()
-				)));
-			}
-			true => {}
-			false => normalize_whitespace(&mut nodes),
+		// a closing tag with nothing open ends the run
+		if config.pairs_tags() && !cursor.is_eof() {
+			take_close(&mut cursor, config, &[])?;
+		}
+		// xml keeps every character
+		if !config.is_xml() {
+			normalize_whitespace(&mut nodes);
 		}
 		Ok(nodes)
 	}
@@ -182,38 +184,44 @@ fn normalize_whitespace(nodes: &mut Vec<BsxNode>) {
 	}
 }
 
-/// Parse a run of sibling nodes until EOF or the matching `</close_tag>`.
+/// Parse a run of sibling nodes until EOF or a closing tag, which is its
+/// caller's to read, `open` being the tags they are within.
 fn parse_nodes(
 	cursor: &mut Cursor,
 	config: &BsxParseConfig,
-	close_tag: Option<&str>,
+	open: &mut Vec<OpenTag>,
 ) -> Result<Vec<BsxNode>> {
 	let mut nodes = Vec::new();
-	loop {
-		if cursor.is_eof() {
-			break;
-		}
-		// a closing tag for our parent ends this run.
-		if let Some(tag) = close_tag {
-			if cursor.starts_with("</") {
-				let mut probe = cursor.nested(cursor.offset()..cursor.end());
-				probe.eat("</");
-				probe.skip_ws();
-				let name = probe.take_while(|ch| is_name_char(ch, config));
-				if name == tag {
-					break;
-				}
-			}
-		}
-		if cursor.starts_with("</") {
-			// a stray closing tag with no open: stop, let the caller handle it.
-			break;
-		}
-		if let Some(node) = parse_node(cursor, config)? {
+	while !cursor.is_eof() && !cursor.starts_with("</") {
+		if let Some(node) = parse_node(cursor, config, open)? {
 			nodes.push(node);
 		}
 	}
 	Ok(nodes)
+}
+
+/// Take the closing tag here, checked to close the last of `open` in a dialect
+/// that [pairs](BsxParseConfig::pairs_tags) its tags.
+fn take_close(
+	cursor: &mut Cursor,
+	config: &BsxParseConfig,
+	open: &[OpenTag],
+) -> Result {
+	let start = cursor.offset();
+	cursor.eat("</");
+	cursor.skip_ws();
+	let tag = cursor.take_while(|ch| is_name_char(ch, config));
+	if config.pairs_tags() {
+		OpenTag::check_close(open, tag, cursor.span(start))?;
+	}
+	cursor.skip_ws();
+	if !cursor.eat(">") && config.pairs_tags() {
+		return Err(SourceError::located(
+			bevyhow!("expected `>` to end the closing tag `</{tag}>`"),
+			start,
+		));
+	}
+	Ok(())
 }
 
 /// Parse a single node: comment, CDATA section, processing instruction,
@@ -221,6 +229,7 @@ fn parse_nodes(
 fn parse_node(
 	cursor: &mut Cursor,
 	config: &BsxParseConfig,
+	open: &mut Vec<OpenTag>,
 ) -> Result<Option<BsxNode>> {
 	let start = cursor.offset();
 	let spanned = |cursor: &Cursor, text: &str| {
@@ -261,7 +270,7 @@ fn parse_node(
 		return Ok(Some(BsxNode::Doctype(spanned(cursor, value))));
 	}
 	if cursor.starts_with("<") {
-		return parse_element(cursor, config).map(Some);
+		return parse_element(cursor, config, open).map(Some);
 	}
 	// a text-position `{..}` block, only in BSX mode.
 	if config.is_bsx() && cursor.peek() == Some('{') {
@@ -301,10 +310,11 @@ fn parse_text_block(cursor: &mut Cursor) -> Result<BsxNode> {
 	Ok(BsxNode::Expr(Spanned::new(expr, cursor.span(start))))
 }
 
-/// Parse a `<tag ..>..</tag>` or `<tag ../>` element.
+/// Parse a `<tag ..>..</tag>` or `<tag ../>` element within `open`.
 fn parse_element(
 	cursor: &mut Cursor,
 	config: &BsxParseConfig,
+	open: &mut Vec<OpenTag>,
 ) -> Result<BsxNode> {
 	let start = cursor.offset();
 	cursor.eat("<");
@@ -344,6 +354,8 @@ fn parse_element(
 		}));
 	}
 
+	open.push(OpenTag::new(tag.as_str(), cursor.span(start)));
+
 	// raw-text elements (script/style) take their content verbatim; xml has
 	// none, a `<script>` there being markup like any other element.
 	let children = if !config.is_xml()
@@ -361,25 +373,16 @@ fn parse_element(
 		}
 		kids
 	} else {
-		parse_nodes(cursor, config, Some(&tag))?
+		parse_nodes(cursor, config, open)?
 	};
 
-	// consume the matching close tag if present; xml requires it.
+	// html lets an element end with the document
 	if cursor.starts_with("</") {
-		cursor.eat("</");
-		cursor.skip_ws();
-		let closed = cursor.take_while(|ch| is_name_char(ch, config));
-		if config.is_xml() && closed != tag {
-			bevybail!("`<{tag}>` is closed by `</{closed}>`");
-		}
-		cursor.skip_ws();
-		cursor.eat(">");
-	} else if config.is_xml() {
-		return Err(SourceError::located(
-			bevyhow!("`<{tag}>` is never closed"),
-			start,
-		));
+		take_close(cursor, config, open)?;
+	} else if let Some(tag) = open.last().filter(|_| config.pairs_tags()) {
+		return Err(tag.never_closed());
 	}
+	open.pop();
 
 	Ok(BsxNode::Element(BsxElement {
 		tag,
@@ -916,12 +919,69 @@ mod test {
 		BsxNode::parse_document("<a><b></a>", &BsxParseConfig::xml())
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`<b>` is closed by `</a>`");
+			.xpect_contains("`<b>` is never closed");
 		BsxNode::parse_document("<a>", &BsxParseConfig::xml())
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("never closed");
 		BsxNode::parse_document("<a/></b>", &BsxParseConfig::xml()).xpect_err();
+	}
+
+	/// BSX refuses a tag closed by nothing and one closing nothing, at the
+	/// line to mend.
+	///
+	/// REGRESSION: a missing `</p>` moved the next page into the one before,
+	/// and `</Ruter>` closed a `<Router>`, both without a word.
+	#[crate::test]
+	fn bsx_mode_pairs_its_tags() {
+		let refused = |source: &str| {
+			let (offset, error) = SourceError::split(
+				BsxNode::parse_document(source, &BsxParseConfig::bsx())
+					.unwrap_err(),
+			);
+			let line =
+				source[..offset.unwrap() as usize].matches('\n').count() + 1;
+			(line, error.to_string())
+		};
+		// the line of the paragraph, not of the route's end
+		let (line, message) = refused(
+			"<Router>\n<Route>\n<p>front\n</Route>\n<Route>\n<p>next</p>\n</Route>\n</Router>",
+		);
+		line.xpect_eq(3);
+		message
+			.xpect_contains("`<p>` is never closed: `</Route>` closes a tag");
+		let (line, message) = refused("<Router>\n<Route/>\n</Ruter>");
+		line.xpect_eq(3);
+		message.xpect_contains("`</Ruter>` closes no open tag");
+		refused("<a>\n<p>\n</a>").0.xpect_eq(2);
+		refused("<a/>\n<script>\nlet a = 1;\n").0.xpect_eq(2);
+		let (line, message) = refused("<a/>\n</b>\n<c/>");
+		line.xpect_eq(2);
+		message.xpect_contains("`</b>` closes no open tag");
+		// a void element holds nothing, so nothing closes it
+		refused("<div>\n<input></input>\n</div>").0.xpect_eq(2);
+		refused("<a>\n</a\n<b/>").0.xpect_eq(2);
+		// what pairs still reads, a literal closed by its type's name
+		BsxNode::parse_document(
+			"<p>a<br>b</p><LogLike::Message(\"hi\")>c</LogLike>",
+			&BsxParseConfig::bsx(),
+		)
+		.unwrap()
+		.len()
+		.xpect_eq(2);
+	}
+
+	/// HTML leaves a closing tag out, and any one closes whatever is open.
+	#[crate::test]
+	fn html_mode_leaves_closes_out() {
+		let count = |source: &str| {
+			BsxNode::parse_document(source, &BsxParseConfig::html())
+				.unwrap()
+				.len()
+		};
+		count("<p>one").xpect_eq(1);
+		count("<div><p>one</div>").xpect_eq(1);
+		count("<div>one</dvi><p>two").xpect_eq(2);
 	}
 
 	/// HTML decodes an attribute's references, so a renderer escaping it on

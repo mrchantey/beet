@@ -245,7 +245,7 @@ mod test {
 		let source = r#"
 <Thread>
 	<Actor kind="Agent" {ModelStreamer{provider:Ollama, instructions:"be terse"}}/>
-</div>
+</Thread>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();
 		app.world_mut().flush();
