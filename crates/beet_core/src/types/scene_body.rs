@@ -142,6 +142,11 @@ impl PartialEq for SceneBody {
 	}
 }
 
+/// The component a document that is a scene holds it as.
+impl LexiconDef for SceneBody {
+	const DEF: DefId = Self::DEF;
+}
+
 impl SceneBody {
 	/// The def a scene body is as an atproto lexicon object, the `$type` a
 	/// structured document carries to say it is one.

@@ -53,6 +53,9 @@
 //! space with the tables its package designates `SyncTableStore`
 //! (`LayerSync`).
 //!
+//! A package's documents are one tree of paths over any of these, a
+//! `DocStore` (`document`).
+//!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
 //! insert hooks derive the type-erased currency of what they hold: a
@@ -214,6 +217,12 @@ pub use store_provider::*;
 pub use store_ref::*;
 #[cfg(feature = "json")]
 pub use table::*;
+// a package's documents, one tree of paths whatever backs each folder: rows
+// as above, what is too large for one a postcard blob.
+#[cfg(all(feature = "json", feature = "postcard"))]
+mod document;
+#[cfg(all(feature = "json", feature = "postcard"))]
+pub use document::*;
 // the Worker runtime's ambient env and request conversions, shared by the R2
 // blob store and the Durable Object table store, and its secret bindings
 #[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]

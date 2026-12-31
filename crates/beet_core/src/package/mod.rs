@@ -41,6 +41,9 @@
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`],
 //!   and [`PatchRecord`], one stored edit to a scene, a branch's copied
 //!   onto its package record as [`KeptPatches`]
+//! - a document as a store keeps one, [`DocumentRecord`], its largest
+//!   components [`Spilled`] to blobs, and as code reads it,
+//!   [`LoadedDocument`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out, and
 //!   [`DerivedFolders`], the folders its derivations write into
 //!   ([`DerivedOutput`]), which every listing holds however the
@@ -87,6 +90,8 @@ mod collection;
 mod compile_warnings;
 #[cfg(feature = "serde")]
 mod derived_folders;
+#[cfg(feature = "serde")]
+mod document;
 #[cfg(feature = "serde")]
 mod entry_user_store;
 #[cfg(feature = "serde")]
@@ -150,6 +155,8 @@ pub use collection::*;
 pub use compile_warnings::*;
 #[cfg(feature = "serde")]
 pub use derived_folders::*;
+#[cfg(feature = "serde")]
+pub use document::*;
 #[cfg(feature = "serde")]
 pub use entry_user_store::*;
 #[cfg(feature = "serde")]

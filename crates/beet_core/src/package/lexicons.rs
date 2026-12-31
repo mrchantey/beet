@@ -14,11 +14,11 @@ impl LexiconSet {
 	/// rehearsal's `beetmania.beet.org` for the same lexicons as
 	/// `org.beet.beetmania.*`.
 	///
-	/// Each record collection of design item 86 with every component it
-	/// names, [`FolderRecord`]'s, [`PatchRecord`]'s, [`UpstreamRecord`]'s,
-	/// [`AuthorizationRecord`]'s, [`MovedRecord`]'s, [`ActiveRuntimeRecord`]'s
-	/// and [`RuntimeCopyRecord`]'s,
-	/// the scene body a standard site document's `content` carries inline
+	/// Each record of a package with every component it names, a
+	/// [`DocumentRecord`]'s among them, [`FolderRecord`]'s,
+	/// [`PatchRecord`]'s, [`UpstreamRecord`]'s, [`AuthorizationRecord`]'s,
+	/// [`MovedRecord`]'s, [`ActiveRuntimeRecord`]'s and
+	/// [`RuntimeCopyRecord`]'s, the scene body a standard site document's `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
 	/// writes a float as, the [`LexiconShape`] a lexicon says more by, and
 	/// the two space types, a package's
@@ -55,6 +55,7 @@ impl LexiconSet {
 		set.insert_record::<SceneRecord>()?;
 		set.insert_record::<EntityRecord>()?;
 		set.insert_record::<HomeRecord>()?;
+		set.insert_record::<DocumentRecord>()?;
 		set.insert_collection(
 			&FolderRecord::COLLECTION,
 			"any",
@@ -106,6 +107,7 @@ impl LexiconSet {
 					SceneRecord::COLLECTION,
 					FolderRecord::COLLECTION,
 					EntityRecord::COLLECTION,
+					DocumentRecord::COLLECTION,
 					PatchRecord::COLLECTION,
 					UpstreamRecord::COLLECTION,
 					AuthorizationRecord::COLLECTION,

@@ -642,6 +642,24 @@ mod test {
 		table_test::run(TableStore::new(store)).await;
 	}
 
+	/// Documents in one database, and each folder of them in its own.
+	#[cfg(feature = "postcard")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn documents() {
+		use crate::store::document::doc_test;
+		for partition in [DocPartition::Whole, DocPartition::Child] {
+			let (_dir, store) = temp_store();
+			doc_test::run_all(DocStore::new(
+				TableDocStore::new(
+					TableStore::new(store),
+					DocBlobs::Store(BlobStore::temp()),
+				)
+				.with_partition(partition),
+			))
+			.await;
+		}
+	}
+
 	/// An operation begun and never polled again, ie by a task of a world
 	/// nobody is updating, holds up no other, of its own database nor of
 	/// another.

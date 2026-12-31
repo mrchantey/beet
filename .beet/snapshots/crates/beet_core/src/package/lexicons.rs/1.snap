@@ -2035,6 +2035,15 @@
       ],
       "type": "object"
     },
+    "spilled": {
+      "org.beet.core#shape": {
+        "values": {
+          "type": "blob"
+        }
+      },
+      "properties": {},
+      "type": "object"
+    },
     "typeSchemas": {
       "org.beet.core#shape": {
         "values": {
@@ -2046,6 +2055,25 @@
     }
   },
   "id": "org.beet.core",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
+          "org.beet.core#spilled": {
+            "ref": "org.beet.core#spilled",
+            "type": "ref"
+          }
+        },
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.document",
   "lexicon": 1
 }
 {
@@ -2911,6 +2939,7 @@
         "org.beet.scene",
         "org.beet.folder",
         "org.beet.entity",
+        "org.beet.document",
         "org.beet.patch",
         "org.beet.upstream",
         "org.beet.authorization",
