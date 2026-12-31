@@ -13,7 +13,7 @@ use beet_ui::prelude::*;
 /// the columns its address chooses ([`BoardView`]), the choices above them as
 /// links. On the page of an issue with none beneath it, where that issue
 /// [stands](IssueCards::standing) instead, and on an actor's page a card for
-/// each issue they hold. Renders nothing on any other page, so a layout places
+/// each issue they hold or are to review. Renders nothing on any other page, so a layout places
 /// it on every one. A `folder` holding no document at all is said instead, on
 /// whichever page asks.
 ///
@@ -80,14 +80,14 @@ pub fn IssueBoard(
 			Some(page.markup()?)
 		}
 		(None, Some(actor)) => {
-			let held = project
+			let work = project
 				.tree
 				.iter()
-				.filter(|issue| issue.assignee() == Some(document))
+				.filter(|issue| issue.is_for(document))
 				.collect::<Vec<_>>();
-			(!held.is_empty()).then(|| {
-				let label = format!("Work {} holds", actor.name);
-				let columns = StateColumn::group(held);
+			(!work.is_empty()).then(|| {
+				let label = format!("Work for {}", actor.name);
+				let columns = StateColumn::group(work);
 				IssueBoard::section(label, cards.columns(columns))
 			})
 		}
@@ -333,8 +333,8 @@ impl BoardPage<'_> {
 			.collect()
 	}
 
-	/// Each actor holding something beneath the issue or chosen already, by
-	/// name, nobody, and anybody.
+	/// Each actor holding or reviewing something beneath the issue, or chosen
+	/// already, by name, nobody, and anybody.
 	fn assignees(&self, view: &BoardView) -> Vec<Choice> {
 		// one is chosen where choosing it again shortens the list
 		let choice = |name: &str, assignee: Option<&FwdPath>| {
@@ -349,10 +349,7 @@ impl BoardPage<'_> {
 			.map(|(path, actor)| (choice(&actor.name, Some(path)), path))
 			.filter(|(choice, path)| {
 				choice.chosen
-					|| self
-						.issue
-						.beneath()
-						.any(|issue| issue.assignee() == Some(*path))
+					|| self.issue.beneath().any(|issue| issue.is_for(path))
 			})
 			.map(|(choice, _)| choice)
 			.collect::<Vec<_>>();
@@ -577,7 +574,7 @@ mod test {
 		),
 		(
 			"issues/judging/index.md",
-			"+++\ntitle = \"Judge the entries\"\n[Issue]\nwaits = [\"../entries.md\"]\n+++\n",
+			"+++\ntitle = \"Judge the entries\"\n[Issue]\nawaits_issues = [\"../entries.md\"]\n+++\n",
 		),
 		(
 			"issues/judging/taste.md",
@@ -676,7 +673,7 @@ mod test {
 			("/issues", Some("Work beneath The contest")),
 			("/issues/judging", Some("Work beneath Judge the entries")),
 			("/issues/kitchen", Some("Where Hire a kitchen stands")),
-			("/actors/sam", Some("Work Sam holds")),
+			("/actors/sam", Some("Work for Sam")),
 			// who holds nothing
 			("/actors/max", None),
 			("/about", None),
@@ -710,7 +707,7 @@ mod test {
 			),
 			(
 				"issues/kitchen.md",
-				"+++\ntitle = \"Hire a kitchen\"\n[Issue]\nwaits = [\"./entries.md\"]\n+++\n",
+				"+++\ntitle = \"Hire a kitchen\"\n[Issue]\nawaits_issues = [\"./entries.md\"]\n+++\n",
 			),
 		])
 		.await;
@@ -735,6 +732,41 @@ mod test {
 			.xpect_contains(
 				r#"<a href="/issues/judging">Judge the entries</a> waits on this"#,
 			);
+	}
+
+	/// What waits on somebody is on one page, whether they have it or are to
+	/// review it.
+	#[beet_core::test]
+	async fn a_review_reaches_whoever_is_to_give_it() {
+		let plan = |fields: &str| {
+			format!("+++\ntitle = \"Plan the prize\"\n[Issue]\n{fields}\n+++\n")
+		};
+		let asked = plan("awaits_review = [\"actors/sam.md\"]");
+		let mut contest = Contest::serve(&[("issues/prize.md", &asked)]).await;
+		contest
+			.cards("/actors/sam")
+			.await
+			.xpect_eq(vec!["Gather the entries", "Plan the prize"]);
+		contest
+			.cards("/issues?assignee=actors/sam")
+			.await
+			.xpect_eq(vec!["Gather the entries", "Plan the prize"]);
+		contest
+			.page("/issues/prize")
+			.await
+			.xpect_contains(r#"For <a href="/actors/sam">Sam</a> to review"#);
+		// their yes given, anybody may take it
+		let given = plan("reviewed_by = [\"actors/sam.md\"]");
+		let mut contest = Contest::serve(&[("issues/prize.md", &given)]).await;
+		contest
+			.cards("/actors/sam")
+			.await
+			.xpect_eq(vec!["Gather the entries"]);
+		contest
+			.page("/issues/prize")
+			.await
+			.xpect_contains(r#"Reviewed by <a href="/actors/sam">Sam</a>"#)
+			.xpect_contains("Anybody able may take it");
 	}
 
 	#[beet_core::test]
@@ -882,7 +914,7 @@ mod test {
 	async fn shows_a_mistake_in_the_topmost_issue() {
 		let mut contest = Contest::serve(&[(
 			"issues/index.md",
-			"+++\ntitle = \"The contest\"\n[Issue]\nwaits = [\"./kitchen.md\"]\n+++\n",
+			"+++\ntitle = \"The contest\"\n[Issue]\nawaits_issues = [\"./kitchen.md\"]\n+++\n",
 		)])
 		.await;
 		contest.cards("/issues").await[0].xpect_eq("The contest");

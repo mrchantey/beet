@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 /// | In the address | Chooses | Where it is left out |
 /// | --- | --- | --- |
 /// | `state=blocked&state=to-verify` | the states shown, any of them | every state |
-/// | `assignee=actors/pete` | whose issues are shown, any of them, `nobody` being those nobody holds | everybody's |
+/// | `assignee=actors/pete` | whose issues are shown, any of them, those they are to review among them, `nobody` being those nobody holds | everybody's |
 /// | `group=state` | what a column is: `state`, `assignee` or `parent` | `state` |
 /// | `show=leaves` | the leaves beneath the issue, however deep, in place of its own children | `children` |
 ///
@@ -115,6 +115,7 @@ impl StateColumn {
 			Self::Doing => &[IssueState::InProgress, IssueState::Assigned],
 			Self::NeedsAttention => &[
 				IssueState::Broken,
+				IssueState::ToReview,
 				IssueState::ToVerify,
 				IssueState::Blocked,
 			],
@@ -294,6 +295,14 @@ impl BoardView {
 				assignee: issue
 					.assignee()
 					.map(|assignee| Self::actor(actors, assignee)),
+				reviewers: match issue.state() {
+					IssueState::ToReview => issue
+						.awaits_review()
+						.iter()
+						.map(|reviewer| Self::actor(actors, reviewer))
+						.collect(),
+					_ => default(),
+				},
 			})
 			.filter(|card| {
 				self.state.is_empty() || self.state.contains(&card.state)
@@ -302,6 +311,9 @@ impl BoardView {
 				self.assignee.is_empty()
 					|| self.assignee.iter().any(|chosen| {
 						Self::names(chosen, card.assignee.as_ref())
+							|| card.reviewers.iter().any(|reviewer| {
+								Self::names(chosen, Some(reviewer))
+							})
 					})
 			})
 			.collect::<Vec<_>>();
@@ -429,6 +441,8 @@ struct Card<'a> {
 	state: IssueState,
 	/// The document of the actor holding it.
 	assignee: Option<FwdPath>,
+	/// Those of the actors who are to review it.
+	reviewers: Vec<FwdPath>,
 }
 
 /// One of a few values an address names by its variant in kebab case, ie
@@ -531,8 +545,9 @@ mod test {
 	fn tree() -> IssueTree {
 		let issue = |assignee: &str, waits: &str, ended: bool| Issue {
 			assignee: DocPath::parse(assignee).ok(),
-			waits: DocPath::parse(waits).ok().into_iter().collect(),
+			awaits_issues: DocPath::parse(waits).ok().into_iter().collect(),
 			outcome: ended.then_some(IssueOutcome::Completed),
+			..default()
 		};
 		let document = |name: &str, issue| {
 			IssueDocument::new(
@@ -552,6 +567,10 @@ mod test {
 			document("progress/one", issue("", "", false)),
 			document("progress/two", issue("actors/cy.md", "", true)),
 			document("ready", issue("", "", false)),
+			document("review", Issue {
+				awaits_review: vec![DocPath::parse("actors/cy").unwrap()],
+				..issue("actors/bo.md", "", false)
+			}),
 			document("verify/index", issue("", "", false)),
 			document("verify/only", issue("actors/di.md", "", true)),
 		])
@@ -694,7 +713,7 @@ mod test {
 		board("").xpect_eq(vec![
 			"To do: ready draft".to_string(),
 			"Doing: progress assigned".into(),
-			"Needs attention: broken verify blocked".into(),
+			"Needs attention: broken review verify blocked".into(),
 			"Done: done".into(),
 		]);
 		board("state=done&show=leaves").xpect_eq(vec![
@@ -725,6 +744,10 @@ mod test {
 			.xpect_eq(Vec::<String>::new());
 		board("group=assignee&state=ready&state=draft&assignee=nobody")
 			.xpect_eq(vec!["Nobody: draft ready".to_string()]);
+		// what awaits an actor's review is shown with what they hold, and is
+		// still in its holder's column
+		board("group=assignee&assignee=actors/cy")
+			.xpect_eq(vec!["ada: review".to_string(), "Cy: blocked".into()]);
 	}
 
 	/// Nobody first, then by name whatever its case, an actor written with and
@@ -733,7 +756,7 @@ mod test {
 	fn by_assignee_only_those_holding_something() {
 		board("group=assignee&show=leaves").xpect_eq(vec![
 			"Nobody: broken draft progress/one ready".to_string(),
-			"ada: assigned done".into(),
+			"ada: assigned done review".into(),
 			"Bo: verify/only".into(),
 			"Cy: blocked progress/two".into(),
 		]);
@@ -742,7 +765,8 @@ mod test {
 	#[beet_core::test]
 	fn by_parent_in_the_order_of_the_tree() {
 		board("group=parent").xpect_eq(vec![
-			"issues: assigned blocked broken done draft ready".to_string(),
+			"issues: assigned blocked broken done draft ready review"
+				.to_string(),
 			"In hand: progress/one progress/two".into(),
 			"issues/verify: verify/only".into(),
 		]);

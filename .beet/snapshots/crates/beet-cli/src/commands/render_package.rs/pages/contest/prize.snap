@@ -7,7 +7,7 @@
      candlestick.
 
      State       Any    Ready    Draft    In progress    Assigned
-                 Broken    To verify    Blocked    Done
+                 Broken    To review    To verify    Blocked    Done
      Assignee    Anybody    Nobody    Beet Lover
      Columns     State    Assignee    Parent
      Cards       Directly beneath    Every piece of work

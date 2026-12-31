@@ -6,4 +6,4 @@ draft = true
 [Issue]
 +++
 
-A turnip round has been suggested. Leave it here until this one is over and people have calmed down.
+A turnip round has been suggested. This stays a draft until somebody has written down what the rules would be.

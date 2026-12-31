@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 /// 		..default()
 /// 	}),
 /// 	IssueDocument::new(fwd_path!("contest/judging.md"), Issue {
-/// 		waits: vec![DocPath::parse("./entries.md").unwrap()],
+/// 		awaits_issues: vec![DocPath::parse("./entries.md").unwrap()],
 /// 		..default()
 /// 	}),
 /// ]);
@@ -44,7 +44,7 @@ pub struct IssueDocument {
 	/// Its description, where it declares one that reads.
 	#[set_with(unwrap_option, into)]
 	pub description: Option<SmolStr>,
-	/// Whether it is a draft, ie not to be picked up yet.
+	/// Whether it is a draft, ie its author is still writing it.
 	pub draft: bool,
 	/// The issue it declares, `None` where it declares none that reads.
 	#[set_with(unwrap_option)]
@@ -93,7 +93,10 @@ pub enum IssueState {
 	Done,
 	/// It, or an issue above it, is a draft.
 	Draft,
-	/// Something it, or an issue above it, waits on is not completed.
+	/// It awaits an actor's review.
+	ToReview,
+	/// Something it, or an issue above it, waits on is not completed, or an
+	/// issue above it awaits a review.
 	Blocked,
 	/// It has children and every one is done.
 	ToVerify,
@@ -107,10 +110,11 @@ pub enum IssueState {
 
 impl IssueState {
 	/// Every state, in the order they are tried.
-	pub const ALL: [Self; 8] = [
+	pub const ALL: [Self; 9] = [
 		Self::Broken,
 		Self::Done,
 		Self::Draft,
+		Self::ToReview,
 		Self::Blocked,
 		Self::ToVerify,
 		Self::InProgress,
@@ -125,6 +129,7 @@ impl core::fmt::Display for IssueState {
 			Self::Broken => "Broken",
 			Self::Done => "Done",
 			Self::Draft => "Draft",
+			Self::ToReview => "To review",
 			Self::Blocked => "Blocked",
 			Self::ToVerify => "To verify",
 			Self::InProgress => "In progress",
@@ -181,6 +186,8 @@ pub enum IssueBlocker<'a> {
 		/// Whether the wait is an issue's above.
 		inherited: bool,
 	},
+	/// An issue above it awaits a review.
+	Review(IssueNode<'a>),
 	/// An issue above it is broken.
 	Broken(IssueNode<'a>),
 }
@@ -192,6 +199,13 @@ impl core::fmt::Display for IssueBlocker<'_> {
 				return write!(
 					fmt,
 					"is beneath {}, which is broken",
+					above.path()
+				);
+			}
+			Self::Review(above) => {
+				return write!(
+					fmt,
+					"is beneath {}, which awaits a review",
 					above.path()
 				);
 			}
@@ -284,6 +298,20 @@ impl<'a> IssueNode<'a> {
 		self.node().assignee.as_ref()
 	}
 
+	/// The documents of the actors whose review it awaits, package absolute.
+	pub fn awaits_review(&self) -> &'a [FwdPath] { &self.node().awaits_review }
+
+	/// The documents of the actors who reviewed it and said yes.
+	pub fn reviewed_by(&self) -> &'a [FwdPath] { &self.node().reviewed_by }
+
+	/// Whether it is waiting on the actor at `actor`, as the one holding it or
+	/// one [to review](IssueState::ToReview) it.
+	pub fn is_for(&self, actor: &FwdPath) -> bool {
+		self.assignee() == Some(actor)
+			|| (self.awaits_review().contains(actor)
+				&& self.state() == IssueState::ToReview)
+	}
+
 	/// How it ended, `None` while it is open.
 	pub fn outcome(&self) -> Option<&'a IssueOutcome> {
 		self.node().document.issue.as_ref()?.outcome.as_ref()
@@ -369,6 +397,8 @@ impl<'a> IssueNode<'a> {
 		} else if self.is_draft() || self.above().any(|above| above.is_draft())
 		{
 			IssueState::Draft
+		} else if !self.awaits_review().is_empty() {
+			IssueState::ToReview
 		} else if !self.blockers().is_empty() {
 			IssueState::Blocked
 		} else if !self.is_leaf() {
@@ -383,8 +413,9 @@ impl<'a> IssueNode<'a> {
 		}
 	}
 
-	/// Each reason it cannot go ahead, its own waits first, then those of each
-	/// issue above it. Empty where nothing holds it up.
+	/// Each reason it cannot go ahead but a review of its own, its own waits
+	/// first, then what holds up each issue above it. Empty where nothing
+	/// does.
 	pub fn blockers(&self) -> Vec<IssueBlocker<'a>> {
 		core::iter::once(*self)
 			.chain(self.above())
@@ -393,6 +424,10 @@ impl<'a> IssueNode<'a> {
 				(inherited && holder.is_broken())
 					.then_some(IssueBlocker::Broken(holder))
 					.into_iter()
+					.chain(
+						(inherited && !holder.awaits_review().is_empty())
+							.then_some(IssueBlocker::Review(holder)),
+					)
 					.chain(
 						holder.waits().filter(|wait| !wait.is_completed()).map(
 							move |wait| IssueBlocker::Wait {
@@ -444,6 +479,7 @@ impl IssueTree {
 		tree.link_folders(root);
 		tree.link_references();
 		tree.check_waits();
+		tree.check_reviews();
 		tree.check_outcomes();
 		tree
 	}
@@ -535,9 +571,17 @@ impl IssueTree {
 				self.nodes[index].assignee =
 					self.resolve(index, "assignee", assignee);
 			}
-			for wait in &issue.waits {
-				let wait = self.link(index, "waits", wait);
+			for wait in &issue.awaits_issues {
+				let wait = self.link(index, "awaits_issues", wait);
 				self.nodes[index].waits.extend(wait);
+			}
+			for reviewer in &issue.awaits_review {
+				let reviewer = self.resolve(index, "awaits_review", reviewer);
+				self.nodes[index].awaits_review.extend(reviewer);
+			}
+			for reviewer in &issue.reviewed_by {
+				let reviewer = self.resolve(index, "reviewed_by", reviewer);
+				self.nodes[index].reviewed_by.extend(reviewer);
 			}
 		}
 	}
@@ -689,6 +733,32 @@ impl IssueTree {
 		None
 	}
 
+	/// Refuse a review awaited of an actor who gave it, and an issue completed
+	/// without one it asked for.
+	fn check_reviews(&mut self) {
+		let faults = self
+			.all()
+			.flat_map(|issue| {
+				issue
+					.awaits_review()
+					.iter()
+					.map(move |reviewer| (issue, reviewer))
+			})
+			.filter_map(|(issue, reviewer)| {
+				let reviewer = reviewer.clone();
+				let fault = if issue.reviewed_by().contains(&reviewer) {
+					IssueFault::ReviewedAndAwaited { reviewer }
+				} else if issue.outcome() == Some(&IssueOutcome::Completed) {
+					IssueFault::CompletedUnreviewed { reviewer }
+				} else {
+					return None;
+				};
+				Some((issue.index, fault))
+			})
+			.collect();
+		self.add_faults(faults);
+	}
+
 	/// Refuse an ended issue holding an open one, and one whose successors
 	/// lead back to it.
 	fn check_outcomes(&mut self) {
@@ -750,6 +820,8 @@ struct Node {
 	waits: Vec<usize>,
 	successor: Option<usize>,
 	assignee: Option<FwdPath>,
+	awaits_review: Vec<FwdPath>,
+	reviewed_by: Vec<FwdPath>,
 }
 
 impl Node {
@@ -762,6 +834,8 @@ impl Node {
 			waits: Vec::new(),
 			successor: None,
 			assignee: None,
+			awaits_review: Vec::new(),
+			reviewed_by: Vec::new(),
 		}
 	}
 
@@ -792,8 +866,18 @@ mod test {
 
 	fn waiting(waits: &[&str]) -> Issue {
 		Issue {
-			waits: waits.iter().map(|wait| path(wait)).collect(),
+			awaits_issues: waits.iter().map(|wait| path(wait)).collect(),
 			..default()
+		}
+	}
+
+	/// An issue Ada has, awaiting the review of each of `awaits`, and given
+	/// that of each of `reviewed`.
+	fn reviewing(awaits: &[&str], reviewed: &[&str]) -> Issue {
+		Issue {
+			awaits_review: awaits.iter().map(|actor| path(actor)).collect(),
+			reviewed_by: reviewed.iter().map(|actor| path(actor)).collect(),
+			..held()
 		}
 	}
 
@@ -807,6 +891,8 @@ mod test {
 	fn completed() -> Issue { ended(IssueOutcome::Completed) }
 
 	fn canceled() -> Issue { ended(IssueOutcome::Canceled) }
+
+	fn rejected() -> Issue { ended(IssueOutcome::Rejected) }
 
 	fn superseded(by: &str) -> Issue {
 		ended(IssueOutcome::Superseded(path(by)))
@@ -875,7 +961,9 @@ mod test {
 		let tree = tree([
 			document("ready", open()),
 			document("assigned", held()),
-			draft("draft", held()),
+			draft("draft", reviewing(&["actors/bo.md"], &[])),
+			document("review", reviewing(&["actors/bo.md"], &[])),
+			document("reviewed", reviewing(&[], &["actors/bo.md"])),
 			document("blocked", waiting(&["./ready.md"])),
 			document("done", completed()),
 			document("unblocked", waiting(&["./done.md"])),
@@ -893,10 +981,80 @@ mod test {
 				("issues/done", IssueState::Done),
 				("issues/draft", IssueState::Draft),
 				("issues/ready", IssueState::Ready),
+				("issues/review", IssueState::ToReview),
+				("issues/reviewed", IssueState::Assigned),
 				("issues/unblocked", IssueState::Ready),
 				("issues/verify", IssueState::ToVerify),
 				("issues/verify/only", IssueState::Done),
 			]);
+	}
+
+	/// It is asked for before the waits are over, and holds up what is beneath
+	/// without asking for a review of each.
+	#[beet_core::test]
+	fn a_review_comes_before_the_work() {
+		let waiting = Issue {
+			awaits_issues: vec![path("../ready.md")],
+			..reviewing(&["actors/bo.md", "actors/cy.md"], &["actors/di.md"])
+		};
+		let tree = tree([
+			document("review/index", waiting),
+			document("review/leaf", held()),
+			document("review/done", completed()),
+			document("ready", open()),
+			document("after", self::waiting(&["./rejected.md"])),
+			document("rejected", rejected()),
+			document("kept", Issue {
+				outcome: Some(IssueOutcome::Rejected),
+				..reviewing(&["actors/bo.md"], &[])
+			}),
+		]);
+		tree.is_sound().xpect_true();
+		tree.state("review/index").xpect_eq(IssueState::ToReview);
+		tree.state("review/leaf").xpect_eq(IssueState::Blocked);
+		tree.blockers("review/leaf").xpect_eq(vec![
+			"is beneath issues/review/index.md, which awaits a review"
+				.to_string(),
+			"waits on issues/ready.md, as issues/review/index.md does, which is ready".into(),
+		]);
+		tree.state("review/done").xpect_eq(IssueState::Done);
+		let review = tree.named("review/index");
+		["ada", "bo", "cy", "di"]
+			.map(|name| {
+				review
+					.is_for(&FwdPath::new(format!("actors/{name}.md")).unwrap())
+			})
+			.xpect_eq([true, true, true, false]);
+		// one ended is for nobody to review, and rejecting it ends no wait
+		tree.state("kept").xpect_eq(IssueState::Done);
+		tree.named("kept")
+			.is_for(&fwd_path!("actors/bo.md"))
+			.xpect_false();
+		tree.blockers("after").xpect_eq(vec![
+			"waits on issues/rejected.md, which is rejected".to_string(),
+		]);
+	}
+
+	#[beet_core::test]
+	fn a_review_is_given_once_and_before_the_end() {
+		let tree = issues([
+			("twice", reviewing(&["actors/bo.md"], &["../actors/bo.md"])),
+			("early", Issue {
+				outcome: Some(IssueOutcome::Completed),
+				..reviewing(&["actors/bo.md"], &["actors/cy.md"])
+			}),
+			("outside", reviewing(&["../../bo.md"], &["../../cy.md"])),
+		]);
+		tree.faults("twice").xpect_eq(
+			"names actors/bo.md in both `awaits_review` and `reviewed_by`, and a review given is in `reviewed_by` alone",
+		);
+		tree.faults("early").xpect_eq(
+			"is completed while it awaits the review of actors/bo.md",
+		);
+		tree.faults("outside").xpect_eq(
+			"`awaits_review` names `../../bo.md`, which climbs out of the project\n\
+			 `reviewed_by` names `../../cy.md`, which climbs out of the project",
+		);
 	}
 
 	#[beet_core::test]
@@ -1002,7 +1160,7 @@ mod test {
 		issues([("a", waiting(&["./gone.md"]))])
 			.faults("a")
 			.xpect_eq(
-				"`waits` names `./gone.md`, and there is no issue issues/gone.md",
+				"`awaits_issues` names `./gone.md`, and there is no issue issues/gone.md",
 			);
 		issues([("a", waiting(&["../../b.md"]))])
 			.faults("a")

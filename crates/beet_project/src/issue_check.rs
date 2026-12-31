@@ -186,7 +186,7 @@ mod test {
 			),
 			(
 				"issues/judging/index.md",
-				&issue("waits = [\"../entries.md\"]"),
+				&issue("awaits_issues = [\"../entries.md\"]"),
 			),
 			("issues/judging/taste.md", ISSUE),
 			// and what is beside the issues is anything at all
@@ -206,11 +206,14 @@ mod test {
 
 	#[beet_core::test]
 	async fn refuses_a_missing_path() {
-		refusal(&[("issues/judging.md", &issue("waits = [\"./entries.md\"]"))])
-			.await
-			.as_str()
-			.xpect_contains("issues/judging.md")
-			.xpect_contains("entries.md");
+		refusal(&[(
+			"issues/judging.md",
+			&issue("awaits_issues = [\"./entries.md\"]"),
+		)])
+		.await
+		.as_str()
+		.xpect_contains("issues/judging.md")
+		.xpect_contains("entries.md");
 	}
 
 	/// Which takes two files at one route, a mistake of theirs besides.
@@ -220,7 +223,10 @@ mod test {
 			("issues/index.md", ISSUE),
 			("issues/entries.md", ISSUE),
 			("issues/entries.bsx", "<p/>"),
-			("issues/judging.md", &issue("waits = [\"./entries\"]")),
+			(
+				"issues/judging.md",
+				&issue("awaits_issues = [\"./entries\"]"),
+			),
 		])
 		.await;
 		let (refused, claims) =
@@ -255,8 +261,8 @@ mod test {
 	#[beet_core::test]
 	async fn refuses_a_circle_of_waits() {
 		mistakes(&[
-			("issues/entries.md", &issue("waits = [\"./judging.md\"]")),
-			("issues/judging.md", &issue("waits = [\"./entries.md\"]")),
+			("issues/entries.md", &issue("awaits_issues = [\"./judging.md\"]")),
+			("issues/judging.md", &issue("awaits_issues = [\"./entries.md\"]")),
 		])
 		.await
 		.xpect_eq(vec![
@@ -268,10 +274,10 @@ mod test {
 	#[beet_core::test]
 	async fn refuses_a_wait_above_or_beneath() {
 		mistakes(&[
-			("issues/judging/index.md", &issue("waits = [\"./taste.md\"]")),
+			("issues/judging/index.md", &issue("awaits_issues = [\"./taste.md\"]")),
 			("issues/judging/taste.md", ISSUE),
 			("issues/prize/index.md", ISSUE),
-			("issues/prize/cup.md", &issue("waits = [\"./index.md\"]")),
+			("issues/prize/cup.md", &issue("awaits_issues = [\"./index.md\"]")),
 		])
 		.await
 		.xpect_eq(vec![

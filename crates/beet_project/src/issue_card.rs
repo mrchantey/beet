@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 /// not: where each document is served, and who each actor is.
 ///
 /// A card shows an issue's title, description, state and assignee, how far
-/// along the work beneath it is, and what its state asks of somebody: what a
-/// blocked one waits on, how a done one ended, every mistake of a broken one.
+/// along the work beneath it is, and what its state asks of somebody: who is to
+/// review it, what a blocked one waits on, how a done one ended, every mistake
+/// of a broken one.
 /// The whole card opens the issue, any link in it its own page, and nothing on
 /// it changes the issue.
 ///
@@ -262,6 +263,7 @@ impl BoardCard {
 			IssueState::Broken => "issue-broken",
 			IssueState::Done => "issue-done",
 			IssueState::Draft => "issue-draft",
+			IssueState::ToReview => "issue-to-review",
 			IssueState::Blocked => "issue-blocked",
 			IssueState::ToVerify => "issue-to-verify",
 			IssueState::InProgress => "issue-in-progress",
@@ -368,7 +370,9 @@ impl BoardCard {
 		match state {
 			IssueState::Broken => colored!(Error, OnError),
 			IssueState::Blocked => colored!(ErrorContainer, OnErrorContainer),
-			IssueState::ToVerify => colored!(Tertiary, OnTertiary),
+			IssueState::ToReview | IssueState::ToVerify => {
+				colored!(Tertiary, OnTertiary)
+			}
 			IssueState::Ready => colored!(Primary, OnPrimary),
 			IssueState::InProgress | IssueState::Assigned => {
 				colored!(SecondaryContainer, OnSecondaryContainer)
@@ -415,17 +419,22 @@ impl IssueCards {
 	}
 
 	/// Where `issue` stands, for its own page, which says its title and
-	/// description already: what its [card](Self::card) says beside those, what
-	/// it waited on that is completed, and what waits on it.
+	/// description already: what its [card](Self::card) says beside those, who
+	/// reviewed it, what it waited on that is completed, and what waits on it.
 	pub fn standing(&self, issue: &IssueNode) -> Snippet {
+		let reviewed = issue.reviewed_by().iter().map(
+			|reviewer| rsx! { "Reviewed by " {self.actor_name(reviewer)} },
+		);
 		let waits = issue.waits().filter_map(|wait| {
 			match (wait.is_completed(), issue.state()) {
 				(true, _) => Some(rsx! {
 					"Waited on " {self.link(&wait)} ", completed"
 				}),
-				(false, IssueState::Draft) => Some(rsx! {
-					"Waits on " {self.link(&wait)} {self.wait_standing(&wait)}
-				}),
+				(false, IssueState::Draft | IssueState::ToReview) => {
+					Some(rsx! {
+						"Waits on " {self.link(&wait)} {self.wait_standing(&wait)}
+					})
+				}
 				// one blocked says so already, and one ended waits no longer
 				(false, _) => None,
 			}
@@ -450,6 +459,7 @@ impl IssueCards {
 			notes: self
 				.notes(issue)
 				.into_iter()
+				.chain(reviewed)
 				.chain(waits)
 				.chain(waiters)
 				.collect(),
@@ -478,6 +488,13 @@ impl IssueCards {
 					rsx! { "Beneath " {self.link(&above)} ", a draft" }
 				})
 				.into_iter()
+				.collect(),
+			IssueState::ToReview => issue
+				.awaits_review()
+				.iter()
+				.map(|reviewer| {
+					rsx! { "For " {self.actor_name(reviewer)} " to review" }
+				})
 				.collect(),
 			IssueState::Blocked => issue
 				.blockers()
@@ -508,6 +525,7 @@ impl IssueCards {
 		Some(match (issue.outcome()?, issue.successor()) {
 			(IssueOutcome::Completed, _) => Self::text("Completed"),
 			(IssueOutcome::Canceled, _) => Self::text("Canceled"),
+			(IssueOutcome::Rejected, _) => Self::text("Rejected"),
 			(IssueOutcome::Superseded(_), Some(successor)) => rsx! {
 				"Superseded by " {self.link(&successor)}
 			},
@@ -521,6 +539,9 @@ impl IssueCards {
 	/// What a blocked issue waits on, with its state and who has it.
 	fn blocker(&self, blocker: &IssueBlocker) -> Snippet {
 		match blocker {
+			IssueBlocker::Review(above) => {
+				rsx! { "Beneath " {self.link(above)} ", which awaits a review" }
+			}
 			IssueBlocker::Broken(above) => {
 				rsx! { "Beneath " {self.link(above)} ", which is broken" }
 			}
@@ -652,11 +673,11 @@ mod test {
 		IssueDocument::new(file(name), Issue {
 			assignee: assignee
 				.map(|name| DocPath::parse(actor(name).as_str()).unwrap()),
-			waits: waits
+			awaits_issues: waits
 				.iter()
 				.map(|name| DocPath::parse(file(name).as_str()).unwrap())
 				.collect(),
-			outcome: None,
+			..default()
 		})
 		.with_title(title)
 	}
@@ -667,6 +688,25 @@ mod test {
 		outcome: IssueOutcome,
 	) -> IssueDocument {
 		document.issue.as_mut().unwrap().outcome = Some(outcome);
+		document
+	}
+
+	/// `document`, awaiting the review of each of `awaits`, and given that of
+	/// each of `reviewed`.
+	fn reviewing(
+		mut document: IssueDocument,
+		awaits: &[&str],
+		reviewed: &[&str],
+	) -> IssueDocument {
+		let actors = |names: &[&str]| {
+			names
+				.iter()
+				.map(|name| DocPath::parse(actor(name).as_str()).unwrap())
+				.collect()
+		};
+		let issue = document.issue.as_mut().unwrap();
+		issue.awaits_review = actors(awaits);
+		issue.reviewed_by = actors(reviewed);
 		document
 	}
 
@@ -730,10 +770,27 @@ mod test {
 			issue("budget/ovens", "Pay for the ovens", None, &[]),
 			IssueDocument {
 				faults: vec![IssueFault::NoActor {
-					assignee: actor("max"),
+					field: "assignee",
+					actor: actor("max"),
 				}],
 				..issue("photos", "Take the photos", Some("max"), &[])
 			},
+			reviewing(
+				issue("speech/index", "Write a speech", Some("sam"), &[
+					"kitchen",
+				]),
+				&["ada", "bo"],
+				&["sam"],
+			),
+			issue("speech/jokes", "Find some jokes", None, &[]),
+			ended(
+				reviewing(
+					issue("fireworks", "Let off fireworks", Some("sam"), &[]),
+					&["ada"],
+					&[],
+				),
+				IssueOutcome::Rejected,
+			),
 		])
 	}
 
@@ -783,9 +840,15 @@ mod test {
 
 	/// What the card of the issue at `name` says in a terminal, a line for
 	/// each of its parts.
-	fn lines(name: &str) -> Vec<String> {
+	fn lines(name: &str) -> Vec<String> { lines_of(name, IssueCards::card) }
+
+	/// [`lines`] of what `draw` makes of the issue at `name`.
+	fn lines_of(
+		name: &str,
+		draw: impl Fn(&IssueCards, &IssueNode) -> Snippet,
+	) -> Vec<String> {
 		let tree = contest();
-		let card = cards().card(&tree.get(&file(name)).unwrap());
+		let card = draw(&cards(), &tree.get(&file(name)).unwrap());
 		let (mut world, root) = world(card, FlexBuffer::new(160));
 		world
 			.entity_mut(root)
@@ -843,6 +906,40 @@ mod test {
 			"In progress   1 of 2 done, 1 draft",
 			"Set up the room",
 			"Tables, chairs and somewhere to wash up.",
+			"Sam",
+		]);
+	}
+
+	/// It names each yes it awaits, its own page those it has and what it waits
+	/// on too, and what is beneath it waits with it.
+	#[beet_core::test]
+	fn an_issue_to_review_says_who_by() {
+		lines("speech/index").xpect_eq(vec![
+			"To review   0 of 1 done",
+			"Write a speech",
+			"• For Ada Lovelace to review",
+			"• For actors/bo.md to review",
+			"Sam",
+		]);
+		lines_of("speech/index", IssueCards::standing).xpect_eq(vec![
+			"To review",
+			"• For Ada Lovelace to review",
+			"• For actors/bo.md to review",
+			"• Reviewed by Sam",
+			"• Waits on Hire a kitchen, ready, held by nobody",
+			"Assigned to Sam",
+		]);
+		lines("speech/jokes").xpect_eq(vec![
+			"Blocked",
+			"Find some jokes",
+			"• Beneath Write a speech, which awaits a review",
+			"• Write a speech, above it, waits on Hire a kitchen, ready, held by nobody",
+			"Nobody",
+		]);
+		lines("fireworks").xpect_eq(vec![
+			"Done",
+			"Let off fireworks",
+			"Rejected",
 			"Sam",
 		]);
 	}
@@ -934,9 +1031,9 @@ mod test {
 		]);
 		let dropped =
 			|name| html(&cards(), name).contains("issue-card-dropped");
-		["menu/paper", "tent", "posters"]
+		["menu/paper", "tent", "posters", "fireworks"]
 			.map(dropped)
-			.xpect_eq([false, true, true]);
+			.xpect_eq([false, true, true, true]);
 	}
 
 	/// Its file and every mistake, under its route where no title reads.
@@ -946,7 +1043,7 @@ mod test {
 			"Broken",
 			"Choose the prize",
 			"issues/prize.md",
-			"• `waits` names `issues/ribbon.md`, and there is no issue issues/ribbon.md",
+			"• `awaits_issues` names `issues/ribbon.md`, and there is no issue issues/ribbon.md",
 			"• waits on itself",
 			"Sam",
 		]);

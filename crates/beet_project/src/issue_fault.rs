@@ -23,18 +23,22 @@ pub enum IssueFault {
 	/// It is no issue, though every document in the tree is one.
 	#[error("declares no `[Issue]`")]
 	NoIssue,
-	/// Its assignee's document is no actor's.
-	#[error("`assignee` names {assignee}, which is no actor")]
+	/// A document it names as an actor is none.
+	#[error("`{field}` names {actor}, which is no actor")]
 	NoActor {
+		/// The field holding it.
+		field: &'static str,
 		/// The document named.
-		assignee: FwdPath,
+		actor: FwdPath,
 	},
-	/// Its assignee's document failed to compile, so whether it is an actor's
+	/// A document it names as an actor failed to compile, so whether it is one
 	/// is not known.
-	#[error("`assignee` names {assignee}, which does not compile")]
-	AssigneeNotCompiled {
+	#[error("`{field}` names {actor}, which does not compile")]
+	ActorNotCompiled {
+		/// The field holding it.
+		field: &'static str,
 		/// The document named.
-		assignee: FwdPath,
+		actor: FwdPath,
 	},
 	/// Other files are served at the same place, ie `judging.md` beside
 	/// `judging/index.md`.
@@ -120,6 +124,20 @@ pub enum IssueFault {
 		/// The issues whose waits lead back, in order.
 		through: Vec<FwdPath>,
 	},
+	/// It awaits the review of an actor who gave it.
+	#[error(
+		"names {reviewer} in both `awaits_review` and `reviewed_by`, and a review given is in `reviewed_by` alone"
+	)]
+	ReviewedAndAwaited {
+		/// The actor.
+		reviewer: FwdPath,
+	},
+	/// It was completed without a yes it asked for.
+	#[error("is completed while it awaits the review of {reviewer}")]
+	CompletedUnreviewed {
+		/// The actor whose review it awaits.
+		reviewer: FwdPath,
+	},
 	/// It ended while an issue beneath it is open.
 	#[error("is {outcome} while {child} beneath it is open")]
 	EndedOverOpen {
@@ -142,7 +160,7 @@ impl IssueFault {
 	pub fn is_compile_failure(&self) -> bool {
 		matches!(
 			self,
-			Self::NotCompiled { .. } | Self::AssigneeNotCompiled { .. }
+			Self::NotCompiled { .. } | Self::ActorNotCompiled { .. }
 		)
 	}
 }

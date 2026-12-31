@@ -55,7 +55,7 @@ title = "Paint the shed"
 description = "Two coats, on a dry weekend."
 
 [Issue]
-waits = ["./order-paint.md"]
+awaits_issues = ["./order-paint.md"]
 +++
 ```
 
@@ -129,7 +129,8 @@ Every change is an edit to a file, and the board never changes one.
 - **Split it** by adding a folder of its name beside it. The files in `issues/paint-shed/` are the parts of `issues/paint-shed.md`, whose card then opens a board of its own and counts how many are done.
 - **Ask somebody** by writing the question as a piece of work assigned to them, and having what needs the answer wait on it. The answer goes in that file, beneath `## Outcome`, with `outcome = "completed"`, and the page of what waited on it links there.
 - **Send it back** by taking its `outcome` out and saying in the file what is still wrong.
-- **Hold it back** with `draft = true` beneath its title, until it is ready for anybody to pick up.
+- **Leave it a draft** with `draft = true` beneath its title, while you are still writing it.
+- **Ask for a yes** before it starts with `awaits_review = ["actors/robin.md"]`. Whoever is named reviews it: they move their name to `reviewed_by`, write what they want changed and leave their name where it is, or end it with `outcome = "rejected"` and why.
 
 A path starting with `./` or `../` is relative to the file it is written in, and any other starts from the folder holding `main.bsx`.
 
@@ -138,17 +139,18 @@ A path starting with `./` or `../` is relative to the file it is written in, and
 | A card says | When |
 | --- | --- |
 | Ready | nobody has it and nothing is in its way |
-| Draft | you are still writing it down |
+| Draft | somebody is still writing it down |
+| To review | it needs a yes before it starts, and the card names whose |
 | Assigned | somebody has it, whether or not they have begun |
 | In progress | it has parts, and some are still open |
 | To verify | it has parts and all of them have ended, so somebody checks the whole and ends it |
-| Blocked | it waits on something that isn't completed, which the card names |
+| Blocked | it waits on something that isn't completed, or is part of something with a yes to come, which the card names |
 | Broken | its file has a mistake in it, which the card names |
 | Done | it has an outcome |
 
-The links above the columns choose what is shown, by state or by who has it. "Every piece of work" shows the parts of everything in one board.
+The links above the columns choose what is shown, by state or by who has it or is to review it. "Every piece of work" shows the parts of everything in one board.
 
-Pressing a card opens its own page: what you wrote, then the board of its parts, or where it stands, what it waited on and what waits on it. The page of a person or an agent shows what they have.
+Pressing a card opens its own page: what you wrote, then the board of its parts, or where it stands, who reviewed it, what it waited on and what waits on it. The page of a person or an agent shows what they have and what they are to review.
 
 ## Check it
 
@@ -167,7 +169,7 @@ It exits with a failure where it finds one, so it can run before each commit.
 An agent works from the same files. Give it a file in `actors`, write it as the `assignee` of what it should do, and tell it how the folder works wherever it reads its instructions, ie `AGENTS.md`:
 
 ```md
-Open work is in `issues/`, a file each. Yours are those whose `assignee` is `actors/claude.md`. Take only what has no open `waits`. When one is done, say what you did beneath `## Outcome`, add `outcome = "completed"` to its `[Issue]` table and run `beet check .`. To ask me something, write it as an issue assigned to `actors/robin.md`.
+Open work is in `issues/`, a file each. Yours are those whose `assignee` is `actors/claude.md`. Take only what has nothing open in `awaits_issues` and nobody in `awaits_review`. When one is done, say what you did beneath `## Outcome`, add `outcome = "completed"` to its `[Issue]` table and run `beet check .`. To ask me something, write it as an issue assigned to `actors/robin.md`. To suggest some work, write it as an issue with `awaits_review = ["actors/robin.md"]`.
 ```
 
 Nothing starts the agent for you. It finds its work the next time you start it. Its page shows its file as it is written, where a person's is laid out, since an agent's file may hold all it is told to do.

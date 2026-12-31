@@ -10,10 +10,11 @@ use crate::prelude::*;
 ///
 /// [Issue]
 /// assignee = "actors/ada.md"
-/// waits = ["./entries.md"]
+/// awaits_issues = ["./entries.md"]
+/// awaits_review = ["actors/bo.md"]
 /// ```
 ///
-/// Its parent is its folder's own issue, whether it may be started its
+/// Its parent is its folder's own issue, whether it is still being written its
 /// document's `draft`, and its [state](IssueState) worked out from the
 /// [tree](IssueTree), so none of them is a field that could disagree.
 #[derive(
@@ -38,13 +39,22 @@ pub struct Issue {
 	/// The issues to be completed before it can go on. One beneath an issue
 	/// that waits waits with it.
 	#[serde(default)]
-	pub waits: Vec<DocPath>,
+	pub awaits_issues: Vec<DocPath>,
+	/// The actors whose yes it needs before it, or anything beneath it, is
+	/// started. Each moves their own name to
+	/// [`reviewed_by`](Self::reviewed_by), leaves it where they ask for a
+	/// change, or ends the issue as [`Rejected`](IssueOutcome::Rejected).
+	#[serde(default)]
+	pub awaits_review: Vec<DocPath>,
+	/// The actors who reviewed it and said yes.
+	#[serde(default)]
+	pub reviewed_by: Vec<DocPath>,
 	/// How it ended, `None` while it is open.
 	pub outcome: Option<IssueOutcome>,
 }
 
-/// How an [`Issue`] ended, written `"completed"`, `"canceled"` or
-/// `{ superseded = "./other.md" }`.
+/// How an [`Issue`] ended, written `"completed"`, `"canceled"`, `"rejected"`
+/// or `{ superseded = "./other.md" }`.
 #[derive(
 	Debug, Clone, PartialEq, Eq, Reflect, serde::Serialize, serde::Deserialize,
 )]
@@ -53,6 +63,8 @@ pub enum IssueOutcome {
 	Completed,
 	/// It was dropped.
 	Canceled,
+	/// A reviewer said no to it.
+	Rejected,
 	/// Another issue took it over, by its document.
 	Superseded(DocPath),
 }
@@ -62,6 +74,7 @@ impl core::fmt::Display for IssueOutcome {
 		fmt.write_str(match self {
 			Self::Completed => "completed",
 			Self::Canceled => "canceled",
+			Self::Rejected => "rejected",
 			Self::Superseded(_) => "superseded",
 		})
 	}
@@ -83,12 +96,17 @@ mod test {
 	#[beet_core::test]
 	fn reads_an_issue() {
 		read(
-			"[Issue]\nassignee = \"actors/ada.md\"\nwaits = [\"./entries.md\"]",
+			"[Issue]\nassignee = \"actors/ada.md\"\n\
+			 awaits_issues = [\"./entries.md\"]\n\
+			 awaits_review = [\"actors/bo.md\"]\n\
+			 reviewed_by = [\"actors/cy.md\"]",
 		)
 		.unwrap()
 		.xpect_eq(Some(Issue {
 			assignee: DocPath::parse("actors/ada.md").ok(),
-			waits: vec![DocPath::parse("./entries.md").unwrap()],
+			awaits_issues: vec![DocPath::parse("./entries.md").unwrap()],
+			awaits_review: vec![DocPath::parse("actors/bo.md").unwrap()],
+			reviewed_by: vec![DocPath::parse("actors/cy.md").unwrap()],
 			outcome: None,
 		}));
 		// one nobody has anything to say of yet is an issue all the same
@@ -101,6 +119,7 @@ mod test {
 		for (outcome, expected) in [
 			("\"completed\"", IssueOutcome::Completed),
 			("\"canceled\"", IssueOutcome::Canceled),
+			("\"rejected\"", IssueOutcome::Rejected),
 			(
 				"{ superseded = \"./other.md\" }",
 				IssueOutcome::Superseded(DocPath::parse("./other.md").unwrap()),
@@ -119,11 +138,11 @@ mod test {
 		for (field, reason) in [
 			(
 				"asignee = \"actors/ada.md\"",
-				"`Issue` has no field `asignee`: its fields are assignee, waits, outcome",
+				"`Issue` has no field `asignee`: its fields are assignee, awaits_issues, awaits_review, reviewed_by, outcome",
 			),
 			(
 				"outcome = \"finished\"",
-				"unit variant of `IssueOutcome`; expected one of: Completed, Canceled",
+				"unit variant of `IssueOutcome`; expected one of: Completed, Canceled, Rejected",
 			),
 			// superseded says by what
 			(
@@ -135,10 +154,10 @@ mod test {
 				"outcome = { completed = \"./other.md\" }",
 				"`Completed` of `IssueOutcome` holds nothing",
 			),
-			("waits = [\"https://example.com\"]", "is a uri"),
+			("awaits_issues = [\"https://example.com\"]", "is a uri"),
 			// one wait is a list too, or it would wait on nothing
 			(
-				"waits = \"./other.md\"",
+				"awaits_issues = \"./other.md\"",
 				r#"a list goes here, so "./other.md" is written `["./other.md"]`"#,
 			),
 		] {
@@ -161,7 +180,7 @@ mod test {
 			("contest/issues/other.md", "+++\n[Issue]\n+++\n"),
 			(
 				"contest/issues/judging.md",
-				"+++\n[Issue]\nassignee = \"actors/ada\"\nwaits = [\"./entries.md\"]\n\
+				"+++\n[Issue]\nassignee = \"actors/ada\"\nawaits_issues = [\"./entries.md\"]\n\
 				 outcome = { superseded = \"./other.md\" }\n+++\n",
 			),
 		] {
@@ -187,7 +206,9 @@ mod test {
 		let scene = files.scene(&fwd_path!("issues/judging.md")).unwrap();
 		scene.meta[Issue::DEF.as_str()].clone().xpect_eq(value!({
 			"assignee": "actors/ada.md",
-			"waits": ["issues/entries.md"],
+			"awaits_issues": ["issues/entries.md"],
+			"awaits_review": [],
+			"reviewed_by": [],
 			"outcome": { "Superseded": "issues/other.md" }
 		}));
 		// one saying nothing is on the record all the same

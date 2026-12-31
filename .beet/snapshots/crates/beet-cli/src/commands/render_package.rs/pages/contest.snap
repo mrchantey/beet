@@ -14,7 +14,7 @@
      3. Whoever cooks a dish does not judge it.
 
      State       Any    Ready    Draft    In progress    Assigned
-                 Broken    To verify    Blocked    Done
+                 Broken    To review    To verify    Blocked    Done
      Assignee    Anybody    Nobody    Basil Brine    Beet Lover
                  Beetmania    Clementine Crumb    Hazel Ladle
      Columns     State    Assignee    Parent

@@ -115,15 +115,22 @@ impl ProjectIssues {
 		}
 		match component::<Issue>(scene) {
 			Ok(Some(issue)) => {
-				document.faults.extend(
-					issue
-						.assignee
-						.as_ref()
+				let named = |field, references: &[DocPath]| {
+					references
+						.iter()
 						// one climbing out of the package is the tree's to refuse
-						.and_then(|assignee| assignee.resolve(path).ok())
-						.filter(|assignee| !actors.contains_key(assignee))
-						.map(|assignee| failures.no_actor(assignee)),
-				);
+						.filter_map(|reference| reference.resolve(path).ok())
+						.filter(|actor| !actors.contains_key(actor))
+						.map(|actor| failures.no_actor(field, actor))
+						.collect::<Vec<_>>()
+				};
+				for faults in [
+					named("assignee", issue.assignee.as_slice()),
+					named("awaits_review", &issue.awaits_review),
+					named("reviewed_by", &issue.reviewed_by),
+				] {
+					document.faults.extend(faults);
+				}
 				document.issue = Some(issue);
 			}
 			Ok(None) => document.faults.extend(failures.unknown()),
@@ -205,13 +212,13 @@ impl Failures {
 			.collect()
 	}
 
-	/// What is wrong with naming the document at `assignee`, which declares
-	/// no actor: a failed one that never compiled is a page naming the
+	/// What is wrong with `field` naming the document at `actor`, which
+	/// declares none: a failed one that never compiled is a page naming the
 	/// refusal, which declares nothing.
-	fn no_actor(&self, assignee: FwdPath) -> IssueFault {
-		match self.reasons.contains_key(&assignee) {
-			true => IssueFault::AssigneeNotCompiled { assignee },
-			false => IssueFault::NoActor { assignee },
+	fn no_actor(&self, field: &'static str, actor: FwdPath) -> IssueFault {
+		match self.reasons.contains_key(&actor) {
+			true => IssueFault::ActorNotCompiled { field, actor },
+			false => IssueFault::NoActor { field, actor },
 		}
 	}
 
@@ -315,7 +322,7 @@ mod test {
 			),
 			(
 				"contest/issues/judging.md",
-				"+++\n[Issue]\nwaits = [\"./entries.md\"]\n+++\n",
+				"+++\n[Issue]\nawaits_issues = [\"./entries.md\"]\n+++\n",
 			),
 			("contest/issues/later.md", "+++\ndraft = true\n[Issue]\n+++\n"),
 			// beneath another folder, so none of these
@@ -393,6 +400,32 @@ mod test {
 			.assignee(project.named("issues/mistaken.md"))
 			.xpect_none();
 		project.actor_names().len().xpect_eq(2);
+	}
+
+	#[beet_core::test]
+	async fn a_reviewer_is_an_actor() {
+		let project = read(&[
+			("contest/actors/ada.md", ADA),
+			("contest/notes.md", "Chat."),
+			("contest/issues/index.md", ISSUE),
+			(
+				"contest/issues/asked.md",
+				"+++\n[Issue]\nawaits_review = [\"actors/ada\"]\n+++\n",
+			),
+			(
+				"contest/issues/mistaken.md",
+				"+++\n[Issue]\nawaits_review = [\"notes.md\"]\nreviewed_by = [\"actors/ada.md\", \"notes.md\"]\n+++\n",
+			),
+		])
+		.await;
+		project
+			.named("issues/asked.md")
+			.awaits_review()
+			.xpect_eq([fwd_path!("actors/ada.md")]);
+		project
+			.faults("issues/mistaken.md")
+			.xpect_contains("`awaits_review` names notes.md, which is no actor")
+			.xpect_contains("`reviewed_by` names notes.md, which is no actor");
 	}
 
 	/// An actor whose own page failed is no mistake of the issue's, so it is
@@ -532,11 +565,11 @@ mod test {
 			("contest/issues/judging/taste.md", ISSUE),
 			(
 				"contest/issues/stale.md",
-				"+++\n[Issue]\nwaits = [\"./judging.md\"]\n+++\n",
+				"+++\n[Issue]\nawaits_issues = [\"./judging.md\"]\n+++\n",
 			),
 			(
 				"contest/issues/mended.md",
-				"+++\n[Issue]\nwaits = [\"./judging/index.md\"]\n+++\n",
+				"+++\n[Issue]\nawaits_issues = [\"./judging/index.md\"]\n+++\n",
 			),
 		])
 		.await;
