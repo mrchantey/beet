@@ -437,4 +437,24 @@ mod test {
 		NOW.store(bound, Ordering::SeqCst);
 		read_write(&members).await.xpect_eq((false, false));
 	}
+
+	/// A space with no policy published lets in only its authority: a non
+	/// authority reads and writes nothing, where the authority holds both.
+	#[beet_core::test]
+	async fn a_space_with_no_policy_lets_in_only_its_authority() {
+		let space = Pds::temp().package_space("todos").unwrap();
+		// never created, so the space has no policy record to read
+		let members = SpaceMembers::new(space.clone(), tables());
+		// a non authority is in nothing
+		let visitor = members.access(&ada()).await.unwrap();
+		let visitor = visitor.known().unwrap();
+		visitor.read.xpect_false();
+		visitor.write.xpect_false();
+		// its authority holds everything
+		let authority = space.did().clone();
+		let owner = members.access(&authority).await.unwrap();
+		let owner = owner.known().unwrap();
+		owner.read.xpect_true();
+		owner.write.xpect_true();
+	}
 }
