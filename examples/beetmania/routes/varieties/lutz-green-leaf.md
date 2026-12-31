@@ -2,7 +2,7 @@
 title = "Lutz Green Leaf"
 description = "A big winter keeper that stays sweet and tender even grown large, with glossy green tops."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 9

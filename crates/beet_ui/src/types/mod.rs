@@ -3,6 +3,8 @@
 pub use beet_core::types::element::*;
 mod doc_meta;
 pub use doc_meta::*;
+mod credits;
+pub use credits::*;
 mod route_meta;
 pub use route_meta::*;
 mod folder_meta;

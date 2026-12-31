@@ -3,7 +3,7 @@ title = "The Great Beet Harvest"
 description = "Three varieties, one wheelbarrow and a purple-stained afternoon: the autumn harvest from the Beetmania patch, with the yields to prove it."
 tags = ["growing", "news"]
 created = "2025-03-14"
-authors = ["Beetmania", "Beet Lover"]
+authors = ["actors/beetmania.md", "actors/beetlover.md"]
 image_url = "/assets/logo/icon-512.png"
 
 [RouteMeta]

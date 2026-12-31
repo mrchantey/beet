@@ -3,7 +3,7 @@ title = "Full Stack Bevy"
 description = "Beet does web stuff! Now with all the features you would expect of a web framework from file routes to client islands, proving the versatility of Bevy ECS."
 tags = ["release-notes", "bevy", "web", "ecs"]
 created = "2025-07-11"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/7koepBSRoUI"
 
 [RouteMeta]

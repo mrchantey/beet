@@ -102,7 +102,7 @@ Fixtures, doctests and examples elsewhere in beet never name beet's own identity
 
 ## Test accounts
 
-Two Bluesky accounts exist for this example, both made-up characters, their handles, dids and display names written literally in `main.bsx`:
+Two Bluesky accounts exist for this example, both made-up characters, their accounts written literally in `main.bsx` and each described by a document in `actors/`, which the pages credit and `/actors/beetlover` shows:
 
 | account | plays | handle | signed up as | did |
 | --- | --- | --- | --- | --- |

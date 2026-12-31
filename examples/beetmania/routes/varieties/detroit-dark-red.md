@@ -2,7 +2,7 @@
 title = "Detroit Dark Red"
 description = "The classic round red beet, deep crimson right through, sweet and reliable in almost any soil."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 1

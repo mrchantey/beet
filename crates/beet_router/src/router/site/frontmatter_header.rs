@@ -30,6 +30,8 @@ pub fn FrontmatterHeader(
 	bodies: Query<&FrontmatterBody>,
 	routes: AncestorQuery<&FrontmatterBody>,
 	pages: Query<&ScenePage>,
+	actors: ActorQuery,
+	documents: DocumentPages,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
 	let is_index = pages.get(cx.route()).is_ok_and(ScenePage::is_folder_index);
@@ -40,17 +42,32 @@ pub fn FrontmatterHeader(
 	});
 	let header = body
 		.zip(metas.get(cx.content()).ok())
-		.map(|(body, meta)| frontmatter_header(body, meta));
+		.map(|(body, meta)| {
+			frontmatter_header(
+				body,
+				meta,
+				&actors.credits(cx.route(), meta)?,
+				&documents.pages(cx.router()),
+			)
+			.xok::<BevyError>()
+		})
+		.transpose()?;
 	rsx! { {header} }.xok()
 }
 
-/// The fields of `meta` that `body` declares, in [`FrontmatterBody`]'s order,
-/// a field the page leaves unset rendering nothing.
-fn frontmatter_header(body: FrontmatterBody, meta: &DocMeta) -> Snippet {
+/// The fields of `meta` that `body` declares, its byline from `credits`, in
+/// [`FrontmatterBody`]'s order, a field the page leaves unset rendering
+/// nothing.
+fn frontmatter_header(
+	body: FrontmatterBody,
+	meta: &DocMeta,
+	credits: &Credits,
+	served: &HashMap<FwdPath, DocumentPage>,
+) -> Snippet {
 	let title = meta.title.clone().unwrap_or_default();
 	let heading = (body.title && meta.title.is_some())
 		.then(|| rsx! { <h1>{title.clone()}</h1> });
-	let byline = body.byline.then(|| article_byline(meta));
+	let byline = body.byline.then(|| article_byline(credits, served));
 	let description = body
 		.description
 		.then(|| meta.description.clone())
@@ -74,18 +91,35 @@ fn frontmatter_header(body: FrontmatterBody, meta: &DocMeta) -> Snippet {
 	}
 }
 
-/// The page's [`DocMeta::credit_line`], or nothing when it has none: a page
-/// without one renders no empty paragraph.
+/// A page's [`Credits::line`], each author linked to their own page where
+/// `served` holds one, or nothing when it has none: a page without one renders
+/// no empty paragraph.
 ///
 /// Shared with [`FolderIndex`](crate::prelude::FolderIndex), whose entries wear the
 /// same line, so the two cannot drift apart.
-pub(crate) fn article_byline(meta: &DocMeta) -> Snippet {
-	match meta.credit_line() {
-		Some(line) => {
-			rsx! { <p {Classes::new([classes::TEXT_EYEBROW])}>{line}</p> }
-		}
-		None => Snippet::from_bundle(()),
+pub(crate) fn article_byline(
+	credits: &Credits,
+	served: &HashMap<FwdPath, DocumentPage>,
+) -> Snippet {
+	// the line cut around each author with a page, what is between them text
+	let mut parts = Vec::new();
+	let mut rest = credits.line().unwrap_or_default();
+	for author in &credits.authors {
+		let name = author.name().to_uppercase();
+		let Some((page, (before, after))) =
+			served.get(&author.path).zip(rest.split_once(&name))
+		else {
+			continue;
+		};
+		let (before, after) = (before.to_string(), after.to_string());
+		let href = page.url();
+		parts.push(rsx! { {before}<a href=href>{name}</a> });
+		rest = after;
 	}
+	if parts.is_empty() && rest.is_empty() {
+		return Snippet::from_bundle(());
+	}
+	rsx! { <p {Classes::new([classes::TEXT_EYEBROW])}>{parts}{rest}</p> }
 }
 
 /// A YouTube video as its player iframe, named by the WATCH url a page's
@@ -156,6 +190,7 @@ mod test {
 				"Layout.bsx",
 				"<html><RouteHead/><body><FrontmatterHeader/><slot/></body></html>",
 			),
+			BEET_LOVER,
 		];
 		all.extend_from_slice(files);
 		let root = test_package::load_files(&mut world, &all).await;
@@ -173,7 +208,7 @@ mod test {
 
 	fn page(title: &str, extra: &str) -> String {
 		format!(
-			"+++\ntitle = \"{title}\"\ndescription = \"all about {title}\"\ncreated = \"2025-05-01\"\nauthors = [\"Beet Lover\"]\n{extra}+++\n\nThe body."
+			"+++\ntitle = \"{title}\"\ndescription = \"all about {title}\"\ncreated = \"2025-05-01\"\nauthors = [\"actors/beetlover.md\"]\n{extra}+++\n\nThe body."
 		)
 	}
 

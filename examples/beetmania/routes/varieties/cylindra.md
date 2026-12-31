@@ -2,7 +2,7 @@
 title = "Cylindra"
 description = "A long cylindrical beet that slices into even rounds from top to bottom, made for pickling jars."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 5

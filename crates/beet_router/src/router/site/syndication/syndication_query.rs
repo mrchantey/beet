@@ -14,6 +14,8 @@ pub(crate) struct SyndicationPage {
 	/// The page's authored metadata. Defaulted for a page that declared none,
 	/// which is public like any other.
 	pub meta: DocMeta,
+	/// Who the page credits.
+	pub credits: Credits,
 	/// The page's route entity.
 	pub route: Entity,
 	/// The package document the page serves, `None` for a route serving
@@ -102,12 +104,19 @@ pub(crate) struct SyndicationQuery<'w, 's> {
 	metas: Query<'w, 's, &'static DocMeta>,
 	route_metas: Query<'w, 's, &'static RouteMeta>,
 	scene_pages: Query<'w, 's, &'static ScenePage>,
+	actors: ActorQuery<'w, 's>,
 	package: Res<'w, RuntimeConfig>,
 }
 
 impl SyndicationQuery<'_, '_> {
 	/// The site identity every url resolves against.
 	pub fn package(&self) -> &RuntimeConfig { &self.package }
+
+	/// Who `meta` credits, a document's of the package linked at or above
+	/// `entity` ([`ActorQuery::credits`]).
+	pub fn credits(&self, entity: Entity, meta: &DocMeta) -> Result<Credits> {
+		self.actors.credits(entity, meta)
+	}
 
 	/// The scope of the syndication route at `route`.
 	///
@@ -141,7 +150,8 @@ impl SyndicationQuery<'_, '_> {
 	/// card set and a standard.site publication included.
 	///
 	/// # Errors
-	/// Errors when `entity` is in no [`RouteTree`].
+	/// Errors when `entity` is in no [`RouteTree`], and where a page credits
+	/// an author who is no actor of its package.
 	pub fn listed(
 		&self,
 		entity: Entity,
@@ -157,27 +167,32 @@ impl SyndicationQuery<'_, '_> {
 			.unwrap_or(tree)
 			.flatten_nodes()
 			.into_iter()
-			.filter_map(|node| {
+			.filter(|node| {
 				let route_meta = self.route_metas.get(node.entity).ok();
-				(node.is_public_page(route_meta, is_prod)
-					&& route_meta.is_none_or(RouteMeta::is_listed))
-				.then(|| SyndicationPage {
-					path: node.path.annotated_path().clone(),
-					meta: self
-						.metas
-						.get(node.entity)
-						.cloned()
-						.unwrap_or_default(),
+				node.is_public_page(route_meta, is_prod)
+					&& route_meta.is_none_or(RouteMeta::is_listed)
+			})
+			.map(|node| {
+				let path = node.path.annotated_path().clone();
+				let meta =
+					self.metas.get(node.entity).cloned().unwrap_or_default();
+				SyndicationPage {
+					credits: self
+						.actors
+						.credits(node.entity, &meta)
+						.map_err(|err| bevyhow!("page '{path}': {err}"))?,
+					path,
+					meta,
 					route: node.entity,
 					document: self
 						.scene_pages
 						.get(node.entity)
 						.ok()
 						.map(|page| page.document.clone()),
-				})
+				}
+				.xok()
 			})
-			.collect::<Vec<_>>()
-			.xok()
+			.collect()
 	}
 }
 
@@ -205,6 +220,12 @@ pub(crate) mod test_fixtures {
 		world
 	}
 
+	/// The document of the actor a package's posts credit, by its path.
+	pub const BEET_LOVER: (&str, &str) = (
+		"actors/beetlover.md",
+		"+++\ntitle = \"Beet Lover\"\n\n[Actor]\nkind = \"person\"\n\n[AtprotoIdentity]\nhandle = \"beetlover.beet.org\"\ndid = \"did:plc:xfhml5eyathkdgloyiresv4d\"\n+++\n",
+	);
+
 	/// A page route at `path` carrying `meta`, ie a [`DocMeta`] and maybe a
 	/// [`RouteMeta`], its body the one paragraph `page`. The metadata sits on
 	/// the route, where a scan finds it, and on the content each request
@@ -228,7 +249,7 @@ pub(crate) mod test_fixtures {
 		DocMeta {
 			title: Some(title.into()),
 			description: Some(format!("all about {title}")),
-			authors: vec!["Beet Lover".into()],
+			byline: Some("Beet Lover".into()),
 			created: PrecisionDate::parse(created).ok(),
 			..default()
 		}

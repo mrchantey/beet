@@ -1,0 +1,9 @@
+<!--
+The page of an actor, nested INSIDE the site `Layout`: declared on
+`<Route path="actors">` in `main.bsx`, it opens with who they are, read off
+their document's frontmatter, then what the document says, then every page
+crediting them, newest first.
+-->
+<ActorProfile/>
+<slot/>
+<ActorDocuments/>

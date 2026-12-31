@@ -2,12 +2,15 @@
 //! document's scene per request from its cached prefab, its root carrying the
 //! components the document declares there, so a widget reading the render
 //! root finds the page's metadata. [`FolderPage`] serves several documents
-//! as one page, each in a section of its own.
+//! as one page, each in a section of its own. An agent's document is its
+//! definition, shown as written and never built, since building it sets the
+//! agent to work.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
+use std::sync::Arc;
 
 /// Serves the document at `document` of the package linked above the route,
 /// its scene activated onto a fresh root per request as a transient use
@@ -113,7 +116,7 @@ impl ScenePage {
 			.await??;
 		// each page's load set is held before it builds, so its instances
 		// build with it, under the request's context
-		let mut prefabs = Vec::with_capacity(documents.len());
+		let mut bodies = Vec::with_capacity(documents.len());
 		// what says nothing of itself is headed by its file's name
 		let headings = documents
 			.iter()
@@ -125,9 +128,8 @@ impl ScenePage {
 			})
 			.collect::<Vec<_>>();
 		for document in documents {
-			prefabs.push(
-				linked
-					.prefab(&caller.world(), &DocPath::from(document))
+			bodies.push(
+				PageBody::load(&caller.world(), &linked, document.into())
 					.await?,
 			);
 		}
@@ -152,15 +154,13 @@ impl ScenePage {
 				// rather than only in a layout, where it would have no request
 				// to read.
 				let built = RequestContextStack::scoped(world, cx, |world| {
-					match <[_; 1]>::try_from(prefabs) {
-						Ok([prefab]) => {
-							world.entity_mut(content).insert_template(
-								InstanceTemplate::transient(prefab),
-							)?;
+					match <[_; 1]>::try_from(bodies) {
+						Ok([body]) => {
+							body.build(&mut world.entity_mut(content))?;
 						}
-						Err(prefabs) => {
-							for (prefab, heading) in
-								prefabs.into_iter().zip(headings)
+						Err(bodies) => {
+							for (body, heading) in
+								bodies.into_iter().zip(headings)
 							{
 								if let Some(heading) = heading {
 									world.spawn((
@@ -168,14 +168,10 @@ impl ScenePage {
 										rsx! { <h2>{heading}</h2> },
 									));
 								}
-								world
-									.spawn((
-										ChildOf(content),
-										Element::new("section"),
-									))
-									.insert_template(
-										InstanceTemplate::transient(prefab),
-									)?;
+								body.build(&mut world.spawn((
+									ChildOf(content),
+									Element::new("section"),
+								)))?;
 							}
 						}
 					}
@@ -210,6 +206,76 @@ impl ScenePage {
 				Ok(PageRequest(content))
 			})
 			.await
+	}
+}
+
+/// What a page shows of a document.
+enum PageBody {
+	/// Its scene, built.
+	Scene(Arc<InstancePrefab>),
+	/// The definition of an agent as its document is written, beside the
+	/// frontmatter it declares.
+	Definition {
+		meta: FrontmatterMirror,
+		text: String,
+		language: SmolStr,
+	},
+}
+
+impl PageBody {
+	/// What a page shows of `document`, a document of `linked`.
+	async fn load(
+		world: &AsyncWorld,
+		linked: &LinkedPackage,
+		document: DocPath,
+	) -> Result<Self> {
+		let (owner, located) = linked.locate(&document)?;
+		let path = located.fwd_path()?;
+		let types = world.resource::<AppTypeRegistry>().await;
+		let agent = owner
+			.package()
+			.files()
+			.scene(&path)
+			.map(|scene| {
+				FrontmatterMirror::new(path.clone(), &scene.meta, &types.read())
+			})
+			.transpose()?
+			.filter(|meta| {
+				meta.get::<Actor>()
+					.is_some_and(|actor| actor.kind == ActorKind::Agent)
+			});
+		let Some(meta) = agent else {
+			return linked.prefab(world, &document).await?.xmap(Self::Scene).xok();
+		};
+		let bytes = owner.store().get(&path).await?;
+		Self::Definition {
+			meta,
+			text: String::from_utf8(bytes.to_vec())?,
+			language: path.extension().unwrap_or_default().into(),
+		}
+		.xok()
+	}
+
+	/// Build the body onto `entity`.
+	fn build(self, entity: &mut EntityWorldMut) -> Result {
+		match self {
+			Self::Scene(prefab) => {
+				entity.insert_template(InstanceTemplate::transient(prefab))?;
+			}
+			Self::Definition {
+				meta,
+				text,
+				language,
+			} => {
+				let types = entity.resource::<AppTypeRegistry>().clone();
+				meta.insert_into(entity, &types.read())?;
+				let class = format!("language-{language}");
+				entity.insert_template(
+					rsx! { <pre><code class=class>{text}</code></pre> },
+				)?;
+			}
+		}
+		Ok(())
 	}
 }
 

@@ -2,7 +2,7 @@
 title = "Intermediate Representations for Reactive Structures"
 description = "Thoughts on the amplified benefits of tool sharing between adjacent ecosystems like games and web."
 created = "2025-03-06"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/JeXOajFv8Dk"
 
 [RouteMeta]

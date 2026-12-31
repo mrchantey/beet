@@ -3,7 +3,7 @@ title = "Engines, not frameworks"
 description = "If apps are avocado slicers, so are the frameworks that build them. Engines are knives, generalized and powerful."
 tags = ["bevy", "malleable-software"]
 created = "2026-06-30"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/TVPtTf-ThjM"
 
 [RouteMeta]

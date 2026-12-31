@@ -196,9 +196,7 @@ impl WorkbookRenderer {
 			OpcRelationship::THEME,
 			"xl/theme/theme1.xml",
 		);
-		if let Some(meta) = world.entity(root).get::<DocMeta>() {
-			meta.write_package(&mut package);
-		}
+		DocMeta::write_package(world, root, &mut package)?;
 		package.to_bytes()
 	}
 

@@ -3,7 +3,7 @@ title = "Every Name for a Beet"
 description = "Everyone who grows beets ends up with a list of names for them. Beetroot, table beet, garden beet, red beet, blood turnip, and the Chioggia, striped like a candy cane. We asked around the patch and collected every name we found, from the formal to the frankly rude. Read them."
 tags = ["news"]
 created = "2026-06-02"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 slug = "every-name-for-a-beet"

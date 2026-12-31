@@ -2,7 +2,7 @@
 title = "Crosby's Egyptian"
 description = "An old flat-rooted red heirloom with fine-grained flesh, early and especially tender."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 8

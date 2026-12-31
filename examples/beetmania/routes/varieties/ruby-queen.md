@@ -2,7 +2,7 @@
 title = "Ruby Queen"
 description = "A short-topped round beet with very sweet fine flesh, the canner's favorite."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 13
