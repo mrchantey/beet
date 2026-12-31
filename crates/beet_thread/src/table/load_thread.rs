@@ -114,14 +114,15 @@ pub struct ThreadEntryParams {
 	pub new: bool,
 	/// Continue this stored thread rather than the newest.
 	pub thread: Option<ThreadId>,
-	/// The post whose action asked for this entry, `<thread id>/posts/<post id>`:
+	/// The post whose action asked for this entry, by the path of its
+	/// document, `threads/<thread id>/posts/<post id>`:
 	/// a thread the entry creates records it as [`Thread::spawned_by`], and
 	/// each of the entry's joins as its cause.
-	pub spawned_by: Option<PostRef>,
+	pub spawned_by: Option<DocPath>,
 	/// Create a thread continuing the history of this post,
-	/// `<thread id>/posts/<post id>`, which the mount's store must hold
+	/// `threads/<thread id>/posts/<post id>`, which the mount must list
 	/// ([`Thread::branch_of`]).
-	pub branch_of: Option<PostRef>,
+	pub branch_of: Option<DocPath>,
 	/// The directory the work is in, which a thread the entry creates records
 	/// as [`Thread::directory`].
 	pub directory: Option<SmolStr>,
@@ -360,19 +361,23 @@ impl ThreadEntry {
 		mount: &MountThreadStore,
 		store: &ThreadStore,
 		exists: bool,
-		point: &PostRef,
+		point: &DocPath,
 	) -> Result {
+		let (parent, post) = ThreadPaths::parse_post(point)?;
 		let parent = match exists {
-			true => store.thread(point.thread()).await?,
+			true => store.thread(parent).await?,
 			false => None,
 		};
-		let parent = parent.ok_or_else(|| {
+		let is_listed = parent
+			.as_ref()
+			.is_some_and(|parent| parent.post_path(post).ok().as_ref() == Some(point));
+		let parent = parent.filter(|_| is_listed).ok_or_else(|| {
 			bevyhow!(
 				"`--branch-of={point}` names a thread the mount `{}` lacks",
 				mount.path
 			)
 		})?;
-		match store.holds_post(&parent, point.post()).await? {
+		match store.holds_post(&parent, post).await? {
 			true => Ok(()),
 			false => bevybail!(
 				"`--branch-of={point}` names a post the thread {} lacks",
@@ -566,14 +571,22 @@ impl Thread {
 			format!("the thread mounted at `{}`", mount.path),
 		)
 		.await?;
-		let blobs = anchor
-			.with_state::<AncestorQuery<&BlobStore>, _>(|entity, blobs| {
-				blobs.get(entity).ok().cloned()
-			})
+		let (blobs, package) = anchor
+			.with_state::<(AncestorQuery<&BlobStore>, DocStoreQuery), _>(
+				|entity, (blobs, documents)| {
+					(
+						blobs.get(entity).ok().cloned(),
+						documents.package(entity).ok(),
+					)
+				},
+			)
 			.await?;
 		let mut store = mount.build(&table, entry)?;
 		if let Some(blobs) = blobs {
 			store = store.with_blobs(blobs);
+		}
+		if let Some(package) = package {
+			store = store.with_package(package);
 		}
 		let thread = entry.find(mount, &store).await?;
 		ResolvedThread {
@@ -1291,16 +1304,16 @@ mod test {
 		)
 		.await
 		.unwrap();
-		let point = PostRef::new(parent.id(), records.posts()[0].id());
+		let point = parent.post_path(records.posts()[0].id()).unwrap();
 		// creating it recorded the last post of its seed, in its row too
-		parent.seed().xpect_eq(Some(point.post()));
+		parent.seed().xpect_eq(Some(records.posts()[0].id()));
 		threads(&store, "threads")
 			.thread(parent.id())
 			.await
 			.unwrap()
 			.unwrap()
 			.seed()
-			.xpect_eq(Some(point.post()));
+			.xpect_eq(Some(records.posts()[0].id()));
 		// a second entry joins the parent after the branch point
 		enter(
 			&store,
@@ -1360,18 +1373,18 @@ mod test {
 			.unwrap_err()
 			.to_string()
 		};
-		let lost_post = PostRef::new(parent.id(), PostId::now());
+		let lost_post = parent.post_path(PostId::now()).unwrap();
 		enter(&[("branch-of", &lost_post.to_string())])
 			.await
 			.xpect_contains("names a post the thread");
-		let lost_thread = PostRef::new(ThreadId::now(), PostId::now());
+		let lost_thread = Thread::new("lost").post_path(PostId::now()).unwrap();
 		enter(&[("branch-of", &lost_thread.to_string())])
 			.await
 			.xpect_contains("names a thread the mount `threads` lacks");
 		// a thread of the same store, but listed in another folder: its
 		// partition reads as any other, so the index is what refuses it
 		let (elsewhere, records) = enter_helper(&store, "elsewhere").await;
-		let unlisted = PostRef::new(elsewhere.id(), records.posts()[0].id());
+		let unlisted = elsewhere.post_path(records.posts()[0].id()).unwrap();
 		enter(&[("branch-of", &unlisted.to_string())])
 			.await
 			.xpect_contains("names a thread the mount `threads` lacks");

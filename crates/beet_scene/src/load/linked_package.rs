@@ -612,6 +612,31 @@ impl LinkedPackage {
 		(dependency.linked.clone(), DocPath::from(file)).xok()
 	}
 
+	/// How this package names the document at `path` of `package`: its own by
+	/// its path, one of a direct dependency's through its prefix, and `None`
+	/// for one it has no name for. [`locate`](Self::locate)'s other way.
+	pub fn name_document(
+		&self,
+		package: &PackageKey,
+		path: &FwdPath,
+	) -> Option<FwdPath> {
+		if &self.key() == package {
+			return path.clone().xsome();
+		}
+		self.dependencies
+			.iter()
+			.find(|(_, dependency)| &dependency.linked.key() == package)
+			.and_then(|(prefix, dependency)| {
+				dependency
+					.names
+					.iter()
+					.find(|(_, file)| *file == path)
+					.and_then(|(name, _)| {
+						FwdPath::new(format!("{prefix}/{name}")).ok()
+					})
+			})
+	}
+
 	/// The direct dependency `key` names, `None` for a package this one names
 	/// no document of, itself among them.
 	pub(crate) fn dependency(&self, key: &PackageKey) -> Option<&Self> {

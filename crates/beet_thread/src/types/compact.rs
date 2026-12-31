@@ -1695,14 +1695,15 @@ pub(crate) mod test {
 		chat.turn(&COACH).await;
 		let after = chat.records().last_post().unwrap().id();
 		chat.flush().await;
-		let thread = chat.app.world().get::<Thread>(chat.window).unwrap().id();
+		let thread =
+			chat.app.world().get::<Thread>(chat.window).unwrap().clone();
 		for (point, inherits) in [(before, false), (after, true)] {
 			let branch = chat
 				.enter_again(
 					&scene,
 					Request::get("chat").with_param(
 						"branch-of",
-						&PostRef::new(thread, point).to_string(),
+						thread.post_path(point).unwrap().as_str(),
 					),
 				)
 				.await;

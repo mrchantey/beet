@@ -49,6 +49,9 @@ pub struct ThreadStore {
 	tables: TableDocStore,
 	/// The documents they are, each thread a folder.
 	documents: DocStore,
+	/// The documents of the package the threads are of, where an actor of
+	/// its own is named, `None` where there is none to ask.
+	package: Option<DocStore>,
 	/// The mount's filled folder, which each of its threads names.
 	folder: FwdPath,
 	/// How many posts a window without an agent opens on, and how many
@@ -154,6 +157,7 @@ impl ThreadStore {
 		Self {
 			documents: DocStore::new(tables.clone()),
 			tables,
+			package: None,
 			folder,
 			load: MountThreadStore::DEFAULT_LOAD,
 			queued: default(),
@@ -182,6 +186,12 @@ impl ThreadStore {
 	pub fn with_blobs(mut self, blobs: BlobStore) -> Self {
 		self.tables = self.tables.with_blobs(DocBlobs::beside(&blobs));
 		self.documents = DocStore::new(self.tables.clone());
+		self
+	}
+
+	/// Name the actors `package` holds by their documents there.
+	pub fn with_package(mut self, package: DocStore) -> Self {
+		self.package = Some(package);
 		self
 	}
 
@@ -265,19 +275,58 @@ impl ThreadStore {
 			.xok()
 	}
 
-	/// The actors of `thread` alone.
+	/// The actors of `thread` alone, its own and then its package's.
 	pub async fn actors(&self, thread: ThreadId) -> Result<Vec<ThreadActor>> {
 		let participants = self
 			.read_thread(thread)
 			.await?
 			.map(|document| document.participants)
 			.unwrap_or_default();
-		self.documents
-			.list_all(DocScan::beneath(ThreadPaths::actors(thread)?))
+		let mut actors = self
+			.documents
+			.list_all::<()>(DocScan::beneath(ThreadPaths::actors(thread)?))
 			.await?
 			.iter()
-			.map(|document| ThreadActor::of_document(document, &participants))
-			.collect()
+			.map(|document| {
+				ThreadActor::of_document(
+					ThreadPaths::own_actor(document.path())?,
+					document.meta().title.clone(),
+					&participants,
+				)
+				.xok()
+			})
+			.collect::<Result<Vec<_>>>()?;
+		for id in participants.of_package() {
+			actors.extend(self.actor(thread, id, &participants).await?);
+		}
+		actors.xok()
+	}
+
+	/// The actor `id` of `thread`, `None` for one of the thread's own with no
+	/// document.
+	async fn actor(
+		&self,
+		thread: ThreadId,
+		id: ActorId,
+		participants: &Participants,
+	) -> Result<Option<ThreadActor>> {
+		let title = match (ThreadPaths::actor(thread, &id)?, &self.package) {
+			(Some(own), _) => match self.documents.get::<()>(&own).await? {
+				Some(document) => document.meta().title.clone(),
+				None => return Ok(None),
+			},
+			(None, Some(package)) => {
+				let path = id.package_path().unwrap_or_default();
+				package
+					.get::<()>(&path)
+					.await?
+					.and_then(|document| document.meta().title.clone())
+			}
+			(None, None) => None,
+		};
+		ThreadActor::of_document(id, title, participants)
+			.xsome()
+			.xok()
 	}
 
 	/// Whether `post` is in `thread`'s history: its own, or for a branch its
@@ -767,13 +816,9 @@ impl ThreadStore {
 				.unwrap_or_default();
 			let mut actors = Vec::new();
 			for author in authors {
-				let path = ThreadPaths::actor(*id, author)?;
-				if let Some(document) = self.documents.get(&path).await? {
-					actors.push(ThreadActor::of_document(
-						&document,
-						&participants,
-					)?);
-				}
+				actors.extend(
+					self.actor(*id, author.clone(), &participants).await?,
+				);
 			}
 			// in the order they joined, whichever was read first
 			actors.sort_by_key(|actor| participants.position(actor.id()));
@@ -845,7 +890,7 @@ impl ThreadStore {
 			participants: default(),
 		};
 		for actor in &flush.actors {
-			index.participants.insert(actor);
+			index.participants.insert(actor)?;
 		}
 		let mut record = DocumentRecord::default();
 		index.write(&mut record)?;
@@ -896,7 +941,7 @@ impl ThreadStore {
 			})?;
 		let mut participants = document.value().clone().unwrap_or_default();
 		for actor in &flush.actors {
-			participants.insert(actor);
+			participants.insert(actor)?;
 		}
 		let cid = document.cid().clone();
 		DocWrite::set(
@@ -1125,11 +1170,12 @@ impl ThreadStore {
 		let mut lineage = vec![(thread.id(), None)];
 		let mut branch = thread.branch_of().cloned();
 		while let Some(point) = branch {
-			if lineage.iter().any(|(id, _)| *id == point.thread()) {
+			let (branched, last) = ThreadPaths::parse_post(&point)?;
+			if lineage.iter().any(|(id, _)| *id == branched) {
 				bevybail!("thread {} branches in a cycle", thread.id());
 			}
 			let parent = self
-				.read_thread(point.thread())
+				.read_thread(branched)
 				.await?
 				.ok_or_else(|| {
 					bevyhow!(
@@ -1138,7 +1184,7 @@ impl ThreadStore {
 					)
 				})?
 				.thread;
-			lineage.push((parent.id(), Some(point.post())));
+			lineage.push((parent.id(), Some(last)));
 			branch = parent.branch_of().cloned();
 		}
 		lineage.xok()
@@ -1379,11 +1425,14 @@ impl ThreadFlush {
 		let thread = self.thread.id();
 		let mut writes = Vec::new();
 		for actor in &self.actors {
-			writes.push(DocWrite::set(
-				ThreadPaths::actor(thread, actor.id())?,
-				actor.to_record()?,
-				Precondition::Any,
-			));
+			// one its package holds is written there, by its author
+			if let Some(path) = ThreadPaths::actor(thread, actor.id())? {
+				writes.push(DocWrite::set(
+					path,
+					actor.to_record()?,
+					Precondition::Any,
+				));
+			}
 		}
 		for post in &self.posts {
 			let meta = self.metas.iter().find(|meta| meta.post_id == post.id());
@@ -1579,9 +1628,9 @@ pub(crate) mod thread_store_test {
 
 		// a branch of the second post holds the parent's history up to it,
 		// then its own, and a sibling branch of that post is independent
-		let point = PostRef::new(thread.id(), posts[1].id());
+		let point = thread.post_path(posts[1].id()).unwrap();
 		for text in ["left", "right"] {
-			let branch = Thread::new(text).with_branch_of(point);
+			let branch = Thread::new(text).with_branch_of(point.clone());
 			create(&store, &branch, &actor, vec![post(
 				&actor_id,
 				branch.id(),
@@ -1866,7 +1915,7 @@ pub(crate) mod thread_store_test {
 					"org.beet.core#docMeta": {"title": "Garden"},
 					"org.beet.thread#thread": {},
 					"org.beet.thread#participants": {"actors": [
-						{"actor": "actors/ann", "role": "user"}
+						{"actor": "./actors/ann", "role": "user"}
 					]}
 				},
 				"actors:ann": {
@@ -2163,7 +2212,7 @@ pub(crate) mod thread_store_test {
 			.await
 			.unwrap();
 		let branch = Thread::new("Branch")
-			.with_branch_of(PostRef::new(parent.id(), parent_posts[9].id()));
+			.with_branch_of(parent.post_path(parent_posts[9].id()).unwrap());
 		let own = vec![
 			post(actor.id(), branch.id(), "mine 0"),
 			post(actor.id(), branch.id(), "mine 1"),

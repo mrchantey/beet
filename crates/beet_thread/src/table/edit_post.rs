@@ -543,7 +543,12 @@ mod test {
 			.to_string()
 			.xpect_contains("not edited into a `PostText`");
 		// a branch's inherited post is its parent's
-		let point = PostRef::new(thread, photo.id());
+		let point = app
+			.world()
+			.get::<Thread>(window)
+			.unwrap()
+			.post_path(photo.id())
+			.unwrap();
 		let branch = super::test::window(&mut app, root, &[(
 			"branch-of",
 			&point.to_string(),

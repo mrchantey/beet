@@ -16,8 +16,7 @@ pub struct ThreadPlugin {}
 impl Plugin for ThreadPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(AsyncPlugin, RouterPlugin, NetPlugin)>();
-		// a `PostRef` and each id read from a flag, a param or markup
-		PostRef::register_literal();
+		// each id read from a flag, a param or markup
 		ThreadId::register_literal();
 		ActorId::register_literal();
 		PostId::register_literal();
@@ -153,7 +152,6 @@ impl Plugin for ThreadPlugin {
 			.register_type::<Timestamp>()
 			.register_type::<ResponseMeta>()
 			.register_type::<ActorRef>()
-			.register_type::<PostRef>()
 			.register_type::<Usage>()
 			// ── Streaming types ───────────────────────────────────────────
 			.register_type::<EnvVar>()

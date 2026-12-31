@@ -54,9 +54,10 @@ pub struct Participants {
 )]
 #[reflect(Default, Serialize, Deserialize, Component)]
 pub struct Participant {
-	/// The path of the actor's document from the thread's folder, blank in a
-	/// scene, where it is whoever this is on.
-	pub actor: SmolStr,
+	/// The actor's document: `./actors/ann` for one of the thread's own, and
+	/// the path of one its package holds. `None` in a scene, where it is
+	/// whoever this is on.
+	pub actor: Option<DocPath>,
 	/// What it is to a model reading the thread.
 	pub role: ActorRole,
 }
@@ -64,50 +65,60 @@ pub struct Participant {
 impl Participant {
 	/// The rules a thread opens with.
 	pub const SYSTEM: Self = Self {
-		actor: SmolStr::new_static(""),
+		actor: None,
 		role: ActorRole::System,
 	};
 	/// Rules a provider ranks beneath the system's.
 	pub const DEVELOPER: Self = Self {
-		actor: SmolStr::new_static(""),
+		actor: None,
 		role: ActorRole::Developer,
 	};
+
+	/// Whose row this is, `None` for one naming no actor.
+	fn id(&self) -> Option<ActorId> {
+		ThreadPaths::parse_actor(self.actor.as_ref()?, "./").ok()
+	}
+
+	fn is(&self, id: &ActorId) -> bool { self.id().as_ref() == Some(id) }
 }
 
 impl Participants {
 	/// The role of the actor `id`, a person's where the thread lists none.
 	pub fn role(&self, id: &ActorId) -> ActorRole {
-		let path = ThreadPaths::actor_within(id);
 		self.actors
 			.iter()
-			.find(|participant| participant.actor == path)
+			.find(|participant| participant.is(id))
 			.map_or(ActorRole::User, |participant| participant.role)
 	}
 
 	/// Where the actor `id` stands in the order they joined, last where the
 	/// thread lists none.
 	pub fn position(&self, id: &ActorId) -> usize {
-		let path = ThreadPaths::actor_within(id);
 		self.actors
 			.iter()
-			.position(|participant| participant.actor == path)
+			.position(|participant| participant.is(id))
 			.unwrap_or(self.actors.len())
 	}
 
 	/// List `actor`, or the role it now plays.
-	pub fn insert(&mut self, actor: &ThreadActor) {
-		let participant = Participant {
-			actor: ThreadPaths::actor_within(actor.id()),
-			role: actor.role(),
-		};
-		match self
-			.actors
-			.iter_mut()
-			.find(|listed| listed.actor == participant.actor)
-		{
-			Some(listed) => *listed = participant,
-			None => self.actors.push(participant),
+	pub fn insert(&mut self, actor: &ThreadActor) -> Result {
+		let role = actor.role();
+		match self.actors.iter_mut().find(|listed| listed.is(actor.id())) {
+			Some(listed) => listed.role = role,
+			None => self.actors.push(Participant {
+				actor: Some(ThreadPaths::participant(actor.id())?),
+				role,
+			}),
 		}
+		OK
+	}
+
+	/// The actors its package holds, whose documents are not the thread's.
+	pub(crate) fn of_package(&self) -> impl Iterator<Item = ActorId> + '_ {
+		self.actors
+			.iter()
+			.filter_map(Participant::id)
+			.filter(|id| id.package_path().is_some())
 	}
 }
 
@@ -127,13 +138,13 @@ impl ThreadPaths {
 	pub fn actors(thread: ThreadId) -> Result<FwdPath> {
 		FwdPath::new(format!("{thread}/{}", Self::ACTORS))
 	}
-	/// The document of the actor `id`.
-	pub fn actor(thread: ThreadId, id: &ActorId) -> Result<FwdPath> {
-		FwdPath::new(format!("{thread}/{}", Self::actor_within(id)))
-	}
-	/// The document of the actor `id` from its thread's folder.
-	fn actor_within(id: &ActorId) -> SmolStr {
-		format!("{}/{id}", Self::ACTORS).into()
+	/// The document of the actor `id`, `None` for one its package holds.
+	pub fn actor(thread: ThreadId, id: &ActorId) -> Result<Option<FwdPath>> {
+		match id.package_path() {
+			Some(_) => Ok(None),
+			None => FwdPath::new(format!("{thread}/{}/{id}", Self::ACTORS))
+				.map(Some),
+		}
 	}
 	/// The folder of its posts.
 	pub fn posts(thread: ThreadId) -> Result<FwdPath> {
@@ -144,26 +155,73 @@ impl ThreadPaths {
 		FwdPath::new(format!("{thread}/{}/{id}", Self::POSTS))
 	}
 
-	/// How a post names its author, a path from the post to the actor's
-	/// document.
+	/// How a post names its author.
 	pub fn author(id: &ActorId) -> Result<DocPath> {
-		DocPath::parse(&format!("../{}", Self::actor_within(id)))
+		Self::actor_path(id, "../")
 	}
-	/// The author the path `author` of a post names.
-	fn parse_author(author: &DocPath) -> Result<ActorId> {
-		author
+	/// How the thread's own document names an actor in it.
+	pub fn participant(id: &ActorId) -> Result<DocPath> {
+		Self::actor_path(id, "./")
+	}
+	/// The path naming the actor `id`: from a document to one of its thread's
+	/// own, the way out of its folder being `out`, or from the package's root
+	/// to one it holds.
+	fn actor_path(id: &ActorId, out: &str) -> Result<DocPath> {
+		match id.package_path() {
+			Some(path) => DocPath::from(path).xok(),
+			None => DocPath::parse(&format!("{out}{}/{id}", Self::ACTORS)),
+		}
+	}
+	/// The actor the path `actor` names, [`Self::actor_path`]'s reading.
+	fn parse_actor(actor: &DocPath, out: &str) -> Result<ActorId> {
+		if !actor.is_relative() {
+			return ActorId::of_package(&actor.fwd_path()?);
+		}
+		actor
 			.as_str()
-			.strip_prefix("../")
+			.strip_prefix(out)
 			.and_then(|path| path.strip_prefix(Self::ACTORS))
 			.and_then(|path| path.strip_prefix('/'))
 			.ok_or_else(|| {
 				bevyhow!(
-					"the author `{author}` is no actor of the thread: \
-					 expected `../{}/<name>`",
+					"`{actor}` is no actor: expected `{out}{}/<name>` for one \
+					 of the thread's own, or the path of one its package holds",
 					Self::ACTORS
 				)
 			})?
 			.xmap(ActorId::parse)
+	}
+
+	/// How a post of `thread` is named from anywhere in its package, `mount`
+	/// being the folder the thread is in.
+	pub fn post_reference(
+		mount: &FwdPath,
+		thread: ThreadId,
+		post: PostId,
+	) -> Result<DocPath> {
+		mount.join(&Self::post(thread, post)?).xinto::<DocPath>().xok()
+	}
+	/// The post the path `reference` names, and the thread holding it.
+	pub fn parse_post(reference: &DocPath) -> Result<(ThreadId, PostId)> {
+		let parsed = || {
+			let (thread, post) = reference
+				.as_str()
+				.rsplit_once(&format!("/{}/", Self::POSTS))?;
+			let thread = thread.rsplit('/').next()?;
+			(ThreadId::parse(thread).ok()?, PostId::parse(post).ok()?).xsome()
+		};
+		parsed().ok_or_else(|| {
+			bevyhow!(
+				"`{reference}` names no post: expected the path of one, ie \
+				 `threads/<thread id>/{}/<post id>`",
+				Self::POSTS
+			)
+		})
+	}
+
+	/// The actor of a thread's own whose document is at `path`.
+	pub fn own_actor(path: &FwdPath) -> Result<ActorId> {
+		ActorId::parse(Self::split(path)?.1)
 	}
 
 	/// The thread whose folder `path` is in, and the document's own name.
@@ -219,20 +277,20 @@ impl ThreadDocument {
 }
 
 impl ThreadActor {
-	/// The actor whose document is `document`, in the role its thread lists.
+	/// The actor `id` in the role its thread lists, named by the title its
+	/// document has, else by the document.
 	pub(crate) fn of_document(
-		document: &LoadedDocument<Option<DocMeta>>,
+		id: ActorId,
+		title: Option<String>,
 		participants: &Participants,
-	) -> Result<Self> {
-		let (_, name) = ThreadPaths::split(document.path())?;
-		let id = ActorId::parse(name)?;
+	) -> Self {
 		let role = participants.role(&id);
-		let title = document
-			.value()
-			.as_ref()
-			.and_then(|meta| meta.title.clone())
-			.unwrap_or_else(|| name.to_string());
-		Self::new_with_id(id, title, role).xok()
+		let name = title.unwrap_or_else(|| {
+			id.package_path()
+				.and_then(|path| Some(path.file_stem()?.to_string()))
+				.unwrap_or_else(|| id.to_string())
+		});
+		Self::new_with_id(id, name, role)
 	}
 
 	/// This actor as its document.
@@ -272,7 +330,7 @@ impl DocComponents for PostComponents {
 		if meta.authors.is_empty() {
 			bevybail!("the post credits no author");
 		}
-		let author = ThreadPaths::parse_author(&meta.authors.remove(0))?;
+		let author = ThreadPaths::parse_actor(&meta.authors.remove(0), "../")?;
 		let mut body = Map::default();
 		for (def, value) in record.components() {
 			if ![DocMeta::DEF, Post::DEF, ResponseMeta::DEF].contains(def) {

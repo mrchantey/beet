@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 /// component of its folder's `index` document, and of each window open onto
 /// it. Its id carries the time it was created.
 ///
-/// Two relations name another thread's post, each by [`PostRef`] and neither
+/// Two relations name another thread's post, each by the path of its document and neither
 /// mirrored by an entity relationship, so the tree of threads reads from
 /// records alone:
 ///
@@ -50,10 +50,10 @@ pub struct Thread {
 	mount: FwdPath,
 	/// The post whose action started this thread.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	spawned_by: Option<PostRef>,
+	spawned_by: Option<DocPath>,
 	/// The post this thread branches from, continuing its history.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	branch_of: Option<PostRef>,
+	branch_of: Option<DocPath>,
 	/// The last post of the seed this thread opened with.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	seed: Option<PostId>,
@@ -108,27 +108,33 @@ impl Thread {
 	#[cfg(feature = "ui")]
 	pub(crate) fn set_id(&mut self, id: ThreadId) { self.id = id; }
 	pub fn name(&self) -> &str { &self.name }
+	/// What names its post `post` from anywhere in its package, ie another
+	/// thread it spawns: the path of the post's document.
+	pub fn post_path(&self, post: PostId) -> Result<DocPath> {
+		ThreadPaths::post_reference(&self.mount, self.id, post)
+	}
+
 	/// The filled path of the mount that lists it, empty until it is created.
 	pub fn mount(&self) -> &FwdPath { &self.mount }
 	#[cfg(feature = "action")]
 	pub(crate) fn set_mount(&mut self, mount: FwdPath) { self.mount = mount; }
 
 	/// The post whose action started this thread.
-	pub fn spawned_by(&self) -> Option<&PostRef> { self.spawned_by.as_ref() }
-	pub fn set_spawned_by(&mut self, spawned_by: Option<PostRef>) {
+	pub fn spawned_by(&self) -> Option<&DocPath> { self.spawned_by.as_ref() }
+	pub fn set_spawned_by(&mut self, spawned_by: Option<DocPath>) {
 		self.spawned_by = spawned_by;
 	}
-	pub fn with_spawned_by(mut self, spawned_by: PostRef) -> Self {
+	pub fn with_spawned_by(mut self, spawned_by: DocPath) -> Self {
 		self.spawned_by = Some(spawned_by);
 		self
 	}
 
 	/// The post this thread branches from.
-	pub fn branch_of(&self) -> Option<&PostRef> { self.branch_of.as_ref() }
-	pub fn set_branch_of(&mut self, branch_of: Option<PostRef>) {
+	pub fn branch_of(&self) -> Option<&DocPath> { self.branch_of.as_ref() }
+	pub fn set_branch_of(&mut self, branch_of: Option<DocPath>) {
 		self.branch_of = branch_of;
 	}
-	pub fn with_branch_of(mut self, branch_of: PostRef) -> Self {
+	pub fn with_branch_of(mut self, branch_of: DocPath) -> Self {
 		self.branch_of = Some(branch_of);
 		self
 	}
