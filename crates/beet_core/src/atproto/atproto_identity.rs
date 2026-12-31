@@ -34,9 +34,7 @@ impl AtprotoIdentity {
 		}
 	}
 
-	/// The authority the handle names, itself reversed, ie
+	/// The authority the handle names ([`Nsid::authority_of`]), ie
 	/// `org.beet.beetmania`: what the account's collections are named under.
-	pub fn authority(&self) -> String {
-		self.handle.split('.').rev().collect::<Vec<_>>().join(".")
-	}
+	pub fn authority(&self) -> String { Nsid::authority_of(&self.handle) }
 }

@@ -133,7 +133,7 @@ impl LexiconSet {
 			.into(),
 		)?;
 		let set = set.summarized();
-		let authority = domain.split('.').rev().collect::<Vec<_>>().join(".");
+		let authority = Nsid::authority_of(domain);
 		match authority.as_str() {
 			Self::BEET => set.xok(),
 			authority => set.under_authority(Self::BEET, authority),

@@ -59,6 +59,12 @@ type LoginPresenter = Arc<
 		+ Fn(String) -> SendBoxedFuture<Result<Option<String>>>,
 >;
 
+/// The browser a login run from a terminal shows its page in, in place of the
+/// operator's own ([`OperatorPrompt`]): a surface with one of its own, or a
+/// test's.
+#[derive(Clone, Copy, Deref, Resource)]
+pub struct LoginBrowser(pub SignInBrowser);
+
 impl AtprotoSignIn {
 	/// A person's sign in to `account` (a handle or a did) as an
 	/// [`OAuthPublic`] client.

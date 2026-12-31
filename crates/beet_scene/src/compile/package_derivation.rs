@@ -307,12 +307,19 @@ impl PackageDerivation<'_> {
 				seeds.insert(path, bytes);
 			}
 		}
+		let authorities = PackageCompiler::check_accounts(
+			&documents,
+			&scenes,
+			self.entry,
+			&CompileWarnings(failed.clone()),
+		)?;
 		warnings.extend(
 			PackageCompiler::check_collections(
 				&documents,
 				&collections,
 				&scenes,
 				self.entry,
+				&authorities,
 				&seeds,
 			)
 			.await?,

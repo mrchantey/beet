@@ -27,8 +27,12 @@ impl AccountIdentities {
 	}
 
 	/// Observer: a package was linked again, ie recompiled by a content
-	/// reload, whose actors may have changed. A first link has no account
-	/// beneath it yet.
+	/// reload, whose actors may have changed, each account at or beneath it
+	/// following its own. A first link has none yet.
+	///
+	/// An account its actor no longer describes stops being anybody's, so
+	/// nothing signs in as who it was, and is warned of: whatever asks for it
+	/// next errors ([`PdsQuery`]), the rest of the runtime running on.
 	pub(crate) fn relinked(
 		ev: On<Insert<LinkedPackage>>,
 		children: Query<&Children>,
@@ -36,10 +40,17 @@ impl AccountIdentities {
 		mut commands: Commands,
 	) {
 		for entity in children
-			.iter_descendants(ev.entity)
+			.iter_descendants_inclusive(ev.entity)
 			.filter(|entity| accounts.contains(*entity))
 		{
-			commands.queue(move |world: &mut World| Self::land(world, entity));
+			commands.queue(move |world: &mut World| {
+				Self::land(world, entity).map_err(|err| {
+					if let Ok(mut account) = world.get_entity_mut(entity) {
+						account.remove::<(AtprotoIdentity, Pds)>();
+					}
+					err.with_severity(Severity::Warning)
+				})
+			});
 		}
 	}
 
@@ -47,7 +58,8 @@ impl AccountIdentities {
 	///
 	/// ## Errors
 	/// Errors when no package is linked above it, and when the actor is no
-	/// document of it or holds no identity.
+	/// document of it or holds no identity: one the package's own compile
+	/// could not see, ie an actor taken as a prop, or an edit since.
 	fn land(world: &mut World, entity: Entity) -> Result {
 		let Some(actor) = world
 			.get_entity(entity)
@@ -187,25 +199,70 @@ mod test {
 			.xpect_eq(["almanac.beet.org", "beetlover.beet.org"]);
 	}
 
-	/// An actor with no account of its own is refused where the entry signs
-	/// in as it, as the package compiles.
-	#[beet_core::test]
-	async fn refuses_an_actor_with_no_account() {
+	/// The world of a package whose entry is `entry` and whose actor's account
+	/// is `beetmania.beet.org`, built onto the entity beside it.
+	async fn almanac(entry: &'static str) -> (World, BlobStore, Entity) {
 		let mut world =
 			(AsyncPlugin, RecordPlugin, SceneStorePlugin, AtprotoPlugin)
 				.into_world();
 		let source = BlobStore::temp();
-		source.insert(&fwd_path!("main.bsx"), ENTRY).await.unwrap();
+		source.insert(&fwd_path!("main.bsx"), entry).await.unwrap();
+		source
+			.insert(
+				&fwd_path!("actors/beetmania.md"),
+				actor("beetmania.beet.org"),
+			)
+			.await
+			.unwrap();
+		let root = world.spawn_empty().id();
+		load(&mut world, &source, root, false).await.unwrap();
+		(world, source, root)
+	}
+
+	/// An account that is the entry's root follows its actor as any other
+	/// does.
+	#[beet_core::test]
+	async fn an_account_at_the_root_follows_its_actor() {
+		let (mut world, source, root) = almanac(
+			r#"<AtprotoAccount actor="actors/beetmania.md"><main/></AtprotoAccount>"#,
+		)
+		.await;
+		world.get::<AtprotoAccount>(root).xpect_some();
+		handles(&mut world).xpect_eq(["beetmania.beet.org"]);
+		source
+			.insert(
+				&fwd_path!("actors/beetmania.md"),
+				actor("almanac.beet.org"),
+			)
+			.await
+			.unwrap();
+		load(&mut world, &source, root, true).await.unwrap();
+		handles(&mut world).xpect_eq(["almanac.beet.org"]);
+	}
+
+	/// An account its actor stops describing is nobody's from then on, and
+	/// what sits beneath it is refused rather than left with who it was.
+	#[beet_core::test]
+	async fn an_account_its_actor_leaves_is_nobodys() {
+		let (mut world, source, root) = almanac("<main/>").await;
+		let account = world
+			.spawn((
+				ChildOf(root),
+				AtprotoAccount::default()
+					.with_actor(fwd_path!("actors/beetmania.md").into()),
+			))
+			.id();
+		world.flush();
+		handles(&mut world).xpect_eq(["beetmania.beet.org"]);
 		source
 			.insert(&fwd_path!("actors/beetmania.md"), "# Beetmania")
 			.await
 			.unwrap();
-		let root = world.spawn_empty().id();
-		load(&mut world, &source, root, false)
-			.await
+		load(&mut world, &source, root, true).await.unwrap();
+		handles(&mut world).xpect_empty();
+		PdsQuery::resolve(&mut world, account)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("actors/beetmania.md")
-			.xpect_contains("[AtprotoIdentity]");
+			.xpect_contains("actors/beetmania.md");
 	}
 }

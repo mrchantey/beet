@@ -86,9 +86,7 @@ impl AtprotoLexiconBlock {
 
 	/// The authority the lexicons are named under, ie `org.beet` of
 	/// `beet.org`: every id this block publishes lies under it.
-	pub fn authority(&self) -> String {
-		self.domain.split('.').rev().collect::<Vec<_>>().join(".")
-	}
+	pub fn authority(&self) -> String { Nsid::authority_of(&self.domain) }
 
 	/// The provider the records are published through: the declared one,
 	/// else Cloudflare records in the stack's `CloudflareZone` holding the
@@ -117,9 +115,9 @@ impl AtprotoLexiconBlock {
 	) -> Result<&'a AtprotoIdentity> {
 		accounts.get(self.account).map_err(|_| {
 			bevyhow!(
-				"'{}' names entity {} as its lexicons' publisher, which is \
-				 no `<AtprotoAccount/>` naming an actor with an \
-				 `AtprotoIdentity`",
+				"'{}' names entity {} as its lexicons' publisher, which holds \
+				 no `AtprotoIdentity`: name an `<AtprotoAccount/>`, whose \
+				 `actor`'s document or its own tag gives one",
 				self.domain,
 				self.account
 			)
