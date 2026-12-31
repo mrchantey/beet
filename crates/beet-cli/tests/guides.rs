@@ -252,6 +252,7 @@ async fn shares_a_list() {
 	.into_result()
 	.await
 	.unwrap();
+	server.get("/terminal").await.xpect_contains("login");
 	drop(server);
 
 	guide
