@@ -279,7 +279,14 @@ impl SqliteStore {
 					conn.lock().unwrap_or_else(|err| err.into_inner());
 				let conn = match &mut *conn {
 					Some(conn) => conn,
-					none => none.insert(Self::open(&this.path)?),
+					none => {
+						none.insert(Self::open(&this.path).map_err(|err| {
+							bevyhow!(
+								"cannot open the database `{}`: {err}",
+								this.path
+							)
+						})?)
+					}
 				};
 				func(conn)
 			})
@@ -658,6 +665,25 @@ mod test {
 			))
 			.await;
 		}
+	}
+
+	/// A file that is no database is named, and left as it was.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn names_a_file_it_cannot_read() {
+		use table_test::NamedRow;
+		let dir = TempDir::new_ws().unwrap();
+		let path = dir.join("notes.db");
+		let notes = "not a database ".repeat(100);
+		fs_ext::write(&path, &notes).unwrap();
+		TableStore::new(SqliteStore::new(path.clone()))
+			.table::<NamedRow>()
+			.get_all()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(path.as_str());
+		fs_ext::read_to_string(&path).unwrap().xpect_eq(notes);
 	}
 
 	/// An operation begun and never polled again, ie by a task of a world
