@@ -24,6 +24,7 @@ impl core::fmt::Debug for BlobStore {
 }
 
 /// What a [`BlobStore::rewrite`] leaves of a blob.
+#[cfg(feature = "json")]
 pub(crate) enum BlobRewrite {
 	/// What is there.
 	Keep,
@@ -98,6 +99,7 @@ impl BlobStore {
 	/// ## Errors
 	/// Errors as `change` does, and where this has no
 	/// [conditional writes](BlobProvider::conditional_writes).
+	#[cfg(feature = "json")]
 	pub(crate) async fn rewrite(
 		&self,
 		path: &FwdPath,
