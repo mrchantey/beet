@@ -15,23 +15,35 @@ use beet_net::prelude::*;
 /// The log of a post edited by its author, its subject the post and its body
 /// the original's. A post edited twice has two, so its whole history reads
 /// by the `by_subject` index.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct PostEdited {
-	/// The post's body before this edit.
-	pub was: Map,
+	/// The post's components before this edit, its [`Post`] aside.
+	pub was: EntityBody,
 }
 
-impl LogKind for PostEdited {
-	const KIND: &'static str = "edited";
+impl PostContent for PostEdited {
+	const TYPE: ContentTraits = ContentTraits::NOTED;
 }
 
 impl PostEdited {
 	/// The line of an edit's or a deletion's note: who made it and when the
 	/// post it changed was made ([`ThreadRecords::note`]).
 	pub(crate) fn line(log: &AuthoredPost) -> String {
-		let verb = match log.post.kind() {
-			PostKind::Deleted => "deleted",
-			_ => "edited",
+		let verb = match log.post.is::<PostDeleted>() {
+			true => "deleted",
+			false => "edited",
 		};
 		let made = log
 			.post
@@ -46,11 +58,23 @@ impl PostEdited {
 
 /// The log of a post deleted by its author, its subject the post, which
 /// stays as a tombstone of status `deleted` keeping its body.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct PostDeleted {}
 
-impl LogKind for PostDeleted {
-	const KIND: &'static str = "deleted";
+impl PostContent for PostDeleted {
+	const TYPE: ContentTraits = ContentTraits::NOTED;
 }
 
 /// Replace the body of a post with `content`, as its author: one atomic
@@ -197,8 +221,8 @@ impl PostChange {
 		self,
 		thread: &Thread,
 		actor: &ActorId,
-		read: &Post,
-	) -> Result<[Post; 2]> {
+		read: &LoadedPost,
+	) -> Result<[LoadedPost; 2]> {
 		let id = read.id();
 		read.check_change(actor, thread.id())?;
 		let mut changed = read.clone();
@@ -209,11 +233,11 @@ impl PostChange {
 					thread.id(),
 					read.status(),
 				);
-				if content.kind() != read.kind() {
+				if content.content_def() != read.content_def() {
 					bevybail!(
-						"the post {id} is a `{}` post, so it is not edited into a `{}`",
-						read.kind(),
-						content.kind()
+						"the post {id} is a `{}`, so it is not edited into a `{}`",
+						read.content_label(),
+						content.content_label()
 					);
 				}
 				changed.set_body(content.body().clone());
@@ -222,13 +246,17 @@ impl PostChange {
 						.filter_map(|index| content.file_bytes(index).cloned())
 						.collect(),
 				);
-				Post::new_log(actor.clone(), thread.id(), &PostEdited {
+				LoadedPost::new_log(actor.clone(), thread.id(), &PostEdited {
 					was: read.body().clone(),
 				})?
 			}
 			Self::Delete => {
 				changed.set_status(PostStatus::Deleted);
-				Post::new_log(actor.clone(), thread.id(), &PostDeleted {})?
+				LoadedPost::new_log(
+					actor.clone(),
+					thread.id(),
+					&PostDeleted {},
+				)?
 			}
 		};
 		[changed, log.with_subject(id)].xok()
@@ -246,7 +274,7 @@ impl PostChange {
 	}
 }
 
-impl Post {
+impl LoadedPost {
 	/// Refuse a change to this post by `actor` in the thread `thread`, unless
 	/// `actor` authored it and it is a completed `text` or `media` post of
 	/// that thread itself, never one a branch inherits.
@@ -264,10 +292,10 @@ impl Post {
 				self.thread()
 			);
 		}
-		if !matches!(self.kind(), PostKind::Text | PostKind::Media) {
+		if !(self.is::<Text>() || self.is::<Attachments>()) {
 			bevybail!(
-				"the post {id} is a `{}` post: only a `text` or `media` post is changed",
-				self.kind()
+				"the post {id} is a `{}`: only a `Text` or its `Attachments` is changed",
+				self.content_label()
 			);
 		}
 		if self.status() != PostStatus::Completed {
@@ -290,11 +318,11 @@ impl ThreadStore {
 	/// Errors with a `409` when the stored post is no longer `read`.
 	pub(crate) async fn change(
 		&self,
-		read: &Post,
-		[changed, log]: &[Post; 2],
+		read: &LoadedPost,
+		[changed, log]: &[LoadedPost; 2],
 	) -> Result {
 		let partition = self.partition(read.thread())?;
-		let posts = partition.table::<Post>();
+		let posts = partition.table::<LoadedPost>();
 		let cid = posts.stored(read.clone())?.cid().clone();
 		let writes = vec![
 			posts.put_write(changed.clone(), Precondition::Matches(cid))?,
@@ -371,7 +399,12 @@ mod test {
 	}
 
 	/// Post `text` as `author` in `window`, answering it.
-	fn say(app: &mut App, window: Entity, author: ActorId, text: &str) -> Post {
+	fn say(
+		app: &mut App,
+		window: Entity,
+		author: ActorId,
+		text: &str,
+	) -> LoadedPost {
 		let thread = app.world().get::<Thread>(window).unwrap().id();
 		let post =
 			AgentPost::new_text(author, thread, text, PostStatus::Completed);
@@ -419,7 +452,10 @@ mod test {
 
 	/// The store of `window` and the posts of its thread as stored, once
 	/// every flush has landed.
-	async fn stored(app: &mut App, window: Entity) -> (ThreadStore, Vec<Post>) {
+	async fn stored(
+		app: &mut App,
+		window: Entity,
+	) -> (ThreadStore, Vec<LoadedPost>) {
 		app.update();
 		app.world_mut()
 			.run_async_local_then(async move |world: AsyncWorld| {
@@ -437,8 +473,8 @@ mod test {
 		app.world().get::<ThreadRecords>(window).unwrap()
 	}
 
-	/// Only its author changes a post, and only a completed `text` or
-	/// `media` post of the thread itself.
+	/// Only its author changes a post, and only a completed post of
+	/// text or attachments, of the thread itself.
 	#[beet_core::test]
 	async fn refuses_what_is_not_its_authors_to_change() {
 		let (mut app, root) = app();
@@ -455,7 +491,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("only a `text` or `media` post");
+			.xpect_contains("only a `Text` or its `Attachments`");
 		// a post still streaming
 		let thread = app.world().get::<Thread>(window).unwrap().id();
 		let streaming =
@@ -493,7 +529,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not edited into a `text`");
+			.xpect_contains("not edited into a `Text`");
 		// a branch's inherited post is its parent's
 		let point = PostRef::new(thread, photo.id());
 		let branch = super::test::window(&mut app, root, &[(
@@ -547,14 +583,16 @@ mod test {
 			logs(typo.id())
 				.iter()
 				.map(|log| {
-					log.log::<PostEdited>().unwrap().was["text"]
-						.as_str()
+					log.content::<PostEdited>()
 						.unwrap()
-						.to_string()
+						.was
+						.get_typed::<Text>()
+						.unwrap()
+						.text
 				})
 				.collect::<Vec<_>>()
 				.xpect_eq(vec!["helo".to_string(), "hello".to_string()]);
-			logs(gone.id())[0].log::<PostDeleted>().xpect_some();
+			logs(gone.id())[0].content::<PostDeleted>().xpect_some();
 		}
 		let records = records(&app, window);
 		records.was_edited(typo.id()).xpect_true();
@@ -573,9 +611,9 @@ mod test {
 		let mut changed = first.clone();
 		changed.set_text("changed");
 		// a log at a key already taken, so its `Absent` fails the batch
-		let mut log = Post::from_row(
+		let mut log = LoadedPost::from_row(
 			&second.key(),
-			Post::new_log(ANN, first.thread(), &PostDeleted {})
+			LoadedPost::new_log(ANN, first.thread(), &PostDeleted {})
 				.unwrap()
 				.into_row()
 				.unwrap(),
@@ -609,7 +647,7 @@ mod test {
 		// another runtime's edit, the window none the wiser
 		let mut theirs = said.clone();
 		theirs.set_text("theirs");
-		let log = Post::new_log(ANN, said.thread(), &PostEdited {
+		let log = LoadedPost::new_log(ANN, said.thread(), &PostEdited {
 			was: said.body().clone(),
 		})
 		.unwrap()
@@ -657,7 +695,7 @@ mod test {
 		stored(&mut app, second).await;
 		posts
 			.iter()
-			.filter(|post| post.kind() == &PostKind::Edited)
+			.filter(|post| post.is::<PostEdited>())
 			.count()
 			.xpect_eq(1);
 
@@ -711,8 +749,7 @@ mod test {
 		read.body().is_empty().xpect_true();
 		matches!(read.as_agent_post(), Some(AgentPost::Deleted(_)))
 			.xpect_true();
-		for log in shown.iter().filter(|post| post.kind() == &PostKind::Edited)
-		{
+		for log in shown.iter().filter(|post| post.is::<PostEdited>()) {
 			log.body().is_empty().xpect_true();
 		}
 		// the edited post itself is shown as it now stands
@@ -758,7 +795,7 @@ mod test {
 	const COACH: ActorId = actor_id!("coach");
 
 	/// Push `post` to `window`'s records, answering it.
-	fn push(app: &mut App, window: Entity, post: Post) -> Post {
+	fn push(app: &mut App, window: Entity, post: LoadedPost) -> LoadedPost {
 		app.world_mut()
 			.get_mut::<ThreadRecords>(window)
 			.unwrap()
@@ -769,7 +806,7 @@ mod test {
 
 	/// One post of every kind but the logs, by Ann and the coach.
 	#[cfg(feature = "agent")]
-	fn every_kind(thread: ThreadId) -> Vec<Post> {
+	fn every_kind(thread: ThreadId) -> Vec<LoadedPost> {
 		let done = PostStatus::Completed;
 		let call = AgentPost::new_function_call(
 			COACH, thread, "search", "c1", "{}", done,

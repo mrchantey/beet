@@ -388,7 +388,7 @@ impl RealtimeCall {
 					}
 				}
 				records.close_interrupted(&actor, thread, None);
-				records.upsert_post(Post::new_log(
+				records.upsert_post(LoadedPost::new_log(
 					actor,
 					thread,
 					&VoiceReconnecting {},
@@ -455,7 +455,7 @@ impl RealtimeCall {
 		let closed = closing.pump.ended();
 		drop(closing);
 		world.with_state::<ThreadRecordsQuery, _>(|mut query| -> Result {
-			let post = Post::new_log(
+			let post = LoadedPost::new_log(
 				query.actor_id(agent)?,
 				query.thread_id(agent)?,
 				&VoiceReconnecting {},
@@ -1089,7 +1089,7 @@ impl RealtimeCall {
 	fn write(
 		&mut self,
 		records: &mut ThreadRecords,
-		post: Post,
+		post: LoadedPost,
 		response: Option<SmolStr>,
 	) {
 		let id = post.id();
@@ -1442,7 +1442,7 @@ pub(crate) fn forward_progress(
 			};
 			for view in records.content_posts().filter(|view| {
 				view.actor.kind() == ActorKind::Agent
-					&& view.post.kind() == &PostKind::Text
+					&& view.post.is::<Text>()
 					&& view.post.status() == PostStatus::Completed
 			}) {
 				if forwarded.insert(view.post.id()) {
@@ -1585,7 +1585,7 @@ mod test {
 		records
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.filter(|post| post.is::<ToolOutput>())
 			.count()
 			.xpect_eq(2);
 		// a forwarded call would be an item with no text
@@ -1688,7 +1688,7 @@ mod test {
 		let delegating = records
 			.posts()
 			.iter()
-			.find(|post| post.kind() == &PostKind::ToolCall)
+			.find(|post| post.is::<ToolCall>())
 			.unwrap()
 			.id();
 		let work = stored(&store, "work").await;

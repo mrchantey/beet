@@ -114,7 +114,7 @@ impl ToolAnswer {
 		actor: ActorId,
 		thread: ThreadId,
 		call: &OwnedFunctionCall,
-	) -> Post {
+	) -> LoadedPost {
 		match self {
 			Self::Text(output) => AgentPost::new_function_call_output(
 				actor,

@@ -108,7 +108,7 @@
 //!   than its own window ([`VoiceState::set`], [`SetVoice`]), since window
 //!   sync carries records and no live state.
 //! - **Flip.** Each change of voice state is a log post authored by the
-//!   person who made it, `voice_opened` or `voice_closed`, in the thread
+//!   person who made it, [`VoiceOpened`] or [`VoiceClosed`], in the thread
 //!   model's closed list of kinds: a model reads nothing of it and a view
 //!   shows it as a divider. Turning voice off closes the connection; turning
 //!   it on opens and primes a new one.
@@ -204,8 +204,7 @@
 //! open leaves the provider's conversation holding what the summary
 //! replaces, so the connection closes and its turn opens another, primed
 //! from the compacted context, and the person is told by a
-//! `voice_reconnecting` log authored by the agent, in the closed list of
-//! kinds: a model reads nothing of it and a view shows it as a divider,
+//! [`VoiceReconnecting`] authored by the agent: a model reads nothing of it and a view shows it as a divider,
 //! `── Coach is catching up, reconnecting ──`. A held call compacts as its
 //! turn begins, never mid call.
 //!
@@ -213,7 +212,7 @@
 //!
 //! A connection that drops mid conversation, its network gone or its provider
 //! hanging up, is opened again at once and primed from the agent's context as
-//! an opening one is, the person told by the same `voice_reconnecting` log a
+//! an opening one is, the person told by the same [`VoiceReconnecting`] a
 //! compaction posts. What was in flight ends where the connection did: a
 //! transcript in progress, either side's, closes as interrupted, a tool call
 //! running is answered as interrupted, and a response a turn still waits on is

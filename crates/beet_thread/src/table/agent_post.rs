@@ -2,8 +2,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 
-/// A typed view of a [`Post`] that is not a log, whoever its author, by its
-/// [`PostKind`]: the content a model reads or writes. A deleted post is
+/// A typed view of a [`LoadedPost`] that is not a log, whoever its author, by
+/// its content: what a model reads or writes. A deleted post is
 /// [`Self::Deleted`] whatever its kind, so no reader takes its body.
 pub enum AgentPost<'a> {
 	Text(TextView<'a>),
@@ -20,28 +20,32 @@ pub enum AgentPost<'a> {
 }
 
 impl std::ops::Deref for AgentPost<'_> {
-	type Target = Post;
+	type Target = LoadedPost;
 	fn deref(&self) -> &Self::Target { self.post() }
 }
 
 impl<'a> AgentPost<'a> {
 	/// The view of `post` by its kind, `None` for a log, which is not
 	/// content.
-	pub fn new(post: &'a Post) -> Option<Self> {
+	pub fn new(post: &'a LoadedPost) -> Option<Self> {
 		let text = TextView { post };
 		if post.is_deleted() && !post.is_log() {
 			return Self::Deleted(DeletedView { post }).xsome();
 		}
-		match post.kind() {
-			PostKind::Text => Self::Text(text),
-			PostKind::Refusal => Self::Refusal(text),
-			PostKind::Error => Self::Error(text),
-			PostKind::Reasoning => Self::ReasoningContent(text),
-			PostKind::ReasoningSummary => Self::ReasoningSummary(text),
-			PostKind::Url => Self::Url(UrlView { post }),
-			PostKind::Media => Self::Media(MediaView { post }),
-			PostKind::ToolCall => Self::FunctionCall(FunctionCallView { post }),
-			PostKind::ToolOutput => {
+		match post.content_def() {
+			def if def == &Text::DEF => Self::Text(text),
+			def if def == &Refusal::DEF => Self::Refusal(text),
+			def if def == &ResponseError::DEF => Self::Error(text),
+			def if def == &Reasoning::DEF => Self::ReasoningContent(text),
+			def if def == &ReasoningSummary::DEF => {
+				Self::ReasoningSummary(text)
+			}
+			def if def == &Link::DEF => Self::Url(UrlView { post }),
+			def if def == &Attachments::DEF => Self::Media(MediaView { post }),
+			def if def == &ToolCall::DEF => {
+				Self::FunctionCall(FunctionCallView { post })
+			}
+			def if def == &ToolOutput::DEF => {
 				Self::FunctionCallOutput(FunctionCallOutputView { post })
 			}
 			_ => return None,
@@ -50,7 +54,7 @@ impl<'a> AgentPost<'a> {
 	}
 
 	/// Returns the underlying post reference.
-	pub fn post(&self) -> &'a Post {
+	pub fn post(&self) -> &'a LoadedPost {
 		match self {
 			Self::Text(view)
 			| Self::Refusal(view)
@@ -83,20 +87,20 @@ impl<'a> AgentPost<'a> {
 // ═══════════════════════════════════════════════════════════════════════
 
 impl AgentPost<'static> {
-	/// A post of `kind` whose body is `{text}`.
-	fn new_text_kind(
+	/// A post whose content is `content`, its fields `{text}`.
+	fn new_text_of(
 		author: ActorId,
 		thread: ThreadId,
-		kind: PostKind,
+		content: DefId,
 		text: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Post::new(
+	) -> LoadedPost {
+		LoadedPost::from_value(
 			author,
 			thread,
-			kind,
-			status,
+			content,
 			fields([("text", text.into())]),
+			status,
 		)
 	}
 
@@ -106,8 +110,8 @@ impl AgentPost<'static> {
 		thread: ThreadId,
 		text: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Self::new_text_kind(author, thread, PostKind::Text, text, status)
+	) -> LoadedPost {
+		Self::new_text_of(author, thread, Text::DEF, text, status)
 	}
 
 	/// A model's refusal.
@@ -116,8 +120,8 @@ impl AgentPost<'static> {
 		thread: ThreadId,
 		text: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Self::new_text_kind(author, thread, PostKind::Refusal, text, status)
+	) -> LoadedPost {
+		Self::new_text_of(author, thread, Refusal::DEF, text, status)
 	}
 
 	/// A link to a file of `media_type` elsewhere.
@@ -128,7 +132,7 @@ impl AgentPost<'static> {
 		media_type: MediaType,
 		file_stem: Option<String>,
 		status: PostStatus,
-	) -> Post {
+	) -> LoadedPost {
 		let mut body = fields([
 			("url", url.into()),
 			("media_type", media_type.as_str().to_string()),
@@ -136,7 +140,7 @@ impl AgentPost<'static> {
 		if let Some(stem) = file_stem {
 			body.insert("file_stem", stem);
 		}
-		Post::new(author, thread, PostKind::Url, status, body)
+		LoadedPost::from_value(author, thread, Link::DEF, body, status)
 	}
 
 	/// A file: its row holds a [`BlobRef`] to `bytes`, which the post holds
@@ -148,9 +152,15 @@ impl AgentPost<'static> {
 		bytes: impl Into<Bytes>,
 		file_stem: Option<String>,
 		status: PostStatus,
-	) -> Post {
-		Post::new(author, thread, PostKind::Media, status, Map::default())
-			.with_file(media_type, bytes.into(), file_stem)
+	) -> LoadedPost {
+		LoadedPost::from_value(
+			author,
+			thread,
+			Attachments::DEF,
+			Map::default(),
+			status,
+		)
+		.with_files([(MediaBytes::new(media_type, bytes.into()), file_stem)])
 	}
 
 	/// A response's failure.
@@ -159,8 +169,8 @@ impl AgentPost<'static> {
 		thread: ThreadId,
 		message: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Self::new_text_kind(author, thread, PostKind::Error, message, status)
+	) -> LoadedPost {
+		Self::new_text_of(author, thread, ResponseError::DEF, message, status)
 	}
 
 	/// A model's reasoning.
@@ -169,8 +179,8 @@ impl AgentPost<'static> {
 		thread: ThreadId,
 		text: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Self::new_text_kind(author, thread, PostKind::Reasoning, text, status)
+	) -> LoadedPost {
+		Self::new_text_of(author, thread, Reasoning::DEF, text, status)
 	}
 
 	/// A summary of a model's reasoning.
@@ -179,14 +189,8 @@ impl AgentPost<'static> {
 		thread: ThreadId,
 		text: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Self::new_text_kind(
-			author,
-			thread,
-			PostKind::ReasoningSummary,
-			text,
-			status,
-		)
+	) -> LoadedPost {
+		Self::new_text_of(author, thread, ReasoningSummary::DEF, text, status)
 	}
 
 	/// A tool called with `arguments`, a json string.
@@ -197,17 +201,17 @@ impl AgentPost<'static> {
 		call_id: impl Into<String>,
 		arguments: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Post::new(
+	) -> LoadedPost {
+		LoadedPost::from_value(
 			author,
 			thread,
-			PostKind::ToolCall,
-			status,
+			ToolCall::DEF,
 			fields([
 				("name", name.into()),
 				("call_id", call_id.into()),
 				("arguments", arguments.into()),
 			]),
+			status,
 		)
 	}
 
@@ -219,13 +223,13 @@ impl AgentPost<'static> {
 		call_id: impl Into<String>,
 		output: impl Into<String>,
 		status: PostStatus,
-	) -> Post {
-		Post::new(
+	) -> LoadedPost {
+		LoadedPost::from_value(
 			author,
 			thread,
-			PostKind::ToolOutput,
-			status,
+			ToolOutput::DEF,
 			fields([("call_id", call_id.into()), ("text", output.into())]),
+			status,
 		)
 		.with_subject(call)
 	}
@@ -242,7 +246,7 @@ impl AgentPost<'static> {
 		text: impl Into<String>,
 		files: impl IntoIterator<Item = (MediaBytes, Option<String>)>,
 		status: PostStatus,
-	) -> Post {
+	) -> LoadedPost {
 		Self::new_function_call_output(
 			author, thread, call, call_id, text, status,
 		)
@@ -250,7 +254,7 @@ impl AgentPost<'static> {
 	}
 }
 
-/// A body of string fields.
+/// Content of string fields.
 fn fields(pairs: impl IntoIterator<Item = (&'static str, String)>) -> Map {
 	pairs
 		.into_iter()
@@ -266,30 +270,30 @@ fn fields(pairs: impl IntoIterator<Item = (&'static str, String)>) -> Map {
 /// of what it said.
 #[derive(Deref)]
 pub struct DeletedView<'a> {
-	post: &'a Post,
+	post: &'a LoadedPost,
 }
 
 impl<'a> DeletedView<'a> {
-	pub fn post(&self) -> &'a Post { self.post }
+	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 
 /// A post whose body is `{text}`: text, a refusal, an error or reasoning.
 #[derive(Deref)]
 pub struct TextView<'a> {
-	post: &'a Post,
+	post: &'a LoadedPost,
 }
 
 impl<'a> TextView<'a> {
 	pub fn text(&self) -> &'a str {
 		self.post.field("text").unwrap_or_default()
 	}
-	pub fn post(&self) -> &'a Post { self.post }
+	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 
 /// A link to a file elsewhere.
 #[derive(Deref)]
 pub struct UrlView<'a> {
-	post: &'a Post,
+	post: &'a LoadedPost,
 }
 
 impl<'a> UrlView<'a> {
@@ -306,13 +310,13 @@ impl<'a> UrlView<'a> {
 	pub fn filename(&self) -> String {
 		PostFile::filename_of(self.file_stem(), &self.media_type())
 	}
-	pub fn post(&self) -> &'a Post { self.post }
+	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 
 /// A file, its bytes by reference.
 #[derive(Deref)]
 pub struct MediaView<'a> {
-	post: &'a Post,
+	post: &'a LoadedPost,
 }
 
 impl<'a> MediaView<'a> {
@@ -326,13 +330,13 @@ impl<'a> MediaView<'a> {
 			.map(|file| file.media_type())
 			.unwrap_or_default()
 	}
-	pub fn post(&self) -> &'a Post { self.post }
+	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 
 /// A tool called.
 #[derive(Deref)]
 pub struct FunctionCallView<'a> {
-	post: &'a Post,
+	post: &'a LoadedPost,
 }
 
 impl<'a> FunctionCallView<'a> {
@@ -354,7 +358,7 @@ impl<'a> FunctionCallView<'a> {
 			"Function call interrupted '{name}': the turn was cut short before it answered"
 		)
 	}
-	pub fn post(&self) -> &'a Post { self.post }
+	pub fn post(&self) -> &'a LoadedPost { self.post }
 	pub fn into_owned(self) -> OwnedFunctionCall {
 		OwnedFunctionCall {
 			post: self.post.id(),
@@ -400,7 +404,7 @@ impl OwnedFunctionCall {
 /// What a tool answered.
 #[derive(Deref)]
 pub struct FunctionCallOutputView<'a> {
-	post: &'a Post,
+	post: &'a LoadedPost,
 }
 
 impl<'a> FunctionCallOutputView<'a> {
@@ -418,18 +422,14 @@ impl<'a> FunctionCallOutputView<'a> {
 	/// errored, or it was cut short before it ran to its end.
 	pub fn failed(&self) -> bool {
 		self.post.status() == PostStatus::Interrupted
-			|| self
-				.post
-				.body()
-				.get("failed")
-				.is_ok_and(|failed| failed == &Value::Bool(true))
+			|| self.post.flag("failed")
 	}
 	/// The files the tool answered.
 	pub fn files(&self) -> Vec<PostFile> { self.post.files() }
-	pub fn post(&self) -> &'a Post { self.post }
+	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 
-impl Post {
+impl LoadedPost {
 	/// Classifies this post into a typed [`AgentPost`] view, `None` for a
 	/// log.
 	pub fn as_agent_post(&self) -> Option<AgentPost<'_>> {

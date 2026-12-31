@@ -327,7 +327,7 @@ mod test {
 	}
 
 	/// The text posts of `posts`, the tool calls and joins aside.
-	fn texts(posts: &[Post]) -> Vec<String> {
+	fn texts(posts: &[LoadedPost]) -> Vec<String> {
 		posts
 			.iter()
 			.filter(|post| {
@@ -338,7 +338,10 @@ mod test {
 	}
 
 	/// The one thread stored under `path`.
-	async fn only_thread(store: &BlobStore, path: &str) -> (Thread, Vec<Post>) {
+	async fn only_thread(
+		store: &BlobStore,
+		path: &str,
+	) -> (Thread, Vec<LoadedPost>) {
 		let records = thread_store(store, path);
 		let threads = records.threads().await.unwrap();
 		threads.len().xpect_eq(1);
@@ -546,7 +549,7 @@ mod test {
 		posts
 			.iter()
 			.filter_map(|post| {
-				post.log::<SessionOpened>()
+				post.content::<SessionOpened>()
 					.map(|opened| (post.author().clone(), opened.spawned_by))
 			})
 			.collect::<Vec<_>>()

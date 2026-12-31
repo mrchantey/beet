@@ -95,7 +95,7 @@ impl RealtimePriming {
 		records
 			.in_progress()
 			.filter(|post| post.author() != agent && !own.contains(&post.id()))
-			.map(Post::id)
+			.map(LoadedPost::id)
 			.filter(|id| after.is_none_or(|after| *id > after))
 			.min()
 			.map_or(Bound::Unbounded, Bound::Excluded)
@@ -174,7 +174,7 @@ impl RealtimePriming {
 	}
 
 	/// A tool's answer as text: its text, then each file's line.
-	pub(crate) fn output_text(output: &Post) -> String {
+	pub(crate) fn output_text(output: &LoadedPost) -> String {
 		output
 			.field("text")
 			.filter(|text| !text.is_empty())
@@ -190,7 +190,7 @@ impl RealtimePriming {
 mod test {
 	use super::*;
 
-	fn text(author: &ActorId, thread: ThreadId, text: &str) -> Post {
+	fn text(author: &ActorId, thread: ThreadId, text: &str) -> LoadedPost {
 		AgentPost::new_text(author.clone(), thread, text, PostStatus::Completed)
 	}
 
@@ -203,7 +203,7 @@ mod test {
 		let person = records.insert_actor(Actor::user());
 		let agent = records.insert_actor(Actor::agent());
 		records.upsert_post(text(&system, thread, "be brief"));
-		records.set_seed(records.last_post().map(Post::id));
+		records.set_seed(records.last_post().map(LoadedPost::id));
 		records.upsert_post(text(&person, thread, "hi"));
 		records.upsert_post(text(&agent, thread, "hello"));
 		(records, thread, person, agent)
@@ -264,7 +264,9 @@ mod test {
 					.to_string(),
 				"hello".to_string(),
 			]);
-		priming.through.xpect_eq(records.last_post().map(Post::id));
+		priming
+			.through
+			.xpect_eq(records.last_post().map(LoadedPost::id));
 	}
 
 	/// A join is the note the thread crate makes it, and what the connection
@@ -291,14 +293,14 @@ mod test {
 				"<post author=\"User\" author_kind=\"human\" author_id=\"user\">typed</post>"
 					.to_string(),
 			]);
-		newest.xpect_eq(records.last_post().map(Post::id));
+		newest.xpect_eq(records.last_post().map(LoadedPost::id));
 	}
 
 	/// A post another actor has in progress waits, with everything after it.
 	#[beet_core::test]
 	fn waits_on_a_post_in_progress() {
 		let (mut records, thread, person, agent) = records();
-		let through = records.last_post().map(Post::id);
+		let through = records.last_post().map(LoadedPost::id);
 		let open = AgentPost::new_text(
 			person.clone(),
 			thread,

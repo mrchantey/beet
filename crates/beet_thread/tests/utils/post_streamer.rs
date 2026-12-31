@@ -19,7 +19,7 @@ pub async fn basic_text_response(
 	])
 	.await
 	.into_iter()
-	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.find(|post| post.is::<Text>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.xmap(|said| expect_says(&said, "four"));
@@ -35,7 +35,7 @@ pub async fn streaming_response(
 	])
 	.await
 	.into_iter()
-	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.find(|post| post.is::<Text>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.is_empty()
@@ -55,7 +55,7 @@ pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 	])
 	.await
 	.into_iter()
-	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.filter(|post| post.is::<Text>() || post.is::<Refusal>())
 	.map(|post| post.to_string())
 	.collect::<String>()
 	.xmap(|said| expect_says(&said, "ahoy"));
@@ -134,7 +134,7 @@ pub async fn image_input(streamer: impl Component + PostStreamer + Clone) {
 	])
 	.await
 	.into_iter()
-	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.filter(|post| post.is::<Text>() || post.is::<Refusal>())
 	.map(|post| post.to_string())
 	.collect::<String>()
 	.xmap(|said| expect_says(&said, "blue"));
@@ -223,7 +223,7 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 	])
 	.await
 	.into_iter()
-	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+	.find(|post| post.is::<Text>() || post.is::<Refusal>())
 	.unwrap()
 	.to_string()
 	.xmap(|said| expect_says(&said, "blue"));
@@ -312,7 +312,7 @@ pub async fn reads_a_tools_answer(
 		.records()
 		.posts()
 		.iter()
-		.filter(|post| post.kind() == &PostKind::ToolOutput)
+		.filter(|post| post.is::<ToolOutput>())
 		.map(|post| post.to_string())
 		.collect::<String>()
 		.xpect_contains("7391");
@@ -323,7 +323,7 @@ pub async fn reads_a_tools_answer(
 /// says: the posts it came to.
 pub async fn edited_thread(
 	streamer: impl Component + PostStreamer + Clone,
-) -> Vec<Post> {
+) -> Vec<LoadedPost> {
 	let mut joined = JoinedThread::new(streamer).await;
 	let secret = joined.say("The secret number is 17. Remember it.");
 	joined.say(
@@ -383,7 +383,7 @@ pub async fn reads_from_cache(streamer: impl Component + PostStreamer + Clone) {
 
 /// The posts a run of `scene` made ([`Post::run_oneshot`]), which may not
 /// fail.
-async fn oneshot(scene: impl Bundle) -> Vec<Post> {
+async fn oneshot(scene: impl Bundle) -> Vec<LoadedPost> {
 	Post::run_oneshot(scene)
 		.await
 		.unwrap()
@@ -397,10 +397,10 @@ fn expect_says(said: &str, word: &str) {
 }
 
 /// Fail with what the provider said where `posts` hold an error.
-fn assert_answered<'a>(posts: impl IntoIterator<Item = &'a Post>) {
+fn assert_answered<'a>(posts: impl IntoIterator<Item = &'a LoadedPost>) {
 	posts
 		.into_iter()
-		.filter(|post| post.kind() == &PostKind::Error)
+		.filter(|post| post.is::<ResponseError>())
 		.map(|post| post.to_string())
 		.collect::<Vec<_>>()
 		.xpect_empty();
@@ -512,9 +512,7 @@ impl JoinedThread {
 		assert_answered(answered.iter().map(|post| &**post));
 		answered
 			.iter()
-			.filter(|post| {
-				matches!(post.kind(), PostKind::Text | PostKind::Refusal)
-			})
+			.filter(|post| post.is::<Text>() || post.is::<Refusal>())
 			.map(|post| post.to_string())
 			.collect()
 	}

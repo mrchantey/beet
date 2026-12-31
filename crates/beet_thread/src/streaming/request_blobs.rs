@@ -152,7 +152,7 @@ impl RequestBlobs {
 	/// The text a tool's output reads as where its files' bytes are not
 	/// sent: its answer's text, then each file's text
 	/// ([`RequestFile::text`]), a line each.
-	pub fn output_text(&self, output: &Post) -> String {
+	pub fn output_text(&self, output: &LoadedPost) -> String {
 		output
 			.field("text")
 			.filter(|text| !text.is_empty())
@@ -164,7 +164,7 @@ impl RequestBlobs {
 	}
 
 	/// How a request sends each file `post` holds, in order.
-	pub fn files(&self, post: &Post) -> Vec<RequestFile> {
+	pub fn files(&self, post: &LoadedPost) -> Vec<RequestFile> {
 		post.files()
 			.into_iter()
 			.map(|file| {

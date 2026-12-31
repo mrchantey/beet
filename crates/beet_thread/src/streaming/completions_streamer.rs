@@ -401,7 +401,7 @@ mod test {
 	/// `delta` and `finish_reason`.
 	async fn answered(
 		chunks: impl IntoIterator<Item = (Value, Value)>,
-	) -> Vec<(PostKind, String, PostStatus)> {
+	) -> Vec<(DefId, String, PostStatus)> {
 		let mut events = chunks
 			.into_iter()
 			.map(|(delta, finish_reason)| {
@@ -440,7 +440,7 @@ mod test {
 		.into_iter()
 		.map(|post| {
 			(
-				post.kind().clone(),
+				post.content_def().clone(),
 				post.text().unwrap_or_default().to_string(),
 				post.status(),
 			)
@@ -469,11 +469,7 @@ mod test {
 			(value!({}), value!("stop")),
 		])
 		.await
-		.xpect_eq(vec![(
-			PostKind::Text,
-			"Hello".into(),
-			PostStatus::Completed,
-		)]);
+		.xpect_eq(vec![(Text::DEF, "Hello".into(), PostStatus::Completed)]);
 	}
 
 	#[beet_core::test]
@@ -485,7 +481,7 @@ mod test {
 		])
 		.await
 		.xpect_eq(vec![(
-			PostKind::Refusal,
+			Refusal::DEF,
 			"I won't".into(),
 			PostStatus::Completed,
 		)]);
@@ -503,11 +499,11 @@ mod test {
 		])
 		.await;
 		posts[0].clone().xpect_eq((
-			PostKind::ToolCall,
+			ToolCall::DEF,
 			r#"{"a":1}"#.into(),
 			PostStatus::Completed,
 		));
-		posts[1].0.xpect_eq(PostKind::ToolOutput);
+		posts[1].0.xpect_eq(ToolOutput::DEF);
 	}
 
 	/// A response cut by its token limit leaves its text and its calls
@@ -524,9 +520,9 @@ mod test {
 		.map(|(kind, _, status)| (kind, status))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![
-			(PostKind::Text, PostStatus::Interrupted),
-			(PostKind::ToolCall, PostStatus::Interrupted),
-			(PostKind::ToolOutput, PostStatus::Interrupted),
+			(Text::DEF, PostStatus::Interrupted),
+			(ToolCall::DEF, PostStatus::Interrupted),
+			(ToolOutput::DEF, PostStatus::Interrupted),
 		]);
 	}
 }

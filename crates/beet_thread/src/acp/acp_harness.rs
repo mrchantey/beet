@@ -262,7 +262,7 @@ impl AcpHarness {
 	) -> Option<String> {
 		match item {
 			ModelPost::Post(post) if post.actor_id() == agent => {
-				(is_new && post.post.kind() == &PostKind::Text).then_some(())?;
+				(is_new && post.post.is::<Text>()).then_some(())?;
 				let text = post.text().filter(|text| !text.is_empty())?;
 				post.wrap_user_text(text).xsome()
 			}

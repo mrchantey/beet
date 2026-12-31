@@ -237,13 +237,13 @@ mod test {
 	}
 
 	/// The posts of `thread`.
-	fn posts(world: &World, thread: Entity) -> Vec<Post> {
+	fn posts(world: &World, thread: Entity) -> Vec<LoadedPost> {
 		world
 			.get::<ThreadRecords>(thread)
 			.unwrap()
 			.posts()
 			.iter()
-			.map(|post| Post::clone(post))
+			.map(|post| LoadedPost::clone(post))
 			.collect()
 	}
 
@@ -254,7 +254,7 @@ mod test {
 			.posts()
 			.iter()
 			.filter(|post| records.chosen(post.id()).is_none())
-			.find_map(|post| (post.id(), post.log::<Choice>()?).xsome())
+			.find_map(|post| (post.id(), post.content::<Choice>()?).xsome())
 	}
 
 	/// Take a turn of the agent, giving `consent` to the permission its call
@@ -364,7 +364,7 @@ mod test {
 		let id = app.world().get::<Thread>(thread).unwrap().id();
 		let call = posts(app.world(), thread)
 			.iter()
-			.find(|post| post.kind() == &PostKind::ToolCall)
+			.find(|post| post.is::<ToolCall>())
 			.unwrap()
 			.id();
 		let asked = Choice::permission("refund", Consent::ALL)
@@ -460,7 +460,7 @@ mod test {
 		open_choice(app.world(), thread).xpect_none();
 		posts(app.world(), thread)
 			.iter()
-			.find_map(|post| post.log::<Chosen>())
+			.find_map(|post| post.content::<Chosen>())
 			.xpect_eq(Some(Chosen::from(Consent::RejectOnce)));
 	}
 

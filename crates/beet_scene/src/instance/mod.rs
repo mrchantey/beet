@@ -2,6 +2,7 @@
 mod address_target;
 mod draft;
 mod held_verb;
+mod hold_reload;
 mod inline_record;
 pub(crate) mod instance;
 mod named_record;
@@ -20,6 +21,8 @@ mod user_saved;
 pub use address_target::*;
 pub use draft::Draft;
 pub(crate) use held_verb::HeldVerbs;
+pub use hold_reload::HoldReload;
+pub(crate) use hold_reload::release_held_reloads;
 pub use inline_record::LayeredRecord;
 pub use inline_record::RecordFailures;
 pub use inline_record::RecordOrphans;

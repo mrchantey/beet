@@ -567,13 +567,8 @@ pub(crate) mod voice_test {
 			.unwrap()
 			.posts()
 			.iter()
-			.filter(|post| {
-				matches!(
-					post.kind(),
-					PostKind::VoiceOpened | PostKind::VoiceClosed
-				)
-			})
-			.map(|post| format!("{}: {}", post.author(), post.kind()))
+			.filter(|post| post.is::<VoiceOpened>() || post.is::<VoiceClosed>())
+			.map(|post| format!("{}: {}", post.author(), post.content_label()))
 			.collect()
 	}
 
@@ -901,9 +896,9 @@ mod test {
 			]);
 		flips(app.world_mut()).xpect_eq(
 			[
-				"person: voice_opened",
-				"person: voice_closed",
-				"person: voice_opened",
+				"person: VoiceOpened",
+				"person: VoiceClosed",
+				"person: VoiceOpened",
 			]
 			.map(String::from)
 			.to_vec(),
@@ -1083,7 +1078,7 @@ mod test {
 			.unwrap()
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::VoiceReconnecting)
+			.filter(|post| post.is::<VoiceReconnecting>())
 			.count()
 			.xpect_eq(1);
 		let heard = heard(app.world_mut());
@@ -1135,14 +1130,14 @@ mod test {
 		records
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::Compaction)
+			.filter(|post| post.is::<Compaction>())
 			.count()
 			.xpect_greater_than(0);
 		// however many steps it took, one reconnect
 		records
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::VoiceReconnecting)
+			.filter(|post| post.is::<VoiceReconnecting>())
 			.map(|post| post.author().to_string())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["agent".to_string()]);

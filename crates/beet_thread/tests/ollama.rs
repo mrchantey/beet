@@ -211,7 +211,7 @@ async fn compaction_refresh_on_a_local_model() {
 		.find(|(_, actor)| actor.0 == actor_id!("coach"))
 		.unwrap()
 		.0;
-	let say = |app: &mut App, text: &str| -> Post {
+	let say = |app: &mut App, text: &str| -> LoadedPost {
 		let mut entity = app.world_mut().entity_mut(window);
 		let thread = entity.get::<Thread>().unwrap().id();
 		let post = AgentPost::new_text(
@@ -251,7 +251,7 @@ async fn compaction_refresh_on_a_local_model() {
 			.unwrap()
 			.posts()
 			.iter()
-			.filter_map(|post| post.log::<Compaction>())
+			.filter_map(|post| post.content::<Compaction>())
 			.map(|body| body.text)
 			.collect::<Vec<_>>()
 	};

@@ -14,7 +14,9 @@ impl Post {
 	///
 	/// The non-interactive counterpart to a long-running server scene: the `oneshot`
 	/// example and the [`PostStreamer`] conformance tests build on it.
-	pub async fn run_oneshot(author_scene: impl Bundle) -> Result<Vec<Post>> {
+	pub async fn run_oneshot(
+		author_scene: impl Bundle,
+	) -> Result<Vec<LoadedPost>> {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
@@ -46,7 +48,7 @@ impl Post {
 		world.entity_mut(thread).call::<(), Outcome>(()).await?;
 
 		world.with_state::<Query<&ThreadRecords>, _>(
-			move |thread_records| -> Result<Vec<Post>> {
+			move |thread_records| -> Result<Vec<LoadedPost>> {
 				let start = cursor
 					.map_or(core::ops::Bound::Unbounded, |cursor| {
 						core::ops::Bound::Excluded(cursor)

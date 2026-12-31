@@ -206,7 +206,7 @@ mod test {
 			.to_vec(),
 		);
 		flips(app.world_mut()).xpect_eq(
-			["user: voice_opened", "user: voice_closed"]
+			["user: VoiceOpened", "user: VoiceClosed"]
 				.map(String::from)
 				.to_vec(),
 		);

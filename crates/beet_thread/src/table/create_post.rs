@@ -13,9 +13,8 @@ use beet_core::prelude::*;
 /// long procedure has one source, ie
 /// `<CreatePost src="seeds/system.md"/>`.
 ///
-/// Set `kind` / `status` to author a refusal (`kind="refusal"`), reasoning
-/// (`kind="reasoning"`) or an in-progress post ([`PostStatus::InProgress`]),
-/// any kind whose body is `{text}`; the default is completed text.
+/// Set `status` to author an in-progress post ([`PostStatus::InProgress`]);
+/// the default is completed.
 #[template]
 pub fn CreatePost(
 	/// The post's text.
@@ -23,7 +22,6 @@ pub fn CreatePost(
 	/// A file of the package holding the post's text, read by the entry
 	/// creating the thread, in place of `text`.
 	src: Option<DocPath>,
-	#[prop(default = PostKind::Text)] kind: PostKind,
 	#[prop(default = PostStatus::Completed)] status: PostStatus,
 ) -> impl Bundle {
 	OnSpawn::new(move |entity| {
@@ -31,7 +29,6 @@ pub fn CreatePost(
 			#[cfg(feature = "action")]
 			Some(src) => {
 				entity.insert(SeedSource {
-					kind,
 					status,
 					..SeedSource::document(src)
 				});
@@ -43,7 +40,7 @@ pub fn CreatePost(
 				)
 			}
 			None => {
-				entity.insert(Post::spawn_with(text, kind, status));
+				entity.insert(Post::spawn_with(text, status));
 			}
 		}
 		Ok(())

@@ -570,7 +570,7 @@ mod test {
 		.await
 		.unwrap()
 		.into_iter()
-		.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+		.find(|post| (post.is::<Text>() || post.is::<Refusal>()))
 		.unwrap()
 		.to_string()
 		.xpect_eq("you said: Hello world!");
@@ -710,7 +710,7 @@ mod test {
 		.await
 		.unwrap()
 		.into_iter()
-		.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
+		.find(|post| (post.is::<Text>() || post.is::<Refusal>()))
 		.unwrap()
 		.to_string()
 		.xpect_eq("Custom answer");

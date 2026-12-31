@@ -15,7 +15,7 @@ async fn has_pending_function_call_output(
 				.last_content_post()
 				.is_some_and(|post| {
 					post.status() == PostStatus::Completed
-						&& post.kind() == &PostKind::ToolOutput
+						&& post.is::<ToolOutput>()
 				})
 				.xok()
 		})

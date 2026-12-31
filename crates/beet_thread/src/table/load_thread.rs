@@ -770,7 +770,7 @@ impl Thread {
 					.iter()
 					.map(|actor| actor.id().clone())
 					.collect::<Vec<_>>();
-				let newest = loaded.last_post().map(Post::id);
+				let newest = loaded.last_post().map(LoadedPost::id);
 				let author =
 					entry.posts.as_ref().map(|posts| posts.author.id().clone());
 				let (live, absent, behaves, author_present) = world
@@ -808,7 +808,7 @@ impl Thread {
 					.ok_or_else(|| bevyhow!("thread {entity} despawned"))?;
 				// a fresh thread's seed is its posts before anyone joins
 				if creating && keep_seeds {
-					let seed = records.last_post().map(Post::id);
+					let seed = records.last_post().map(LoadedPost::id);
 					record.set_seed(seed);
 					records.set_seed(seed);
 				}

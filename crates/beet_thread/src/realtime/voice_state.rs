@@ -89,8 +89,12 @@ impl VoiceState {
 			})?;
 		let person = records.author(actor.as_ref())?;
 		records.upsert_post(match on {
-			true => Post::new_log(person.clone(), thread, &VoiceOpened {})?,
-			false => Post::new_log(person.clone(), thread, &VoiceClosed {})?,
+			true => {
+				LoadedPost::new_log(person.clone(), thread, &VoiceOpened {})?
+			}
+			false => {
+				LoadedPost::new_log(person.clone(), thread, &VoiceClosed {})?
+			}
 		});
 		world.entity_mut(canonical).insert(Self {
 			on,
@@ -422,7 +426,7 @@ mod test {
 		let window = window(app.world_mut());
 		VoiceState::set(app.world_mut(), window, true, None).unwrap();
 		flips(app.world_mut())
-			.xpect_eq(vec!["person: voice_opened".to_string()]);
+			.xpect_eq(vec!["person: VoiceOpened".to_string()]);
 		VoiceState::set(
 			app.world_mut(),
 			window,

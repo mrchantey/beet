@@ -15,7 +15,7 @@
 //!   otherwise.
 //! - **Alternation.** No request opens or ends on an assistant message: where an
 //!   agent speaks first or twice in a row, [`CONTINUE`] stands before it.
-//! - **Thinking.** A `reasoning` post is sent back to the model it was asked
+//! - **Thinking.** A [`Reasoning`] post is sent back to the model it was asked
 //!   of alone, and only behind exactly what it was written after
 //!   ([`PrefixDigest`]).
 use crate::prelude::*;
@@ -300,7 +300,7 @@ impl<'a> MessagesPrompt<'a> {
 	}
 
 	/// The files `post` carries, each as its block.
-	fn carried(&self, post: &Post) -> Vec<FileBlock> {
+	fn carried(&self, post: &LoadedPost) -> Vec<FileBlock> {
 		self.blobs
 			.files(post)
 			.iter()
@@ -308,7 +308,7 @@ impl<'a> MessagesPrompt<'a> {
 			.collect()
 	}
 
-	fn hear_files(&mut self, post: &Post) {
+	fn hear_files(&mut self, post: &LoadedPost) {
 		for file in self.carried(post) {
 			self.hear(file.into());
 		}
