@@ -476,6 +476,9 @@ pub trait DocComponents: Sized {
 	/// The components it reads, which a store fetches first where they
 	/// [`Spilled`].
 	fn defs() -> Vec<DefId>;
+	/// Whether it reads every component there is, those [`defs`](Self::defs)
+	/// cannot name included, so a store fetches whatever [`Spilled`].
+	fn reads_all() -> bool { false }
 	/// Read it from `record`, nothing it names spilled.
 	fn read(record: &DocumentRecord) -> Result<Self>;
 }
@@ -499,6 +502,7 @@ macro_rules! impl_doc_components_tuple {
 				$(defs.extend($name::defs());)*
 				defs
 			}
+			fn reads_all() -> bool { false $(|| $name::reads_all())* }
 			#[allow(clippy::unused_unit)]
 			fn read(_record: &DocumentRecord) -> Result<Self> {
 				Ok(($($name::read(_record)?,)*))

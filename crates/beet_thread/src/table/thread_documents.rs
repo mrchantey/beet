@@ -306,7 +306,7 @@ impl ThreadActor {
 }
 
 /// What a post's document decodes to: everything it holds, whatever spilled
-/// read back where this runtime knows its type.
+/// read back, of a type this runtime knows or not.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PostComponents {
 	author: ActorId,
@@ -316,11 +316,8 @@ pub(crate) struct PostComponents {
 }
 
 impl DocComponents for PostComponents {
-	fn defs() -> Vec<DefId> {
-		ContentTraits::installed()
-			.chain([DocMeta::DEF, Post::DEF, ResponseMeta::DEF])
-			.collect()
-	}
+	fn defs() -> Vec<DefId> { vec![DocMeta::DEF, Post::DEF, ResponseMeta::DEF] }
+	fn reads_all() -> bool { true }
 
 	/// ## Errors
 	///

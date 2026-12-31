@@ -2132,6 +2132,41 @@ pub(crate) mod thread_store_test {
 		}
 	}
 
+	/// Content of a type this runtime has not reads back whole from its blob,
+	/// as any other does.
+	#[beet_core::test]
+	async fn a_long_unknown_content_reads_back() {
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap()
+		.with_blobs(BlobStore::temp());
+		let thread = Thread::new("Sketches");
+		let sketch = DefId::parse("com.example.sketch").unwrap();
+		let strokes = value!({
+			"strokes": "stroke ".repeat(DocumentRecord::INLINE_MAX / 4)
+		});
+		let mut body = Map::default();
+		body.insert(sketch.as_str(), strokes.clone());
+		let post = LoadedPost::from_components(
+			ActorId::USER,
+			thread.id(),
+			Post::new(sketch.clone()),
+			body.into(),
+		)
+		.unwrap();
+		store
+			.store_thread(&thread, vec![ThreadActor::user()], vec![post])
+			.await
+			.unwrap();
+		store.posts(thread.id()).await.unwrap()[0]
+			.body()
+			.get(sketch.as_str())
+			.unwrap()
+			.xpect_eq(strokes);
+	}
+
 	/// Listing a folder's threads and a thread's actors reads no blob, and
 	/// opening one reads its long posts' and no attachment's.
 	#[beet_core::test]

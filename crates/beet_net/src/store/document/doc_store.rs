@@ -383,7 +383,10 @@ impl DocStore {
 		page: TablePage<StoredDocument>,
 	) -> Result<TablePage<LoadedDocument<T>>> {
 		let unlisted = place.provider.unlisted();
-		let is_whole = T::defs().iter().all(|def| !unlisted.contains(def));
+		let is_whole = match T::reads_all() {
+			true => unlisted.is_empty(),
+			false => T::defs().iter().all(|def| !unlisted.contains(def)),
+		};
 		let (place, unlisted) = (&place, &unlisted);
 		let rows = page
 			.rows
@@ -563,7 +566,11 @@ impl DocPlace<'_> {
 		let path = self.folder.join(&within);
 		// most documents spill nothing, so a page asks no more of them
 		if record.get_value(&Spilled::DEF).is_some() {
-			self.fetch(&within, &mut record, &T::defs())
+			let defs = match T::reads_all() {
+				true => record.spilled()?.keys().cloned().collect(),
+				false => T::defs(),
+			};
+			self.fetch(&within, &mut record, &defs)
 				.await
 				.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		}
