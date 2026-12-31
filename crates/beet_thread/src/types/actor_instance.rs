@@ -151,7 +151,11 @@ pub(crate) fn link_actor_instance(
 				(actor, instance.and_then(|instance| instance.actor))
 			};
 			if let Some(entered) = entered {
-				ThreadRecords::redefine_actor(world, speaker, entered);
+				if let Err(err) =
+					ThreadRecords::redefine_actor(world, speaker, entered)
+				{
+					world.handle_command_error::<ActorInstance>(err);
+				}
 			}
 		});
 	});
@@ -440,6 +444,38 @@ mod test {
 			"Bard: I draw my sword".to_string(),
 			"Bard: I sing".to_string(),
 		]);
+	}
+
+	/// A definition that changes who the actor is to their thread, its role,
+	/// is taken as a new name is.
+	#[beet_core::test]
+	async fn a_changed_role_is_taken() {
+		let mut launched = Launched::new(&[
+			(
+				"main.bsx",
+				r#"<Thread name="cave" {Sequence}><Instance document="actors/warrior.bsx"/></Thread>"#,
+			),
+			("actors/warrior.bsx", WARRIOR),
+		])
+		.await;
+		launched
+			.edit(
+				"actors/warrior.bsx",
+				r#"<Participant role="User" {DocMeta{title:"Warrior"}} {MockPostStreamer}/>"#,
+			)
+			.await;
+		launched
+			.until("a user", |launched| {
+				let thread = launched.thread("cave");
+				launched
+					.app
+					.world()
+					.get::<ThreadRecords>(thread)
+					.unwrap()
+					.actors()[0]
+					.kind() == ThreadActorKind::User
+			})
+			.await;
 	}
 
 	/// A tool called.
