@@ -64,7 +64,7 @@ impl SessionBringer {
 				writes: writes.clone(),
 				is_bringing: true,
 			})
-			.run_async(async move |bringer: AsyncEntity| -> Result {
+			.run_async_local(async move |bringer: AsyncEntity| -> Result {
 				loop {
 					Self::bring(&bringer, &session).await?;
 					Self::set_bringing(&bringer, false).await?;
