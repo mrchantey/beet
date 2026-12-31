@@ -44,6 +44,10 @@ impl SavePlaceTold {
 pub(super) struct SaveFailureTold;
 
 impl SaveFailureTold {
+	/// What somebody the package lets do no such thing is told.
+	const NOT_ALLOWED: &'static str =
+		"Not saved: you don't have permission to do that here";
+
 	/// Observer: say so on the surface the save was made on.
 	pub(super) fn tell(
 		ev: On<UserSaveFailed>,
@@ -63,12 +67,19 @@ impl SaveFailureTold {
 				to keep of it"
 				.into();
 		}
-		if error.downcast_ref::<RecordFailure>().is_some()
-			|| CloneError::find::<RecordFailure>(error).is_some()
+		// what was refused as it was read, before anything was written
+		if let Some(failure) = error
+			.downcast_ref::<RecordFailure>()
+			.or_else(|| CloneError::find::<RecordFailure>(error))
 		{
-			return "Not saved: what is kept here can't be read just now, so \
-				try again soon"
-				.into();
+			return match failure.kind {
+				RecordFailureKind::Refused => Self::NOT_ALLOWED,
+				_ => {
+					"Not saved: what is kept here can't be read just now, so \
+					 try again soon"
+				}
+			}
+			.into();
 		}
 		match CloneError::find::<GrantRefusal>(error) {
 			Some(GrantRefusal {
@@ -77,9 +88,7 @@ impl SaveFailureTold {
 			}) => "Not saved: who may do this can't be checked just now, so \
 				try again soon"
 				.into(),
-			Some(_) => {
-				"Not saved: you don't have permission to do that here".into()
-			}
+			Some(_) => Self::NOT_ALLOWED.into(),
 			None => {
 				let error = BevyhowError::unlocated(&error.to_string());
 				format!(
@@ -107,15 +116,20 @@ mod test {
 			caller: Caller::Anonymous,
 			kind: GrantRefusalKind::NoField { fields: default() },
 		};
-		let unread = RecordFailure::new(
-			RecordId::named(collection.clone(), key.clone()),
-			Owner::Package,
-			RecordFailureKind::Unreachable,
-			"3lf2a7kq3xc2a timed out",
-		);
+		let failed = |kind| {
+			RecordFailure::new(
+				RecordId::named(collection.clone(), key.clone()),
+				Owner::Package,
+				kind,
+				"3lf2a7kq3xc2a timed out",
+			)
+		};
+		let unread = failed(RecordFailureKind::Unreachable);
+		let refused = failed(RecordFailureKind::Refused);
 		let removed = RemovedMeanwhile(RecordId::named(collection, key));
-		let errors: [(BevyError, &str); 4] = [
+		let errors: [(BevyError, &str); 5] = [
 			(unread.into(), "can't be read just now"),
+			(refused.into(), "you don't have permission"),
 			(removed.into(), "has been removed"),
 			(CloneError::new(refusal).into(), "you don't have permission"),
 			(

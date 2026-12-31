@@ -59,7 +59,7 @@ pub enum RecordFailureKind {
 	/// The layer did not answer: a network error, a store's io, a timeout.
 	Unreachable,
 	/// The layer answered no: no store designated, the store's own
-	/// permission error.
+	/// permission error, a grant the reader does not hold.
 	Refused,
 	/// The user has not authorized the package for it, a collection of
 	/// their home or public repo its entry requests `permissions` for
@@ -88,6 +88,12 @@ impl RecordFailureKind {
 			Self::Invalid => "invalid",
 			Self::Unresolved => "unresolved",
 		}
+	}
+
+	/// Whether the layer may answer the same read later: one out of reach
+	/// comes back, and who it refused may sign in or be let in.
+	pub fn may_answer_later(&self) -> bool {
+		matches!(self, Self::Unreachable | Self::Refused)
 	}
 
 	/// The class an element bound to a record failed this way carries, ie

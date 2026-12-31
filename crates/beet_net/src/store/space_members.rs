@@ -82,8 +82,16 @@ impl SpaceMembers {
 				.xok();
 			}
 			Err(err) => {
+				// every member is refused by it, and none of them can mend it
+				warn!(
+					"who is in the package's space did not read, so what its \
+					 members and roles hold is refused: {err}"
+				);
 				return CallerAccess::Unread {
-					why: err.to_string().trim().into(),
+					// told to whoever called, so never where in the code
+					why: BevyhowError::unlocated(&err.to_string())
+						.trim()
+						.into(),
 				}
 				.xok();
 			}
@@ -433,7 +441,11 @@ mod test {
 		else {
 			panic!("another account's unpublished policy was read");
 		};
+		// told to whoever called, so never where in the code
 		why.is_empty().xpect_false();
+		why.xpect_contains("group.example")
+			.xnot()
+			.xpect_contains(".rs:");
 		members
 			.access(&Did::parse("did:web:group.example").unwrap())
 			.await

@@ -753,9 +753,7 @@ impl Records {
 		}
 		self.reading_seed(store, &table)
 			.await
-			.map_err(|err| {
-				self.failure(id, RecordFailureKind::Unreachable, err)
-			})?
+			.map_err(|err| self.unanswered(id, err))?
 			.and_then(|seed| {
 				seed.records
 					.iter()
@@ -783,9 +781,10 @@ impl Records {
 		{
 			return Ok(None);
 		}
-		let writer = self.package_writer(collection).await.map_err(|err| {
-			self.failure(id, RecordFailureKind::Unreachable, err)
-		})?;
+		let writer = self
+			.package_writer(collection)
+			.await
+			.map_err(|err| self.unanswered(id, err))?;
 		writer.is_moderated().then_some(writer).xok()
 	}
 
@@ -866,9 +865,7 @@ impl Records {
 		store
 			.get(table.as_str(), key)
 			.await
-			.map_err(|err| {
-				self.failure(id, RecordFailureKind::Unreachable, err)
-			})?
+			.map_err(|err| self.unanswered(id, err))?
 			.map(|row| row.into_row().into_json_form())
 			.xok()
 	}
@@ -1025,6 +1022,19 @@ impl Records {
 			kind,
 			message,
 		)
+	}
+
+	/// The failure of `id` whose layer raised `err`: refused by a grant the
+	/// caller does not hold, else not answered, who holds it going unread
+	/// ([`GrantRefusalKind::Unread`]) being no answer either.
+	fn unanswered(&self, id: &RecordId, err: BevyError) -> RecordFailure {
+		let kind = match GrantRefusal::of(&err).map(|refusal| &refusal.kind) {
+			None | Some(GrantRefusalKind::Unread { .. }) => {
+				RecordFailureKind::Unreachable
+			}
+			Some(_) => RecordFailureKind::Refused,
+		};
+		self.failure(id, kind, err)
 	}
 
 	/// Where `id` stands across the layers ([`RecordState`]): an inline
@@ -1518,13 +1528,8 @@ impl Records {
 					&& let Some(seed) = self
 						.reading_seed(store, collection)
 						.await
-						.map_err(|err| {
-							self.failure(
-								&all,
-								RecordFailureKind::Unreachable,
-								err,
-							)
-						})? {
+						.map_err(|err| self.unanswered(&all, err))?
+				{
 					rows = seed
 						.records
 						.iter()
@@ -1535,9 +1540,10 @@ impl Records {
 					&& let Some(moderated) =
 						self.moderated(&all, collection).await?
 				{
-					let down = moderated.taken_down().await.map_err(|err| {
-						self.failure(&all, RecordFailureKind::Unreachable, err)
-					})?;
+					let down = moderated
+						.taken_down()
+						.await
+						.map_err(|err| self.unanswered(&all, err))?;
 					rows.retain(|(key, _)| !down.contains(key));
 				}
 				rows
@@ -1596,8 +1602,7 @@ impl Records {
 		collection: &Nsid,
 	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
-		let unreachable =
-			|err| self.failure(&all, RecordFailureKind::Unreachable, err);
+		let unreachable = |err| self.unanswered(&all, err);
 		let mut records = Vec::new();
 		let mut scan = Scan::default();
 		loop {
@@ -1787,11 +1792,7 @@ impl Records {
 				));
 			}
 			Err(err) => {
-				return Err(self.failure(
-					id,
-					RecordFailureKind::Unreachable,
-					err,
-				));
+				return Err(self.unanswered(id, err));
 			}
 		}
 		self.source_store(requested.from)
@@ -5345,6 +5346,59 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("the Package layer's patches could not be listed");
+	}
+
+	/// A caller told no by the package's server reads a refusal, never a
+	/// record out of reach, which asks them to try again: only a server that
+	/// did not answer, or could not check who they are, is that.
+	#[beet_core::test]
+	async fn a_refused_read_is_no_silence() {
+		let held = |kind| {
+			OriginRecords::new(RecordsClient::new("records:test", move |_| {
+				let refusal = GrantRefusal {
+					collection: todos(),
+					key: Rkey::SELF,
+					verb: RecordVerb::Read,
+					field: None,
+					caller: Caller::Anonymous,
+					kind: GrantRefusalKind::clone(&kind),
+				};
+				Box::pin(async move { RecordsClient::refusal(&refusal) })
+			}))
+		};
+		let holders = vec![Grantee::Members];
+		for (origin, kind) in [
+			(
+				held(GrantRefusalKind::NotHeld {
+					holders: holders.clone(),
+				}),
+				RecordFailureKind::Refused,
+			),
+			(
+				held(GrantRefusalKind::Unread {
+					holders,
+					why: "its host is down".into(),
+				}),
+				RecordFailureKind::Unreachable,
+			),
+			(unanswered(), RecordFailureKind::Unreachable),
+		] {
+			let records = Records::user(tables())
+				.with_package(origin.store().clone())
+				.with_collection(todos(), Owner::Package);
+			records
+				.get(&RecordId::named(todos(), Rkey::SELF), value!({}))
+				.await
+				.unwrap_err()
+				.kind
+				.xpect_eq(kind);
+			records
+				.list(&todos())
+				.await
+				.unwrap_err()
+				.kind
+				.xpect_eq(kind);
+		}
 	}
 
 	/// The records of an origin that answers nothing.

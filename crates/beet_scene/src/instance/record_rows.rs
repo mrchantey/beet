@@ -413,12 +413,11 @@ impl RecordRows {
 				&mut resolved,
 			)
 			.await;
-			// a layer that did not answer leaves the url for the next
+			// a layer that may yet answer leaves the url for the next
 			// listing too, its edit never lost to one failed read
 			let is_read = !laid.as_ref().is_err_and(|err| {
-				err.downcast_ref::<RecordFailure>().is_some_and(|failure| {
-					failure.kind == RecordFailureKind::Unreachable
-				})
+				err.downcast_ref::<RecordFailure>()
+					.is_some_and(|failure| failure.kind.may_answer_later())
 			});
 			let opened = match laid {
 				Ok(opened) => opened,
@@ -963,7 +962,7 @@ impl RecordRows {
 		}
 		let Some(failure) = world
 			.get::<RecordFailure>(row)
-			.filter(|failure| failure.kind == RecordFailureKind::Unreachable)
+			.filter(|failure| failure.kind.may_answer_later())
 			.cloned()
 		else {
 			return;
