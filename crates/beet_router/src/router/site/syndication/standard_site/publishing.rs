@@ -1212,31 +1212,28 @@ pub(super) mod test {
 			publisher: Pds,
 		) -> Self {
 			let beetmania = world
-				.spawn(AtprotoAccount::new(
-					"beetmania.beet.org",
-					publisher.did().clone(),
-					"Beetmania",
+				.spawn((
+					AtprotoAccount::default(),
+					AtprotoIdentity::new(
+						"beetmania.beet.org",
+						publisher.did().clone(),
+					),
 				))
 				.id();
 			let beetlover = world
-				.spawn(
-					AtprotoAccount::new(
+				.spawn((
+					AtprotoAccount::default().with_auto_repost(true),
+					AtprotoIdentity::new(
 						"beetlover.beet.org",
 						Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
-						"Beet Lover",
-					)
-					.with_auto_repost(true),
-				)
+					),
+				))
 				.id();
 			// the attach lands a network PDS first, which the fixture's
 			// replace
 			world.flush();
 			let beetlover_pds = Pds::new(EmulatorPds::new(
-				world
-					.get::<AtprotoAccount>(beetlover)
-					.unwrap()
-					.did()
-					.clone(),
+				world.get::<AtprotoIdentity>(beetlover).unwrap().did.clone(),
 				BlobStore::temp(),
 			));
 			world.entity_mut(beetmania).insert(publisher.clone());

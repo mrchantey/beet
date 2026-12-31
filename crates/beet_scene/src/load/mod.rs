@@ -24,6 +24,7 @@
 //! ```
 //!
 //! [`BlobCache`]: beet_net::prelude::BlobCache
+mod account_identities;
 #[cfg(feature = "json")]
 mod account_tables;
 mod compiled_entries;
@@ -49,6 +50,7 @@ mod served_packages;
 #[cfg(feature = "json")]
 mod session_bringer;
 mod user_request;
+pub(crate) use account_identities::*;
 #[cfg(feature = "json")]
 pub use account_tables::*;
 pub use compiled_entries::*;
