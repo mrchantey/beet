@@ -4,12 +4,13 @@ use beet_core::prelude::*;
 
 /// A document's path as a key every table store takes, an rkey: each `/` a
 /// `:`, and each byte an rkey may not hold, `:` and `~` among them, `~` and
-/// its two hex digits. So a folder's documents stand together, in the order
+/// its two hex digits, lowercase since a capital is escaped again in a file's
+/// name. So a folder's documents stand together, in the order
 /// of their names, and a path reads back exactly.
 pub(crate) struct DocKey;
 
 impl DocKey {
-	const SEPARATOR: char = TableKey::FOLDER;
+	pub const SEPARATOR: char = TableKey::FOLDER;
 	const PAST_SEPARATOR: char = TableKey::PAST_FOLDER;
 	const ESCAPE: char = '~';
 
@@ -35,7 +36,7 @@ impl DocKey {
 				b'/' => key.push(Self::SEPARATOR),
 				b'.' | b'_' | b'-' => key.push(byte as char),
 				byte if byte.is_ascii_alphanumeric() => key.push(byte as char),
-				byte => key.push_str(&format!("{}{byte:02X}", Self::ESCAPE)),
+				byte => key.push_str(&format!("{}{byte:02x}", Self::ESCAPE)),
 			}
 		}
 		key

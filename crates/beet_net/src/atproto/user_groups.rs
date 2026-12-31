@@ -18,6 +18,7 @@ impl Plugin for UserGroupsPlugin {
 			.add_observer(Self::answer::<ChangeGroup>)
 			.add_observer(Self::answer::<ReadRoster>)
 			.add_observer(Self::answer::<ChangeRoster>)
+			.add_observer(Self::answer::<FindAccount>)
 			.add_observer(Self::answer::<StopManagingGroup>)
 			.add_observer(Self::answer::<ReadGroupTerms>)
 			.add_observer(Self::answer::<ReportToGroup>)
@@ -161,6 +162,21 @@ impl AnswerGroups for ReadRoster {
 		ManageRoster::of(entity, groups, self.group)
 			.await?
 			.read()
+			.await
+	}
+}
+
+impl AnswerGroups for FindAccount {
+	async fn answer(
+		self,
+		entity: &AsyncEntity,
+		groups: &PersonGroups,
+	) -> Result<FoundAccount> {
+		// asked as the user, of no group
+		let user = groups.account.did().clone();
+		ManageRoster::of(entity, groups, user)
+			.await?
+			.find(&self.account)
 			.await
 	}
 }

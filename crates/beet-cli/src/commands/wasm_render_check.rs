@@ -57,7 +57,7 @@ const PIXEL_PROBE: &str = r#"(() => {
 /// contract under test is the one the served `/render` page uses. No canvas
 /// is supplied, exercising the created-and-appended path (`/render` covers
 /// page-supplied).
-fn render_page(linked: &LinkedPackage) -> Result<String> {
+fn render_page(linked: &LinkedPackage) -> Result<CheckPage> {
 	let launch = BootstrapConfig {
 		package: Some(StoreUri::http(&Url::coerce(SCENE_PACKAGE))?),
 		entry: Some(SCENE_MAIN.into()),

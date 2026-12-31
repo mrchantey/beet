@@ -155,6 +155,33 @@ impl PanicContext {
 		}
 	}
 
+	/// `fut` with a panic in any of its polls reported and ending it, for a
+	/// task nothing awaits: recorded as an escape of the test it runs for,
+	/// logged as an error where it runs for none.
+	///
+	/// `async-executor` catches a task's panic to hand to whoever awaits it, so
+	/// a detached task's is dropped, a world's error handler panicking on what
+	/// the task raised included. Where the task is polled beneath a test's
+	/// catch scope, as a world polls its own, the hook leaves the panic to that
+	/// scope, which it never reaches. On wasm, where nothing unwinds, the task
+	/// would never end, and whatever waits for it would wait forever.
+	pub(crate) fn report_panics<Fut: Future<Output = ()>>(
+		fut: Fut,
+	) -> impl Future<Output = ()> + use<Fut> {
+		let fut = Self::catch_future(fut);
+		async move {
+			let Err(panic) = fut.await else {
+				return;
+			};
+			#[cfg(feature = "testing")]
+			if TestScope::current().is_some() {
+				return Self::record_escaped(FaultBody::Panic(panic));
+			}
+			error!("a task panicked: {panic}");
+			Self::buffer_escaped(FaultBody::Panic(panic));
+		}
+	}
+
 	/// Awaits `fut`, catching a panic in any of its polls as the
 	/// [`PanicBody`] the hook captured, ie a task the runtime spawned.
 	pub fn catch_future<F: Future>(
@@ -368,26 +395,6 @@ impl PanicContext {
 	/// code raised it fails.
 	#[cfg(feature = "testing")]
 	pub fn record_escaped(fault: FaultBody) { Self::buffer_escaped(fault); }
-
-	/// `fut` with a panic in any of its polls recorded as an escape and ending
-	/// it, for a task nothing awaits.
-	///
-	/// `async-executor` catches a task's panic to hand to whoever awaits it, so
-	/// a detached task's is dropped. Where the task is polled beneath a test's
-	/// catch scope, as a world polls its own, the hook leaves the panic to that
-	/// scope, which it never reaches. On wasm, where nothing unwinds, the task
-	/// would never end, and whatever waits for it would wait forever.
-	#[cfg(feature = "testing")]
-	pub fn record_panics(
-		fut: impl Future<Output = ()>,
-	) -> impl Future<Output = ()> {
-		let fut = Self::catch_future(fut);
-		async move {
-			if let Err(panic) = fut.await {
-				Self::record_escaped(FaultBody::Panic(panic));
-			}
-		}
-	}
 }
 
 /// Result of running code that may panic.

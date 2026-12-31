@@ -1,4 +1,5 @@
-//! [`PagePolicy`]: the hosts one page may fetch from.
+//! [`PagePolicy`]: the hosts one page may fetch from, and the script files of
+//! theirs it runs.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -7,7 +8,7 @@ use beet_scene::prelude::*;
 use bevy::ecs::system::SystemParam;
 
 /// The hosts one page of a site that bounds its pages ([`AllowedHostsPolicy`])
-/// may fetch from.
+/// may fetch from, and the script files of another site it names.
 ///
 /// A page made of documents, the one it serves and each layout wrapping it,
 /// reaches the hosts those need, folded at compile into the package record's
@@ -15,9 +16,15 @@ use bevy::ecs::system::SystemParam;
 /// page, ie one a rust handler or template builds, one loading a url only known
 /// as it renders, one showing other pages of the site in panes and one of a
 /// site compiled without them, may need any host the site declares, so it
-/// reaches them all.
+/// reaches them all. A script file is each its documents name by its address,
+/// where its site is allowed ([`DocumentHosts::scripts`]), or each the package's
+/// do for a page not known by its documents.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct PagePolicy(AllowedHosts);
+pub struct PagePolicy {
+	hosts: AllowedHosts,
+	/// The address of each script file of another site, as a policy names it.
+	scripts: Vec<SmolStr>,
+}
 
 /// Reads the [`PagePolicy`] of the page a route answers with.
 #[derive(SystemParam)]
@@ -49,26 +56,57 @@ impl PagePolicyQuery<'_, '_> {
 		let Some(limit) = self.hosts.reached_by(site) else {
 			return None.xok();
 		};
-		#[cfg(feature = "std")]
-		if let Some(needed) = self.needed(site, route)? {
-			let hosts = needed
-				.needs
-				.into_iter()
-				.map(|need| need.host)
-				.filter(|host| limit.covers(host));
-			return Some(PagePolicy(AllowedHosts::new(hosts))).xok();
+		cfg_if! {
+			if #[cfg(feature = "std")] {
+				let needed = self.needed(site, route)?;
+				let scripts = needed
+					.scripts
+					.iter()
+					.filter(|script| limit.covers(&script.host))
+					.map(|script| script.src.clone())
+					.collect();
+				let hosts = match needed.is_open {
+					true => limit,
+					false => needed
+						.needs
+						.into_iter()
+						.map(|need| need.host)
+						.filter(|host| limit.covers(host))
+						.xmap(AllowedHosts::new),
+				};
+				Some(PagePolicy { hosts, scripts }).xok()
+			} else {
+				Some(PagePolicy {
+					hosts: limit,
+					scripts: default(),
+				})
+				.xok()
+			}
 		}
-		Some(PagePolicy(limit)).xok()
 	}
 
 	/// What every document the page of `route`, of the site at `site`, is made
-	/// of needs, `None` where the page is not known by its documents alone.
+	/// of needs, and what every document of the package does, any host among
+	/// it, where the page is not known by its documents alone.
 	#[cfg(feature = "std")]
-	fn needed(
-		&self,
-		site: Entity,
-		route: Entity,
-	) -> Result<Option<DocumentHosts>> {
+	fn needed(&self, site: Entity, route: Entity) -> Result<DocumentHosts> {
+		let linked = self.linked.get(site);
+		let of_package = || -> Result<DocumentHosts> {
+			let mut needed = DocumentHosts::default();
+			// a site no package holds names no document
+			let documents = linked
+				.as_ref()
+				.ok()
+				.map(|linked| linked.package().body().try_get::<PageHosts>())
+				.transpose()?
+				.flatten()
+				.unwrap_or_default();
+			for hosts in documents.0.into_values() {
+				needed.extend(hosts);
+			}
+			needed.is_open = true;
+			needed.xok()
+		};
 		// each document beside the entity whose package it is named in
 		let mut documents = match self.pages.get(route) {
 			Ok((Some(page), _)) => {
@@ -79,22 +117,27 @@ impl PagePolicyQuery<'_, '_> {
 				.iter()
 				.map(|document| (route, DocPath::from(document.clone())))
 				.collect(),
-			_ => return None.xok(),
+			_ => return of_package(),
 		};
 		for declarer in self.layouts.get_entities(route) {
 			match &self.layouts.query().get(declarer)?.0 {
 				TemplateSource::Document(document) => {
 					documents.push((declarer, document.clone()));
 				}
-				TemplateSource::Template(_) => return None.xok(),
+				TemplateSource::Template(_) => return of_package(),
 			}
 		}
 
 		// a dependency's record without them needs none, the site's own was
 		// compiled without them
-		let site = self.linked.get(site)?;
-		if !site.package().body().contains(&PageHosts::DEF) {
-			return None.xok();
+		if !self
+			.linked
+			.get(site)?
+			.package()
+			.body()
+			.contains(&PageHosts::DEF)
+		{
+			return of_package();
 		}
 		let mut needed = DocumentHosts::default();
 		for (declarer, document) in documents {
@@ -108,7 +151,7 @@ impl PagePolicyQuery<'_, '_> {
 					.unwrap_or_default(),
 			);
 		}
-		(!needed.is_open).then_some(needed).xok()
+		needed.xok()
 	}
 }
 
@@ -124,32 +167,36 @@ impl PagePolicy {
 			true => AllowedHosts::default(),
 			false => AllowedHosts::parse_list(hosts)?,
 		}
-		.xmap(Self)
+		.xmap(|hosts| Self {
+			hosts,
+			scripts: default(),
+		})
 		.xok()
 	}
 
 	/// What a page's launch says of it, read back by
 	/// [`from_launch`](Self::from_launch).
 	#[cfg(feature = "std")]
-	pub(crate) fn to_launch(&self) -> SmolStr { self.0.host_list().into() }
+	pub(crate) fn to_launch(&self) -> SmolStr { self.hosts.host_list().into() }
 
 	/// Whether a page of `other` may be shown under this one's policy, every
 	/// host it reaches being reached already.
 	pub fn covers(&self, other: &Self) -> bool {
-		self.0.beyond(&other.0).hosts().is_empty()
+		self.hosts.beyond(&other.hosts).hosts().is_empty()
 	}
 
 	/// The hosts `other` reaches past this one's, comma separated.
 	#[cfg(feature = "std")]
 	fn beyond(&self, other: &Self) -> String {
-		self.0.beyond(&other.0).host_list()
+		self.hosts.beyond(&other.hosts).host_list()
 	}
 
-	/// The `Content-Security-Policy` admitting the page's origin and these
-	/// hosts over `https:`, a port other than `443` written out.
-	pub(crate) fn policy(&self) -> String {
+	/// The directive bounding what is no script to the page's origin and these
+	/// hosts over `https:`, a port other than `443` written out, leaving style
+	/// as it is.
+	pub(crate) fn hosts(&self) -> String {
 		let sources = self
-			.0
+			.hosts
 			.hosts()
 			.iter()
 			.map(|rule| {
@@ -160,10 +207,11 @@ impl PagePolicy {
 				}
 			})
 			.collect::<String>();
-		format!(
-			"default-src 'self'{sources} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:"
-		)
+		format!("default-src 'self'{sources} 'unsafe-inline' data: blob:; ")
 	}
+
+	/// The address of each script file of another site it runs.
+	pub(crate) fn script_files(&self) -> &[SmolStr] { &self.scripts }
 }
 
 /// The policy a browser tab shows its pages under, on its [`DomHost`]: the one
@@ -430,6 +478,82 @@ mod test {
 		compiled(("notes.bsx", r#"<img src="https://c.example/a.png"/>"#))
 			.await
 			.unwrap();
+	}
+
+	/// A page's frontmatter names what its opening and its card show, so a site
+	/// is told of a video's player and its thumbnail as of any picture.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn refuses_a_host_only_the_frontmatter_names() {
+		let page = (
+			"routes/talk.md",
+			"+++\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\n+++\n# Talk\n",
+		);
+		let err = compiled(page).await.unwrap_err().to_string();
+		err.as_str()
+			.xpect_contains("`www.youtube.com`, needed by <DocMeta> in")
+			.xpect_contains("`i.ytimg.com`");
+	}
+
+	/// A script file of another site runs where a document names it, by its
+	/// address alone, every page's hosts being no place a script may come from.
+	#[beet_core::test]
+	async fn a_page_runs_the_script_files_it_names() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let files = [FILES, &[(
+			"routes/scripted.bsx",
+			r#"<script src="https://a.example/lib.js?v=1"/>"#,
+		)]]
+		.concat();
+		let root = test_package::load_files(&mut world, &files).await;
+		for (path, expected) in
+			[("scripted", " https://a.example/lib.js"), ("card", "")]
+		{
+			world
+				.entity_mut(root)
+				.exchange(
+					Request::get(path)
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.headers
+				.first_raw("content-security-policy")
+				.unwrap()
+				.xpect_contains(&format!(
+					"; script-src 'self' 'wasm-unsafe-eval'{expected}; object-src"
+				));
+		}
+	}
+
+	/// A script file of a site the package never declares refuses the compile,
+	/// whether its site bounds its pages or bounds nothing.
+	#[beet_core::test]
+	async fn refuses_a_script_file_of_an_undeclared_site() {
+		let page = (
+			"routes/scripted.bsx",
+			r#"<script src="//c.example/lib.js"/>"#,
+		);
+		compiled(page)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"`c.example`, needed by <script src> in routes/scripted.bsx",
+			);
+		compile(&[
+			(
+				"main.bsx",
+				r#"<Router><RoutesFolder src="routes"/></Router>"#,
+			),
+			page,
+		])
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains(
+			"`https://c.example/lib.js`, <script src> in routes/scripted.bsx",
+		)
+		.xpect_contains("AllowedHosts");
 	}
 
 	/// A page of a served folder is held to the site's hosts, by its own url.

@@ -87,14 +87,16 @@ impl CascadeQuery<'_, '_> {
 	}
 }
 
-/// Resolves every changed tree's [`ComputedStyle`] into the components a
-/// live surface keeps, through [`CascadeQuery`], each written only when it
-/// changed.
+/// Resolves the [`ComputedStyle`] of every changed tree a live surface shows
+/// into the components it keeps, through [`CascadeQuery`], each written only
+/// when it changed. A tree no surface shows, ie a page a server built for a
+/// browser while somebody else is in a terminal, is resolved once one does.
 pub(crate) fn resolve_styles(
 	mut commands: Commands,
 	cascade: CascadeQuery,
 	mut changes: CascadeChanges,
 	tree: RenderTreeQuery,
+	surfaces: Query<(), With<SurfaceMetrics>>,
 	mut styles: Query<(
 		Option<&mut VisualStyle>,
 		Option<&mut LayoutStyle>,
@@ -118,9 +120,17 @@ pub(crate) fn resolve_styles(
 			.get(*entity)
 			.is_ok_and(|(visual, ..)| visual.is_none())
 	};
+	let mut shown = HashMap::default();
 	let mut queue = changed
 		.nodes
 		.iter()
+		.filter(|node| {
+			tree.is_within_any(
+				**node,
+				&|above| surfaces.contains(above),
+				&mut shown,
+			)
+		})
 		.map(|node| {
 			tree.iter_ancestors_inclusive(*node)
 				.skip(1)
@@ -646,7 +656,9 @@ mod test {
 	/// The cascade never runs on the web: a world painting no charcell
 	/// buffer, a page served as html or painted to the DOM, resolves no
 	/// style of its own, the browser cascading the stylesheet the server
-	/// baked, while a terminal's tree resolves.
+	/// baked, while a terminal's tree resolves. Another page built beside that
+	/// terminal resolves once the terminal shows it, through any of its
+	/// holders, and not before.
 	#[beet_core::test]
 	fn the_cascade_runs_only_under_a_charcell_surface() {
 		let mut world =
@@ -662,6 +674,16 @@ mod test {
 			.entity(terminal)
 			.contains::<VisualStyle>()
 			.xpect_true();
+		world.entity(web).contains::<VisualStyle>().xpect_false();
+		let within = world.spawn((rsx! { <p/> }, ChildOf(web))).id();
+		world.spawn((Element::new("main"), Portal::new(web)));
+		world.run_schedule(PostParseTree);
+		world.entity(within).contains::<VisualStyle>().xpect_false();
+		world.spawn((ChildOf(terminal), Portal::new(web)));
+		world.run_schedule(PostParseTree);
+		for shown in [web, within] {
+			world.entity(shown).contains::<VisualStyle>().xpect_true();
+		}
 	}
 
 	/// A tweened typed inline token re-resolves its own element alone: a

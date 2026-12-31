@@ -241,7 +241,7 @@ impl DocFolder {
 				.await?
 				.xmap(|store: BlobStore| {
 					DocBlobs::beside_folder(&store, &self.path)
-				})
+				})?
 				.xsome(),
 			None => match tables.provider().document_blobs() {
 				Some(blobs) => Some(blobs),

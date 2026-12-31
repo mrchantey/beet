@@ -1,5 +1,7 @@
 //! [`ThinPage`]: where a page's head marks it for a thin runtime.
+use crate::prelude::BeetScript;
 use beet_core::prelude::*;
+use beet_net::prelude::PageScripts;
 
 /// Marks a page whose package ships a
 /// [`ThinWebRuntime`](super::ThinWebRuntime) and which needs one
@@ -43,16 +45,22 @@ pub struct PageLoader {
 	pub module: String,
 }
 
-/// A `<script>` of a page, its text never escaped.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A `<script>` beet writes into a page, its text never escaped.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PageScriptElement {
 	/// Its `type`, `None` for a classic script.
 	pub r#type: Option<&'static str>,
+	/// Its address, `None` for an inline one.
+	pub src: Option<SmolStr>,
 	/// Its text.
 	pub text: String,
+	/// What it says of itself to the page's policy.
+	pub script: BeetScript,
 }
 
 impl ThinPage {
+	/// The `type` of a module script.
+	const MODULE: &'static str = "module";
 	/// The refusal of a page a full runtime serves whose package ships none.
 	const NO_RUNTIME: &'static str = "this page holds what only a full runtime \
 		serves, and its package ships none for the browser: \
@@ -83,7 +91,7 @@ impl ThinPage {
 		nodes: &super::PageNodes,
 		inline_classes: &HashMap<Entity, ClassName>,
 		shortcuts: bool,
-	) -> Result<Vec<String>> {
+	) -> Result<Vec<PageScriptElement>> {
 		use super::PageTable;
 		use super::ThinWebRuntime;
 		use crate::prelude::*;
@@ -103,27 +111,29 @@ impl ThinPage {
 			(None, BootPolicy::Never, _) => None,
 			(None, ..) => bevybail!("{}", Self::NO_RUNTIME),
 		};
-		let script =
-			|r#type, text| PageScriptElement { r#type, text }.to_html();
 		// a page with no full runtime holds its events for a thin one, and
 		// answers its keys, all the same
 		let queue = (loader.is_none() && (table.is_some() || shortcuts))
 			.then(|| PreBoot::script(boot, None, is_thin, shortcuts))
-			.map(|text| script(None, text));
+			.map(PageScriptElement::classic);
 		loader
 			.map(|loader| loader.scripts(boot, is_thin, shortcuts))
 			.unwrap_or_default()
-			.iter()
-			.map(PageScriptElement::to_html)
+			.into_iter()
 			.chain(queue)
 			.chain(table.into_iter().flat_map(|table| {
 				[
-					script(Some(PageTable::SCRIPT_TYPE), table),
-					script(None, ThinWebRuntime::head().into()),
-					format!(
-						"<script type=\"module\" src=\"{}\"></script>",
-						html_ext::escape_attribute(&self.src)
-					),
+					PageScriptElement {
+						r#type: Some(PageTable::SCRIPT_TYPE),
+						text: table,
+						..default()
+					},
+					PageScriptElement::classic(ThinWebRuntime::head().into()),
+					PageScriptElement {
+						r#type: Some(Self::MODULE),
+						src: Some(self.src.clone()),
+						..default()
+					},
 				]
 			}))
 			.collect::<Vec<_>>()
@@ -136,15 +146,11 @@ impl ThinPage {
 	/// ## Errors
 	/// Errors where the page needs a runtime and its package ships none.
 	#[cfg(not(feature = "thin"))]
-	pub(crate) fn scripts(self) -> Result<Vec<String>> {
+	pub(crate) fn scripts(self) -> Result<Vec<PageScriptElement>> {
 		let boot = self.need.boot();
 		match (self.loader, boot) {
 			(_, BootPolicy::Never) => Vec::new(),
-			(Some(loader), _) => loader
-				.scripts(boot, false, false)
-				.iter()
-				.map(PageScriptElement::to_html)
-				.collect(),
+			(Some(loader), _) => loader.scripts(boot, false, false),
 			(None, _) => bevybail!("{}", Self::NO_RUNTIME),
 		}
 		.xok()
@@ -152,14 +158,41 @@ impl ThinPage {
 }
 
 impl PageScriptElement {
+	/// A classic inline script.
+	#[cfg(feature = "thin")]
+	fn classic(text: String) -> Self { Self { text, ..default() } }
+
 	/// The element as html.
 	pub fn to_html(&self) -> String {
-		match self.r#type {
-			Some(r#type) => {
-				format!("<script type=\"{type}\">{}</script>", self.text)
+		let mut html = String::from("<script");
+		for (key, value) in
+			[("type", self.r#type), ("src", self.src.as_deref())]
+		{
+			if let Some(value) = value {
+				html.push_str(&format!(
+					" {key}=\"{}\"",
+					html_ext::escape_attribute(value)
+				));
 			}
-			None => format!("<script>{}</script>", self.text),
 		}
+		html.push('>');
+		html.push_str(&self.text);
+		html.push_str("</script>");
+		html
+	}
+
+	/// Vouch for what a browser runs of it from the page itself, a file being its
+	/// address and data nothing.
+	pub(crate) fn vouch(&self, vouched: &mut PageScripts) -> Result {
+		if self.src.is_none()
+			&& matches!(self.r#type, None | Some(ThinPage::MODULE))
+		{
+			vouched.vouch(&self.text)?;
+		}
+		if let Some(held) = &self.script.holds {
+			vouched.vouch(held)?;
+		}
+		OK
 	}
 }
 
@@ -174,9 +207,11 @@ impl PageLoader {
 			.into_iter()
 			.map(|script| match script.r#type {
 				Some(r#type) => rsx! {
-					<script {awaits} type=r#type>{script.text}</script>
+					<script {awaits} {script.script} type=r#type>{script.text}</script>
 				},
-				None => rsx! { <script {awaits}>{script.text}</script> },
+				None => rsx! {
+					<script {awaits} {script.script}>{script.text}</script>
+				},
 			})
 			.collect::<Vec<_>>();
 		rsx! { {scripts} }
@@ -195,16 +230,27 @@ impl PageLoader {
 		use crate::prelude::*;
 		let pre_boot =
 			PreBoot::script(boot, Some(&self.module), is_thin, shortcuts);
-		let module = (boot == BootPolicy::Immediate).then_some(self.module);
+		let (module, script) = match boot {
+			BootPolicy::Immediate => (Some(self.module), default()),
+			_ => (None, BeetScript::holding(self.module)),
+		};
+		let typed = |r#type, text| PageScriptElement {
+			r#type: Some(r#type),
+			text,
+			..default()
+		};
 		[
-			Some((None, pre_boot)),
+			Some(PageScriptElement {
+				text: pre_boot,
+				script,
+				..default()
+			}),
 			self.bootstrap
-				.map(|launch| (Some(BootstrapConfig::SCRIPT_TYPE), launch)),
-			module.map(|module| (Some("module"), module)),
+				.map(|launch| typed(BootstrapConfig::SCRIPT_TYPE, launch)),
+			module.map(|module| typed(ThinPage::MODULE, module)),
 		]
 		.into_iter()
 		.flatten()
-		.map(|(r#type, text)| PageScriptElement { r#type, text })
 		.collect()
 	}
 }

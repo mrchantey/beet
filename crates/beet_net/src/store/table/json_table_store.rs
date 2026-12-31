@@ -29,7 +29,9 @@ use bytes::Bytes;
 ///   read.
 /// - **A write costs the size of its partition**: every operation reads the
 ///   whole file and a write replaces it, so a table that grows belongs in a
-///   [`SqliteStore`](crate::prelude::SqliteStore) or a deployed database.
+///   [`SqliteStore`](crate::prelude::SqliteStore) or a deployed database. The
+///   rows of the few partitions last touched are kept in memory, so a file is
+///   parsed again only once it holds something else.
 /// - **Two copies of it do not merge**: a file holds every row, so rows a
 ///   version control is to merge belong in a [`RowFileTableStore`].
 /// - **A write is atomic**: the file is replaced only while it is the one
@@ -83,15 +85,42 @@ impl JsonTableStore {
 	/// The extension of every partition's file, its id before it.
 	const EXTENSION: &'static str = ".json";
 
-	/// The file holding the rows of `partition`, the declaration's own for
+	/// The file holding the rows of `partition`
+	/// ([`file_path`](PartitionId::file_path)), the declaration's own for
 	/// `None`.
 	///
 	/// ```
 	/// # use beet_net::prelude::*;
 	/// assert_eq!(JsonTableStore::file_name(None), "@root.json");
 	/// ```
-	pub fn file_name(partition: Option<&str>) -> String {
-		format!("{}{}", partition.unwrap_or(Self::ROOT), Self::EXTENSION)
+	pub fn file_name(partition: Option<&PartitionId>) -> String {
+		let name = partition.map_or(Self::ROOT.into(), PartitionId::file_path);
+		format!("{name}{}", Self::EXTENSION)
+	}
+
+	/// How a page's script names a [`file_name`](Self::file_name): `fileOf` of
+	/// a partition's [`file_path`](PartitionId::file_path), the declaration's
+	/// own for the empty text.
+	pub fn script() -> String {
+		format!(
+			"const fileOf=partition=>`${{partition||{:?}}}{}`;",
+			Self::ROOT,
+			Self::EXTENSION
+		)
+	}
+
+	/// The partition whose file is `path`, `None` for the declaration's own.
+	///
+	/// ## Errors
+	/// Errors where it is no partition's.
+	fn partition_of(path: &FwdPath) -> Result<Option<PartitionId>> {
+		match path.as_str().strip_suffix(Self::EXTENSION) {
+			Some(Self::ROOT) => None.xok(),
+			Some(name) => {
+				PartitionId::of_file_names(name.split('/'))?.xsome().xok()
+			}
+			None => bevybail!("`{path}` is no partition's file"),
+		}
 	}
 
 	/// The tables this declares in `blobs`.
@@ -122,6 +151,41 @@ pub struct JsonTableProvider {
 	/// turns rather than churning on a whole file's conflicts; the
 	/// conditional write still settles a writer in another process.
 	writing: KeyedLocks,
+	/// The partitions last read or written through any handle on this
+	/// declaration.
+	held: Arc<Mutex<HeldPartitions>>,
+}
+
+/// The few partitions last touched, each with the bytes its file held then, so
+/// a file read again is parsed only where something changed it. Opening a
+/// thread reads one partition many times over.
+#[derive(Debug, Default)]
+struct HeldPartitions(Vec<(FwdPath, Bytes, Arc<PartitionRows>)>);
+
+impl HeldPartitions {
+	/// How many partitions are held, a root and the ones in use beside it: a
+	/// server may touch any number, and each is held whole.
+	const MAX: usize = 4;
+
+	/// The rows of `file` taken out, `None` where it holds other than `bytes`
+	/// by now.
+	fn take(
+		&mut self,
+		file: &FwdPath,
+		bytes: &Bytes,
+	) -> Option<Arc<PartitionRows>> {
+		let index = self.0.iter().position(|(held, ..)| held == file)?;
+		let (_, held, rows) = self.0.remove(index);
+		(held == *bytes).then_some(rows)
+	}
+
+	/// Hold `rows` as what `bytes` in `file` say, the one touched longest ago
+	/// let go.
+	fn hold(&mut self, file: FwdPath, bytes: Bytes, rows: Arc<PartitionRows>) {
+		self.0.retain(|(held, ..)| held != &file);
+		self.0.truncate(Self::MAX - 1);
+		self.0.insert(0, (file, bytes, rows));
+	}
 }
 
 impl JsonTableProvider {
@@ -144,15 +208,14 @@ impl JsonTableProvider {
 			partition: None,
 			opened: default(),
 			writing: default(),
+			held: default(),
 		}
 		.xok()
 	}
 
 	/// The file name this partition is.
 	fn file_name(&self) -> String {
-		JsonTableStore::file_name(
-			self.partition.as_ref().map(PartitionId::as_str),
-		)
+		JsonTableStore::file_name(self.partition.as_ref())
 	}
 
 	/// The file this partition is.
@@ -160,21 +223,22 @@ impl JsonTableProvider {
 
 	/// Whether `path` is named as a partition's file.
 	fn is_partition(path: &FwdPath) -> bool {
-		path.as_str()
-			.strip_suffix(JsonTableStore::EXTENSION)
-			.is_some_and(|name| {
-				name == JsonTableStore::ROOT || PartitionId::parse(name).is_ok()
-			})
+		JsonTableStore::partition_of(path).is_ok()
 	}
 
 	/// The partition as it is now, empty where it was never written.
-	async fn read(&self) -> Result<PartitionRows> {
+	async fn read(&self) -> Result<Arc<PartitionRows>> {
 		let file = self.opened_file()?;
-		self.blobs
-			.get_versioned(&file)
-			.await?
-			.map(|(bytes, _)| bytes)
-			.xmap(|bytes| self.parse(&file, bytes))
+		let Some((bytes, _)) = self.blobs.get_versioned(&file).await? else {
+			return Arc::<PartitionRows>::default().xok();
+		};
+		let rows = self.parse(&file, &bytes)?;
+		self.held().hold(file, bytes, rows.clone());
+		rows.xok()
+	}
+
+	fn held(&self) -> bevy::platform::sync::MutexGuard<'_, HeldPartitions> {
+		self.held.lock().unwrap_or_else(|err| err.into_inner())
 	}
 
 	/// The file this partition is, noted as one of this declaration's.
@@ -187,21 +251,24 @@ impl JsonTableProvider {
 		file.xok()
 	}
 
-	/// The partition whose `file` holds `bytes`, an empty one for none.
+	/// The partition whose `file` holds `bytes`, taken from those held where
+	/// it is there.
 	fn parse(
 		&self,
 		file: &FwdPath,
-		bytes: Option<Bytes>,
-	) -> Result<PartitionRows> {
-		let Some(bytes) = bytes else {
-			return PartitionRows::default().xok();
-		};
-		PartitionRows::parse_json(&bytes).map_err(|err| {
-			bevyhow!(
-				"`{file}` in `{}` is not a table partition: {err}",
-				self.blobs.describe()
-			)
-		})
+		bytes: &Bytes,
+	) -> Result<Arc<PartitionRows>> {
+		if let Some(rows) = self.held().take(file, bytes) {
+			return rows.xok();
+		}
+		PartitionRows::parse_json(bytes)
+			.map(Arc::new)
+			.map_err(|err| {
+				bevyhow!(
+					"`{file}` in `{}` is not a table partition: {err}",
+					self.blobs.describe()
+				)
+			})
 	}
 
 	/// Change the partition with `func`, which answers whether it did, run
@@ -213,12 +280,31 @@ impl JsonTableProvider {
 		let file = self.opened_file()?;
 		self.blobs
 			.rewrite(&file, &self.writing, |bytes| {
-				let mut partition = self.parse(&file, bytes)?;
-				match (func(&mut partition)?, partition.is_empty()) {
-					(false, _) => BlobRewrite::Keep,
+				let mut partition = match &bytes {
+					Some(bytes) => self.parse(&file, bytes)?,
+					None => default(),
+				};
+				// held by nobody else unless a reader still has it, and by
+				// nothing at all once a batch is refused halfway
+				let changed = func(Arc::make_mut(&mut partition))?;
+				match (changed, partition.is_empty()) {
+					(false, _) => {
+						if let Some(bytes) = bytes {
+							self.held().hold(file.clone(), bytes, partition);
+						}
+						BlobRewrite::Keep
+					}
 					(true, true) => BlobRewrite::Remove,
+					// what loses to another writer is not what the file holds,
+					// so it is parsed again
 					(true, false) => {
-						BlobRewrite::Write(partition.to_json_bytes())
+						let bytes = partition.to_json_bytes();
+						self.held().hold(
+							file.clone(),
+							bytes.clone(),
+							partition,
+						);
+						BlobRewrite::Write(bytes)
 					}
 				}
 				.xok()
@@ -257,10 +343,9 @@ impl StoreBackend for JsonTableProvider {
 			let files = blobs.list().await?;
 			if let Some(removed) = removed {
 				for file in files.iter().filter(|file| {
-					file.as_str()
-						.strip_suffix(JsonTableStore::EXTENSION)
-						.and_then(|name| PartitionId::parse(name).ok())
-						.is_some_and(|id| id.is_within(&removed))
+					JsonTableStore::partition_of(file).is_ok_and(|id| {
+						id.is_some_and(|id| id.is_within(&removed))
+					})
 				}) {
 					blobs.remove(file).await?;
 				}
@@ -300,6 +385,7 @@ impl TableProvider for JsonTableProvider {
 			blobs: self.blobs.clone(),
 			opened: self.opened.clone(),
 			writing: self.writing.clone(),
+			held: self.held.clone(),
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
@@ -317,6 +403,15 @@ impl TableProvider for JsonTableProvider {
 			.unwrap_or_else(|err| err.into_inner())
 			.iter()
 			.any(|file| self.blobs.matches_object(event, file))
+	}
+
+	fn watch_paths(&self) -> Vec<AbsPath> {
+		// its own file, since the directory may be a whole package's
+		self.blobs
+			.watch_dir()
+			.map(|dir| dir.join(self.file_name()))
+			.into_iter()
+			.collect()
 	}
 
 	fn get_row(
@@ -459,7 +554,9 @@ impl PartitionRows {
 
 #[cfg(test)]
 mod test {
+	use super::HeldPartitions;
 	use crate::prelude::*;
+	use alloc::sync::Arc;
 	use beet_core::prelude::*;
 
 	#[beet_core::test]
@@ -494,6 +591,51 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(vec![fwd_path!("other.txt")]);
+	}
+
+	/// A partition is parsed once while its file stays as it is, through any
+	/// handle and after a write of its own, and again once another program
+	/// writes it.
+	#[beet_core::test]
+	async fn parses_a_file_once() {
+		let blobs = BlobStore::temp();
+		let provider = JsonTableProvider::new(blobs.clone()).unwrap();
+		let tables = TableStore::new(provider.clone());
+		let rows = tables.table::<table_test::NamedRow>();
+		rows.put(table_test::NamedRow::new("a", 1)).await.unwrap();
+
+		let written = provider.read().await.unwrap();
+		Arc::ptr_eq(&written, &provider.clone().read().await.unwrap())
+			.xpect_true();
+		// a write of its own is held as written
+		rows.put(table_test::NamedRow::new("b", 2)).await.unwrap();
+		let both = provider.read().await.unwrap();
+		Arc::ptr_eq(&both, &provider.read().await.unwrap()).xpect_true();
+		rows.get("b").await.unwrap().unwrap().value.xpect_eq(2);
+
+		// another program's is read
+		let file = provider.file().unwrap();
+		let text = blobs.get(&file).await.unwrap();
+		let text = core::str::from_utf8(&text).unwrap().replace('2', "3");
+		blobs.insert(&file, text).await.unwrap();
+		rows.get("b").await.unwrap().unwrap().value.xpect_eq(3);
+	}
+
+	/// What is held is bounded however many partitions are read.
+	#[beet_core::test]
+	async fn holds_a_few_partitions() {
+		let provider = JsonTableProvider::new(BlobStore::temp()).unwrap();
+		let tables = TableStore::new(provider.clone());
+		for index in 0..HeldPartitions::MAX * 2 {
+			tables
+				.partition(format!("p{index}").as_str())
+				.unwrap()
+				.table::<table_test::NamedRow>()
+				.put(table_test::NamedRow::new("a", 1))
+				.await
+				.unwrap();
+		}
+		provider.held().0.len().xpect_eq(HeldPartitions::MAX);
 	}
 
 	/// The record-only cases a PDS answers hold of any backend holding

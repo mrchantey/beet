@@ -166,6 +166,24 @@ pub struct SshServer {
 	pub host_key: Option<SshHostKey>,
 }
 
+/// What a connection's client is still to be sent, in order: where each
+/// [`SshSend`] on the connection lands, and what an observer of its despawn
+/// writes its last words to.
+#[derive(Debug, Clone, Component)]
+pub struct SshOutbox(async_channel::Sender<SshEvent>);
+
+impl SshOutbox {
+	/// An empty one, beside what a client is sent from it.
+	pub fn channel() -> (Self, async_channel::Receiver<SshEvent>) {
+		let (sender, receiver) = async_channel::unbounded();
+		(Self(sender), receiver)
+	}
+
+	/// Send `event` after all else sent, reaching nobody where the client has
+	/// gone.
+	pub fn send(&self, event: SshEvent) { self.0.try_send(event).ok(); }
+}
+
 /// The default [`SshServer::idle_timeout`]: long enough to read a page without
 /// being dropped mid-session, short enough that a stalled scan is not a slot held
 /// for an hour.
@@ -683,6 +701,49 @@ mod tests {
 			.await;
 		events.get().xpect_eq(vec!["connect", "close"]);
 		poll_until(|| live.get() == 0, "connection outlived its client").await;
+	}
+
+	/// REGRESSION: a server despawned with its package's entry, ie one edited
+	/// under `--watch`, kept its port and let its clients in to nothing, and the
+	/// server standing in its place found the port taken.
+	#[beet_core::test]
+	async fn a_despawned_server_frees_its_port() {
+		let (server, on_spawn) = SshServer::new_test();
+		let addr = server.local_address();
+		let connected = Store::<bool>::default();
+		let gone = Store::<bool>::default();
+		let (connect, despawned) = (connected.clone(), gone.clone());
+
+		std::thread::spawn(move || {
+			let mut app = App::new();
+			app.add_plugins((WakeRunnerPlugin::minimal(), SshServerPlugin))
+				.add_observer(move |ev: On<SshRecv>, mut commands: Commands| {
+					if let SshEvent::Connect = **ev {
+						connect.set(true);
+						commands.queue(|world: &mut World| {
+							let server = world
+								.query_filtered_once::<Entity, With<SshServer>>(
+								)[0];
+							world.entity_mut(server).despawn();
+						});
+					}
+				})
+				.add_systems(Update, move |servers: Query<&SshServer>| {
+					despawned.set(servers.is_empty())
+				});
+			app.world_mut().spawn((server, on_spawn));
+			app.run();
+		});
+
+		connect_then_disconnect(&addr).await;
+		poll_until(
+			|| {
+				connected.get()
+					&& gone.get() && std::net::TcpListener::bind(&addr).is_ok()
+			},
+			"the port was never released",
+		)
+		.await;
 	}
 
 	/// Serve a test server that answers each event its client sends with the

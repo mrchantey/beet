@@ -834,6 +834,10 @@ impl Thread {
 					synced.receive(&live);
 					records.apply_changes(&live);
 				}
+				// what a branch inherits is answered as it is made
+				if creating {
+					records.close_inherited(id);
+				}
 				let owed = (continuing && behaves)
 					.then(|| records.close_dangling(id))
 					.flatten();

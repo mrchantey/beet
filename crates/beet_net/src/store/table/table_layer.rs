@@ -171,6 +171,7 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	fn holds_blob(&self, event: &BlobEvent) -> bool {
 		self.0.inner().holds_blob(event)
 	}
+	fn watch_paths(&self) -> Vec<AbsPath> { self.0.inner().watch_paths() }
 	fn scan_index(
 		&self,
 		table: &TableSpec,

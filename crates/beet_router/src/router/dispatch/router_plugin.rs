@@ -135,12 +135,13 @@ impl Plugin for RouterPlugin {
 		// backend-agnostic `scripting` feature.
 		.register_type::<ExchangeScriptElement>();
 
-		// beet's own files a page loads: the document its scripts run in, and
-		// the worklet its microphone is read by
+		// beet's own files a page loads: the document its scripts run in, the
+		// worklet its microphone is read by, and what its islands are swapped by
 		#[cfg(feature = "std")]
 		{
 			app.register_type::<ScriptSandbox>()
-				.install(beet_av::prelude::CaptureWorklet::file());
+				.install(beet_av::prelude::CaptureWorklet::file())
+				.install(IslandScript::adapter());
 			match SandboxDocument::default().file() {
 				Ok(file) => {
 					app.install(file);
@@ -251,10 +252,10 @@ impl Plugin for RouterPlugin {
 				// what each loads from elsewhere, so a page holding it is
 				// allowed it
 				.register_type_data::<FolderIndex, ReflectReachesHosts>()
-				.register_type_data::<FrontmatterHeader, ReflectReachesHosts>()
 				.register_type_data::<YouTubeEmbed, ReflectReachesHosts>()
-				.register_type_data::<ActorProfile, ReflectReachesHosts>()
-				.register_type_data::<ActorDocuments, ReflectReachesHosts>();
+				.register_type_data::<ActorDocuments, ReflectReachesHosts>()
+				// a page's picture and video, whatever shows them
+				.register_type_data::<DocMeta, ReflectReachesHosts>();
 			// `<RoutesFolder src=".."/>`: its pages read off the package record's
 			// metadata as it lands, and again as its package is linked again
 			app.register_type::<RoutesFolder>()
@@ -665,10 +666,7 @@ fn rebuild_dirty_route_trees(
 			})
 		})
 		.collect::<Vec<_>>();
-	for root in outermost {
-		builder.rebuild_subtree(root)?;
-	}
-	Ok(())
+	builder.rebuild_subtrees(outermost)
 }
 
 /// Observer that rebuilds the [`RouteTree`] of a built template's url space,
@@ -709,26 +707,16 @@ fn rebuild_route_tree_on_build(
 /// The load trigger fires synchronously once the hierarchy is whole, so each
 /// affected namespace is recomputed exactly once, through the same
 /// [`RouteTreeBuilder::rebuild_subtree`] walk, before any async serving begins.
+/// A load holding no route, ie a page, recomputes none.
 #[cfg(feature = "scene")]
 fn rebuild_route_trees_on_load(
 	ev: On<LoadTemplateSerde>,
 	mut builder: RouteTreeBuilder,
 ) -> Result {
-	// collect unique namespace roots so we rebuild each tree at most once. A
-	// nested `Router` is its own url space, so the rebuild must land per
-	// namespace, not once on the document root.
-	let mut roots: Vec<Entity> = ev
-		.entities
-		.iter()
-		.map(|entity| builder.namespace_of(*entity))
-		.collect();
-	roots.sort();
-	roots.dedup();
-
-	for root in roots {
-		builder.rebuild_subtree(root)?;
-	}
-	Ok(())
+	// a nested `Router` is its own url space, so the rebuild lands per
+	// namespace, not once on the document root
+	let roots = builder.namespaces_built(&ev.entities);
+	builder.rebuild_subtrees(roots)
 }
 
 #[cfg(all(test, feature = "std"))]

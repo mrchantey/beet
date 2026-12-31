@@ -454,19 +454,22 @@ async fn open(host: &BrowserHost, account: Option<&str>) {
 #[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
 async fn an_account_is_shown_its_own_settings() {
 	let mut host = fresh("/theme").await;
-	let choose = async |host: &BrowserHost, account, scheme: &str| {
-		write_beside(
-			host,
-			HomeTableStore::DEVICE_DB,
-			&JsonTableStore::file_name(account),
-			&format!(
-				"() => JSON.stringify({{ 'org.beet.ui.theme': \
+	let choose =
+		async |host: &BrowserHost, account: Option<&str>, scheme: &str| {
+			write_beside(
+				host,
+				HomeTableStore::DEVICE_DB,
+				&JsonTableStore::file_name(
+					account.map(|id| PartitionId::parse(id).unwrap()).as_ref(),
+				),
+				&format!(
+					"() => JSON.stringify({{ 'org.beet.ui.theme': \
 				 {{ self: {{ scheme: {scheme:?} }} }} }})"
-			),
-		)
-		.await;
-		wait_says(host, &format!("scheme {scheme}")).await;
-	};
+				),
+			)
+			.await;
+			wait_says(host, &format!("scheme {scheme}")).await;
+		};
 	choose(&host, None, "Light").await;
 	frames(&host, "/theme").await.xpect_eq("scheme Light");
 	open(&host, Some(LOVER)).await;
@@ -620,6 +623,28 @@ async fn a_call_beyond_it_boots_a_full_runtime() {
 	says(&host, "planted 2 beets, last 1 bed")
 		.await
 		.xpect_true();
+	host.close().await;
+}
+
+/// A handler a sandboxed script writes onto an element is left out of the page,
+/// so the script reaches nothing the sandbox walls off.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_script_writes_no_handler() {
+	let mut host = fresh("/scripts").await;
+	click(&host, "document", "Write a handler", 1).await;
+	host.painted("/scripts").await;
+	wait_says(&host, "last handled").await;
+	host.quiesce().await;
+	host.evaluate(
+		"(document.querySelector('#handler').click(), \
+		 !document.querySelector('#handler').hasAttribute('onclick') \
+		 && document.title !== '1')",
+	)
+	.await
+	.unwrap()
+	.xpect_eq(Value::Bool(true));
+	host.claim_faults("would run a script");
 	host.close().await;
 }
 

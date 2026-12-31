@@ -172,6 +172,7 @@ impl Plugin for SshTuiPlugin {
 			// pipeline (PostParseTree, which RealtimeParsePlugin runs after Update).
 			.add_systems(PostUpdate, ssh_write)
 			.add_observer(close_session_on_interrupt)
+			.add_observer(restore_session_on_despawn)
 			// on a graceful shutdown restore every client terminal before the
 			// process exits, the multi-tenant counterpart of `restore_terminals`.
 			.add_systems(
@@ -516,34 +517,64 @@ fn restore_sessions_on_exit(
 	Ok(())
 }
 
-/// Emit a connection's terminal-restore sequences to its SSH client: exit the
-/// alternate screen, disable mouse tracking, and show the cursor (the inverse of
-/// the setup `ChannelTerminal::new` wrote). Raw mode is the client's to restore (its
-/// `TerminalConfig` has `raw_mode: false`), so this writes only the in-band escapes.
-///
-/// Writes the leave sequences into the surface, drains them, and sends them to the
-/// client as a [`SshSend`] data event; the caller closes the channel afterwards.
-/// A connection without a built surface (eg before its pty) is a no-op.
+/// Observer: restore the client terminal of a session despawned while its
+/// client is still there, ie with a server whose package was edited under
+/// `--watch`, where nothing after the despawn could.
+fn restore_session_on_despawn(
+	ev: On<Despawn<ChannelTerminal>>,
+	outboxes: Query<&SshOutbox>,
+	mut surfaces: Query<&mut Terminal>,
+	mut channels: Query<&mut ChannelTerminal>,
+) -> Result {
+	if let Ok(outbox) = outboxes.get(ev.entity)
+		&& let Some(output) =
+			restore_sequences(ev.entity, &mut surfaces, &mut channels)?
+	{
+		outbox.send(output);
+	}
+	OK
+}
+
+/// Send a connection's terminal-restore sequences to its SSH client as a
+/// [`SshSend`] data event; the caller closes the channel afterwards.
 fn restore_session(
 	connection: Entity,
 	surfaces: &mut Query<&mut Terminal>,
 	channels: &mut Query<&mut ChannelTerminal>,
 	commands: &mut Commands,
 ) -> Result {
+	if let Some(output) = restore_sequences(connection, surfaces, channels)? {
+		commands
+			.entity(connection)
+			.try_trigger_target(SshSend(output));
+	}
+	OK
+}
+
+/// What puts a connection's client terminal back: exit the alternate screen,
+/// disable mouse tracking, and show the cursor (the inverse of the setup
+/// `ChannelTerminal::new` wrote). Raw mode is the client's to restore (its
+/// `TerminalConfig` has `raw_mode: false`), so this is only the in-band escapes.
+///
+/// Writes the leave sequences into the surface and drains them, `None` for a
+/// connection without a built surface (eg before its pty).
+fn restore_sequences(
+	connection: Entity,
+	surfaces: &mut Query<&mut Terminal>,
+	channels: &mut Query<&mut ChannelTerminal>,
+) -> Result<Option<SshEvent>> {
 	let Ok(mut surface) = surfaces.get_mut(connection) else {
-		return Ok(());
+		return Ok(None);
 	};
 	surface.restore_config()?;
 	surface.flush()?;
-	if let Ok(mut channel) = channels.get_mut(connection) {
-		let output = channel.drain_write();
-		if !output.is_empty() {
-			commands
-				.entity(connection)
-				.try_trigger_target(SshSend(SshEvent::bytes(output)));
-		}
-	}
-	Ok(())
+	channels
+		.get_mut(connection)
+		.ok()
+		.map(|mut channel| channel.drain_write())
+		.filter(|output| !output.is_empty())
+		.map(SshEvent::bytes)
+		.xok()
 }
 
 #[cfg(test)]
@@ -1565,6 +1596,27 @@ pub(super) mod test {
 			drive_until(&mut app, session, "Mind your step").await;
 			(tables.calls(TableOp::Scan) - before).xpect_eq(1);
 		}
+	}
+
+	/// REGRESSION: a server despawned with its package's entry, ie one edited
+	/// under `--watch`, left its clients in the alternate screen with the mouse
+	/// still tracked.
+	#[beet_core::test]
+	async fn a_despawned_session_restores_client_terminal() {
+		let mut app = ssh_tui_app();
+		let server = spawn_server(&mut app);
+		let connection = open_connection(&mut app, server, UVec2::new(40, 8));
+		drive_until(&mut app, connection, "Alpha page").await;
+		let (outbox, sent) = SshOutbox::channel();
+		app.world_mut().entity_mut(connection).insert(outbox);
+		app.world_mut().entity_mut(server).despawn();
+		let Ok(SshEvent::Data(bytes)) = sent.try_recv() else {
+			panic!("the despawned session said nothing")
+		};
+		String::from_utf8_lossy(&bytes)
+			.as_ref()
+			.xpect_contains("\x1b[?1003l")
+			.xpect_contains("\x1b[?25h");
 	}
 
 	/// Regression: on ctrl+c the session restores the client terminal (disable mouse

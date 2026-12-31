@@ -760,11 +760,14 @@ mod test {
 
 	/// `root` answering `path` as HTML.
 	async fn get(world: &mut World, root: Entity, path: &str) -> String {
+		answer(world, root, path).await.unwrap_str().await
+	}
+
+	/// What `root` answers a browser asking for `path`.
+	async fn answer(world: &mut World, root: Entity, path: &str) -> Response {
 		world
 			.entity_mut(root)
 			.exchange(Request::get(path).with_accept(MediaType::Html))
-			.await
-			.unwrap_str()
 			.await
 	}
 
@@ -984,12 +987,12 @@ mod test {
 
 	/// The `<main>` of [`farms_page`].
 	async fn farms(index: &str, extra: &[(&str, &str)]) -> String {
-		main(&farms_page(index, extra).await).to_string()
+		main(&farms_page(index, extra).await.unwrap_str().await).to_string()
 	}
 
 	/// The listing page placing `index` among three farms, each declaring the
 	/// entry's `Farm`, beside `extra`.
-	async fn farms_page(index: &str, extra: &[(&str, &str)]) -> String {
+	async fn farms_page(index: &str, extra: &[(&str, &str)]) -> Response {
 		let mut files = owned(extra);
 		for (path, title, region, crops, harvest, flavor) in [
 			("east", "East Patch", "Coast", r#""beets""#, 3, 1),
@@ -1005,7 +1008,7 @@ mod test {
 		}
 		files.push(listing_page(index));
 		let (mut world, root) = load_entry(FARMS, files).await;
-		get(&mut world, root, "listing").await
+		answer(&mut world, root, "listing").await
 	}
 
 	/// A type the package declares by a schema alone, no rust behind it, sorts
@@ -1136,17 +1139,27 @@ mod test {
 			.unwrap();
 		}
 
-		let html = farms_page(
+		let listing = farms_page(
 			r#"<FolderIndex folders=["routes/farms"] narrow=["Farm.region"]/>"#,
 			&[],
 		)
 		.await;
+		let scripts = listing
+			.parts
+			.extensions
+			.get::<PageScripts>()
+			.unwrap()
+			.clone();
+		let html = listing.unwrap_str().await;
 		let page = PageHarness::serve(
 			RouterPlugin,
 			(Router, children![route::exchange(
 				"listing",
 				exchange_ext::handler(move |_| {
-					Response::ok_body(html.clone(), MediaType::Html)
+					let mut response =
+						Response::ok_body(html.clone(), MediaType::Html);
+					response.parts.extensions.insert(scripts.clone());
+					response
 				})
 			)]),
 		)

@@ -823,6 +823,34 @@ mod test {
 			.xpect_contains("Function call interrupted 'wait'");
 	}
 
+	/// A turn cut short as it asks to run a tool refuses the question it
+	/// asked, so no window goes on offering it.
+	#[beet_core::test]
+	fn a_cut_turn_takes_back_its_question() {
+		let thread = ThreadId::now();
+		let mut records = ThreadRecords::new();
+		records.insert_actor(ThreadActor::agent());
+		let call = AgentPost::new_function_call(
+			ActorId::AGENT,
+			thread,
+			"wait",
+			"c1",
+			"{}",
+			PostStatus::Completed,
+		);
+		let question = Choice::permission("wait", Consent::ALL)
+			.into_post(ActorId::AGENT, thread, Some(call.id()))
+			.unwrap();
+		records.upsert_post(call);
+		records.upsert_post(question.clone());
+		records.chosen(question.id()).xpect_none();
+		records.close_interrupted(&ActorId::AGENT, thread, None);
+		records
+			.chosen(question.id())
+			.as_deref()
+			.xpect_eq(Some(Consent::RejectOnce.as_str()));
+	}
+
 	/// A chat whose agent, carrying [`InterruptOnPost`] in a tool loop, plays
 	/// `script` over a tool held by `gate`.
 	fn tool_chat(

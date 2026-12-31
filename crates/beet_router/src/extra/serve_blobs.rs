@@ -16,6 +16,11 @@ use beet_scene::prelude::LinkedPackage;
 /// [`FolderPath`] scoping the inherited store (which is exactly [`AssetsFolder`]), or
 /// co-locate a store of its own.
 ///
+/// A folder may hold pages beside its files: the route of a page is tried
+/// first, so `designs/board.md`, a page at `designs/board`, is answered as one
+/// beside `designs/board.png`, and only a file named exactly as a page is, ie
+/// `designs/board` with no extension, is out of reach.
+///
 /// The mount is also the server half of beet's one store protocol, the store
 /// another process reads and, where declared `write`, writes through an
 /// `HttpStore`, key for key: its listing rides the same route under `json`

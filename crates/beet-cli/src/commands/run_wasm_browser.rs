@@ -1,7 +1,7 @@
 //! The browser host for the wasm runner, selected by `--wasm-host=browser` /
 //! `BEET_WASM_HOST=browser` ([`WasmHost::Browser`]): where the deno
 //! host gives a wasm module a js runtime with fs access and no dom, this
-//! serves the `wasm-bindgen` output through the standard beet server stack,
+//! serves the `wasm-bindgen` output from an `HttpServer`,
 //! boots a headless chromium through the in-house webdriver, streams the page
 //! console to stdout, and exits with the module's verdict.
 //!
@@ -51,31 +51,24 @@ pub(crate) async fn run(
 	fs_ext::write_async(runner_dir.join("browser.js"), BROWSER_JS).await?;
 	fs_ext::write_async(runner_dir.join("env.json"), env_json()).await?;
 
-	// serve the runner dir through the standard stack: an ephemeral
-	// `HttpServer`, an `FsStore` and a root `ServeBlobs` mount, whose
-	// extensionless rule resolves `/` to `index.html`
-	let store = FsStore::new(AbsPath::new(runner_dir.to_path_buf())?);
+	// serve the runner dir from an ephemeral `HttpServer`, with no router: a
+	// page of one never runs an `eval`, which a suite works its page by
+	let store =
+		BlobStore::new(FsStore::new(AbsPath::new(runner_dir.to_path_buf())?));
 	let root = cx
 		.world()
 		.with(move |world: &mut World| {
-			// the dispatch host is the server's *child* (one action per
-			// entity: the server owns the boot slot, the router the dispatch)
+			// the dispatch host is the server's *child*, the server's own
+			// action being its boot
 			world
 				.spawn((
 					HttpServer {
 						port: Some(0),
 						..default()
 					},
-					store,
-					children![(
-						// bare: no middleware, so nothing but the greedy
-						// mount answers
-						Router::default(),
-						children![route::new(
-							"",
-							ServeBlobs::default().into_snippet_bundle()
-						)],
-					)],
+					children![exchange_ext::handler_async(move |request| {
+						serve_file(store, request)
+					})],
 				))
 				.id()
 		})
@@ -155,6 +148,21 @@ pub(crate) async fn run(
 		bevybail!("wasm browser module exited with {code}");
 	}
 	Ok(())
+}
+
+/// The file of the runner dir `request` names, its page at the root.
+async fn serve_file(store: BlobStore, request: Request) -> Response {
+	let path = match request.path().is_empty() {
+		true => fwd_path!("index.html"),
+		false => match FwdPath::new(request.path().join("/")) {
+			Ok(path) => path,
+			Err(err) => return err.into_response(),
+		},
+	};
+	match store.get_media(&path).await {
+		Ok(file) => Response::ok().with_media(file),
+		Err(_) => Response::not_found(),
+	}
 }
 
 /// The runner-provided env the host page serves back to `env_var` probes.

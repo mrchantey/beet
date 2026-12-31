@@ -416,7 +416,9 @@ fn winit_default_plugins() -> PluginGroupBuilder {
 /// response and sets the exit status on that path instead.
 ///
 /// A **debug** build panics on an error, so a misconfiguration surfaces the
-/// instant it is introduced and a dev run cannot quietly carry on wrong. A
+/// instant it is introduced and a dev run cannot quietly carry on wrong. In a
+/// task that panic ends the task alone, logged, and in the launch it ends the
+/// process. A
 /// **release** build logs and keeps running, because the release build is the
 /// deployed server: a detached analytics write that cannot reach its table
 /// must not take the site down with it. The loud-once latch on
@@ -480,6 +482,18 @@ fn release_error_handler(
 	#[cfg(feature = "std")]
 	if let Some(payload) = error.take_payload() {
 		std::panic::resume_unwind(payload);
+	}
+	// a person at a terminal is told what went wrong, where it was raised
+	// being a type name of beet's
+	#[cfg(not(target_arch = "wasm32"))]
+	if PrettyTracing::is_interactive() {
+		debug!("raised in {} `{}`", cx.kind(), cx.name());
+		match error.severity() {
+			Severity::Panic | Severity::Error => error!("{error}"),
+			Severity::Warning => warn!("{error}"),
+			_ => bevy::ecs::error::match_severity(error, cx),
+		}
+		return;
 	}
 	match error.severity() {
 		Severity::Panic => bevy::ecs::error::error(error, cx),

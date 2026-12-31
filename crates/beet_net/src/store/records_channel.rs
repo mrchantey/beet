@@ -6,8 +6,9 @@ use beet_core::prelude::*;
 /// The channel a browser's runtimes of one origin, its tabs and its service
 /// worker, tell each other on that a user's records changed, so each reads
 /// its layers again and shows what another wrote. A [`WebChannel`]
-/// named [`NAME`](Self::NAME), a runtime written in script on it too; outside a browser every runtime holds its
-/// own records and nothing is told.
+/// named [`NAME`](Self::NAME), a runtime written in script on it too. Outside
+/// a browser nothing is told here: a native runtime hears of another by the
+/// files its user's tables are in ([`TablesWritten`]).
 ///
 /// It says a record was written and no more: whether this browser holds one
 /// only a runtime can show is the `RecordsMark`'s, on a channel of its own.

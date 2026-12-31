@@ -113,6 +113,20 @@ mod test {
 			.xpect_contains("\x1b");
 	}
 
+	/// A terminal runs none of a page's scripts, so it shows what the page has
+	/// for a reader who runs none, and never the script.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn shows_what_is_for_no_script() {
+		render(
+			"<noscript>needs a browser</noscript>\n\n<script>let beet;</script>",
+			RequestParts::default(),
+		)
+		.xpect_contains("needs a browser")
+		.xnot()
+		.xpect_contains("let beet");
+	}
+
 	/// A page's text is a guest's to write, so its control and bidi characters
 	/// must not reach the terminal: the glyphs render, the escape, delete and
 	/// right-to-left override are gone, and the rest of a would-be escape

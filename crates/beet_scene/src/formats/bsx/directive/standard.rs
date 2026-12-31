@@ -294,8 +294,8 @@ impl Installer for CfgDirective {
 }
 
 /// `<script bx:run>` is `<script {RunScript}>`: a script run by beet, under
-/// the grant a sibling `ScriptConfig` spread gives it, as opposed to a bare
-/// `<script>` the browser runs on load. Only a `<script>` carries it, the one
+/// the grant a sibling `ScriptConfig` spread gives it, where a bare one is the
+/// page's own and doesn't compile. Only a `<script>` carries it, the one
 /// element whose body is raw text.
 #[derive(Debug, Default, Clone)]
 pub struct RunDirective;

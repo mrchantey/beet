@@ -104,6 +104,19 @@ impl PackageFiles {
 	/// from, `None` for one never inserted.
 	pub fn root(&self) -> Option<Entity> { self.root }
 
+	/// Root the package standing at `root` at `fresh` instead, in every copy of
+	/// its files, now its entry was stood up again there: what its declarations
+	/// are found by ([`OwnPackageQuery`]) is the root each copy names.
+	pub fn move_root(world: &mut World, root: Entity, fresh: Entity) {
+		for mut files in world
+			.query::<&mut Self>()
+			.iter_mut(world)
+			.filter(|files| files.root == Some(root))
+		{
+			files.root = Some(fresh);
+		}
+	}
+
 	/// Where the package's files live, for an error naming the package.
 	pub fn describe(&self) -> String {
 		match self.store.subfolder().is_empty() {

@@ -21,7 +21,8 @@ use std::sync::Mutex;
 /// the same text and `json = ?` comparisons are meaningful.
 ///
 /// Opened by whoever names its path, so it has no holder to say what changed:
-/// a package whose pages show what others change keeps its tables in a
+/// processes sharing a user's hear of each other by its file
+/// ([`TablesWritten`]), and a package whose pages show what others change keeps its tables in a
 /// [`DurableObjectStore`], whose native host keeps SQLite files too.
 #[derive(Debug, Clone, Component, Get, Reflect)]
 #[reflect(Component, Default)]
@@ -133,11 +134,11 @@ impl SqliteStore {
 	/// as against any database.
 	pub fn partition_store(&self, id: &PartitionId) -> Self {
 		let mut path = self.partitions_dir();
-		let segments = id.segments().collect::<Vec<_>>();
-		for (idx, segment) in segments.iter().enumerate() {
-			path = match idx + 1 == segments.len() {
-				true => path.join(format!("{segment}.db")),
-				false => path.join(segment),
+		let names = id.file_names().collect::<Vec<_>>();
+		for (idx, name) in names.iter().enumerate() {
+			path = match idx + 1 == names.len() {
+				true => path.join(format!("{name}.db")),
+				false => path.join(name),
 			};
 		}
 		Self::new(path)
@@ -440,6 +441,18 @@ impl TableProvider for SqliteStore {
 	/// action, its [`PartitionHost`] does.
 	fn supports(&self, capability: Capability) -> bool {
 		!capability.is_hosted()
+	}
+
+	/// The log a write lands in, and the database it is folded into as the
+	/// last connection closes.
+	fn watch_paths(&self) -> Vec<AbsPath> {
+		match self.in_memory() {
+			true => Vec::new(),
+			false => vec![
+				self.path.clone(),
+				AbsPath::new_unchecked(format!("{}-wal", self.path)),
+			],
+		}
 	}
 
 	fn get_row(

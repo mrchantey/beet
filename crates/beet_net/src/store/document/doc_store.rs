@@ -387,43 +387,46 @@ impl DocStore {
 			true => unlisted.is_empty(),
 			false => T::defs().iter().all(|def| !unlisted.contains(def)),
 		};
-		let (place, unlisted) = (&place, &unlisted);
-		let rows = page
-			.rows
-			.into_iter()
-			.filter(|document| {
-				let path = place.folder.join(&document.path);
-				self.backing_document(&path).folder == place.folder
-					&& self.check(DocVerb::Read, &path).is_ok()
-			})
-			.map(|document| async move {
-				let document = match is_whole {
-					true => Some(document),
-					// removed since it was listed, where there is none
-					false => {
-						place.provider.get_document(&document.path).await?
-					}
-				};
-				match document {
-					Some(document) => {
-						let loaded = place.load::<T>(document).await?;
-						match is_whole {
-							true => loaded.with_unlisted(unlisted.clone()),
-							false => loaded,
-						}
-						.xsome()
-					}
-					None => None,
-				}
-				.xok::<BevyError>()
-			});
-		TablePage {
-			cursor: page.cursor,
-			rows: async_ext::try_join_all_bounded(Self::IN_FLIGHT, rows)
+		let mut rows = page.rows;
+		rows.retain(|document| {
+			let path = place.folder.join(&document.path);
+			self.backing_document(&path).folder == place.folder
+				&& self.check(DocVerb::Read, &path).is_ok()
+		});
+		if !is_whole {
+			let whole = rows
+				.iter()
+				.map(|document| place.provider.get_document(&document.path));
+			rows = async_ext::try_join_all_bounded(Self::IN_FLIGHT, whole)
 				.await?
 				.into_iter()
+				// removed since it was listed, where there is none
 				.flatten()
-				.collect(),
+				.collect();
+		}
+		// most spill nothing, so a page waits on no more of them
+		let spilled = rows
+			.iter_mut()
+			.filter(|document| {
+				document.record.get_value(&Spilled::DEF).is_some()
+			})
+			.map(|document| place.unspill::<T>(document));
+		async_ext::try_join_all_bounded(Self::IN_FLIGHT, spilled).await?;
+		let rows = rows
+			.into_iter()
+			.map(|StoredDocument { path, cid, record }| {
+				let path = place.folder.join(&path);
+				let loaded = LoadedDocument::<T>::new(path, cid, record)?;
+				match is_whole {
+					true => loaded.with_unlisted(unlisted.clone()),
+					false => loaded,
+				}
+				.xok::<BevyError>()
+			})
+			.collect::<Result<_>>()?;
+		TablePage {
+			cursor: page.cursor,
+			rows,
 		}
 		.xok()
 	}
@@ -553,49 +556,49 @@ impl DocPlace<'_> {
 		OK
 	}
 
+	/// [`fetch`](Self::fetch) what `T` reads of `document`, an error naming it
+	/// by its path. Of what `T` reads and names nowhere, whatever's blob is
+	/// gone stays spilled.
+	async fn unspill<T: DocComponents>(
+		&self,
+		document: &mut StoredDocument,
+	) -> Result {
+		let StoredDocument { path, record, .. } = document;
+		let fetched = async {
+			self.fetch(path, record, &T::defs()).await?;
+			let others = match T::reads_all() {
+				true => record.spilled()?.keys().cloned().collect(),
+				false => Vec::new(),
+			};
+			for def in others {
+				match self
+					.fetch(path, record, core::slice::from_ref(&def))
+					.await
+				{
+					Err(err) if err.is::<BlobMissing>() => warn!(
+						"the document `{}` lost its `{def}`: {err}",
+						self.folder.join(path)
+					),
+					fetched => fetched?,
+				}
+			}
+			OK
+		}
+		.await;
+		fetched.map_err(|err| {
+			bevyhow!("the document `{}`: {err}", self.folder.join(path))
+		})
+	}
+
 	async fn load<T: DocComponents>(
 		&self,
-		document: StoredDocument,
+		mut document: StoredDocument,
 	) -> Result<LoadedDocument<T>> {
-		let StoredDocument {
-			path,
-			cid,
-			mut record,
-		} = document;
-		let within = path;
-		let path = self.folder.join(&within);
-		// most documents spill nothing, so a page asks no more of them
-		if record.get_value(&Spilled::DEF).is_some() {
-			let named = T::defs();
-			let read = async {
-				self.fetch(&within, &mut record, &named).await?;
-				let others = match T::reads_all() {
-					true => record.spilled()?.keys().cloned().collect(),
-					false => Vec::new(),
-				};
-				for def in others {
-					match self
-						.fetch(
-							&within,
-							&mut record,
-							core::slice::from_ref(&def),
-						)
-						.await
-					{
-						Err(err) if err.is::<BlobMissing>() => {
-							warn!(
-								"the document `{path}` lost its `{def}`: {err}"
-							)
-						}
-						fetched => fetched?,
-					}
-				}
-				OK
-			};
-			read.await
-				.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
+		if document.record.get_value(&Spilled::DEF).is_some() {
+			self.unspill::<T>(&mut document).await?;
 		}
-		LoadedDocument::new(path, cid, record)
+		let StoredDocument { path, cid, record } = document;
+		LoadedDocument::new(self.folder.join(&path), cid, record)
 	}
 }
 

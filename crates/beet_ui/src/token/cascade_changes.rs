@@ -36,8 +36,14 @@ pub struct CascadeChanges<'w, 's> {
 	resized: Query<'w, 's, Entity, Changed<MediaViewport>>,
 	// what shows content for another medium, or other content, ie a page bound
 	// to its surface: the content inherits from there and takes its medium,
-	// whatever it was resolved for before
-	holders: Query<'w, 's, Entity, Or<(Changed<Portal>, Changed<Medium>)>>,
+	// whatever it was resolved for before. A root made a surface shows its
+	// content first, whose changes until then were seen by nothing
+	holders: Query<
+		'w,
+		's,
+		Entity,
+		Or<(Changed<Portal>, Changed<Medium>, Added<SurfaceMetrics>)>,
+	>,
 	// a surface whose user laid other defaults or rules over its pages, or
 	// which ships them other rules, re-resolves its whole tree
 	reviewed: Query<

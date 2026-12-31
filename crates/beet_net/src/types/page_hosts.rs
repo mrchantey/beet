@@ -11,7 +11,9 @@
 //! what it serves ([`ServesDocuments`], ie `AllowedHostsPolicy`) refuses the
 //! compile where a document it serves needs a host its [`AllowedHosts`] lack,
 //! naming the host and what needs it, so no package's widget adds a host to
-//! a site unseen.
+//! a site unseen. A script file of another site runs with all its page's access,
+//! so one refuses the compile wherever its site is not declared, a site bounding
+//! nothing too.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -37,6 +39,27 @@ use bevy::reflect::CreateTypeData;
 pub trait ReachesHosts: FromReflect {
 	/// The hosts this value fetches from.
 	fn hosts(&self) -> ReachedHosts;
+}
+
+/// What the page's opening shows of its metadata, the picture and the video's
+/// player, and a listing of the page its picture, so a site lacking a host of
+/// them is told as it compiles.
+impl ReachesHosts for DocMeta {
+	fn hosts(&self) -> ReachedHosts {
+		let player = self
+			.video_url
+			.as_ref()
+			.and_then(DocMeta::youtube_id)
+			.map(|_| "www.youtube.com");
+		let picture = self.social_image_url();
+		let picture = picture.as_ref().and_then(|url| url.host());
+		player
+			.into_iter()
+			.chain(picture)
+			.map(AllowedHost::new)
+			.xmap(AllowedHosts::new)
+			.xmap(ReachedHosts::Named)
+	}
 }
 
 /// The hosts a [`ReachesHosts`] fetches from.
@@ -225,6 +248,20 @@ pub struct HostNeed {
 	pub needed_by: SmolStr,
 }
 
+/// A script file of another site a document runs in its page, with all the
+/// page's access, and what names it.
+#[derive(
+	Debug, Clone, PartialEq, Eq, Reflect, serde::Serialize, serde::Deserialize,
+)]
+pub struct ScriptNeed {
+	/// The site it comes from.
+	pub host: AllowedHost,
+	/// Its address over `https:`, less its query, as a page's policy names it.
+	pub src: SmolStr,
+	/// What names it, ie `<script src> in templates/Layout.bsx`.
+	pub needed_by: SmolStr,
+}
+
 /// The hosts a document needs.
 #[derive(
 	Debug,
@@ -239,6 +276,9 @@ pub struct DocumentHosts {
 	/// Each host once, by the first that needs it.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub needs: Vec<HostNeed>,
+	/// Each script file of another site it names, once.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub scripts: Vec<ScriptNeed>,
 	/// Whether the page may need any host its site allows: an element loads a
 	/// url only known as the page renders, ie a bound `<img src>`, or a type
 	/// reaches [any](ReachedHosts::Any).
@@ -279,10 +319,19 @@ impl DocumentHosts {
 		}
 	}
 
+	fn push_script(&mut self, need: ScriptNeed) {
+		if !self.scripts.iter().any(|held| held.src == need.src) {
+			self.scripts.push(need);
+		}
+	}
+
 	/// Add what `other` needs and declares.
 	pub fn extend(&mut self, other: Self) {
 		for need in other.needs {
 			self.push(need);
+		}
+		for need in other.scripts {
+			self.push_script(need);
 		}
 		self.is_open |= other.is_open;
 		if let Some(declared) = &other.declared {
@@ -330,15 +379,47 @@ impl DocumentHosts {
 				.collect::<Vec<_>>(),
 			_ => vec![value.trim()],
 		};
-		for host in urls.into_iter().filter_map(Self::url_host) {
+		let needed_by = SmolStr::from(format!("<{tag} {key}> in {document}"));
+		for (url, host) in urls
+			.into_iter()
+			.filter_map(|url| Self::url_host(url).map(|host| (url, host)))
+		{
 			match host {
-				Ok(host) => self.push(HostNeed {
-					host,
-					needed_by: format!("<{tag} {key}> in {document}").into(),
-				}),
+				Ok(host) => {
+					if tag == "script" {
+						self.push_script(ScriptNeed {
+							host: host.clone(),
+							src: Self::script_src(url),
+							needed_by: needed_by.clone(),
+						});
+					}
+					self.push(HostNeed {
+						host,
+						needed_by: needed_by.clone(),
+					});
+				}
 				Err(_) => self.is_open = true,
 			}
 		}
+	}
+
+	/// The absolute web `url` of a script file as a policy names it: over
+	/// `https:`, less its query, a character that would end it encoded, and
+	/// with no file named, one no address matches, since a policy reads an
+	/// address ending in `/` as all beneath it.
+	fn script_src(url: &str) -> SmolStr {
+		let rest = url.split_once("//").map_or(url, |(_, rest)| rest);
+		let rest = rest.split(['?', '#']).next().unwrap_or_default();
+		let (site, path) = rest.split_once('/').unwrap_or((rest, ""));
+		let path = path
+			.replace(';', "%3B")
+			.replace(',', "%2C")
+			.replace(char::is_whitespace, "%20");
+		let file = match path.is_empty() || path.ends_with('/') {
+			true => format!("{path}index"),
+			false => path,
+		};
+		format!("https://{site}/{file}").into()
 	}
 
 	/// The host an absolute web url names, one with no scheme of its own, or
@@ -466,6 +547,26 @@ impl PageHosts {
 		OK
 	}
 
+	/// Refuse the script files of other sites the documents a site in `site`
+	/// serves name, `served`, where it declares no host at all.
+	fn refuse_scripts<'a>(
+		site: &FwdPath,
+		served: impl IntoIterator<Item = &'a DocumentHosts>,
+	) -> Result {
+		let scripts = served
+			.into_iter()
+			.flat_map(|hosts| &hosts.scripts)
+			.map(|script| format!("- `{}`, {}", script.src, script.needed_by))
+			.collect::<Vec<_>>();
+		if scripts.is_empty() {
+			return OK;
+		}
+		bevybail!(
+			"the pages of the site in `{site}` run script files of other sites, which run in the page with all of its access, so a browser blocks each its site does not declare:\n{}\nDeclare the sites on its router, ie `<Router {{(AllowedHostsPolicy, AllowedHosts{{hosts:[\"example.org\"]}})}}>`, or serve the file from the package.",
+			scripts.join("\n")
+		)
+	}
+
 	/// Refuse what the documents a site serves need, `served`, where its
 	/// `limit` lacks a host, `site` the document holding both.
 	fn refuse_beyond<'a>(
@@ -507,6 +608,10 @@ impl PackageMeta for PageHosts {
 		let mut hosts = Self(HostsFold.fold_documents(cx)?);
 		hosts.0.retain(|_, needed| !needed.is_empty());
 		let mut is_bounded = false;
+		// a site's routes may be in documents of their own, so what one serves is
+		// held to the hosts of any above it
+		let mut declared = HashSet::<FwdPath>::default();
+		let mut undeclared = Vec::new();
 		for (site, served) in ServedFold.fold_documents(cx)? {
 			// the document holding the bound itself, never one rendering it
 			let bounds = cx
@@ -516,34 +621,52 @@ impl PackageMeta for PageHosts {
 				.transpose()?
 				.flatten()
 				.is_some_and(|scene| scene.served.is_bounded);
-			if !bounds {
-				continue;
+			is_bounded |= bounds;
+			let limit =
+				bounds.then(|| hosts.get(&site)?.declared.clone()).flatten();
+			if limit.is_some() {
+				Self::refuse_unfound(
+					&site,
+					&served,
+					cx.documents.iter().chain(cx.dependencies.keys()),
+				)?;
 			}
-			is_bounded = true;
-			let Some(limit) =
-				hosts.get(&site).and_then(|hosts| hosts.declared.clone())
-			else {
-				continue;
-			};
-			Self::refuse_unfound(
-				&site,
-				&served,
-				cx.documents.iter().chain(cx.dependencies.keys()),
-			)?;
 			let own = hosts
 				.0
 				.iter()
 				.filter(|(path, _)| **path == site || served.serves(path))
-				.map(|(_, hosts)| hosts);
+				.map(|(path, hosts)| (path.clone(), hosts.clone()));
 			let of_dependencies = cx
 				.dependencies
 				.iter()
 				.filter(|(path, _)| served.names(path))
 				.map(|(path, document)| {
-					HostsFold.dependency_part(document, path)
+					(path.clone(), HostsFold.dependency_part(document, path)?)
+						.xok()
 				})
 				.collect::<Result<Vec<_>>>()?;
-			Self::refuse_beyond(&site, &limit, own.chain(&of_dependencies))?;
+			let pages = own.chain(of_dependencies).collect::<Vec<_>>();
+			match limit {
+				Some(limit) => {
+					Self::refuse_beyond(
+						&site,
+						&limit,
+						pages.iter().map(|(_, hosts)| hosts),
+					)?;
+					declared.extend(pages.into_iter().map(|(path, _)| path));
+				}
+				None if served.is_empty() => {}
+				None => undeclared.push((site, pages)),
+			}
+		}
+		for (site, pages) in &undeclared {
+			Self::refuse_scripts(
+				site,
+				pages
+					.iter()
+					.filter(|(path, _)| !declared.contains(path))
+					.map(|(_, hosts)| hosts),
+			)?;
 		}
 		if is_bounded || !hosts.0.is_empty() {
 			*cx.meta_mut::<Self>() = hosts;
@@ -583,12 +706,13 @@ impl RenderFold for HostsFold {
 			.meta::<PageHosts>()?
 			.and_then(|hosts| hosts.get(&dependency.file).cloned())
 			.unwrap_or_default();
-		for need in &mut hosts.needs {
-			need.needed_by = format!(
-				"{} of the package `{path}` comes from",
-				need.needed_by
-			)
-			.into();
+		let hosts_by = hosts.needs.iter_mut().map(|need| &mut need.needed_by);
+		let scripts_by =
+			hosts.scripts.iter_mut().map(|need| &mut need.needed_by);
+		for needed_by in hosts_by.chain(scripts_by) {
+			*needed_by =
+				format!("{needed_by} of the package `{path}` comes from")
+					.into();
 		}
 		hosts.xok()
 	}
@@ -698,6 +822,30 @@ mod test {
 				expected.into_iter().map(String::from).collect(),
 				false,
 			));
+		}
+	}
+
+	/// A script file is known by its address as a policy names it, one naming no
+	/// file never reading as its whole site.
+	#[beet_core::test]
+	fn reads_the_address_of_a_script_file() {
+		for (src, expected) in [
+			("//a.example/b.js?v=1#c", "https://a.example/b.js"),
+			(
+				"http://a.example:8443/b;c,d.js",
+				"https://a.example:8443/b%3Bc%2Cd.js",
+			),
+			("https://a.example", "https://a.example/index"),
+			("https://a.example/lib/", "https://a.example/lib/index"),
+		] {
+			let mut hosts = DocumentHosts::default();
+			hosts.insert_attribute(
+				"script",
+				"src",
+				Some(src),
+				&FwdPath::new("page.bsx").unwrap(),
+			);
+			hosts.scripts[0].src.as_str().xpect_eq(expected);
 		}
 	}
 

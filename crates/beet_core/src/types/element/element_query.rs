@@ -19,7 +19,11 @@ pub struct ElementQuery<'w, 's> {
 		),
 	>,
 	ancestors: Query<'w, 's, &'static ChildOf>,
-	attributes: Query<'w, 's, (Entity, &'static Attribute, &'static Value)>,
+	attributes: Query<
+		'w,
+		's,
+		(Entity, &'static Attribute, &'static Value, Has<FieldRef>),
+	>,
 	values: Query<'w, 's, &'static Value, Without<Element>>,
 	/// What renders, so never a script nor a held or disabled entity, which
 	/// Bevy's default filters leave out.
@@ -33,6 +37,8 @@ pub struct ElementQuery<'w, 's> {
 }
 
 impl ElementQuery<'_, '_> {
+	/// The attributes it has, a boolean one that is `false` not among them
+	/// ([`Attribute::is_absent`]).
 	fn collect_attributes(
 		&self,
 		attrs: Option<&Attributes>,
@@ -42,7 +48,10 @@ impl ElementQuery<'_, '_> {
 				attrs
 					.iter()
 					.filter_map(|attr| self.attributes.get(attr).ok())
-					.map(|(entity, attribute, value)| AttributeView {
+					.filter(|(_, attribute, value, follows)| {
+						!attribute.is_absent(value, *follows)
+					})
+					.map(|(entity, attribute, value, _)| AttributeView {
 						entity,
 						attribute,
 						value,
@@ -218,6 +227,35 @@ mod tests {
 			element.contains_class("hero").xpect_true();
 			element.contains_class("light-scheme").xpect_true();
 			element.contains_class("dark-scheme").xpect_false();
+		});
+	}
+
+	/// REGRESSION: a `false` was written out, which html reads as a yes.
+	#[crate::test]
+	fn a_false_boolean_attribute_is_absent() {
+		let mut world = World::new();
+		let entity = world
+			.spawn((
+				Element::new("input"),
+				related!(
+					Attributes[
+						(Attribute::new("checked"), Value::Bool(false)),
+						(Attribute::new("disabled"), Value::Null),
+						(
+							Attribute::new("required"),
+							Value::Null,
+							FieldRef::new("required")
+						),
+						(Attribute::new("aria-checked"), Value::Bool(false)),
+					]
+				),
+			))
+			.id();
+		world.with_state::<ElementQuery, _>(|query| {
+			let element = query.get(entity).unwrap();
+			["checked", "disabled", "required", "aria-checked"]
+				.map(|name| element.attribute(name).is_some())
+				.xpect_eq([false, true, false, true]);
 		});
 	}
 

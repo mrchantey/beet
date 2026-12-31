@@ -117,9 +117,12 @@ impl SignInHost {
 		}
 		// the address no visitor has allowed yet
 		host.claim_faults("is unauthorized");
+		// what no visit has asked for yet: a page fetches the sandbox at the
+		// first script it runs
 		host.serve_recorded(&[
 			OAuthPublic::METADATA_PATH,
 			OAuthPublic::CALLBACK_PATH,
+			&ScriptSandbox::default().src,
 		])
 		.await;
 		host.goto("/").await;

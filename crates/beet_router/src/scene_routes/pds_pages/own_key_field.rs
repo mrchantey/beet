@@ -47,6 +47,6 @@ pub(super) fn own_key_form(
 			{code}
 			<Button variant=ButtonVariant::Filled>"I have kept it, use it"</Button>
 		</form>
-		<script>{include_str!("./own_key.js")}</script>
+		<script {BeetScript::default()}>{include_str!("./own_key.js")}</script>
 	}
 }

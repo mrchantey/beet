@@ -832,10 +832,7 @@ impl ThreadStore {
 			}
 		}
 		for (post, meta) in posts {
-			records.upsert_post(post);
-			if let Some(meta) = meta {
-				records.set_meta(meta);
-			}
+			records.upsert_read(post, meta);
 		}
 		records.set_run_start(run_start);
 		records.xok()
@@ -2412,6 +2409,180 @@ pub(crate) mod thread_store_test {
 			.xpect_eq(vec!["mine".to_string()]);
 	}
 
+	/// A branch holds nothing its parent went on to say after it left, however
+	/// it is asked: by a run of posts, by a post's id or by where one came from.
+	#[beet_core::test]
+	async fn a_branch_leaves_out_what_its_parent_said_since() {
+		let (store, actor) = long_thread(50);
+		let brought = |post: LoadedPost| {
+			let origin = post.to_string();
+			post.with_origin(origin)
+		};
+		let parent = Thread::new("Parent");
+		let posts = numbered(&actor, parent.id(), 4)
+			.into_iter()
+			.map(brought)
+			.collect::<Vec<_>>();
+		create(&store, &parent, &actor, posts.clone()).await;
+		let branch = Thread::new("Branch")
+			.with_branch_of(parent.post_path(posts[1].id()).unwrap());
+		let own = brought(post(actor.id(), branch.id(), "own"));
+		create(&store, &branch, &actor, vec![own.clone()]).await;
+
+		let run = store.read_from(&branch, posts[0].id(), 10).await.unwrap();
+		texts(run.posts()).xpect_eq(vec!["post 0", "post 1", "own"]);
+		for (post, held) in posts
+			.iter()
+			.zip([true, true, false, false])
+			.chain([(&own, true)])
+		{
+			store
+				.read_post(&branch, post.id())
+				.await
+				.unwrap()
+				.is_some()
+				.xpect_eq(held);
+			store
+				.holds_post(&branch, post.id())
+				.await
+				.unwrap()
+				.xpect_eq(held);
+			store
+				.posts_of_origin(&branch, post.origin().unwrap())
+				.await
+				.unwrap()
+				.len()
+				.xpect_eq(held as usize);
+		}
+	}
+
+	/// Two runtimes whose agents first speak in a thread at once are both
+	/// listed in it, each in its role.
+	#[beet_core::test]
+	async fn two_first_speaking_at_once_are_both_listed() {
+		let tables = TableStore::new(
+			FaultyTableStore::new(InMemoryTableStore::new()).yielding(),
+		);
+		let open =
+			|| ThreadStore::new(tables.clone(), fwd_path!("threads")).unwrap();
+		let thread = Thread::new("Busy");
+		create(&open(), &thread, &ThreadActor::user(), Vec::new()).await;
+		let speak = async |name: &str| {
+			let agent = ThreadActor::new(name, ActorRole::Agent).unwrap();
+			let mut records = ThreadRecords::new();
+			records.upsert_post(post(agent.id(), thread.id(), "here"));
+			records.insert_actor(agent);
+			open().append(&thread, &records).await
+		};
+		let (coach, scribe) =
+			futures_lite::future::zip(speak("Coach"), speak("Scribe")).await;
+		coach.unwrap();
+		scribe.unwrap();
+		open()
+			.actors(thread.id())
+			.await
+			.unwrap()
+			.iter()
+			.map(|actor| (actor.name().to_string(), actor.role()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("Coach".to_string(), ActorRole::Agent),
+				("Scribe".to_string(), ActorRole::Agent),
+			]);
+	}
+
+	/// A runtime stopped at any step of an agent's first post leaves the post
+	/// with the agent listed beside it, or neither, so no reader takes the
+	/// agent's words for a person's.
+	#[beet_core::test]
+	async fn a_first_post_lands_with_its_author_or_not_at_all() {
+		let mut landed = false;
+		for writes in 0..16 {
+			let tables = TableStore::new(InMemoryTableStore::new());
+			let open = |tables: TableStore| {
+				ThreadStore::new(tables, fwd_path!("threads")).unwrap()
+			};
+			let store = open(tables.clone());
+			let thread = Thread::new("Stopped");
+			create(&store, &thread, &ThreadActor::user(), Vec::new()).await;
+			let agent = ThreadActor::new("Coach", ActorRole::Agent).unwrap();
+			let mut records = ThreadRecords::new();
+			records.upsert_post(post(agent.id(), thread.id(), "here"));
+			records.insert_actor(agent.clone());
+			let stopping = FaultyTableStore::over(tables).stop_after(writes);
+			landed = open(TableStore::new(stopping))
+				.append(&thread, &records)
+				.await
+				.is_ok();
+			let read = store.open(&thread, Reach::Whole).await.unwrap();
+			for post in read.posts() {
+				read.actor(post.author())
+					.unwrap()
+					.role()
+					.xpect_eq(ActorRole::Agent);
+			}
+			if landed {
+				read.posts().len().xpect_eq(1);
+				break;
+			}
+		}
+		landed.xpect_true();
+	}
+
+	/// A flush that failed and is written after a newer one leaves the actor
+	/// the name the newer gave them.
+	#[beet_core::test]
+	async fn a_flush_written_late_keeps_the_newer_name() {
+		let faulty =
+			FaultyTableStore::new(InMemoryTableStore::new()).yielding();
+		let store = ThreadStore::new(
+			TableStore::new(faulty.clone()),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let thread = Thread::new("Renamed");
+		create(&store, &thread, &ThreadActor::user(), Vec::new()).await;
+		for (name, text) in [("Ann", "one"), ("Ann Smith", "two")] {
+			let ann = ThreadActor::new_with_id(
+				actor_id!("ann"),
+				name,
+				ActorRole::User,
+			);
+			let mut records = ThreadRecords::new();
+			records.upsert_post(post(ann.id(), thread.id(), text));
+			records.insert_actor(ann);
+			store.queue(ThreadFlush::all(
+				&thread,
+				&records,
+				&mut SyncedRecords::default(),
+			));
+		}
+		// the store is back once the first has failed
+		faulty.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
+		let before = faulty.calls(TableOp::Apply);
+		let (written, ()) =
+			futures_lite::future::zip(store.write_queued(), async {
+				while faulty.calls(TableOp::Apply) == before {
+					futures_lite::future::yield_now().await;
+				}
+				faulty.set_fault(TableOp::Apply, None);
+			})
+			.await;
+		written.unwrap_err();
+		texts(&store.posts(thread.id()).await.unwrap()).xpect_eq(vec!["two"]);
+		store.write_queued().await.unwrap();
+		texts(&store.posts(thread.id()).await.unwrap())
+			.xpect_eq(vec!["one", "two"]);
+		store
+			.actors(thread.id())
+			.await
+			.unwrap()
+			.iter()
+			.map(ThreadActor::name)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["Ann Smith"]);
+	}
+
 	/// Listing a folder's threads and a thread's actors reads no blob, and
 	/// opening one reads its long posts' and no attachment's.
 	#[beet_core::test]
@@ -2629,6 +2800,72 @@ pub(crate) mod thread_store_test {
 			.unwrap();
 		records.last_word().unwrap().to_string().xpect_eq("said");
 		records.has_older().xpect_false();
+	}
+
+	/// A window joining the thread it opened asks its store for as much
+	/// whatever it opened on: the posts it read are the store's already, and
+	/// written back would each be refused and read again.
+	#[cfg(feature = "action")]
+	#[beet_core::test]
+	async fn joining_writes_no_post_it_read() {
+		async fn calls_joining(count: usize) -> Vec<usize> {
+			let tables = FaultyTableStore::new(InMemoryTableStore::new());
+			let (_, actor) = long_thread(1);
+			let thread = Thread::new("Long");
+			let posts = numbered(&actor, thread.id(), count);
+			ThreadStore::new(
+				TableStore::new(tables.clone()),
+				fwd_path!("threads"),
+			)
+			.unwrap()
+			.store_thread(&thread, vec![actor], posts)
+			.await
+			.unwrap();
+
+			let mut app = App::new();
+			app.add_plugins(MinimalPlugins)
+				.install_types::<ThreadPlugin>();
+			let window = app
+				.world_mut()
+				.spawn((
+					TableStore::new(tables.clone()),
+					Thread::default(),
+					MountThreadStore::new(fwd_path!("threads")),
+					children![Actor::PERSON],
+				))
+				.id();
+			app.world_mut()
+				.run_async_local_then(async move |world: AsyncWorld| {
+					let mount = world
+						.with(move |world: &mut World| {
+							world.get::<MountThreadStore>(window).cloned()
+						})
+						.await;
+					let resolved = Thread::resolve(
+						&world,
+						window,
+						mount.as_ref(),
+						&default(),
+					)
+					.await?;
+					Thread::open(&world, window, &resolved).await?;
+					let calls = || {
+						[TableOp::Get, TableOp::Put, TableOp::Apply]
+							.map(|op| tables.calls(op))
+					};
+					let opened = calls();
+					Thread::join(&world, window, resolved).await?;
+					calls()
+						.into_iter()
+						.zip(opened)
+						.map(|(joined, opened)| joined - opened)
+						.collect::<Vec<_>>()
+						.xok::<BevyError>()
+				})
+				.await
+				.unwrap()
+		}
+		calls_joining(20).await.xpect_eq(calls_joining(2).await);
 	}
 
 	/// A write that failed in the background is the next flush's error, and

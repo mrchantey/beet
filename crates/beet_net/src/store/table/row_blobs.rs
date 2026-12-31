@@ -20,6 +20,12 @@
 //! likes: one that slept through a sweep is refused, looks again and writes
 //! what is gone.
 //!
+//! How long a blob has gone unnamed is agreed the same way, for whoever still
+//! holds a row that named it. A sweep notes a blob it finds unnamed
+//! ([`UnnamedBlob`]) beside a new version of its row, and a writer naming one
+//! that is noted forgets the note in its batch. So the while a blob is kept
+//! begins again each time it is let go of, however many sweeps pass between.
+//!
 //! What time decides is only when a sweep has died. A sweep removes nothing
 //! for longer than [`LEASE`](RowBlobs::LEASE) after it last wrote its row,
 //! and only one that has not changed for [`PATIENCE`](RowBlobs::PATIENCE) by
@@ -271,15 +277,30 @@ impl RowBlobs {
 			}),
 		)
 		.await?;
+		// named again, so its while begins again once it is let go of
+		let notes = self.tables.table::<UnnamedBlob>();
+		let forgotten = async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			named.iter().map(|cid| notes.get(cid.as_str())),
+		)
+		.await?
+		.into_iter()
+		.flatten()
+		.map(|note| notes.remove_write(note.key(), Precondition::Any));
 		let batch = core::iter::once(guard)
+			.chain(forgotten)
 			.chain(writes.iter().cloned())
 			.collect::<Vec<_>>();
-		self.tables.apply(batch).await.map_err(Self::less_own)
+		let own = batch.len() - writes.len();
+		self.tables
+			.apply(batch)
+			.await
+			.map_err(|err| Self::less_own(err, own))
 	}
 
 	/// `err` where it is a batch past its limit, as the caller's writes are
-	/// counted: without the one this added to them.
-	fn less_own(err: BevyError) -> BevyError {
+	/// counted: without the `own` this added to them.
+	fn less_own(err: BevyError, own: usize) -> BevyError {
 		match TableError::of(&err) {
 			Some(TableError::Limit {
 				backend,
@@ -289,8 +310,8 @@ impl RowBlobs {
 			}) => TableError::Limit {
 				backend: backend.clone(),
 				what: what.clone(),
-				limit: limit.saturating_sub(1),
-				found: found.saturating_sub(1),
+				limit: limit.saturating_sub(own),
+				found: found.saturating_sub(own),
 			}
 			.into(),
 			_ => err,
@@ -354,21 +375,17 @@ impl RowBlobs {
 			.iter()
 			.filter_map(|path| Self::parse_blob(path.as_str()))
 			.collect::<HashSet<_>>();
-		let notes = self
-			.tables
-			.table::<UnnamedBlob>()
-			.get_all()
-			.await?
-			.into_iter()
-			.map(|note| (note.cid, note.since))
-			.collect::<HashMap<_, _>>();
+		let mut notes = self.read_notes().await?;
 		let now = Timestamp::now();
+		let is_due = |notes: &HashMap<Cid, Timestamp>, cid: &Cid| {
+			notes
+				.get(cid)
+				.is_some_and(|since| *since + self.grace <= now)
+		};
 		let mut noted = notes
-			.iter()
-			.filter(|(cid, since)| {
-				**since + self.grace <= now && !due.contains(cid)
-			})
-			.map(|(cid, _)| cid.clone())
+			.keys()
+			.filter(|cid| is_due(&notes, cid) && !due.contains(cid))
+			.cloned()
 			.collect::<Vec<_>>();
 		noted.sort();
 		due.extend(noted);
@@ -378,10 +395,12 @@ impl RowBlobs {
 		let mut names = None;
 		for round in due.chunks(Self::ROUND) {
 			let mut claim = self.claim(version, round.to_vec()).await?;
+			// one named and let go of since the notes were read lost its own
+			notes = self.read_notes().await?;
 			let read = self.read_names().await?;
 			let unnamed = round
 				.iter()
-				.filter(|cid| !read.contains(*cid))
+				.filter(|cid| !read.contains(*cid) && is_due(&notes, cid))
 				.cloned()
 				.collect::<Vec<_>>();
 			// give back what is named, and begin a lease to remove the rest in
@@ -393,42 +412,76 @@ impl RowBlobs {
 			names = Some(read);
 		}
 
-		// note what is unnamed for the first time, and forget what is named
-		let names = match names {
+		// note what is unnamed for the first time
+		let mut names = match names {
 			Some(names) => names,
 			None => self.read_names().await?,
 		};
 		let removed = report.removed.iter().cloned().collect::<HashSet<_>>();
+		let mut left = stored.difference(&removed).cloned().collect::<Vec<_>>();
+		left.sort();
+		let fresh = left
+			.iter()
+			.filter(|cid| !names.contains(*cid) && !notes.contains_key(*cid))
+			.cloned()
+			.collect::<Vec<_>>();
+		if !fresh.is_empty() {
+			self.note(version, &fresh, now).await?;
+			// a writer that saw no note landed before it, so is read here
+			names = self.read_names().await?;
+		}
+
+		// and forget what is named
 		let table = self.tables.table::<UnnamedBlob>();
+		let fresh = fresh.into_iter().collect::<HashSet<_>>();
 		let mut writes = Vec::new();
-		for cid in stored.iter().filter(|cid| !removed.contains(*cid)) {
+		for cid in &left {
 			match names.contains(cid) {
 				true => {
 					report.named += 1;
-					if notes.contains_key(cid) {
+					if notes.contains_key(cid) || fresh.contains(cid) {
 						writes.push(
 							table.remove_write(cid.as_str(), Precondition::Any),
 						);
 					}
 				}
-				false => {
-					report.unnamed += 1;
-					if !notes.contains_key(cid) {
-						writes.push(table.put_write(
-							UnnamedBlob {
-								cid: cid.clone(),
-								since: now,
-							},
-							Precondition::Any,
-						)?);
-					}
-				}
+				false => report.unnamed += 1,
 			}
 		}
 		for batch in writes.chunks(Self::BATCH) {
 			self.tables.apply(batch.to_vec()).await?;
 		}
 		report.xok()
+	}
+
+	/// Note each of `unnamed` as first found so at `since`, each batch with a
+	/// version of the sweep's row over the version `over`, so that a writer
+	/// naming one either landed before it or finds the note and forgets it.
+	async fn note(
+		&self,
+		mut over: Option<Cid>,
+		unnamed: &[Cid],
+		since: Timestamp,
+	) -> Result {
+		let sweeps = self.tables.table::<BlobSweep>();
+		let notes = self.tables.table::<UnnamedBlob>();
+		for batch in unnamed.chunks(Self::BATCH - 1) {
+			let next = BlobSweep::new(Vec::new());
+			let version = sweeps.stored(next.clone())?.cid().clone();
+			let precondition =
+				over.map_or(Precondition::Absent, Precondition::Matches);
+			let mut writes = vec![sweeps.put_write(next, precondition)?];
+			for cid in batch {
+				let note = UnnamedBlob {
+					cid: cid.clone(),
+					since,
+				};
+				writes.push(notes.put_write(note, Precondition::Any)?);
+			}
+			self.tables.apply(writes).await.map_err(BlobSweep::lost)?;
+			over = Some(version);
+		}
+		OK
 	}
 
 	/// Write the sweep's row over the version `over`, naming `removing`, which
@@ -513,6 +566,18 @@ impl RowBlobs {
 			Err(err) if !BlobStore::is_not_found(&err) => Err(err),
 			_ => OK,
 		}
+	}
+
+	/// Since when each blob noted as unnamed has been.
+	async fn read_notes(&self) -> Result<HashMap<Cid, Timestamp>> {
+		self.tables
+			.table::<UnnamedBlob>()
+			.get_all()
+			.await?
+			.into_iter()
+			.map(|note| (note.cid, note.since))
+			.collect::<HashMap<_, _>>()
+			.xok()
 	}
 
 	/// Every blob a row of the partition names, read a page at a time.
@@ -610,7 +675,7 @@ impl BlobSweep {
 	}
 }
 
-/// A blob a sweep found no row naming.
+/// A blob a sweep found no row naming, and none has since.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 struct UnnamedBlob {
 	/// The blob.
@@ -685,7 +750,7 @@ mod test {
 			limit,
 			found,
 		};
-		RowBlobs::less_own(limit(100, 101).into())
+		RowBlobs::less_own(limit(100, 101).into(), 1)
 			.xmap(|err| TableError::of(&err).cloned())
 			.unwrap()
 			.to_string()
@@ -871,6 +936,7 @@ mod test {
 
 	/// What a component moved to a blob names is named by its document's row,
 	/// and a cid that is no reference names nothing.
+	#[cfg(feature = "postcard")]
 	#[beet_core::test]
 	async fn keeps_what_a_spilled_component_names() {
 		let partition = Partition::new();
@@ -976,13 +1042,18 @@ mod test {
 	}
 
 	/// Writers and sweeps taking turns at random at every step, over so few
-	/// texts that they are forever naming what another just let go.
+	/// texts that they are forever naming what another just let go. A page
+	/// takes far longer over each order, so tries fewer.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn never_removes_what_a_writer_is_about_to_name() {
 		let texts: [&[&str]; 4] =
 			[&["one"], &["two"], &["one", "two"], &["two", "three"]];
+		let orders = match cfg!(target_arch = "wasm32") {
+			true => 30,
+			false => 150,
+		};
 		let mut removed = 0;
-		for seed in 1..150u64 {
+		for seed in 1..=orders {
 			let mut source = FastRandom::from_seed(seed);
 			let mut random = |below: usize| source.random_range(0..below);
 			let partition = Partition::new();
@@ -1042,7 +1113,7 @@ mod test {
 			removed += removals.get();
 		}
 		// they did meet
-		(removed > 75).xpect_true();
+		(removed as u64 > orders / 2).xpect_true();
 	}
 
 	#[beet_core::test]

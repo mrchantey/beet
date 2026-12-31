@@ -34,31 +34,53 @@ pub struct RoutePatternQuery<'w, 's> {
 
 /// What is known of the path an entity is mounted at, for an error to say.
 #[derive(SystemParam)]
-struct RouteMountQuery<'w, 's> {
+pub(super) struct RouteMountQuery<'w, 's> {
 	entities: &'w Entities,
 	archetypes: &'w Archetypes,
 	components: &'w Components,
 	#[cfg(feature = "scene")]
 	sources: beet_scene::prelude::SourceQuery<'w, 's>,
+	#[cfg(all(feature = "scene", feature = "std"))]
+	parents: Query<'w, 's, &'static ChildOf>,
+	#[cfg(all(feature = "scene", feature = "std"))]
+	pages: Query<'w, 's, &'static crate::prelude::ScenePage>,
 	#[cfg(not(feature = "scene"))]
 	marker: core::marker::PhantomData<&'s ()>,
 }
 
 impl RouteMountQuery<'_, '_> {
 	/// What is known of the path of `entity`: the tag a document wrote it as
-	/// and where, else the entity, with whatever on it requires a path.
-	fn of(&self, entity: Entity) -> RouteMount {
+	/// and where, the document a page serves and what serves it, else the
+	/// entity, with whatever on it requires a path.
+	pub fn of(&self, entity: Entity) -> RouteMount {
 		#[cfg(feature = "scene")]
-		if let Some(position) = self.sources.position(entity) {
-			return RouteMount::Written {
-				tag: self.sources.tag(entity),
-				position: position.to_string().into(),
+		if let Some(written) = self.written(entity) {
+			return RouteMount::Written(written);
+		}
+		#[cfg(all(feature = "scene", feature = "std"))]
+		if let Ok(page) = self.pages.get(entity) {
+			return RouteMount::Page {
+				document: page.document.clone(),
+				served_by: self
+					.parents
+					.iter_ancestors(entity)
+					.find_map(|above| self.written(above)),
 			};
 		}
 		RouteMount::Spawned {
 			entity,
 			requires: self.requires_path(entity),
 		}
+	}
+
+	/// Where a document wrote `entity`, if one did.
+	#[cfg(feature = "scene")]
+	fn written(&self, entity: Entity) -> Option<WrittenMount> {
+		WrittenMount {
+			position: self.sources.position(entity)?.to_string().into(),
+			tag: self.sources.tag(entity),
+		}
+		.xsome()
 	}
 
 	/// The component of `entity` requiring a [`PathPartial`] most directly, ie
@@ -96,14 +118,17 @@ impl RouteMountQuery<'_, '_> {
 
 /// Whose path a segment is part of, see [`RouteMountQuery::of`].
 #[derive(Debug, Clone, PartialEq)]
-enum RouteMount {
+pub(super) enum RouteMount {
 	/// An entity a document wrote.
 	#[cfg(feature = "scene")]
-	Written {
-		/// The tag it was written as, ie `Route`.
-		tag: Option<SmolStr>,
-		/// Where in its document.
-		position: SmolStr,
+	Written(WrittenMount),
+	/// A page of the package.
+	#[cfg(all(feature = "scene", feature = "std"))]
+	Page {
+		/// The document it serves.
+		document: FwdPath,
+		/// What a document wrote to serve it, ie a `<RoutesFolder>`.
+		served_by: Option<WrittenMount>,
 	},
 	/// An entity no document wrote, or whose document says no place.
 	Spawned {
@@ -113,14 +138,43 @@ enum RouteMount {
 	},
 }
 
+/// An entity a document wrote.
+#[cfg(feature = "scene")]
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct WrittenMount {
+	/// The tag it was written as, ie `Route`.
+	tag: Option<SmolStr>,
+	/// Where in its document.
+	position: SmolStr,
+}
+
+#[cfg(feature = "scene")]
+impl core::fmt::Display for WrittenMount {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		let position = &self.position;
+		match &self.tag {
+			Some(tag) => write!(f, "`<{tag}>` at {position}"),
+			None => write!(f, "the entity at {position}"),
+		}
+	}
+}
+
 impl core::fmt::Display for RouteMount {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			#[cfg(feature = "scene")]
-			Self::Written { tag, position } => match tag {
-				Some(tag) => write!(f, "`<{tag}>` at {position}"),
-				None => write!(f, "the entity at {position}"),
-			},
+			Self::Written(written) => written.fmt(f),
+			#[cfg(all(feature = "scene", feature = "std"))]
+			Self::Page {
+				document,
+				served_by,
+			} => {
+				write!(f, "the page `{document}`")?;
+				match served_by {
+					Some(written) => write!(f, " of {written}"),
+					None => Ok(()),
+				}
+			}
 			Self::Spawned { entity, requires } => {
 				write!(f, "{entity}")?;
 				match requires {

@@ -560,6 +560,23 @@ async fn a_returning_editor_is_served_their_edit() {
 	host.find("h1").await.xpect_text("Garden!").await;
 	host.xpect_no_selector("script[type=module]").await;
 	reached_origin(&mut host, "/").xpect_false();
+	// under the policy the origin answers a page with
+	host.evaluate(
+		"new Promise((resolve) => { \
+		 document.addEventListener('securitypolicyviolation', \
+		 (ev) => resolve(ev.effectiveDirective), { once: true }); \
+		 const script = document.createElement('script'); \
+		 script.textContent = 'globalThis.ran = 1'; \
+		 document.head.append(script); script.remove(); })",
+	)
+	.await
+	.unwrap()
+	.xpect_eq(value!("script-src-elem"));
+	host.evaluate("globalThis.ran === undefined")
+		.await
+		.unwrap()
+		.xpect_eq(value!(true));
+	host.claim_faults("the page's policy refused script-src-elem");
 	boot_clean(&mut host, "/").await;
 	host.find("h1").await.xpect_text("Garden!").await;
 
@@ -871,7 +888,7 @@ async fn an_edited_page_keeps_the_policy_it_was_served_with() {
 	edit(
 		ENTRY,
 		"BootPolicy::Intent)",
-		r#"BootPolicy::Intent, AllowedHostsPolicy, AllowedHosts{hosts:["a.example", "a.example.org"]})"#,
+		r#"BootPolicy::Intent, AllowedHostsPolicy, AllowedHosts{hosts:["a.example.or", "a.example.org"]})"#,
 	)
 	.await;
 	edit(
@@ -889,7 +906,7 @@ async fn an_edited_page_keeps_the_policy_it_was_served_with() {
 	for (path, page) in [
 		(
 			PLAIN,
-			r#"<main><h1>Plain</h1><img src="https://a.example"/></main>"#,
+			r#"<main><h1>Plain</h1><img src="https://a.example.or"/></main>"#,
 		),
 		(
 			"scene_editor/pages/other.bsx",
@@ -904,15 +921,16 @@ async fn an_edited_page_keeps_the_policy_it_was_served_with() {
 	let mut host = BrowserHost::serve(memory, ENTRY, "").await;
 	host.set_viewport(1600, 1000).await.unwrap();
 
-	// the picture moved to another host the site allows
+	// the picture moved to another host the site allows, by one key, so no half
+	// typed host compiles on the way
 	let editor = Url::from("/edit")
 		.with_param("document", PLAIN)
 		.path_and_query();
 	host.goto(&editor).await;
 	host.painted(&editor).await;
 	select(&mut host, "#0/img.0/@src @src").await;
-	host.click_control("https://a.example").await;
-	host.type_text(".org").await;
+	host.click_control("https://a.example.or").await;
+	host.type_text("g").await;
 	marked(&host).await;
 	written(&mut host).await;
 
@@ -929,6 +947,9 @@ async fn an_edited_page_keeps_the_policy_it_was_served_with() {
 	))
 	.await;
 	host.claim_faults("needs hosts it was not served with");
+	host.claim_faults(
+		"the page's policy refused img-src https://a.example.org",
+	);
 	host.wait_until(MARKED).await;
 
 	host.follow("/other").await;

@@ -346,6 +346,46 @@ pub fn is_script(url: &str) -> bool {
 	has_scheme(url, "javascript") || has_scheme(url, "vbscript")
 }
 
+/// Whether `name` is one of html's boolean attributes, which says yes by being
+/// there at all, whatever it holds: `disabled="false"` is disabled.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::is_boolean_attribute("checked").xpect_true();
+/// html_ext::is_boolean_attribute("aria-checked").xpect_false();
+/// ```
+pub fn is_boolean_attribute(name: &str) -> bool {
+	[
+		"allowfullscreen",
+		"async",
+		"autofocus",
+		"autoplay",
+		"checked",
+		"controls",
+		"default",
+		"defer",
+		"disabled",
+		"formnovalidate",
+		"hidden",
+		"inert",
+		"ismap",
+		"itemscope",
+		"loop",
+		"multiple",
+		"muted",
+		"nomodule",
+		"novalidate",
+		"open",
+		"playsinline",
+		"readonly",
+		"required",
+		"reversed",
+		"selected",
+	]
+	.iter()
+	.any(|item| name.eq_ignore_ascii_case(item))
+}
+
 /// Whether the attribute `name` of a `tag` holds an address its element or a
 /// person goes to, so one that must be no script ([`is_script`]).
 ///
@@ -373,21 +413,58 @@ pub fn holds_address(tag: &str, name: &str) -> bool {
 /// `href` among them.
 const ANIMATED_ADDRESS: &[&str] = &["to", "from", "by", "values"];
 
+/// Whether an attribute `name` is itself a script or a document of them, whatever
+/// it says: an `on*` handler, or the `srcdoc` of a frame, which is its page's own.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::holds_script("onClick").xpect_true();
+/// html_ext::holds_script("open").xpect_false();
+/// ```
+pub fn holds_script(name: &str) -> bool {
+	name.eq_ignore_ascii_case("srcdoc")
+		|| name.split_at_checked(2).is_some_and(|(on, event)| {
+			on.eq_ignore_ascii_case("on")
+				&& !event.is_empty()
+				&& event.chars().all(|char| char.is_ascii_alphanumeric())
+		})
+}
+
+/// Whether a browser runs a `<script>` whose `type` is `name`, or reads by it
+/// where the page's scripts come from: javascript, a module and an import map.
+/// Any other is data, ie `application/ld+json`.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::script_type_runs("Module").xpect_true();
+/// html_ext::script_type_runs("application/ld+json").xpect_false();
+/// ```
+pub fn script_type_runs(name: &str) -> bool {
+	let name = name.trim().to_ascii_lowercase();
+	matches!(
+		name.as_str(),
+		"" | "module" | "importmap" | "speculationrules"
+	) || MediaType::from_content_type(&name).is_script()
+}
+
 /// Whether the attribute `name` of a `tag` would run a script for saying
-/// `text`, so a renderer leaves it out.
+/// `text`, so a renderer leaves it out: one that [is a script](holds_script), or
+/// an [address](holds_address) that is.
 ///
 /// ```
 /// # use beet_core::prelude::*;
 /// html_ext::attribute_runs_script("a", "href", "javascript:run()").xpect_true();
 /// html_ext::attribute_runs_script("a", "title", "javascript: a history").xpect_false();
+/// html_ext::attribute_runs_script("a", "onclick", "run()").xpect_true();
 /// ```
 pub fn attribute_runs_script(tag: &str, name: &str, text: &str) -> bool {
-	holds_address(tag, name)
-		&& match name.eq_ignore_ascii_case("values") {
-			// an animation's values are a list
-			true => text.split(';').any(is_script),
-			false => is_script(text),
-		}
+	holds_script(name)
+		|| holds_address(tag, name)
+			&& match name.eq_ignore_ascii_case("values") {
+				// an animation's values are a list
+				true => text.split(';').any(is_script),
+				false => is_script(text),
+			}
 }
 
 /// Whether `url` has `scheme`, read as a browser reads it: in any case, with
@@ -453,6 +530,8 @@ mod test {
 			("object", "data", "javascript:run"),
 			("set", "to", "javascript:run"),
 			("animate", "values", "#beets; javascript:run"),
+			("img", "onerror", ""),
+			("iframe", "srcdoc", "<p>beets</p>"),
 		] {
 			(tag, name, attribute_runs_script(tag, name, text))
 				.xpect_eq((tag, name, true));
@@ -464,6 +543,8 @@ mod test {
 			("img", "src", "data:image/png;base64,iVBORw0="),
 			("animate", "values", "0;1;0"),
 			("beet-letter", "to", "data: the farm"),
+			("beet-letter", "on-farm", "run"),
+			("details", "open", "javascript:run"),
 		] {
 			(tag, name, attribute_runs_script(tag, name, text))
 				.xpect_eq((tag, name, false));

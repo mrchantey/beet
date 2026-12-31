@@ -29,8 +29,8 @@ use core::ops::Bound;
 /// - **What a file name cannot hold** is written as its `%XX` bytes, ie
 ///   a partition `did:plc:abc` as `did%3Aplc%3Aabc`. What a key cannot hold
 ///   its writer has escaped already, a document's `My plan.md` as
-///   `My~20plan.md`. Keys differing in case
-///   alone share a file where the filesystem ignores case.
+///   `My~20plan.md`. A capital is escaped with them, since a filesystem that
+///   ignores case would keep `Plan` and `plan` as one: `%50lan.json`.
 /// - **A write costs its own row**, whatever its table holds, and one leaving
 ///   the row as it is writes nothing.
 /// - **A write is atomic**: the file is replaced only while it is the one that
@@ -372,6 +372,10 @@ impl TableProvider for RowFileTableProvider {
 		})
 	}
 
+	fn watch_paths(&self) -> Vec<AbsPath> {
+		self.blobs.watch_dir().into_iter().collect()
+	}
+
 	fn get_row(
 		&self,
 		table: &TableSpec,
@@ -484,9 +488,8 @@ impl RowFilePath {
 	/// The segment of a key naming nothing, ie the last of `posts:`, which is
 	/// no escape and so is written for nothing else.
 	const EMPTY: &'static str = "%";
-	/// What a file name may not hold on every filesystem git checks out to,
-	/// and the escape itself.
-	const RESERVED: &'static str = "%/\\:*?\"<>|";
+	/// What a file name may not hold on every filesystem git checks out to.
+	const RESERVED: &'static str = "/\\:*?\"<>|";
 
 	/// The folder of `partition`, the declaration's own for `None`.
 	fn partition_folder(partition: Option<&PartitionId>) -> Result<FwdPath> {
@@ -607,29 +610,14 @@ impl RowFilePath {
 		if segment.is_empty() {
 			return Self::EMPTY.into();
 		}
-		let extension = segment
-			.len()
-			.checked_sub(Self::EXTENSION.len())
-			.filter(|start| {
-				is_folder
-					&& segment.get(*start..).is_some_and(|end| {
-						end.eq_ignore_ascii_case(Self::EXTENSION)
-					})
-			});
-		let last = segment.len() - 1;
-		let mut name = String::with_capacity(segment.len());
-		for (index, char) in segment.char_indices() {
-			let is_escaped = match char {
-				'.' => index == 0 || index == last || Some(index) == extension,
-				' ' => index == last,
-				char => Self::RESERVED.contains(char),
-			};
-			match is_escaped {
-				true => name.push_str(&format!("%{:02X}", char as u32)),
-				false => name.push(char),
+		let encode = |part| percent_ext::encode_name(part, Self::RESERVED);
+		match segment.strip_suffix(Self::EXTENSION).filter(|_| is_folder) {
+			// its dot escaped, being the first of what is encoded
+			Some(stem) => {
+				format!("{}{}", encode(stem), encode(Self::EXTENSION))
 			}
+			None => encode(segment),
 		}
-		name
 	}
 
 	/// The deepest folder every key within `scan`'s bounds is beneath, ie
@@ -719,7 +707,13 @@ mod test {
 			// a row beside the folder of others, whatever it is called
 			("a.json", "a.json.json"),
 			("a.json:b", "a%2Ejson/b.json"),
-			("a.JSON:b", "a%2EJSON/b.json"),
+			("a.JSON:b", "a.%4A%53%4F%4E/b.json"),
+			// two that a disk ignoring case would keep as one
+			("Notes:a", "%4Eotes/a.json"),
+			("notes:A", "notes/%41.json"),
+			("É", "%C3%89.json"),
+			// a device of Windows'
+			("aux", "%61ux.json"),
 			// nothing climbs out, hides or goes missing
 			("..:a", "%2E%2E/a.json"),
 			(".", "%2E.json"),
@@ -728,7 +722,7 @@ mod test {
 			(":", "%/%.json"),
 			("::a:", "%/%/a/%.json"),
 			// an escape is no escape of another key
-			("%2E", "%252E.json"),
+			("%2e", "%252e.json"),
 			("%", "%25.json"),
 			("a\\b", "a%5Cb.json"),
 		] {
@@ -1024,12 +1018,12 @@ mod test {
 			(
 				DocPartition::Whole,
 				"@org.beet.document/one.json",
-				"@org.beet.document/My~20plan/a.json",
+				"@org.beet.document/%4Dy~20plan/a.json",
 			),
 			(
 				DocPartition::Child,
 				"@org.beet.document/one.json",
-				"My~20plan/@org.beet.document/a.json",
+				"%4Dy~20plan/@org.beet.document/a.json",
 			),
 		] {
 			let mut world = (AsyncPlugin, StorePlugin).into_world();

@@ -75,11 +75,17 @@ pub(super) fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
 		.collect()
 }
 
-/// The control the key of `ev` is, as [`KeyShortcuts::letter_control`] names a
-/// letter, else by its code.
+/// The control `key` is, as [`KeyShortcuts::letter_control`] names a letter,
+/// else by its code, the number pad's Enter as the other, or by its name where
+/// it has no code, ie one of a phone's on-screen keyboard.
 fn control_of(key: &web_sys::KeyboardEvent) -> SmolStr {
-	KeyShortcuts::letter_control(&key.key())
-		.unwrap_or_else(|| key.code().into())
+	KeyShortcuts::letter_control(&key.key()).unwrap_or_else(|| {
+		match key.code().as_str() {
+			"NumpadEnter" => "Enter".into(),
+			"" => key.key().into(),
+			code => code.into(),
+		}
+	})
 }
 
 /// Whether a person types into `element`, so its editing keys are its own.

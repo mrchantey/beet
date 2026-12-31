@@ -3,9 +3,9 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Middleware writing a page's `Content-Security-Policy` from the hosts it
-/// needs ([`PagePolicy`]), so the browser refuses every fetch to any other: the
-/// widgets, documents and layouts it shows each say what they fetch from
+/// Middleware bounding each page to the hosts it needs ([`PagePolicy`]), which
+/// its router writes into its `Content-Security-Policy`, so the browser refuses
+/// every fetch to any other: the widgets, documents and layouts it shows each say what they fetch from
 /// ([`PageHosts`]).
 ///
 /// The router's own [`AllowedHosts`], with every one declared beneath it
@@ -16,15 +16,14 @@ use beet_net::prelude::*;
 /// page's device enforces too, and may be a document both the site and a
 /// device's declaration include, so one file names them.
 ///
-/// The policy bounds where a page fetches, never which script it runs: its
-/// one `default-src` names the page's own origin and each host it reaches over
-/// `https:`, a port other than `443` written out, and keeps inline script,
-/// `eval`, wasm and `data:` or `blob:` urls allowed. A top-level navigation
-/// is governed by no policy, so the policy is trusted only inside a gateway
-/// that governs it.
+/// The hosts are where a page's pictures, frames and requests go, and never a
+/// place a script may come from: each is named over `https:`, a port other than
+/// `443` written out, beside the page's own origin and `data:` or `blob:` urls. A
+/// script file of another site runs by its own address, which a document names
+/// and these hosts must hold. A top-level navigation is governed by no policy, so
+/// the policy is trusted only inside a gateway that governs it.
 ///
-/// Only `text/html` responses carry it, set-if-absent so a handler's own
-/// policy wins, and without a declaration it is a pass-through.
+/// Without a declaration it is a pass-through.
 ///
 /// ```text
 /// <Router {(AllowedHostsPolicy, AllowedHosts{hosts:["example.org", "*.cdn.example.org"]})}>
@@ -41,12 +40,14 @@ pub async fn AllowedHostsPolicy(
 	let caller = cx.caller.clone();
 	let (request, next) = cx.take();
 	let mut response = next.call(request).await?;
-	let headers = &mut response.parts.headers;
-	let is_html = headers
+	let is_page = response
+		.parts
+		.headers
 		.get::<header::ContentType>()
-		.and_then(|result| result.ok())
-		== Some(MediaType::Html);
-	if !is_html || headers.get::<header::ContentSecurityPolicy>().is_some() {
+		.and_then(|media_type| media_type.ok())
+		.is_some_and(|media_type| media_type.holds_scripts());
+	// one within bounded the page already
+	if !is_page || response.parts.extensions.get::<PagePolicy>().is_some() {
 		return Ok(response);
 	}
 	let route = caller.id();
@@ -59,7 +60,7 @@ pub async fn AllowedHostsPolicy(
 		})
 		.await?;
 	if let Some(reach) = reach {
-		headers.set::<header::ContentSecurityPolicy>(reach.policy());
+		response.parts.extensions.insert(reach);
 	}
 	Ok(response)
 }
@@ -122,7 +123,7 @@ mod test {
 			))
 			.flush();
 		policy(&mut world, root, "page").await.unwrap().xpect_eq(
-			"default-src 'self' https://example.org https://*.cdn.example.org https://[::1]:8443 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
+			"default-src 'self' https://example.org https://*.cdn.example.org https://[::1]:8443 'unsafe-inline' data: blob:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'",
 		);
 		policy(&mut world, root, "page.md").await.xpect_none();
 	}
@@ -146,12 +147,12 @@ mod test {
 			))
 			.flush();
 		policy(&mut world, root, "page").await.unwrap().xpect_eq(
-			"default-src 'self' https://example.org https://cdn.example.com:8443 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
+			"default-src 'self' https://example.org https://cdn.example.com:8443 'unsafe-inline' data: blob:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'",
 		);
 	}
 
 	#[beet_core::test]
-	async fn a_page_declaring_nothing_has_no_policy() {
+	async fn a_page_declaring_nothing_is_not_bounded() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn((
@@ -160,6 +161,9 @@ mod test {
 				children![route::exchange("page", HelloHtml)],
 			))
 			.flush();
-		policy(&mut world, root, "page").await.xpect_none();
+		policy(&mut world, root, "page")
+			.await
+			.unwrap()
+			.xpect_starts_with("script-src 'self'");
 	}
 }

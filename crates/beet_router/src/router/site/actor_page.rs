@@ -73,11 +73,6 @@ pub fn ActorProfile(
 	rsx! { {profile} }.xok()
 }
 
-/// The picture is the one the actor's frontmatter names.
-impl ReachesHosts for ActorProfile {
-	fn hosts(&self) -> ReachedHosts { ReachedHosts::Any }
-}
-
 /// Every page of the url space crediting the [`Actor`] whose page this is on,
 /// newest first, listed as a [`FolderIndex`] lists its entries, and nothing
 /// where there are none.

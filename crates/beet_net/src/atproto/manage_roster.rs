@@ -95,6 +95,8 @@ impl<'a> ManageRoster<'a> {
 				people.push(RosterPerson {
 					name: self.groups.handle(&member.did).await,
 					is_user: &member.did == self.user().did(),
+					is_removable: access == RosterAccess::Acting
+						&& &member.did != self.user().did(),
 					did: member.did,
 					roles: member.roles,
 					is_confirmed: member.is_confirmed,
@@ -118,6 +120,7 @@ impl<'a> ManageRoster<'a> {
 			access,
 			people,
 			waiting,
+			is_listed: false,
 		}
 		.xok()
 	}
@@ -196,6 +199,16 @@ impl<'a> ManageRoster<'a> {
 		match roles.is_empty() {
 			true => vec![RoleId::MEMBER],
 			false => roles,
+		}
+		.xok()
+	}
+
+	/// The account `account` names, a handle or a did as a person types it.
+	pub async fn find(&self, account: &str) -> Result<FoundAccount> {
+		let did = self.account_of(account).await?;
+		FoundAccount {
+			name: self.groups.handle(&did).await,
+			did,
 		}
 		.xok()
 	}

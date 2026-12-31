@@ -4,6 +4,7 @@ use super::IslandControl;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::platform::sync::LazyLock;
 
 /// What a browser runs for a page's beet managed controls
 /// ([`IslandControl`]): [fixi](https://github.com/bigskysoftware/fixi), which
@@ -20,10 +21,10 @@ use beet_net::prelude::*;
 /// browser refuses any other bytes.
 ///
 /// A page holding a managed control carries the two tags once, at the end
-/// of its body: fixi, deferred, then the adapter, inline. A booted tab
-/// painting a control on a page that carried none installs the adapter
-/// itself (`IslandScript::ensure`, wasm), which then loads fixi and scans the
-/// document fixi's own load listener missed.
+/// of its body: fixi, deferred, then the [`adapter`](Self::adapter), a file
+/// every router answers. A booted tab painting a control on a page that carried
+/// none loads the adapter itself (`IslandScript::ensure`, wasm), which then
+/// loads fixi and scans the document fixi's own load listener missed.
 ///
 /// The adapter also dispatches one [`PAGE_LOAD`](IslandControl::PAGE_LOAD)
 /// as a served document loads, and a booted tab's navigator one per
@@ -60,8 +61,8 @@ impl IslandScript {
 	}
 
 	/// The adapter, its constants before `island_adapter.js`.
-	pub fn adapter() -> String {
-		format!(
+	pub fn adapter() -> BeetFile {
+		let body = format!(
 			"const GLOBAL={:?};const FIXI_SRC={:?};const FIXI_INTEGRITY={:?};\
 			 const HEADER={:?};const PAGE_LOAD={:?};const MANAGED={:?};\
 			 const OPTIONAL_TARGET={:?};const TRANSITION={:?};const OPS={:?};\n{}",
@@ -75,7 +76,15 @@ impl IslandScript {
 			IslandControl::TRANSITION,
 			IslandControl::OPS,
 			include_str!("./island_adapter.js"),
-		)
+		);
+		BeetFile::new("island-adapter.js", MediaType::Javascript, body)
+	}
+
+	/// The adapter's address.
+	pub fn adapter_src() -> SmolStr {
+		static SRC: LazyLock<SmolStr> =
+			LazyLock::new(|| IslandScript::adapter().src());
+		SRC.clone()
 	}
 
 	/// The library as the island route answers it, cached for good since
@@ -89,37 +98,62 @@ impl IslandScript {
 	pub(crate) fn tags() -> impl Bundle {
 		let src = Self::src();
 		let integrity = Self::INTEGRITY;
-		let adapter = Self::adapter();
+		let adapter = Self::adapter_src();
 		rsx! {
 			<script src=src integrity=integrity defer data-beet-fixi/>
-			<script>{adapter}</script>
+			<script src=adapter data-beet-islands/>
 		}
 	}
 
-	/// Install the adapter in this document unless it is already there,
-	/// for a control a booted tab paints on a page that carried none.
+	/// The adapter's own tag in this document.
+	#[cfg(target_arch = "wasm32")]
+	const TAG: &'static str = "script[data-beet-islands]";
+
+	/// Whether the adapter has run in this document, whose tag a page painted
+	/// since no longer holds.
+	#[cfg(target_arch = "wasm32")]
+	fn is_installed() -> bool {
+		use beet_core::exports::js_sys;
+		js_sys::Reflect::has(&js_sys::global(), &Self::GLOBAL.into())
+			.unwrap_or_default()
+	}
+
+	/// Load the adapter in this document unless it is there or on its way, for
+	/// a control a booted tab paints on a page that carried none.
 	#[cfg(target_arch = "wasm32")]
 	pub fn ensure() {
-		use beet_core::exports::js_sys;
-		let installed =
-			js_sys::Reflect::has(&js_sys::global(), &Self::GLOBAL.into())
-				.unwrap_or_default();
-		if !installed
-			&& let Err(err) =
-				document_ext::add_script_content_to_body(&Self::adapter())
+		if Self::is_installed()
+			|| matches!(
+				document_ext::document().query_selector(Self::TAG),
+				Ok(Some(_))
+			) {
+			return;
+		}
+		if let Err(err) = document_ext::add_script_src_to_head(
+			&Self::adapter_src(),
+		)
+		.and_then(|script| script.set_attribute("data-beet-islands", ""))
 		{
 			warn!("the island script did not install: {err:?}");
 		}
 	}
 
 	/// Dispatch one [`PAGE_LOAD`](IslandControl::PAGE_LOAD) on the document,
-	/// which the adapter relays to the controls it triggers.
+	/// which the adapter relays to the controls it triggers, an adapter still
+	/// on its way as it arrives.
 	#[cfg(target_arch = "wasm32")]
 	pub fn dispatch_page_load() {
 		use beet_core::exports::web_sys;
+		let document = document_ext::document();
+		if !Self::is_installed()
+			&& let Ok(Some(script)) = document.query_selector(Self::TAG)
+		{
+			script.set_attribute("data-page-load", "").ok();
+			return;
+		}
 		match web_sys::Event::new(IslandControl::PAGE_LOAD) {
 			Ok(ev) => {
-				document_ext::document().dispatch_event(&ev).ok();
+				document.dispatch_event(&ev).ok();
 			}
 			Err(err) => warn!("no page-load event: {err:?}"),
 		}
@@ -149,6 +183,8 @@ mod test {
 	#[beet_core::test]
 	fn the_adapter_names_its_constants() {
 		IslandScript::adapter()
+			.body()
+			.as_ref()
 			.xpect_contains(
 				"const FIXI_SRC=\"/_server-islands/fixi.js?v=0.9.4\";",
 			)
@@ -184,10 +220,10 @@ mod browser_test {
 		format!(
 			"<!DOCTYPE html><html><head><title>islands</title></head><body>{body}\
 			 <script src=\"{}\" integrity=\"{}\" defer data-beet-fixi></script>\
-			 <script>{}</script></body></html>",
+			 <script src=\"{}\" data-beet-islands></script></body></html>",
 			IslandScript::src(),
 			IslandScript::INTEGRITY,
-			IslandScript::adapter()
+			IslandScript::adapter_src()
 		)
 	}
 
@@ -659,8 +695,7 @@ mod browser_test {
 			..on(IslandControl::PAGE_LOAD)
 		};
 		let recorder = format!(
-			"<beet-visit hidden {}></beet-visit>\
-			 <script>addEventListener('pageshow', ev => {{ if (ev.persisted) window.restored = true }})</script>",
+			"<beet-visit hidden {}></beet-visit>",
 			attributes(&recorder, "/frag/echo?name=count")
 		);
 		let ignored = IslandControl {
@@ -713,6 +748,11 @@ mod browser_test {
 		// a reload is a load
 		page.goto("/raw/home").await.unwrap();
 		until(&page, "document.querySelectorAll('pre').length === 1").await;
+		run(
+			&page,
+			"addEventListener('pageshow', ev => { if (ev.persisted) window.restored = true })",
+		)
+		.await;
 		// a page with no island to show the count asks for none
 		page.goto("/raw/away").await.unwrap();
 		poll_ext::poll_result_async_with(
@@ -783,8 +823,8 @@ mod browser_test {
 				 document.startViewTransition = swap => {{ window.transitions++; swap(); \
 				 return {{ finished: Promise.resolve() }} }}; \
 				 const script = document.createElement('script'); \
-				 script.textContent = {:?}; document.body.append(script)",
-				IslandScript::adapter()
+				 script.src = {:?}; document.body.append(script)",
+				IslandScript::adapter_src()
 			),
 		)
 		.await;

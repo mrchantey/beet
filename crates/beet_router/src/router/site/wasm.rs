@@ -606,7 +606,7 @@ impl UnansweredScript<'_, '_> {
 					 browser nothing will run it: `{}` ships no browser \
 					 runtime, `<Runtime platform=\"browser\"/>` under its \
 					 `<Package>`. A page with none asks the server from a \
-					 `<script>` of its own: \
+					 script file: \
 					 https://beet.org/docs/how-to/shared-list",
 					script.event,
 					linked.package().package().name

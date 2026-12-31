@@ -255,6 +255,13 @@ impl DefIds {
 		registry: &'a TypeRegistry,
 		key: &str,
 	) -> Result<Option<&'a TypeRegistration>> {
+		// a compile resolves each key of each document, nearly all of them
+		// stored types' as the index holds them, so with nothing to parse
+		if let Some(type_id) =
+			self.indexed(registry, |index| index.by_def.get(key).copied())
+		{
+			return registry.get(type_id).xok();
+		}
 		match DefId::parse(key) {
 			Ok(def) => self.registration(registry, &def),
 			Err(_) => {
@@ -302,16 +309,23 @@ impl DefIds {
 		registry: &TypeRegistry,
 		func: impl Fn(&DefIdIndex) -> Option<O>,
 	) -> Result<Option<O>> {
-		{
-			let index =
-				self.index.read().unwrap_or_else(|err| err.into_inner());
-			if index.types == Self::types(registry)
-				&& let Some(found) = func(&index)
-			{
-				return Some(found).xok();
-			}
+		match self.indexed(registry, &func) {
+			Some(found) => Some(found).xok(),
+			None => self.read(registry, func),
 		}
-		self.read(registry, func)
+	}
+
+	/// What `func` finds in the index as it was last built, `None` where a
+	/// type was registered since.
+	fn indexed<O>(
+		&self,
+		registry: &TypeRegistry,
+		func: impl Fn(&DefIdIndex) -> Option<O>,
+	) -> Option<O> {
+		let index = self.index.read().unwrap_or_else(|err| err.into_inner());
+		(index.types == Self::types(registry))
+			.then(|| func(&index))
+			.flatten()
 	}
 
 	/// Read the index, built over `registry` first if it has grown since.
@@ -615,6 +629,38 @@ mod test {
 			.unwrap()
 			.type_id()
 			.xpect_eq(TypeId::of::<GroupSteerer>());
+	}
+
+	/// A key is read as the index holds it and as a person may spell it.
+	#[crate::test]
+	fn resolves_a_key_as_written() {
+		#[derive(Component, Reflect, LexiconDef)]
+		#[reflect(Component, LexiconDef)]
+		#[lexicon_def(def = "org.beetmania.farm")]
+		struct Farm;
+		let registry = registry(|registry| {
+			registry.register::<Farm>();
+			registry.register::<GroupSteerer>();
+		});
+		let def_ids = DefIds::default();
+		for (key, type_id) in [
+			("org.beetmania.farm", TypeId::of::<Farm>()),
+			("org.beetmania.farm#main", TypeId::of::<Farm>()),
+			("Farm", TypeId::of::<Farm>()),
+			("org.beet.core#groupSteerer", TypeId::of::<GroupSteerer>()),
+		] {
+			def_ids
+				.resolve_key(&registry, key)
+				.unwrap()
+				.unwrap()
+				.type_id()
+				.xpect_eq(type_id);
+		}
+		def_ids
+			.resolve_key(&registry, "org.beetmania.barn")
+			.unwrap()
+			.is_none()
+			.xpect_true();
 	}
 
 	/// A declared type is named by its def id or as a type, and by nothing

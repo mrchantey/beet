@@ -42,7 +42,7 @@ use serde::de::DeserializeOwned;
 /// `Script`'s output instead of its console).
 #[action]
 #[derive(Default, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, RunsScript)]
 pub async fn ExchangeScriptElement(
 	// the script reads whichever params it likes from its `input`
 	_any: AnyParams,
@@ -72,6 +72,8 @@ pub async fn ExchangeScriptElement(
 		.await?;
 	Response::ok().with_body(body).xok()
 }
+
+impl RunsScript for ExchangeScriptElement {}
 
 /// Reflect-able marker that installs the typed [`ScriptAction`], its
 /// [`ScriptConfig`], and the [`ExchangeOverload`] adapting them to

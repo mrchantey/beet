@@ -345,6 +345,31 @@ mod test {
 		is_active(&target, 2).xpect_false();
 	}
 
+	/// A phone's on-screen Enter, which names no code, ends the line as a
+	/// board's does.
+	#[beet_core::test(browser)]
+	fn an_on_screen_enter_ends_the_line() {
+		let (mut app, host) = table();
+		let target = paint(&mut app, host);
+		cell(&target, 2).focus().unwrap();
+		app.update();
+		command("insertText", "0");
+		let init = web_sys::KeyboardEventInit::new();
+		init.set_key("Enter");
+		init.set_bubbles(true);
+		init.set_cancelable(true);
+		let enter = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict(
+			"keydown", &init,
+		)
+		.unwrap();
+		cell(&target, 2).dispatch_event(&enter).unwrap();
+		enter.default_prevented().xpect_true();
+		app.update();
+		app.update();
+		text(&target, 2).xpect_eq("50");
+		is_active(&target, 2).xpect_false();
+	}
+
 	/// A cell emptied and typed in again, whose text node the browser
 	/// replaced, still holds one text, and Escape puts back the first.
 	#[beet_core::test(browser)]

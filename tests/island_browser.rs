@@ -36,6 +36,7 @@ const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
 	<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone"><CounterField name="count" increment="anyone"/></Collection>
 	<Router {(Layout(Document("Shell.bsx")), BootPolicy::Immediate)}>
 		<Route path="package" {ServePackage}/>
+		<Route path="files" {AssetsFolder{src:"files"}}/>
 		<ServeRuntimes/>
 		<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
 		<ServerIslands/>
@@ -82,17 +83,19 @@ const REPLICA_MARK: &str = "beet:replica:http:package";
 /// [`SHELL`] holding each page-load record in the tab until the case calls
 /// `releaseVisit()`, so it reads the page while the count is on its way.
 const HELD_SHELL: &str = r#"<PageShell>
-	<script slot="head">
-		const send = window.fetch.bind(window);
-		const held = new Promise((release) => globalThis.releaseVisit = release);
-		window.fetch = (input, init) => String(input).includes("/xrpc/org.beet.records.changeRecord")
-			? held.then(() => send(input, init))
-			: send(input, init);
-	</script>
+	<script src="/files/held.js" slot="head"></script>
 	<Wasm package="/package" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
 </PageShell>"#;
+
+/// The file [`HELD_SHELL`] holds each record by.
+const HELD: &str = r#"const send = window.fetch.bind(window);
+const held = new Promise((release) => globalThis.releaseVisit = release);
+window.fetch = (input, init) => String(input).includes("/xrpc/org.beet.records.changeRecord")
+	? held.then(() => send(input, init))
+	: send(input, init);
+"#;
 
 /// The entry served beside a tab opened on nothing yet.
 async fn serve() -> BrowserHost { serve_with(SHELL, default()).await }
@@ -103,7 +106,11 @@ async fn serve_with(
 	opts: NewSessionOptions,
 ) -> BrowserHost {
 	let store = ExampleStore::seeded("examples/ui", RUNTIME).await;
-	for (path, text) in [("main.bsx", ENTRY), ("Shell.bsx", shell)] {
+	for (path, text) in [
+		("main.bsx", ENTRY),
+		("Shell.bsx", shell),
+		("files/held.js", HELD),
+	] {
 		BlobStore::new(store.clone())
 			.insert(&FwdPath::new(path).unwrap(), text)
 			.await

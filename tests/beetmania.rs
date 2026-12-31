@@ -244,8 +244,8 @@ async fn a_page_reaches_the_hosts_it_needs() {
 			.get::<header::ContentSecurityPolicy>()
 			.unwrap()
 			.unwrap()
-			.xpect_eq(format!(
-				"default-src 'self'{hosts} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:"
+			.xpect_starts_with(&format!(
+				"default-src 'self'{hosts} 'unsafe-inline' data: blob:; script-src 'self' 'wasm-unsafe-eval'"
 			));
 	}
 }

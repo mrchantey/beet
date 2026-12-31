@@ -12,8 +12,9 @@ use beet_net::prelude::*;
 /// dispatch, an [`HttpServer`] parks and routes each socket request into it).
 ///
 /// Beet's own files a page loads, ie the document its scripts run in, are answered
-/// ahead of any route ([`BeetFile`]), and every answer names its type as final
-/// (`x-content-type-options: nosniff`).
+/// ahead of any route ([`BeetFile`]). Every answer names its type as final
+/// (`x-content-type-options: nosniff`), and one a browser opens as a page the
+/// scripts it runs (`PageRule`).
 ///
 /// Middleware is opt-in, [`HelpHandler`] included: a router that should answer
 /// `--help` / `?help` declares it, as a spread in markup (`<Router {HelpHandler}>`)
@@ -156,12 +157,14 @@ impl Router {
 	}
 
 	/// What every answer of a router carries: a browser takes its type as it is
-	/// named, so a file of another type is never run as a script.
+	/// named, so a file of another type is never run as a script, and runs in a
+	/// page the scripts its policy names alone.
 	fn finish(mut response: Response) -> Response {
 		response
 			.parts
 			.headers
 			.set_raw("x-content-type-options", "nosniff");
+		PageRule::write(&mut response);
 		response
 	}
 
@@ -369,6 +372,7 @@ async fn beet_file(world: &AsyncWorld, request: &Request) -> Option<Response> {
 				false => "no-store",
 			});
 	if let Some(policy) = file.policy() {
+		response.parts.extensions.insert(OwnPolicy);
 		response
 			.parts
 			.headers

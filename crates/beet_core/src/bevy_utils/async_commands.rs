@@ -653,8 +653,7 @@ impl AsyncSpawner {
 	/// wrapped in is never copied for each.
 	fn spawn_boxed(&self, fut: SpawnFut) -> AsyncTask {
 		let task = AsyncTask::new();
-		#[cfg(feature = "testing")]
-		let fut = Self::attribute(fut);
+		let fut = Self::report(fut);
 		let fut = Box::pin(self.count(&task, task.wrap(fut)));
 		let fut: SpawnFut =
 			Box::pin(WakesFrame::new(fut, self.0.frame.clone()));
@@ -690,8 +689,7 @@ impl AsyncSpawner {
 	/// The local twin of [`spawn_boxed`](Self::spawn_boxed).
 	fn spawn_local_boxed(&self, fut: SpawnLocalFut) -> AsyncTask {
 		let task = AsyncTask::new();
-		#[cfg(feature = "testing")]
-		let fut = Self::attribute(fut);
+		let fut = Self::report(fut);
 		let fut = Box::pin(self.count(&task, task.wrap(fut)));
 		let fut: SpawnLocalFut =
 			Box::pin(WakesFrame::new(fut, self.0.frame.clone()));
@@ -703,13 +701,23 @@ impl AsyncSpawner {
 		task
 	}
 
-	/// A task whose fault is still that of the test spawning it, on whatever
-	/// thread polls it, its panic told of rather than dropped with the task.
-	#[cfg(feature = "testing")]
-	fn attribute<Fut: Future<Output = ()>>(
+	/// A task whose panic is told of rather than dropped with it, and whose
+	/// fault is still that of the test spawning it, on whatever thread polls it.
+	fn report<Fut: Future<Output = ()>>(
 		fut: Fut,
 	) -> impl Future<Output = ()> + use<Fut> {
-		TestScope::propagate(PanicContext::record_panics(fut))
+		#[cfg(all(
+			feature = "std",
+			any(
+				feature = "testing",
+				feature = "testing_embedded",
+				not(target_arch = "wasm32")
+			)
+		))]
+		let fut = PanicContext::report_panics(fut);
+		#[cfg(feature = "testing")]
+		let fut = TestScope::propagate(fut);
+		fut
 	}
 
 	/// Wraps `fut` so it counts in flight for as long as it lives, its idle
@@ -1240,6 +1248,29 @@ pub impl AsyncWorld {
 		self.with(move |world| {
 			world.run_async_local(func);
 		})
+	}
+
+	/// Runs `func` in a task on the local thread and awaits its answer, a
+	/// panic in it an error saying what it said and where.
+	fn run_async_local_then<Func, Fut, Out>(
+		&self,
+		func: Func,
+	) -> impl Future<Output = Result<Out>> + Send
+	where
+		Func: 'static + Send + FnOnce(AsyncWorld) -> Fut,
+		Fut: 'static + Future<Output = Result<Out>>,
+		Out: 'static + Send,
+	{
+		let world = self.clone();
+		async move {
+			let (send, recv) = OnceValue::oneshot();
+			world
+				.run_async_local(async move |world: AsyncWorld| {
+					send.signal(TaskAnswer::of(func(world)).await);
+				})
+				.await;
+			recv.answer().await.xmap(TaskAnswer::into_result)?
+		}
 	}
 
 	/// Spawns an async task, resolving to its [`AsyncTask`] for the caller to
@@ -2481,6 +2512,28 @@ mod test {
 			.as_ref()
 			.map(|location| location.start().line())
 			.xpect_eq(Some(line));
+	}
+
+	/// A panic in work a task awaits, or in what that work asks of the world,
+	/// is an error to the task awaiting it, which runs on.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[crate::test]
+	async fn awaited_panic_is_an_error() {
+		AsyncPlugin::world()
+			.run_async_local_then(async move |world| {
+				world
+					.run_async_local_then(async move |world| {
+						world
+							.with(|_: &mut World| panic!("bridged pizza"))
+							.await;
+						OK
+					})
+					.await
+					.unwrap_err()
+					.to_string()
+			})
+			.await
+			.xpect_contains("bridged pizza");
 	}
 
 	/// A `queue_async_local` task whose entity is despawned *before* the queued

@@ -159,14 +159,20 @@ impl OsWatch {
 		loop {
 			// what was said of the one before, or of what is above
 			while self.events.try_recv().is_ok() {}
-			// one gone again since it was seen is waited for too
-			if fs_ext::exists(&self.path)?
-				&& self
+			if fs_ext::exists(&self.path)? {
+				match self
 					.watcher
 					.watch(self.path.as_ref(), RecursiveMode::Recursive)
-					.is_ok()
-			{
-				return waited.xok();
+				{
+					Ok(()) => return waited.xok(),
+					// one gone again since it was seen is waited for too
+					Err(_) if !fs_ext::exists(&self.path)? => {}
+					// the os refuses it, ie past its limit of watches, and
+					// would again
+					Err(err) => {
+						bevybail!("cannot watch `{}`: {err}", self.path)
+					}
+				}
 			}
 			waited = true;
 			self.wait_beneath_ancestor().await?;

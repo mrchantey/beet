@@ -860,13 +860,73 @@ pub mod percent_ext {
 			if char.is_ascii_alphanumeric() || safe.contains(char) {
 				out.push(char);
 			} else {
-				let mut buffer = [0u8; 4];
-				for byte in char.encode_utf8(&mut buffer).as_bytes() {
-					out.push_str(&format!("%{byte:02X}"));
-				}
+				push_escaped(&mut out, char);
 			}
 		}
 		out
+	}
+
+	/// `segment` as the name of a file or a folder, no other's on any
+	/// filesystem, and read back by [`decode`]: `%`, whatever is `reserved`
+	/// and what one may not hold or keep as written is its `%XX` bytes.
+	///
+	/// - A letter that is another once its case is ignored, as a Mac's disk and
+	///   a Windows one do: every capital.
+	/// - A dot that hides the name, climbs out of its folder or is dropped from
+	///   its end, as a space there is.
+	/// - The first letter of a Windows device, ie `aux`.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// percent_ext::encode_name("notes", "").xpect_eq("notes");
+	/// percent_ext::encode_name("Notes", "").xpect_eq("%4Eotes");
+	/// percent_ext::encode_name("a:b", ":").xpect_eq("a%3Ab");
+	/// ```
+	pub fn encode_name(segment: &str, reserved: &str) -> String {
+		let is_device = is_device(segment);
+		let mut out = String::with_capacity(segment.len());
+		for (index, char) in segment.char_indices() {
+			let is_first = index == 0;
+			let is_last = index + char.len_utf8() == segment.len();
+			let is_escaped = match char {
+				'%' => true,
+				'.' if is_first || is_last => true,
+				' ' if is_last => true,
+				char => {
+					(is_first && is_device)
+						|| char.is_control()
+						|| reserved.contains(char)
+						|| !char
+							.to_uppercase()
+							.flat_map(char::to_lowercase)
+							.eq([char])
+				}
+			};
+			match is_escaped {
+				true => push_escaped(&mut out, char),
+				false => out.push(char),
+			}
+		}
+		out
+	}
+
+	/// Whether Windows keeps `segment` for a device, whatever its extension.
+	fn is_device(segment: &str) -> bool {
+		let stem = segment.split('.').next().unwrap_or_default().trim_end();
+		matches!(stem, "con" | "prn" | "aux" | "nul")
+			|| ["com", "lpt"].iter().any(|device| {
+				stem.strip_prefix(device).is_some_and(|number| {
+					matches!(number.as_bytes(), [b'0'..=b'9'])
+				})
+			})
+	}
+
+	/// Write `char` as its `%XX` bytes.
+	fn push_escaped(out: &mut String, char: char) {
+		let mut buffer = [0u8; 4];
+		for byte in char.encode_utf8(&mut buffer).as_bytes() {
+			out.push_str(&format!("%{byte:02X}"));
+		}
 	}
 
 	/// `text` with its `%XX` escapes decoded, and (when `plus_is_space`) `+`
@@ -1161,6 +1221,30 @@ impl core::fmt::Display for Scheme {
 #[cfg(test)]
 mod test {
 	use super::*;
+
+	/// No two names are one to a disk ignoring case or dropping what ends a
+	/// name, and each reads back.
+	#[crate::test]
+	fn encodes_a_name_of_its_own() {
+		let names = [
+			"notes", "Notes", "NOTES", "notes.", "notes ", ".notes", "%4Eotes",
+			"été", "Été", "ς", "σ", "Σ", "aux", "AUX", "aux.md", "com1",
+			"comb", "\u{7}", "日本", ".", "..",
+		];
+		let mut encoded = HashSet::<String>::default();
+		for name in names {
+			let file = percent_ext::encode_name(name, "");
+			percent_ext::decode(&file, false).xpect_eq(name);
+			file.to_lowercase()
+				.to_uppercase()
+				.xpect_eq(file.to_uppercase());
+			file.ends_with(['.', ' ']).xpect_false();
+			file.starts_with("aux").xpect_false();
+			encoded.insert(file.to_uppercase()).xpect_true();
+		}
+		percent_ext::encode_name("comb", "").xpect_eq("comb");
+		percent_ext::encode_name("日本", "").xpect_eq("日本");
+	}
 
 	// -- Scheme tests --
 

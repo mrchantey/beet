@@ -288,7 +288,6 @@ impl LayeredRecord {
 	/// stored did, so a runtime hearing its own write moves nothing, and an
 	/// edit of its own, yet to land or landed as this read, stays: it is the
 	/// newer, and is what the others read next.
-	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 	pub(crate) fn follow(world: &mut World) {
 		let shown = Self::shown(world, |_, _| true);
 		Self::read_shown(world, shown);
@@ -1929,6 +1928,34 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 4 })));
+	}
+
+	/// What another process of this machine saves is shown, and is what the
+	/// next edit here is made over.
+	///
+	/// REGRESSION: a command saving beside a running server was undone by the
+	/// server's next save, neither having heard of the other.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn follows_another_process() {
+		let dir = TempDir::new().unwrap();
+		let tables = || {
+			(
+				FsStore::new(dir.path().clone()),
+				JsonTableStore::default(),
+				UserTableStore,
+			)
+		};
+		let documents = [("main.bsx", COUNTER)];
+		let mut server = try_boot(&documents, tables()).await.unwrap();
+		let mut command = try_boot(&documents, tables()).await.unwrap();
+		set_count(&mut command, ROOT, 3).await;
+		// the watcher tells of it in its own time
+		while counts(&mut server) != vec![(ROOT.into(), 3)] {
+			time_ext::sleep_millis(10).await;
+			settle(&mut command).await;
+			settle(&mut server).await;
+		}
 	}
 
 	/// Every binding's `=init` is the record's default, one landing after the

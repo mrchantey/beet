@@ -179,7 +179,7 @@ if (answer) {
 				<p>"Copy this line and paste it where you were asked to sign in:"</p>
 				<pre><code id="sign-in-answer">"There is no answer here: begin the sign in from your terminal."</code></pre>
 				<p>"If somebody sent you the link that led here, close this page and give them nothing. The line signs in as you whoever sent it."</p>
-				<script>{Self::SHOW_ANSWER}</script>
+				<script {BeetScript::default()}>{Self::SHOW_ANSWER}</script>
 			</section>
 		}
 	}

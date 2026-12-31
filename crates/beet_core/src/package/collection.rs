@@ -733,6 +733,19 @@ impl CollectionDecl {
 		self.fields.as_ref().map(ValueSchema::default_value)
 	}
 
+	/// `stored` with each field it omits holding its default, so a record
+	/// written before a field was declared reads as one written since. One of a
+	/// Rust type's, or whose fields are unread, is as it was stored.
+	pub fn complete(&self, stored: Value) -> Value {
+		match self.default_value().filter(|_| !self.typed) {
+			Some(mut value) => {
+				value.merge(stored);
+				value
+			}
+			None => stored,
+		}
+	}
+
 	/// Refuse a created `value` omitting one of the `fields` a record of it
 	/// requires: a required field is never stored as its kind's zero.
 	///

@@ -167,10 +167,12 @@
 		true,
 	);
 
-	// a served document loading is a page load; a late install is not, the
-	// navigation that installed it dispatching its own
+	// a served document loading is a page load; a late install is not, unless the
+	// navigation that asked for it was done before it arrived
+	const load = () => document.dispatchEvent(new CustomEvent(PAGE_LOAD));
 	if (document.readyState === "loading")
-		document.addEventListener("DOMContentLoaded", () => document.dispatchEvent(new CustomEvent(PAGE_LOAD)));
+		document.addEventListener("DOMContentLoaded", load);
+	else if (document.currentScript?.hasAttribute("data-page-load")) load();
 
 	// the library, from this origin, unless the page already carries it; one
 	// arriving after the document loaded starts the scan its own listener missed

@@ -105,6 +105,34 @@ impl PrimaryInput {
 			.with_token(Activate, PrimaryInput)
 			.expect("both tokens hold a binding")
 	}
+
+	/// The keyboard's rule of a focused element that is pressed rather than
+	/// typed in or followed, a button, a box, a radio or a disclosure's
+	/// summary: `Space` presses it as `Enter` does, as in a browser.
+	pub fn pressed_by_space() -> Rule {
+		let input = |kind: &str| {
+			Selector::AllOf(vec![
+				Selector::tag("input"),
+				Selector::attribute("type", Some(kind.into())),
+			])
+		};
+		Rule::new()
+			.with_selector(Selector::AllOf(vec![
+				Selector::AnyOf(vec![
+					Selector::tag("button"),
+					Selector::tag("summary"),
+					input("checkbox"),
+					input("radio"),
+					input("submit"),
+				]),
+				Selector::state(ElementState::Focused),
+			]))
+			.with_origin(RuleOrigin::UserAgent)
+			.with_value(
+				PrimaryInput,
+				Binding::new(["Enter", "Space"].map(ControlBinding::new)),
+			)
+	}
 }
 
 impl TypeInstaller for PrimaryInput {

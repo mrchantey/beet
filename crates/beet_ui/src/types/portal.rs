@@ -89,9 +89,12 @@ pub struct RenderTreeQuery<'w, 's> {
 impl RenderTreeQuery<'_, '_> {
 	/// Document metadata and scripting, never rendered by any target: a visual
 	/// one hides them with `display: none`, a text one skips them.
+	///
+	/// A `<noscript>` is none of them: it is what a reader running none of the
+	/// page's scripts is shown, ie one at a terminal, and a browser running
+	/// them hides it by itself.
 	pub const METADATA_TAGS: &'static [&'static str] = &[
-		"head", "script", "style", "template", "noscript", "meta", "link",
-		"title", "base",
+		"head", "script", "style", "template", "meta", "link", "title", "base",
 	];
 
 	/// Embedded resources and pictures: visual on the web, but no text, so a
@@ -217,12 +220,28 @@ impl RenderTreeQuery<'_, '_> {
 	/// where [`iter_ancestors_inclusive`](Self::iter_ancestors_inclusive)
 	/// follows the first of each alone.
 	pub fn is_within(&self, entity: Entity, holder: Entity) -> bool {
-		let mut seen = HashSet::from([entity]);
-		let mut stack = vec![entity];
-		while let Some(entity) = stack.pop() {
-			if entity == holder {
-				return true;
-			}
+		self.is_within_any(
+			entity,
+			&|above| above == holder,
+			&mut HashMap::default(),
+		)
+	}
+
+	/// [`is_within`](Self::is_within) for any holder `is_holder` picks, `memo`
+	/// holding what was answered of each entity already, so asking of a whole
+	/// tree walks each of its entities once.
+	pub fn is_within_any(
+		&self,
+		entity: Entity,
+		is_holder: &impl Fn(Entity) -> bool,
+		memo: &mut HashMap<Entity, bool>,
+	) -> bool {
+		if let Some(within) = memo.get(&entity) {
+			return *within;
+		}
+		// a loop of portals is within what the rest of it is
+		memo.insert(entity, false);
+		let within = is_holder(entity) || {
 			let holders = self
 				.holders
 				.get(entity)
@@ -232,13 +251,14 @@ impl RenderTreeQuery<'_, '_> {
 				self.parents.get(entity).ok(),
 				self.attributes.get(entity).ok(),
 			);
-			for above in holders.iter().copied().chain(parent) {
-				if seen.insert(above) {
-					stack.push(above);
-				}
-			}
-		}
-		false
+			holders
+				.iter()
+				.copied()
+				.chain(parent)
+				.any(|above| self.is_within_any(above, is_holder, memo))
+		};
+		memo.insert(entity, within);
+		within
 	}
 
 	/// `entity` and its visual ancestors, innermost first, each hop through

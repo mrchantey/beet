@@ -259,6 +259,13 @@ A page puts its user's part in a group in reach with three controls, drawn alike
 
 Changing who is in a group is done as the group. Pressing "Invite or take out" has the group's host ask first whether the page may, which a site declares with `<AtprotoSignInRoutes members=true/>`. The user stays signed in as themselves, and the page can then change the group's members and nothing else of its, no further than their own role lets them, until they say they are done or sign out. Someone who never looked for an invitation has nowhere to receive one, so is let in at once where the group's host allows it. Someone taken out stops reading and changing what the group shares within five minutes, and keeps what they copied before.
 
+A list for a few people needs no group. A package declaring the collection below keeps who is in it among its own records: the account the package is of lets people in, or whoever `create` names, and everyone listed is one of its `members`. `<GroupMembers manage=true/>` shows and changes that list the same way, with nobody to ask first, and somebody taken out is out at once.
+
+```html
+<Collection name="org.beet.core.packageMember" owner="package"
+	read="members" create="role:admin" delete="role:admin"/>
+```
+
 What a group's members write is moderated from the same pages. `<ReportControl/>` inside a record reports it to the group's moderators, for one of the reasons they take and the rule it breaks, who alone learn who reported it. `<ModerationQueue/>` shows what waits to a user signed in as the group, each member of it by the roles they hold there, and takes it down, puts it back or puts its author out, and a site holding one asks for that with `<AtprotoSignInRoutes moderation=true/>`. Something taken down is gone from every list but its author's and the moderators' own, where `<ModerationLabels/>` says so and lets its author ask for another look, and `<ModerationNotices/>` shows someone what was done about them and theirs, after they were put out too.
 
 A record in a group's space is labeled by the group's own record beside it. A row the package keeps in its tables is labeled by another collection of the package's, which says whose rows it labels and which roles may:

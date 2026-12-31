@@ -196,11 +196,6 @@ impl ReachesHosts for YouTubeEmbed {
 	}
 }
 
-/// The picture and video are the ones its page's frontmatter names.
-impl ReachesHosts for FrontmatterHeader {
-	fn hosts(&self) -> ReachedHosts { ReachedHosts::Any }
-}
-
 #[cfg(all(test, feature = "compile", feature = "markdown"))]
 mod test {
 	use crate::prelude::*;

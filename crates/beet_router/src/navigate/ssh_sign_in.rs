@@ -1340,7 +1340,7 @@ mod test {
 					.iter()
 					.any(|err| {
 						err.to_string()
-							.contains("held by the package's members")
+							.contains("grants that to the package's members")
 					})
 					.then_some(())
 			})

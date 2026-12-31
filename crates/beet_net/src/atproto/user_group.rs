@@ -89,6 +89,7 @@ pub trait GroupAsk: 'static + Send + Sync + core::fmt::Debug + Clone {
 ///   in one
 /// - [`ReadRoster`], [`ManageGroup`], [`ChangeRoster`] and
 ///   [`StopManagingGroup`], who is in one, for a user whose role changes that
+/// - [`FindAccount`], who somebody is by the name a person types
 /// - [`ReadGroupTerms`], [`ReportToGroup`], [`AppealToGroup`],
 ///   [`ReadGroupNotices`] and [`ReadGroupLabels`], how one moderates what
 ///   they read and write

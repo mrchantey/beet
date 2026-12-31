@@ -602,6 +602,8 @@
 //!   `--branch-of` naming a post the mount's store does not list is refused,
 //!   as is `--branch-of` beside `--thread`. It opens with its parent's posts,
 //!   so creating a branch reads no seed, and its seed is its lineage root's.
+//!   A tool call answered only after the branch point is closed in the
+//!   branch with an output of its own, saying the answer is not known there.
 //!
 //! # Limits
 //!

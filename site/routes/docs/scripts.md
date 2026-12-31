@@ -12,7 +12,7 @@ A script adds behavior a scene has no words for, without recompiling anything. I
 
 ## A script is a scene
 
-A script is not a second kind of file. It is an entity carrying `RunScript`, its program its own text and every descendant's, so it is stored, shared, edited and versioned exactly as any other scene. A javascript document is one such entity with its source as its text. In markup it is HTML's own `<script>` marked `bx:run`, a script run by beet rather than by the browser on load, its body raw text by HTML's own rule and what it may reach a sibling spread:
+A script is not a second kind of file. It is an entity carrying `RunScript`, its program its own text and every descendant's, so it is stored, shared, edited and versioned exactly as any other scene. A javascript document is one such entity with its source as its text. In markup it is HTML's own `<script>` marked `bx:run`, a script run by beet rather than by a browser, so it works in a terminal and on a server as on a page, its body raw text by HTML's own rule and what it may reach a sibling spread:
 
 ```jsx
 <script bx:run {ScriptConfig{read:["com.example.guestbook#*"]}}>
@@ -20,7 +20,7 @@ A script is not a second kind of file. It is an entity carrying `RunScript`, its
 </script>
 ```
 
-A bare `<script>` is not one of these: it stays page content, run by the browser. A route that is a script is one tag:
+A route that is a script is one tag:
 
 ```jsx
 <ScriptRoute path="greet" script="'hello ' + (input.params.name ? input.params.name[0] : 'stranger')"/>
@@ -39,6 +39,14 @@ await world.insert(counter, 'com.example.guestbook#visits', (await world.get(cou
 ```
 
 `ScriptConfig` names what a script may read and write, by component name or by pattern, and the bridge enforces it rather than the script. A refused call arrives as an error where the call was made, so the script can catch it and carry on, and `world:false` withholds the world entirely, leaving a script that is provably a pure transform of its input. A script that never finishes is stopped at its time limit, ten seconds unless its config says otherwise. This is what lets a script be untrusted and useful at the same time, and why a script you did not write gets a shorter list.
+
+A script file is the exception, for the browser alone:
+
+```html
+<script src="/scripts/tree.js"></script>
+```
+
+It runs in the page itself and has all the page's access, its storage and its network included, so it is part of the package its author vouches for, and one of another site runs only where the package declares that site (`AllowedHosts`). Nothing else runs in a page. A document holding an inline `<script>`, an `onclick` or any other `on*` attribute, a `javascript:` address or a `srcdoc` doesn't compile, and the refusal says what to write instead. Every page is answered with a `Content-Security-Policy` saying the same to the browser, so one that arrived some other way, ie in a record, never runs either.
 
 A drawing is the plainest pure transform. A drawing script is a classic script defining one global, each call taking `input = { props, ...resources }` and answering text or files by path, with no knobs or defaults of its own. `<ScriptPicture/>` shows the svg one draws of the props of the document it sits in, redrawn as they change, and `<ScriptDerivation/>` writes the files the same script draws into its output folder, a folder of the package, so the logo a page shows and the logo the site publishes come from one file, and a page names a drawn file (`<InlineSvg src="assets/logo/page/logo-light.svg"/>`) before the first derive writes it. A named resource is read from where the declaration sits, so `ThemeTones` are the tones of the theme its subtree wears:
 
