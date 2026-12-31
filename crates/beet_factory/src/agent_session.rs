@@ -96,18 +96,14 @@ The board keeps its filter and grouping in the page's address.
 		)
 		.read(&report.package.name, &PackageVariant::Branch(report.branch))
 		.await?;
-		for warning in package
+		if let Some((document, reason)) = package
 			.body()
 			.try_get::<CompileWarnings>()?
-			.map(|warnings| warnings.0)
 			.unwrap_or_default()
+			.failed_documents()
+			.next()
 		{
-			if let CompileWarning::FailedDocument {
-				document, reason, ..
-			} = warning
-			{
-				bevybail!("{document}: {reason}");
-			}
+			bevybail!("{document}: {reason}");
 		}
 		let (path, scene) = package
 			.files()

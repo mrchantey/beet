@@ -448,11 +448,11 @@ mod test {
 			.await
 			.unwrap();
 		let linked = test_package::link(&mut world, &store).await;
+		world.global_mut().insert(store);
 		let root = spawn_syndication_router(&mut world, rsx! {
 			<SocialCards font="fonts/inter.ttf"/>
 		});
 		world.entity_mut(root).insert((
-			store,
 			linked,
 			Layout::document(fwd_path!("HeadLayout.bsx")),
 		));

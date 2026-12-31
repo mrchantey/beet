@@ -124,6 +124,19 @@ pub enum CompileWarning {
 }
 
 impl CompileWarnings {
+	/// Each document that failed to compile and why, whether or not its last
+	/// good version stands in for it.
+	pub fn failed_documents(
+		&self,
+	) -> impl Iterator<Item = (&FwdPath, &SmolStr)> {
+		self.0.iter().filter_map(|warning| match warning {
+			CompileWarning::FailedDocument {
+				document, reason, ..
+			} => Some((document, reason)),
+			_ => None,
+		})
+	}
+
 	/// Why the document at `path` failed to compile and the source standing
 	/// in for it, `None` where it compiled.
 	pub fn failed_document(

@@ -142,9 +142,11 @@ impl ProjectActor {
 			.flatten()
 			.unwrap_or_default();
 		Self {
-			name: meta.title.map(SmolStr::from).unwrap_or_else(|| {
-				path.clone().with_extension("").as_str().into()
-			}),
+			name: meta
+				.title
+				.or_else(|| path.file_title())
+				.map(SmolStr::from)
+				.unwrap_or_else(|| path.as_str().into()),
 			picture: meta.image_url,
 		}
 	}
@@ -182,13 +184,11 @@ impl Failures {
 			Err(err) => (default(), Some(err.to_string().into())),
 		};
 		let mut reasons = BTreeMap::<FwdPath, Vec<SmolStr>>::new();
-		for warning in warnings.0 {
-			if let CompileWarning::FailedDocument {
-				document, reason, ..
-			} = warning
-			{
-				reasons.entry(document).or_default().push(reason);
-			}
+		for (document, reason) in warnings.failed_documents() {
+			reasons
+				.entry(document.clone())
+				.or_default()
+				.push(reason.clone());
 		}
 		Self { reasons, unread }
 	}
@@ -206,7 +206,8 @@ impl Failures {
 	}
 
 	/// What is wrong with naming the document at `assignee`, which declares
-	/// no actor, the page standing in for a failed one declaring nothing.
+	/// no actor: a failed one that never compiled is a page naming the
+	/// refusal, which declares nothing.
 	fn no_actor(&self, assignee: FwdPath) -> IssueFault {
 		match self.reasons.contains_key(&assignee) {
 			true => IssueFault::AssigneeNotCompiled { assignee },
@@ -215,7 +216,8 @@ impl Failures {
 	}
 
 	/// What is wrong with a document declaring no issue where which failed is
-	/// not known, since the page standing in for a failed one declares nothing.
+	/// not known: one that never compiled is a page naming the refusal, which
+	/// declares nothing.
 	fn unknown(&self) -> Option<IssueFault> {
 		self.unread.as_ref().map(|reason| IssueFault::Unread {
 			reason: format!(
@@ -383,7 +385,7 @@ mod test {
 			.assignee(project.named("issues/untitled.md"))
 			.unwrap()
 			.name
-			.xpect_eq("actors/bo");
+			.xpect_eq("Bo");
 		project
 			.faults("issues/mistaken.md")
 			.xpect_eq("`assignee` names notes.md, which is no actor");

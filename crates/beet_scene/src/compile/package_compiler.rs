@@ -4441,14 +4441,8 @@ pub(super) mod test {
 			.body()
 			.get::<CompileWarnings>()
 			.unwrap()
-			.0
-			.into_iter()
-			.find_map(|warning| match warning {
-				CompileWarning::FailedDocument {
-					document, reason, ..
-				} if document.as_str() == path => Some(reason.to_string()),
-				_ => None,
-			})
+			.failed_document(&FwdPath::new(path).unwrap())
+			.map(|(reason, _)| reason.to_string())
 			.unwrap_or_else(|| panic!("`{path}` compiled"))
 	}
 
