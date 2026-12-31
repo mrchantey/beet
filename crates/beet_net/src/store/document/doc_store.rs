@@ -209,6 +209,7 @@ impl DocStore {
 		&self,
 		document: &LoadedDocument<impl Sized>,
 	) -> Result<C> {
+		self.check(DocVerb::Read, document.path())?;
 		let place = self.document(document.path());
 		let mut record = document.record().clone();
 		if !record.contains(&C::DEF)?
