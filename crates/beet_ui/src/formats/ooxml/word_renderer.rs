@@ -1,5 +1,6 @@
 //! [`WordRenderer`], any document written as a Word file, by the
 //! [module docs](super)' Word mapping.
+use super::core_properties::CoreProperties;
 use super::office_picture::*;
 use super::office_style::*;
 use super::word_parser::WordHighlight;
@@ -334,7 +335,7 @@ impl WordRenderer {
 		write.write_document(&document)?;
 		let mut package = write.package;
 		if let Some(meta) = world.entity(root).get::<DocMeta>() {
-			meta.write_package(&mut package);
+			CoreProperties(meta.clone()).write_package(&mut package);
 		}
 		package.to_bytes()
 	}

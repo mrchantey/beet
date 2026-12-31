@@ -22,22 +22,13 @@ use beet_core::prelude::*;
 #[cfg(feature = "scene")]
 use beet_scene::prelude::*;
 
-/// Installs the document formats, a document's metadata ([`DocMetaPlugin`]) and
+/// Installs the document formats, a page's metadata ([`PageMetaPlugin`]) and
 /// the [`PostParseTree`] schedule for on-demand runs.
 ///
 /// Does not add the schedule to the main schedule order, see the module docs.
 /// A realtime runtime adds [`RealtimeParsePlugin`] for per-frame repaint.
 #[derive(Default)]
 pub struct ParsePlugin;
-
-impl ParsePlugin {
-	/// The base formats, declaring [`DocMeta`], for a caller with no `App`, ie a
-	/// test reading frontmatter.
-	#[cfg(feature = "scene")]
-	pub fn parsers() -> DocParsers {
-		ScenePlugin::parsers().with_metadata_type(DocMeta::short_type_path())
-	}
-}
 
 impl Plugin for ParsePlugin {
 	fn build(&self, app: &mut App) {
@@ -53,44 +44,30 @@ impl Plugin for ParsePlugin {
 		);
 		#[cfg(feature = "scene")]
 		app.install_types::<ScenePlugin>();
-		app.install_types::<DocMetaPlugin>();
+		app.install_types::<PageMetaPlugin>();
 	}
 }
 
-/// Registers the metadata a document declares of itself, its route, its span,
-/// its folder and whoever it describes, in frontmatter or on its root.
+/// Registers the metadata a page declares beside its [`DocMeta`], its route and
+/// its folder, in frontmatter or on its root, and how a listing orders and
+/// filters by it.
 #[derive(Default)]
-pub struct DocMetaPlugin;
+pub struct PageMetaPlugin;
 
-impl Plugin for DocMetaPlugin {
+impl Plugin for PageMetaPlugin {
 	fn build(&self, app: &mut App) {
-		// a document's unsectioned metadata is its `DocMeta`
-		#[cfg(feature = "scene")]
-		app.world_mut()
-			.get_resource_or_init::<DocParsers>()
-			.set_metadata_type(DocMeta::short_type_path());
-		app.register_type::<DocMeta>()
+		app.install_types::<DocMetaPlugin>()
 			.register_type::<RouteMeta>()
-			.register_type::<DateRange>()
-			.register_type::<Actor>()
-			.register_type::<AtprotoIdentity>()
+			.register_type::<DraftPolicy>()
+			.init_resource::<DraftPolicy>()
 			.register_type::<FolderMeta>()
 			.register_type::<FrontmatterBody>()
 			.register_type::<InlineBlob>();
-		// `beet_core`'s, which cannot name frontmatter
-		#[cfg(feature = "scene")]
-		app.register_type_data::<DateRange, ReflectFrontmatter>()
-			.register_type_data::<Actor, ReflectFrontmatter>()
-			.register_type_data::<AtprotoIdentity, ReflectFrontmatter>();
-		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// how a listing is ordered, ie `sort="order desc"`
 		app.register_type::<SortOrder>()
 			.register_type::<EntryFilter>();
 		LiteralParser::register::<SortOrder>(SortOrder::literal_parser());
 		LiteralParser::register::<EntryFilter>(EntryFilter::literal_parser());
-		// the limits and vocabulary `beet check` holds every page's metadata to
-		app.register_type::<DocMetaRules>()
-			.register_type::<TextLimit>();
 	}
 }
 
@@ -200,8 +177,7 @@ mod test {
 	#[cfg(feature = "scene")]
 	#[beet_core::test]
 	fn text_fallback_reads_markdown_frontmatter() {
-		let mut parsers = DocParsers::default()
-			.with_metadata_type(DocMeta::short_type_path());
+		let mut parsers = DocParsers::default();
 		parsers.register(PlainTextParser::default());
 		parsers
 			.root_components(

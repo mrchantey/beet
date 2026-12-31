@@ -2,7 +2,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_ui::prelude::*;
 
 /// `site.standard.document`: one published post, its metadata, the forms of
 /// its body a reader can render without visiting the site, and the
@@ -192,7 +191,6 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_ui::prelude::*;
 
 	/// The listed pages beneath the fixture site's `blog` route, through the
 	/// walk the syndication routes share.

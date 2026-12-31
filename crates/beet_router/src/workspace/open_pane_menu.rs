@@ -33,14 +33,14 @@ impl PaneRouteQuery<'_, '_> {
 
 	/// Whether a workspace offers `node`: an opener that is listed, or a page a
 	/// user browses to that takes no param.
-	fn offers(&self, node: &ActionNode, is_prod: bool) -> bool {
-		let Ok((meta, _, is_opener)) = self.routes.get(node.entity) else {
+	fn offers(&self, node: &ActionNode, filter: PageFilter) -> bool {
+		let Ok((meta, doc, is_opener)) = self.routes.get(node.entity) else {
 			return false;
 		};
-		(is_opener && meta.is_none_or(RouteMeta::is_listed))
+		(is_opener && RouteMeta::is_listed(meta, doc))
 			|| (node.is_scene()
-				&& node.is_public_page(meta, is_prod)
-				&& meta.is_none_or(|meta| meta.is_browsable(is_prod)))
+				&& node.is_public_page(doc, filter)
+				&& filter.browses(meta, doc))
 	}
 
 	/// Where `node` is listed: what starts something first, then by the order
@@ -66,8 +66,9 @@ pub fn OpenPaneMenu(
 	stack: Res<RequestContextStack>,
 	trees: Query<&RouteTree>,
 	routes: PaneRouteQuery,
+	drafts: Res<DraftPolicy>,
 ) -> impl Bundle {
-	let is_prod = BootstrapConfig::get().is_prod();
+	let filter = PageFilter::of_process(*drafts);
 	let mut nodes = stack
 		.try_current()
 		.and_then(|cx| Some((cx, trees.get(cx.router()).ok()?)))
@@ -75,7 +76,7 @@ pub fn OpenPaneMenu(
 			tree.flatten_nodes()
 				.into_iter()
 				.filter(|node| {
-					node.entity != cx.route() && routes.offers(node, is_prod)
+					node.entity != cx.route() && routes.offers(node, filter)
 				})
 				.collect::<Vec<_>>()
 		})

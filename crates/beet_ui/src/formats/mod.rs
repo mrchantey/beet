@@ -19,7 +19,7 @@
 //! - [`ooxml`]: Word files, workbooks and slide decks, read and written.
 //! - `syntax_highlighting`: a code sample's tokens, as style.
 //!
-//! [`DocMeta`]: crate::prelude::DocMeta
+//! [`DocMeta`]: beet_core::prelude::DocMeta
 //! [`PostParseTree`]: beet_core::prelude::PostParseTree
 #[cfg(feature = "scene")]
 mod bsx;

@@ -856,7 +856,6 @@ impl DiffSide {
 		root: Entity,
 		render: &PageRender,
 	) -> Result<BTreeMap<FwdPath, CharcellView>> {
-		let is_prod = BootstrapConfig::get().is_prod();
 		let (router, paths) = world
 			.with(move |world: &mut World| -> Result<_> {
 				let router = world
@@ -864,8 +863,7 @@ impl DiffSide {
 						find_router,
 						root,
 					)??;
-				let paths =
-					RouteTree::of(world, root)?.public_pages(world, is_prod);
+				let paths = RouteTree::of(world, root)?.public_pages(world);
 				(router, paths).xok()
 			})
 			.await?;

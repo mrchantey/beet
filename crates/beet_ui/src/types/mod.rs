@@ -1,10 +1,10 @@
 // the basic markup-node types moved to `beet_core::types::element`; re-export so
 // `beet_ui::prelude::*` (renderers, widgets, the macro lowering) resolves them.
 pub use beet_core::types::element::*;
-mod doc_meta;
-pub use doc_meta::*;
 mod route_meta;
 pub use route_meta::*;
+mod page_filter;
+pub use page_filter::*;
 mod folder_meta;
 pub use folder_meta::*;
 mod frontmatter_body;

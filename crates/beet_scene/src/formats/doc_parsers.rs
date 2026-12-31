@@ -107,16 +107,12 @@ impl Default for DocParsers {
 			parsers: default(),
 			types: default(),
 			def_ids: default(),
-			metadata_type: ReflectName::new(Self::METADATA_TYPE),
+			metadata_type: ReflectName::new(DocMeta::short_type_path()),
 		}
 	}
 }
 
 impl DocParsers {
-	/// What unsectioned metadata declares until a plugin names its own
-	/// component: a name nothing registers, so it is held with its values.
-	pub const METADATA_TYPE: &'static str = "Metadata";
-
 	/// Register `parser`, answering its media types ahead of any parser
 	/// registered before it.
 	pub fn register(&mut self, parser: impl DocParser) -> &mut Self {
@@ -149,7 +145,7 @@ impl DocParsers {
 
 	/// The component a document's unsectioned metadata declares, ie a
 	/// markdown page's frontmatter keys:
-	/// [`METADATA_TYPE`](Self::METADATA_TYPE) until a plugin names one. Named
+	/// [`DocMeta`] until a plugin names its own. Named
 	/// as markup writes it, its short type path, so a lowering with no type
 	/// registered holds it by that name and never by a type path.
 	pub fn metadata_type(&self) -> &ReflectName { &self.metadata_type }
@@ -294,7 +290,7 @@ impl DocParsers {
 
 	/// The components `bytes`, the document at `path` of its package where it
 	/// has one, declares at its root, ie a markdown
-	/// page's frontmatter or a BSX page's root spreads: its first entity's
+	/// page's frontmatter or a BSX page's root spreads
 	/// ([`EntityBody::declarations`]).
 	///
 	/// Nothing is spawned, so a route scan knows a page's title, order and
@@ -307,16 +303,17 @@ impl DocParsers {
 		path: Option<&FwdPath>,
 	) -> Result<EntityBody> {
 		match self.choose(bytes.media_type()) {
-			Ok(parser) => parser
-				.parse(bytes, self, None)
-				.map_err(|error| error.locate(bytes, path))?
-				.body
-				.entities
-				.into_iter()
-				.next()
-				.map(|(_, root)| root.declarations())
-				.unwrap_or_default()
-				.xok(),
+			Ok(parser) => {
+				let body = parser
+					.parse(bytes, self, None)
+					.map_err(|error| error.locate(bytes, path))?
+					.body;
+				SceneMetaHoist::root(&body)
+					.and_then(|root| body.entities.get(root))
+					.map(EntityBody::declarations)
+					.unwrap_or_default()
+					.xok()
+			}
 			Err(_) => EntityBody::default().xok(),
 		}
 	}

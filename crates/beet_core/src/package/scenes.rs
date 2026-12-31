@@ -113,7 +113,9 @@ pub struct Preload;
 /// [`ImportKind::Lazy`] edge, out of every load set, so what the referenced
 /// document needs never reaches the page holding the reference. Registered
 /// as `#[reflect(LazyReferences)]`, or by
-/// `app.register_type_data::<T, ReflectLazyReferences>()`.
+/// `app.register_type_data::<T, ReflectLazyReferences>()`. A
+/// [frontmatter](ReflectFrontmatter) component's references are lazy without
+/// it.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ReflectLazyReferences;
 

@@ -13,7 +13,7 @@
 //! One frame on every card, so every preview of a site is recognisable in a
 //! feed before it is read: the light `Background` tone, a `Primary` band along
 //! the foot, the title in the font's bold (at most three lines, ellipsized),
-//! the page's [`DocMeta::credit_line`](beet_ui::prelude::DocMeta::credit_line)
+//! the page's [`DocMeta::credit_line`](beet_core::prelude::DocMeta::credit_line)
 //! as an eyebrow in the `Primary` tone (a page with neither author nor date
 //! wears none, a folder's index no date, and one too long for a line breaks
 //! between its authors and its date), the description in the `OnSurfaceVariant` tone (filling the room
@@ -38,7 +38,7 @@
 //!
 //! # The media
 //!
-//! [`DocMeta::social_image_url`](beet_ui::prelude::DocMeta::social_image_url):
+//! [`DocMeta::social_image_url`](beet_core::prelude::DocMeta::social_image_url):
 //! the page's own image, else its video's poster. A site-rooted image
 //! (`/assets/..`) is read from the store the cards are derived in, at the path
 //! `{AssetsFolder}` serves it from, a page-relative one resolved against the

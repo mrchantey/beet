@@ -357,16 +357,16 @@
 //!
 //! [`DocParser`]: beet_scene::prelude::DocParser
 //! [`DocRenderer`]: crate::prelude::DocRenderer
-//! [`DocMeta`]: crate::prelude::DocMeta
+//! [`DocMeta`]: beet_core::prelude::DocMeta
 //! [`BsxParseConfig::xml`]: beet_core::prelude::BsxParseConfig::xml
 //! [`BsxElement`]: beet_core::prelude::BsxElement
 //! [`html_ext::escape_xml_text`]: beet_core::prelude::html_ext::escape_xml_text
 //! [`html_ext::escape_xml_attribute`]: beet_core::prelude::html_ext::escape_xml_attribute
 //! [`Element`]: beet_core::prelude::Element
 //! [`Value`]: beet_core::prelude::Value
+mod core_properties;
 mod deck_parser;
 mod deck_renderer;
-mod doc_meta_properties;
 mod namespace;
 mod office_picture;
 mod office_style;

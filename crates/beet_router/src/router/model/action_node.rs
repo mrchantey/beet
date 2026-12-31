@@ -94,31 +94,31 @@ impl ActionNode {
 	}
 
 	/// Whether this node is a page the public may reach: a [`PageRoute`] at a
-	/// fully static path answering `GET`, and not a draft in a production
-	/// build.
+	/// fully static path answering `GET`, and not a draft where `filter`
+	/// hides them.
 	///
 	/// The ONE visibility predicate a sitemap, a feed, a search index and the
 	/// pdf export share, so a site never prints a page it does not list.
 	/// [`Unlisted`](beet_ui::prelude::RouteVisibility::Unlisted) pages pass
 	/// here, since they serve like any other, and each syndication route
-	/// drops them itself with [`RouteMeta::is_listed`].
+	/// drops them itself with
+	/// [`RouteMeta::is_listed`](beet_ui::prelude::RouteMeta::is_listed).
 	///
 	/// [`PageRoute`]: crate::prelude::PageRoute
 	// Takes the metadata rather than reading it, so the same predicate serves a
 	// `&World` caller (the pdf export) and a `Query` one (the syndication
-	// routes). std-only: `RouteMeta` is a beet_ui type, and a no_std router has
+	// routes). std-only: `PageFilter` is a beet_ui type, and a no_std router has
 	// no scene pipeline to render a page with.
 	#[cfg(feature = "std")]
 	pub fn is_public_page(
 		&self,
-		meta: Option<&beet_ui::prelude::RouteMeta>,
-		is_prod: bool,
+		doc: Option<&DocMeta>,
+		filter: beet_ui::prelude::PageFilter,
 	) -> bool {
-		use beet_ui::prelude::RouteMeta;
 		self.is_page_route
 			&& self.path.is_static()
 			&& !self.method.is_some_and(|method| method != HttpMethod::Get)
-			&& !(is_prod && meta.is_some_and(RouteMeta::is_draft))
+			&& filter.serves(doc)
 	}
 
 	/// Set what this node's [`PathPattern`] captures from the request's path

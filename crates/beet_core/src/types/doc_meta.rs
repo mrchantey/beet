@@ -1,17 +1,9 @@
 //! Document metadata, declared by markdown frontmatter, a BSX root spread or
 //! an Office file's core properties.
 //!
-//! [`DocMeta`] is inserted on a document's root entity, hoisted there by
-//! whichever scan read the document (see
-//! [`EntityBody::declarations`](beet_core::prelude::EntityBody::declarations)). Its
-//! `title`/`description` override the
-//! [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) defaults in the document
-//! [`Head`](crate::prelude::Head), and its `created` and `authors` are read by
-//! the entry a generated index renders for it. Where the document serves and
-//! how it is listed is [`RouteMeta`](crate::prelude::RouteMeta)'s.
-//!
-//! It lives here rather than in the router because it is DOCUMENT metadata; the
-//! router is one consumer of it, as the head widgets are.
+//! [`DocMeta`] sits on a document's root entity, whoever reads the document: a
+//! page's head, a listing's card, a thread, a board. Where a document serves
+//! and how it is listed is `beet_ui`'s `RouteMeta`.
 //!
 //! # Metadata rules
 //!
@@ -42,28 +34,44 @@
 //! [`DocMeta::validate`] checks a page against them; `beet check` raises each
 //! [`DocMetaViolation`] as a diagnostic on the page that authored it.
 
-use beet_core::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::ReflectFrontmatter;
+use crate::prelude::*;
+
+/// Registers what a document declares of itself, its [`DocMeta`], its
+/// [`DateRange`] and the [`Actor`] it describes, and the [`DocMetaRules`] a
+/// check holds it to.
+#[derive(Default)]
+pub struct DocMetaPlugin;
+
+impl Plugin for DocMetaPlugin {
+	fn build(&self, app: &mut App) {
+		app.register_type::<DocMeta>()
+			.register_type::<DateRange>()
+			.register_type::<Actor>()
+			.register_type::<AtprotoIdentity>()
+			.register_type::<DocMetaRules>()
+			.register_type::<TextLimit>();
+		LiteralParser::register::<DateRange>(DateRange::literal_parser());
+	}
+}
 
 /// General document metadata: a blog post's, a docs page's, a Word file's.
 ///
 /// Flat by design: every field is a frontmatter key by the same name, so a
 /// document's authored surface maps onto the component 1:1 through reflection
-/// with no hand-written mapping. It is the registry's metadata type
-/// (`DocParsers::metadata_type`), so its keys are written unsectioned; a route's own keys sit in a `[RouteMeta]`
-/// table (see [`RouteMeta`](crate::prelude::RouteMeta)).
+/// with no hand-written mapping. It is what a document's unsectioned keys
+/// declare (`DocParsers::metadata_type`), any other component a table of its
+/// own, ie `[RouteMeta]`.
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, LexiconDef,
 )]
 #[reflect(Component, Default, LexiconDef)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 // read field by field, as authored: no `ReflectDeserialize`
-#[cfg_attr(feature = "scene", reflect(Frontmatter))]
+#[cfg_attr(feature = "serde", reflect(Frontmatter))]
 pub struct DocMeta {
-	/// Document title; overrides the package title in the document `Head`.
+	/// Document title; overrides the package title in a page's head.
 	pub title: Option<String>,
-	/// Document description; overrides the package description in the `Head`.
+	/// Document description; overrides the package description in a page's head.
 	pub description: Option<String>,
 	/// When the page was published, at the precision its author knows it.
 	///
@@ -93,6 +101,11 @@ pub struct DocMeta {
 	/// Authored as a list, ie `labels = ["graphic-media"]`.
 	#[cfg_attr(feature = "serde", serde(default))]
 	pub labels: Vec<SmolStr>,
+	/// Whether the document is unfinished. A production process hides it
+	/// wherever documents are served or listed, unless its package asks for
+	/// drafts, and no syndicated listing names it anywhere.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub draft: bool,
 	/// The page's thumbnail / social card image.
 	pub image_url: Option<Url>,
 	/// The page's companion video, eg the YouTube watch url a post embeds.
@@ -107,7 +120,7 @@ pub struct DocMeta {
 /// whose reasons are the module docs' metadata rules.
 ///
 /// A reflected resource, so a site declares its vocabulary in markup like
-/// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig), ie
+/// [`RuntimeConfig`], ie
 /// `<DocMetaRules tags=["ecs", "web"]/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Resource, Reflect)]
 #[reflect(Resource, Default)]
@@ -275,51 +288,14 @@ impl DocMeta {
 	}
 }
 
-#[cfg(all(test, feature = "scene"))]
+#[cfg(test)]
 mod test {
 	use super::*;
-	use crate::prelude::*;
-	use beet_scene::prelude::*;
-
-	/// Resolve a frontmatter block exactly as a scan does: lower it to root
-	/// components, then reflect-build this one out of them.
-	fn parse(content: &str, media_type: MediaType) -> DocMeta {
-		Frontmatter::parse(content, media_type)
-			.unwrap()
-			.get::<DocMeta>(&DocParsers::of(&ParsePlugin::world()))
-			.unwrap()
-			.unwrap_or_default()
-	}
-
-	/// A `YYYY-MM-DD` string coerces to the day it names, the rule a BSX
-	/// spread gets for free and frontmatter used to hand-roll.
-	#[beet_core::test]
-	fn frontmatter_reads_article_keys() {
-		let meta = parse(
-			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"Beet Lover\", \"Ada Lovelace\"]\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]",
-			MediaType::Toml,
-		);
-		meta.tags
-			.xpect_eq(vec![SmolStr::new("bevy"), SmolStr::new("web")]);
-		meta.labels.xpect_eq(vec![SmolStr::new("graphic-media")]);
-		meta.created.unwrap().format_long().xpect_eq("11 July 2025");
-		// the freshness date a sitemap and a feed read, falling back to `created`
-		meta.last_modified()
-			.unwrap()
-			.to_string()
-			.xpect_eq("2025-08-01");
-		meta.authors
-			.xpect_eq(vec![SmolStr::new("Beet Lover"), "Ada Lovelace".into()]);
-		meta.video_url
-			.unwrap()
-			.to_string()
-			.xpect_eq("https://youtu.be/7koepBSRoUI");
-	}
 
 	/// The social card falls back to the companion video's poster frame, so a
 	/// video post previews without any `image_url` frontmatter, and a video
 	/// hosted elsewhere derives nothing.
-	#[beet_core::test]
+	#[crate::test]
 	fn derives_the_social_card_from_a_video() {
 		let card = |video_url: &str| {
 			DocMeta {
@@ -362,7 +338,7 @@ mod test {
 		.xpect_eq("/assets/card.png");
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn validates_against_rules() {
 		let rules = DocMetaRules {
 			tags: vec!["ecs".into(), "local-first".into()],
@@ -411,7 +387,7 @@ mod test {
 
 	/// The credit line joins whatever the page declares, so a page with only
 	/// one half wears no dangling separator.
-	#[beet_core::test]
+	#[crate::test]
 	fn joins_the_credit_line() {
 		let meta = DocMeta {
 			created: PrecisionDate::parse("2025-07-11").ok(),
@@ -436,11 +412,5 @@ mod test {
 		.unwrap()
 		.xpect_eq("BEET LOVER, ADA LOVELACE");
 		DocMeta::default().credit_line().xpect_none();
-	}
-
-	#[beet_core::test]
-	fn defaults_when_empty() {
-		let meta = parse("", MediaType::Yaml);
-		meta.xpect_eq(DocMeta::default());
 	}
 }

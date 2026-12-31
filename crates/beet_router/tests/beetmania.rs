@@ -8,7 +8,6 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
 use beet_scene::prelude::*;
-use beet_ui::prelude::*;
 
 const MAIN_BSX: &str = r#"
 <!-- the whole site: middleware as spreads, routes discovered from disk,

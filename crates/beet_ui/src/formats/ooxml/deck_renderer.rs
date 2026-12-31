@@ -1,5 +1,6 @@
 //! [`DeckRenderer`], a tree written as a slide deck, by the
 //! [module docs](super)' deck mapping.
+use super::core_properties::CoreProperties;
 use super::office_picture::*;
 use super::office_style::*;
 use super::xml_part::XmlPart;
@@ -212,7 +213,7 @@ impl DeckRenderer {
 		write.write_deck(&slides)?;
 		let mut package = write.package;
 		if let Some(meta) = world.entity(root).get::<DocMeta>() {
-			meta.write_package(&mut package);
+			CoreProperties(meta.clone()).write_package(&mut package);
 		}
 		package.to_bytes()
 	}

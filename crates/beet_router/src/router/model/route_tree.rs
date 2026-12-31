@@ -336,17 +336,16 @@ impl RouteTree {
 
 	/// The paths of the public pages in this tree, in reading order: the
 	/// pages a sitemap lists, a pdf export prints and `beet render` sweeps
-	/// in a process of this stage ([`ActionNode::is_public_page`]).
+	/// in this process ([`ActionNode::is_public_page`]).
 	#[cfg(feature = "std")]
-	pub fn public_pages(&self, world: &World, is_prod: bool) -> Vec<FwdPath> {
+	pub fn public_pages(&self, world: &World) -> Vec<FwdPath> {
+		let filter = beet_ui::prelude::PageFilter::of(world);
 		self.flatten_nodes()
 			.into_iter()
 			.filter(|node| {
 				node.is_public_page(
-					world
-						.entity(node.entity)
-						.get::<beet_ui::prelude::RouteMeta>(),
-					is_prod,
+					world.entity(node.entity).get::<DocMeta>(),
+					filter,
 				)
 			})
 			.map(|node| node.path.annotated_path().clone())

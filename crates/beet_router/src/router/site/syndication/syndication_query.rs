@@ -101,6 +101,7 @@ pub(crate) struct SyndicationQuery<'w, 's> {
 	paths: Query<'w, 's, &'static PathPattern>,
 	metas: Query<'w, 's, &'static DocMeta>,
 	route_metas: Query<'w, 's, &'static RouteMeta>,
+	drafts: Res<'w, DraftPolicy>,
 	scene_pages: Query<'w, 's, &'static ScenePage>,
 	package: Res<'w, RuntimeConfig>,
 }
@@ -152,22 +153,21 @@ impl SyndicationQuery<'_, '_> {
 		// the syndication routes additionally drop every
 		// page that is not public, the unlisted (which serve but are
 		// advertised nowhere) and a draft in every build.
-		let is_prod = BootstrapConfig::get().is_prod();
+		let filter = PageFilter::of_process(*self.drafts);
 		tree.find_subtree(&root.segments())
 			.unwrap_or(tree)
 			.flatten_nodes()
 			.into_iter()
 			.filter_map(|node| {
-				let route_meta = self.route_metas.get(node.entity).ok();
-				(node.is_public_page(route_meta, is_prod)
-					&& route_meta.is_none_or(RouteMeta::is_listed))
+				let meta = self.metas.get(node.entity).ok();
+				(node.is_public_page(meta, filter)
+					&& RouteMeta::is_listed(
+						self.route_metas.get(node.entity).ok(),
+						meta,
+					))
 				.then(|| SyndicationPage {
 					path: node.path.annotated_path().clone(),
-					meta: self
-						.metas
-						.get(node.entity)
-						.cloned()
-						.unwrap_or_default(),
+					meta: meta.cloned().unwrap_or_default(),
 					route: node.entity,
 					document: self
 						.scene_pages
@@ -275,13 +275,10 @@ pub(crate) mod test_fixtures {
 						..default()
 					},)
 				),
-				page(
-					"blog/wip",
-					(post("Work In Progress", "2025-08-25"), RouteMeta {
-						visibility: RouteVisibility::Draft,
-						..default()
-					},)
-				),
+				page("blog/wip", DocMeta {
+					draft: true,
+					..post("Work In Progress", "2025-08-25")
+				}),
 			]))
 			.flush();
 		// the blog's index declares a publication, on its route alone as a

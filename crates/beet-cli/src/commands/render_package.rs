@@ -102,13 +102,10 @@ pub async fn RenderPackage(
 	let filter = route
 		.map(|glob| GlobFilter::default().with_include(&glob))
 		.unwrap_or_default();
-	let is_prod = BootstrapConfig::get().is_prod();
 	let paths = cx
 		.world()
 		.with(move |world: &mut World| -> Result<_> {
-			RouteTree::of(world, root)?
-				.public_pages(world, is_prod)
-				.xok()
+			RouteTree::of(world, root)?.public_pages(world).xok()
 		})
 		.await?
 		.into_iter()
@@ -260,9 +257,7 @@ mod test {
 			.iter(&world)
 			.next()
 			.unwrap();
-		let pages = RouteTree::of(&world, root)
-			.unwrap()
-			.public_pages(&world, false);
+		let pages = RouteTree::of(&world, root).unwrap().public_pages(&world);
 		written.lines().count().xpect_eq(pages.len());
 		for page in pages {
 			let name = match page.as_str() {
