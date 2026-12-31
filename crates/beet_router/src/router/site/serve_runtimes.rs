@@ -13,6 +13,15 @@ use beet_scene::prelude::*;
 /// package serves is a `404`, so a build sitting in `runtime/` is served only
 /// once declared.
 ///
+/// `/runtime/<name>` downloads a native runtime, the archive for the machine
+/// asking ([`Platform::of_machine`]): the one `machine` describes, else the
+/// one a browser says it runs on. Asked by neither, it answers the only one
+/// there is, or names them.
+///
+/// ```sh
+/// curl -fL "https://example.com/runtime/todo?machine=$(uname)-$(uname -m)" | tar xz
+/// ```
+///
 /// A runtime's files are read from the package's records like any other
 /// file ([`LinkedPackage::store`]), each hashed against the cid its record
 /// names, so a build altered since the package compiled is refused rather
@@ -70,6 +79,10 @@ pub(crate) async fn ServeRuntimesHandler(
 	/// package's own where absent.
 	#[param]
 	build: Option<SmolStr>,
+	/// The machine a native runtime is downloaded for, as `uname` describes
+	/// it, ie `Linux-x86_64`.
+	#[param]
+	machine: Option<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
 	let read = BlobRead::of(&cx.input);
@@ -113,7 +126,8 @@ pub(crate) async fn ServeRuntimesHandler(
 	let mut segments = path.as_str().split('/').skip(1);
 	let (Some(name), Some(platform)) = (segments.next(), segments.next())
 	else {
-		return Err(not_found());
+		return download(&linked, &path, machine.as_deref(), &cx.input)?
+			.ok_or_else(not_found);
 	};
 	let (Ok(name), Ok(platform)) =
 		(RuntimeName::parse(name), platform.parse::<Platform>())
@@ -127,6 +141,17 @@ pub(crate) async fn ServeRuntimesHandler(
 		return Err(not_found());
 	}
 	let store = shipper.store();
+	// an archive saved from a browser is named for what it holds
+	let named = |response: Response| match path
+		.as_str()
+		.ends_with(Platform::ARCHIVE)
+	{
+		true => response.with_header(
+			"content-disposition",
+			&format!("attachment; filename=\"{name}-{platform}.tar.gz\""),
+		),
+		false => response,
+	};
 	if let Some(worker) = workers.iter().find(|worker| {
 		runtime.platform == Platform::Browser
 			&& worker.runtime == runtime.name
@@ -142,13 +167,19 @@ pub(crate) async fn ServeRuntimesHandler(
 			.with_header("cache-control", "public, max-age=31536000, immutable")
 	};
 	match (build, held) {
-		(None, Some(_)) => serve_blob(&store, &path, read).await,
+		(None, Some(_)) => {
+			serve_blob(&store, &path, read).await?.xmap(named).xok()
+		}
 		(Some(build), Some(blob)) if blob.cid.as_str() == build => {
-			serve_blob(&store, &path, read).await?.xmap(immutable).xok()
+			serve_blob(&store, &path, read)
+				.await?
+				.xmap(named)
+				.xmap(immutable)
+				.xok()
 		}
 		(Some(build), _) => {
 			match earlier_build(&shipper, &path, &build, read).await? {
-				Some(response) => immutable(response).xok(),
+				Some(response) => response.xmap(named).xmap(immutable).xok(),
 				None => HttpError::new(
 					StatusCode::NOT_FOUND,
 					format!(
@@ -173,6 +204,89 @@ pub(crate) async fn ServeRuntimesHandler(
 		)
 		.into()),
 	}
+}
+
+/// Where the archive of the runtime at `path`, its folder's name alone, is for
+/// the machine asking, `None` where the package ships no native runtime of that
+/// name. Each asker's answer is its own, so no cache keeps it, and the build it
+/// names is kept for good.
+fn download(
+	linked: &LinkedPackage,
+	path: &FwdPath,
+	machine: Option<&str>,
+	request: &RequestParts,
+) -> Result<Option<Response>> {
+	let runtimes = linked
+		.package()
+		.body()
+		.try_get::<ExportRuntimes>()?
+		.unwrap_or_default()
+		.0
+		.into_iter()
+		.filter(|runtime| {
+			runtime.platform.is_native()
+				&& runtime.folder().parent().as_ref() == Some(path)
+		})
+		.collect::<Vec<_>>();
+	if runtimes.is_empty() {
+		return None.xok();
+	}
+	// only a browser says what it runs on unasked
+	let agent = request
+		.headers
+		.get::<header::UserAgent>()
+		.and_then(Result::ok)
+		.filter(|agent| agent.starts_with("Mozilla/"));
+	let machine = machine.map(str::to_string).or(agent);
+	let found = match &machine {
+		Some(machine) => Platform::of_machine(machine).and_then(|platform| {
+			runtimes.iter().find(|runtime| runtime.platform == platform)
+		}),
+		None if runtimes.len() == 1 => runtimes.first(),
+		None => None,
+	};
+	let Some(runtime) = found else {
+		let name = &runtimes[0].name;
+		let built = runtimes
+			.iter()
+			.map(|runtime| runtime.platform.as_str())
+			.collect::<Vec<_>>()
+			.join(", ");
+		let (status, message) = match machine {
+			Some(machine) => (
+				StatusCode::NOT_FOUND,
+				format!(
+					"`{name}` is built for {built}, and none of them is \
+					 `{machine}`"
+				),
+			),
+			None => (
+				StatusCode::BAD_REQUEST,
+				format!(
+					"`{name}` is built for {built}: say which machine is \
+					 asking, `?machine=$(uname)-$(uname -m)`"
+				),
+			),
+		};
+		return HttpError::new(status, message)
+			.into_response()
+			.xmap(CacheHeaders::never)
+			.xsome()
+			.xok();
+	};
+	let archive = runtime
+		.folder()
+		.join(&FwdPath::from_canonical(Platform::ARCHIVE));
+	let build = linked
+		.package()
+		.files()
+		.blob(&archive)
+		.map(|blob| format!("?build={}", blob.cid))
+		.unwrap_or_default();
+	Response::temporary_redirect(format!("/{archive}{build}"))
+		.xmap(CacheHeaders::never)
+		.xsome()
+		.xok()
 }
 
 /// The file at `path` as an earlier release of `shipper` shipped it, checked
@@ -282,6 +396,81 @@ pub(crate) mod test {
 		world
 			.entity_mut(router)
 			.exchange(Request::get("/runtime/beet-min/browser/main.wasm"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// A native runtime is downloaded by its name: the machine asking is told
+	/// where its own archive is, by what it says of itself or what its browser
+	/// does, and one it was not built for is told which there are.
+	#[beet_core::test]
+	async fn a_native_runtime_is_downloaded_by_name() {
+		let main = r#"<Package name="todo" version="0.1.0">
+			<Runtime name="todo-full" platform="linux-x64" features=["thread"]/>
+			<Runtime name="todo-full" platform="linux-arm64" features=["thread"]/>
+			<Runtime name="todo-server" platform="linux-x64" features=["net"]/>
+		</Package>
+		<Router><ServeRuntimes/></Router>"#;
+		let x64 = "runtime/todo-full/linux-x64/main.tar.gz";
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store =
+			test_package::store(&[("main.bsx", main), (x64, "x64 archive")])
+				.await;
+		let root = test_package::load(&mut world, &store).await;
+		let router = world
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				root,
+			)
+			.unwrap()
+			.unwrap();
+		let mut get = async |path: &str, agent: &str| {
+			world
+				.entity_mut(router)
+				.exchange(
+					Request::get(path)
+						.with_header("user-agent", agent),
+				)
+				.await
+		};
+		let location = |response: &Response| {
+			response.headers.get_raw("location").unwrap()[0].to_string()
+		};
+		// what `uname` says, and what a browser does
+		let built =
+			format!("/{x64}?build={}", Cid::raw(b"x64 archive").as_str());
+		for (path, agent) in [
+			("/runtime/todo-full?machine=Linux-x86_64", "curl/8.5.0"),
+			("/runtime/todo-full", "Mozilla/5.0 (X11; Linux x86_64)"),
+		] {
+			let response = get(path, agent).await;
+			location(&response).xpect_eq(built.as_str());
+			response.headers.get_raw("cache-control").unwrap()[0]
+				.to_string()
+				.xpect_contains("no-store");
+		}
+		// the archive is saved under the runtime's name
+		let response = get(&built, "curl/8.5.0").await;
+		response.headers.get_raw("content-disposition").unwrap()[0]
+			.to_string()
+			.xpect_contains("todo-full-linux-x64.tar.gz");
+		response.text().await.unwrap().xpect_eq("x64 archive");
+		// the only one there is, asked for by nobody in particular
+		get("/runtime/todo-server", "curl/8.5.0")
+			.await
+			.xmap(|response| location(&response))
+			.xpect_eq("/runtime/todo-server/linux-x64/main.tar.gz");
+		// and never one that would not run
+		let response = get("/runtime/todo-full", "curl/8.5.0").await;
+		response.status().xpect_eq(StatusCode::BAD_REQUEST);
+		response
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("linux-x64, linux-arm64")
+			.xpect_contains("uname");
+		get("/runtime/todo-server", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
 			.await
 			.status()
 			.xpect_eq(StatusCode::NOT_FOUND);
