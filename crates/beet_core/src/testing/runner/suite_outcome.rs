@@ -278,6 +278,53 @@ mod tests {
 			.xpect_true();
 	}
 
+	/// An error a task ends with fails the test that spawned it, whichever
+	/// thread polls the task: a worker's, or the test's own beneath its catch
+	/// scope.
+	#[crate::test]
+	async fn an_error_a_task_ends_with_fails_its_test() {
+		let escaped = async |spawn: fn(&mut World)| {
+			let test = test_ext::new_auto(move || {
+				register_test(TestCaseParams::new(), async move {
+					let mut world = AsyncPlugin::world();
+					spawn(&mut world);
+					AsyncRunner::settle_async_tasks(&mut world).await;
+					Ok::<(), String>(())
+				});
+				Ok(())
+			});
+			match test_runner_ext::run(None, test).await {
+				TestOutcome::Fail(TestFail::Escaped(escapes)) => {
+					escapes.iter().map(ToString::to_string).collect::<Vec<_>>()
+				}
+				outcome => panic!("expected an escape, got {outcome:?}"),
+			}
+		};
+		let spawns: [fn(&mut World); 3] = [
+			|world| {
+				world
+					.run_async(async |_| -> Result { bevybail!("lost pizza") });
+			},
+			|world| {
+				world.run_async_local(async |_| -> Result {
+					bevybail!("lost pizza")
+				});
+			},
+			// a task no error handler hears of
+			|world| {
+				world
+					.resource::<AsyncSpawner>()
+					.spawn_local(async { panic!("lost pizza") })
+					.detach();
+			},
+		];
+		for spawn in spawns {
+			let escapes = escaped(spawn).await;
+			escapes.len().xpect_eq(1);
+			escapes[0].xref().xpect_contains("lost pizza");
+		}
+	}
+
 	/// A test holding the runner's thread starves every test in flight, so
 	/// the starved one's timeout report names the test that held it.
 	#[crate::test]
