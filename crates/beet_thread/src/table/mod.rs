@@ -93,8 +93,10 @@
 //!
 //! - **Keys.** A `ThreadId` and a `PostId` are typed `Tid`s, so an id carries
 //!   its time and orders by it; a post's is minted after the newest post its
-//!   window knows. An `ActorId` is an rkey, by default the actor's name in
-//!   kebab-case, and two actors of one id in a scene are refused.
+//!   window knows. An `ActorId` is its document: a name in the thread's
+//!   `actors/`, by default the actor's own in kebab-case, or the path of one
+//!   its package holds, whom every thread calls the same. Two actors of one
+//!   id in a scene are refused.
 //!
 //! # Posts
 //!
@@ -585,8 +587,8 @@
 //! # Lineage
 //!
 //! Two relations between threads live on the [`Thread`], each naming a
-//! post by [`PostRef`] (`<thread id>/posts/<post id>`) and each set by an entry
-//! param:
+//! post by the path of its document in the package
+//! ([`Thread::post_path`]) and each set by an entry param:
 //!
 //! - **Spawned** (`--spawned-by`): started by the action of a post in another
 //!   thread, ie a delegate call, a loop's decision or an actor opening a
@@ -664,8 +666,6 @@ pub use choice::*;
 mod model_text;
 mod post_log;
 pub(crate) use model_text::ModelText;
-mod post_ref;
-pub use post_ref::*;
 mod session;
 mod window;
 pub use actor::*;

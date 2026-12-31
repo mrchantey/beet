@@ -178,7 +178,7 @@ mod test {
 	<Thread {(Sequence, MountThreadStore{path:"delegates"})}>
 		<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"review", arguments:{
 			document:"product",
-			spawned_by:"2222222222222/posts/2222222222223",
+			spawned_by:"threads/2222222222222/posts/2222222222223",
 		}}]}}>
 			<Router><RouteTool path="review"/></Router>
 		</Actor>
@@ -187,8 +187,8 @@ mod test {
 "#;
 
 	/// The post [`DELEGATE_THREAD`]'s call names.
-	fn delegating_post() -> PostRef {
-		PostRef::parse("2222222222222/posts/2222222222223").unwrap()
+	fn delegating_post() -> DocPath {
+		DocPath::parse("threads/2222222222222/posts/2222222222223").unwrap()
 	}
 
 	/// A thread with no person in it, whose behavior errors once entered.
@@ -531,13 +531,13 @@ mod test {
 	async fn each_request_joins_its_actors() {
 		let (mut app, router, store) = url_space().await;
 		let creator = delegating_post();
-		let second = PostRef::new(ThreadId::now(), PostId::now());
+		let second = Thread::new("Other").post_path(PostId::now()).unwrap();
 		for spawned_by in [&creator, &second] {
 			review(
 				&mut app,
 				router,
 				Request::get("review/product")
-					.with_param("spawned-by", &spawned_by.to_string()),
+					.with_param("spawned-by", spawned_by.as_str()),
 			)
 			.await
 			.0

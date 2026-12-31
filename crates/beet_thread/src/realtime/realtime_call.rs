@@ -46,9 +46,8 @@ pub(crate) struct RealtimeCall {
 	cancelled: HashSet<SmolStr>,
 	/// Each tool call running, by its call id.
 	tools: HashMap<SmolStr, ToolCall>,
-	/// Each delegate running, by its delegating post, and the posts of its
-	/// thread already forwarded.
-	delegates: HashMap<PostRef, HashSet<PostId>>,
+	/// Each delegate running, by the post of its call.
+	delegates: HashMap<PostId, RunningDelegate>,
 	/// The turn holding the call, under [`Respond::Provider`].
 	holder: Option<OnceValue<ResponseEnd>>,
 	/// The id the next ask takes.
@@ -181,6 +180,15 @@ struct Ask {
 	id: u64,
 	/// Signalled as the response ends; `None` once the turn asking is gone.
 	waiter: Option<OnceValue<ResponseEnd>>,
+}
+
+/// A delegate running for a tool call.
+struct RunningDelegate {
+	/// The path of the call's post, which the delegate's thread names as what
+	/// spawned it.
+	path: DocPath,
+	/// The posts of its thread already forwarded.
+	forwarded: HashSet<PostId>,
 }
 
 /// One response begun, settled once it has ended and each of its tool calls
@@ -1214,18 +1222,26 @@ impl RealtimeCall {
 			bevybail!("this agent names no delegate route");
 		}
 		let args = json_ext::from_str::<DelegateArgs>(call.arguments())?;
-		let thread = world.with_state::<ThreadRecordsQuery, _>(|query| {
-			query.thread_id(agent)
-		})?;
-		let delegating = PostRef::new(thread, call.post());
+		let delegating = world
+			.with_state::<(ThreadRecordsQuery, Query<&Thread>), _>(
+				|(query, threads)| {
+					threads
+						.get(query.thread_entity(agent)?)?
+						.post_path(call.post())
+				},
+			)?;
 		let mut request = Request::get(streamer.delegate.as_str())
 			.with_param("prompt", &args.prompt)
-			.with_param("spawned-by", &delegating.to_string());
+			.with_param("spawned-by", delegating.as_str());
 		if streamer.branch {
-			request = request.with_param("branch-of", &delegating.to_string());
+			request = request.with_param("branch-of", delegating.as_str());
 		}
+		let call_post = call.post();
 		if let Some(mut call) = world.get_mut::<Self>(agent) {
-			call.delegates.insert(delegating, default());
+			call.delegates.insert(call_post, RunningDelegate {
+				path: delegating,
+				forwarded: default(),
+			});
 		}
 		request.xok()
 	}
@@ -1261,8 +1277,7 @@ impl RealtimeCall {
 				);
 				let output = RealtimePriming::output_text(&post);
 				this.write(&mut *query.records_mut(agent)?, post, None);
-				this.delegates
-					.retain(|delegating, _| delegating.post() != call.post());
+				this.delegates.remove(&call.post());
 				this.send(RealtimeClientEvent::ItemCreate {
 					item: RealtimeItem::FunctionCallOutput { call_id, output },
 				});
@@ -1470,11 +1485,12 @@ pub(crate) fn forward_progress(
 	for mut call in calls.iter_mut().filter(|call| !call.delegates.is_empty()) {
 		let mut items = Vec::new();
 		for (entry, records) in windows.iter() {
-			let Some(forwarded) = entry
-				.params()
-				.spawned_by
-				.as_ref()
-				.and_then(|delegating| call.delegates.get_mut(delegating))
+			let Some(delegate) =
+				entry.params().spawned_by.as_ref().and_then(|delegating| {
+					call.delegates
+						.values_mut()
+						.find(|delegate| &delegate.path == delegating)
+				})
 			else {
 				continue;
 			};
@@ -1483,7 +1499,7 @@ pub(crate) fn forward_progress(
 					&& view.post.is::<PostText>()
 					&& view.post.status() == PostStatus::Completed
 			}) {
-				if forwarded.insert(view.post.id()) {
+				if delegate.forwarded.insert(view.post.id()) {
 					items.push(RealtimeItem::message(
 						RealtimeRole::User,
 						format!(
@@ -1768,7 +1784,7 @@ mod test {
 		// the delegate's thread records the delegating post
 		let window = window(app.world_mut());
 		let records = app.world().get::<ThreadRecords>(window).unwrap();
-		let thread = app.world().get::<Thread>(window).unwrap().id();
+		let thread = app.world().get::<Thread>(window).unwrap();
 		let delegating = records
 			.posts()
 			.iter()
@@ -1780,7 +1796,7 @@ mod test {
 		work[0]
 			.0
 			.spawned_by()
-			.xpect_eq(Some(&PostRef::new(thread, delegating)));
+			.xpect_eq(Some(&thread.post_path(delegating).unwrap()));
 		texts(&work[0].1)
 			.contains(&"write the report".to_string())
 			.xpect_true();

@@ -31,7 +31,7 @@ pub struct SessionOpened {
 	/// requesting the unit. A thread keeps its creator in
 	/// [`Thread::spawned_by`]; each join records its entry's cause here.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub spawned_by: Option<PostRef>,
+	pub spawned_by: Option<DocPath>,
 }
 
 impl PostContent for SessionOpened {

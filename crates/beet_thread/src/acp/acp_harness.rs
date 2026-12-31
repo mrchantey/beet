@@ -93,6 +93,9 @@ pub struct AcpHarness {
 	/// The session mode set once the session opens, ie `bypassPermissions`,
 	/// the harness's own where unset.
 	pub mode: Option<SmolStr>,
+	/// How long it has to end a turn it was told to cancel, before it is
+	/// replaced, 30 seconds by default.
+	pub cancel_wait: Duration,
 	/// This harness's own transport, replacing a process. `None` (the
 	/// default) starts [`command`](Self::command).
 	///
@@ -110,6 +113,7 @@ impl Default for AcpHarness {
 			args: default(),
 			cwd: None,
 			mode: None,
+			cancel_wait: Duration::from_secs(30),
 			transport: None,
 		}
 	}
@@ -124,9 +128,6 @@ impl DefaultAction<(), Outcome> for AcpHarness {
 /// The provider slug of every [`AcpHarness`]'s posts, its model slug the
 /// harness's adapter.
 const PROVIDER_SLUG: &str = "acp";
-/// How long a harness has to end a turn it was told to cancel, before it is
-/// replaced.
-const CANCEL_WAIT: Duration = Duration::from_secs(30);
 /// What a harness taking its turn again is prompted with, nobody having said
 /// anything since its own last word.
 const CARRY_ON: &str = "<system>Your turn was cut short, as what ran it stopped. A command you were running may or may not have finished. Carry on from where you were.</system>";
@@ -161,6 +162,12 @@ impl AcpHarness {
 		self
 	}
 
+	/// Wait `cancel_wait` for a cancelled turn to end.
+	pub fn with_cancel_wait(mut self, cancel_wait: Duration) -> Self {
+		self.cancel_wait = cancel_wait;
+		self
+	}
+
 	/// The adapter's name.
 	fn adapter(&self) -> &SmolStr {
 		self.adapter.as_ref().unwrap_or(&self.command)
@@ -174,7 +181,7 @@ impl AcpHarness {
 		caller: &AsyncEntity,
 	) -> Result<(AcpHarnessLink, bool)> {
 		if let Ok(link) = caller.get_cloned::<AcpHarnessLink>().await {
-			if link.settle().await && link.is_open() {
+			if link.settle(self.cancel_wait).await && link.is_open() {
 				return (link, false).xok();
 			}
 			caller.take::<AcpHarnessLink>().await?;
@@ -385,11 +392,11 @@ impl AcpHarnessLink {
 
 	/// Wait for the harness to end a turn it was told to cancel, dropping
 	/// what it said meanwhile, whose turn is closed. Answers whether it did,
-	/// within [`CANCEL_WAIT`].
-	async fn settle(&self) -> bool {
+	/// within `cancel_wait`.
+	async fn settle(&self, cancel_wait: Duration) -> bool {
 		let cancelled = self.cancelled.lock().unwrap().take();
 		if let Some(answered) = cancelled {
-			if async_ext::timeout(CANCEL_WAIT, answered.recv())
+			if async_ext::timeout(cancel_wait, answered.recv())
 				.await
 				.is_err()
 			{

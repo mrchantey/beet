@@ -1598,7 +1598,7 @@ mod test {
 	/// Two actors of one id in a scene are refused, naming both.
 	#[beet_core::test]
 	fn refuses_two_actors_of_one_id() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.spawn((Thread::default(), children![
 			(Actor::PERSON, DocMeta::titled("Ann")),
 			(

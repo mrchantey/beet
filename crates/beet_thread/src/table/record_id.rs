@@ -1,5 +1,6 @@
 //! The typed ids of thread records: [`ThreadId`] and [`PostId`], each a
-//! [`Tid`] so its text sorts as its time, and [`ActorId`], an [`Rkey`].
+//! [`Tid`] so its text sorts as its time, and [`ActorId`], whose document it
+//! is.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -98,9 +99,15 @@ tid_id!(
 	PostId
 );
 
-/// An actor's id within its thread, the [`ThreadActor`](crate::prelude::ThreadActor)
-/// row's key: an [`Rkey`], by
-/// default the actor's name in kebab-case ([`Self::from_name`]).
+/// Who an actor is, by their document: the name of one of its thread's own,
+/// an [`Rkey`] ie `coach`, or the path of one its package holds from the
+/// package's root, ie `/actors/coach.md`, so every thread it speaks in calls
+/// it the same.
+///
+/// The package's is rooted here to be told from a thread's own. A document
+/// names either by a [`DocPath`], as it names any other
+/// ([`Post`](crate::prelude::Post)'s authors,
+/// [`Participants`](crate::prelude::Participants)).
 #[derive(
 	Debug,
 	Clone,
@@ -109,37 +116,57 @@ tid_id!(
 	PartialOrd,
 	Ord,
 	Hash,
+	Reflect,
 	Serialize,
 	Deserialize,
-	Reflect,
 )]
-#[serde(transparent)]
+#[serde(try_from = "SmolStr", into = "SmolStr")]
 #[reflect(opaque)]
 #[reflect(Debug, PartialEq, Hash, Serialize, Deserialize)]
-pub struct ActorId(Rkey);
+pub struct ActorId(SmolStr);
 
 impl ActorId {
-	/// The rule an id keeps, an [`Rkey`]'s, see [`Rkey::check`].
+	/// The rule an id keeps: an [`Rkey`]'s, see [`Rkey::check`], or a rooted
+	/// path's.
 	pub const fn check(text: &str) -> Result<(), &'static str> {
-		Rkey::check(text)
+		match text.as_bytes() {
+			[b'/', _, ..] => match FwdPath::is_canonical(text.split_at(1).1) {
+				true => Ok(()),
+				false => Err("is no path of a package's document"),
+			},
+			_ => Rkey::check(text),
+		}
 	}
 
 	/// An id from text [`check`](Self::check) passed, see [`actor_id!`].
 	#[doc(hidden)]
 	pub const fn from_canonical(text: &'static str) -> Self {
-		Self(Rkey::from_canonical(text))
+		Self(SmolStr::new_static(text))
 	}
 
-	/// Parse an id, refusing anything an [`Rkey`] refuses.
+	/// Parse an id, refusing anything [`check`](Self::check) refuses.
 	///
 	/// ## Errors
 	///
-	/// Errors when the text is no rkey.
+	/// Errors when the text is neither an rkey nor a rooted path.
 	pub fn parse(text: &str) -> Result<Self> {
-		Rkey::parse(text)
-			.map_err(|err| bevyhow!("`{text}` is not an actor id: {err}"))?
-			.xmap(Self)
-			.xok()
+		match Self::check(text) {
+			Ok(()) => Self(text.into()).xok(),
+			Err(reason) => bevybail!("`{text}` is not an actor id: {reason}"),
+		}
+	}
+
+	/// The actor whose document its package holds at `path`.
+	pub fn of_package(path: &FwdPath) -> Result<Self> {
+		Self::parse(&format!("/{path}"))
+	}
+
+	/// The path of its document where its package holds it, `None` for one of
+	/// its thread's own.
+	pub fn package_path(&self) -> Option<FwdPath> {
+		self.0
+			.strip_prefix('/')
+			.and_then(|path| FwdPath::new(path).ok())
 	}
 
 	/// The id a `name` gives by default: its kebab-case, keeping only the
@@ -180,8 +207,13 @@ impl ActorId {
 	}
 }
 
-impl From<ActorId> for TableKey {
-	fn from(id: ActorId) -> Self { id.0.as_str().into() }
+impl TryFrom<SmolStr> for ActorId {
+	type Error = BevyError;
+	fn try_from(text: SmolStr) -> Result<Self> { Self::parse(&text) }
+}
+
+impl From<ActorId> for SmolStr {
+	fn from(id: ActorId) -> Self { id.0 }
 }
 
 impl std::fmt::Display for ActorId {
@@ -241,6 +273,19 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("give it one");
+	}
+
+	/// A package's document is told from a thread's own by its root.
+	#[beet_core::test]
+	fn an_actor_id_is_a_thread_s_or_a_package_s() {
+		let coach = ActorId::of_package(&fwd_path!("coach.md")).unwrap();
+		coach.as_str().xpect_eq("/coach.md");
+		coach.package_path().xpect_eq(Some(fwd_path!("coach.md")));
+		coach.xpect_eq(actor_id!("/coach.md"));
+		actor_id!("coach.md").package_path().xpect_none();
+		for text in ["/", "//coach.md", "/../coach.md", "actors/coach.md"] {
+			ActorId::parse(text).unwrap_err();
+		}
 	}
 
 	#[beet_core::test]

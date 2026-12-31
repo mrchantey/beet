@@ -612,6 +612,31 @@ impl LinkedPackage {
 		(dependency.linked.clone(), DocPath::from(file)).xok()
 	}
 
+	/// How this package names the document at `path` of `package`: its own by
+	/// its path, one of a direct dependency's through its prefix, and `None`
+	/// for one it has no name for. [`locate`](Self::locate)'s other way.
+	pub fn name_document(
+		&self,
+		package: &PackageKey,
+		path: &FwdPath,
+	) -> Option<FwdPath> {
+		if &self.key() == package {
+			return path.clone().xsome();
+		}
+		self.dependencies
+			.iter()
+			.find(|(_, dependency)| &dependency.linked.key() == package)
+			.and_then(|(prefix, dependency)| {
+				dependency
+					.names
+					.iter()
+					.find(|(_, file)| *file == path)
+					.and_then(|(name, _)| {
+						FwdPath::new(format!("{prefix}/{name}")).ok()
+					})
+			})
+	}
+
 	/// The direct dependency `key` names, `None` for a package this one names
 	/// no document of, itself among them.
 	pub(crate) fn dependency(&self, key: &PackageKey) -> Option<&Self> {
@@ -1895,6 +1920,62 @@ mod test {
 			.unwrap();
 		read(&within, "ui/Badge.bsx").await.xpect_eq("<b>badge</b>");
 		within.root().xpect_eq(Some(root));
+	}
+
+	/// A document is named as the dependent would write it, one its dependency
+	/// keeps to itself having no name there.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn names_a_document_as_its_dependent_does() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		let directory = directory(&[&alice, &bob]);
+		alice
+			.write(&[
+				(
+					"todos/main.bsx",
+					&todos(
+						r#"<Dependency package="@bob.test/widgets@1"/>"#,
+						r#"<Instance document="ui/Badge.bsx"/><Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
+					),
+				),
+				("todos/ui/Badge.bsx", "<b>mine</b>"),
+			])
+			.await
+			.compile("todos/main.bsx", &directory)
+			.await
+			.unwrap();
+		let (mut world, root) = boot_world(
+			alice.pds.package_space("todos").unwrap(),
+			MAIN,
+			&directory,
+		)
+		.await
+		.unwrap();
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let mut named = world
+			.query_once::<&Activation>()
+			.into_iter()
+			.map(|activation| {
+				(
+					activation.path.to_string(),
+					linked
+						.name_document(&activation.package, &activation.path)
+						.map(|name| name.to_string()),
+				)
+			})
+			.collect::<Vec<_>>();
+		named.sort();
+		named.xpect_eq(vec![
+			("main.bsx".to_string(), Some("main.bsx".to_string())),
+			("ui/Badge.bsx".to_string(), None),
+			("ui/Badge.bsx".to_string(), Some("ui/Badge.bsx".to_string())),
+			(
+				"ui/Card.bsx".to_string(),
+				Some("widgets/Card.bsx".to_string()),
+			),
+		]);
 	}
 
 	/// One path in two packages is two documents, each held apart.

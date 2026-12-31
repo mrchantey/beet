@@ -26,9 +26,10 @@ pub(crate) type AuthoredActor = (Actor, Participant, DocMeta);
 ///   and an agent an agent.
 /// - **Its name** is its document's [`title`](DocMeta::title), else its
 ///   document's file name, else its role, ie `Agent`.
-/// - **Its id** is its document's file name for an instance of one, so a new
-///   title changes no thread, else its name in kebab-case. An [`ActorRef`]
-///   beside it gives any other, ie two people of one name:
+/// - **Its id** is its document's path for an instance of one
+///   ([`ActorId::of_package`]), so it is the same actor in every thread and a
+///   new title changes none, else its name in kebab-case, its thread's own.
+///   An [`ActorRef`] beside it gives any other, ie two people of one name:
 ///   `<Actor kind="Person" {(DocMeta{title:"Ann"}, ActorRef("ann-2"))}/>`.
 ///
 /// Posts beneath one are its seed, and an agent's tools are the routes of the
@@ -48,6 +49,9 @@ pub struct AuthoredActorQuery<'w, 's> {
 	>,
 	#[cfg(feature = "action")]
 	documents: ActivationQuery<'w, 's>,
+	/// The package a runtime runs, whose names every thread in it uses.
+	#[cfg(feature = "action")]
+	packages: AncestorQuery<'w, 's, &'static LinkedPackage>,
 }
 
 impl AuthoredActorQuery<'_, '_> {
@@ -76,10 +80,27 @@ impl AuthoredActorQuery<'_, '_> {
 			.unwrap_or_else(|| role.name().to_string());
 		let id = match actor_ref {
 			Some(actor_ref) => actor_ref.0.clone(),
-			None => ActorId::from_name(stem.as_ref().unwrap_or(&name))?,
+			None => match self.document(entity) {
+				Some(path) => ActorId::of_package(&path)?,
+				None => ActorId::from_name(stem.as_ref().unwrap_or(&name))?,
+			},
 		};
 		ThreadActor::new_with_id(id, name, role).xok()
 	}
+
+	/// The path of the document `entity` is an instance of, `None` for one
+	/// written in place and one the package has no name for, ie a dependency's
+	/// own dependency's.
+	#[cfg(feature = "action")]
+	fn document(&self, entity: Entity) -> Option<FwdPath> {
+		let (site, activation) = self.documents.of(entity)?;
+		self.packages
+			.get(site)
+			.ok()?
+			.name_document(&activation.package, &activation.path)
+	}
+	#[cfg(not(feature = "action"))]
+	fn document(&self, _entity: Entity) -> Option<FwdPath> { None }
 
 	/// The file name of the document `entity` is an instance of, less its
 	/// extension, `None` for one written in place.
