@@ -239,12 +239,32 @@ impl BoardPage<'_> {
 		let issues = err
 			.issues()
 			.iter()
-			.map(|issue| rsx! { <p>{issue.to_string()}</p> })
+			.map(|issue| rsx! { <p>{Self::issue_in_address(issue)}</p> })
 			.collect::<Vec<_>>();
 		let whole = self.link(&BoardView::default());
 		rsx! {
 			<div {Classes::new([classes::ERROR_BOX])} role="alert">{issues}</div>
 			<p><a href=whole>"Show the whole board"</a></p>
+		}
+	}
+
+	/// What `issue` says, its param spelled as an address writes it and not a
+	/// command, ie `` `?state=dnoe`: `dnoe` is no state ``.
+	fn issue_in_address(issue: &ParamIssue) -> String {
+		let written = issue
+			.occurrence()
+			.map(|(_, written)| written.trim_start_matches("--"))
+			.unwrap_or_else(|| issue.path());
+		match issue.problem() {
+			ParamProblem::Missing => {
+				format!("`?{written}=` is missing from the address")
+			}
+			ParamProblem::NeedsValue { kind } => {
+				format!("`?{written}` needs a value, ie `?{written}=<{kind}>`")
+			}
+			ParamProblem::Invalid { reason } => {
+				format!("`?{written}`: {reason}")
+			}
 		}
 	}
 
@@ -782,8 +802,14 @@ mod test {
 	async fn names_a_choice_it_does_not_know() {
 		let mut contest = Contest::serve(&[]).await;
 		for (url, named) in [
-			("/issues?state=blokced", "blokced"),
-			("/issues?assignee=actors/bo", "`actors/bo` is no actor"),
+			(
+				"/issues?state=blokced",
+				"`?state=blokced`: `blokced` is no state, expected one of",
+			),
+			(
+				"/issues?assignee=actors/bo",
+				"`?assignee`: `actors/bo` is no actor",
+			),
 		] {
 			contest.cards(url).await.is_empty().xpect_true();
 			contest

@@ -406,12 +406,43 @@ pub fn error_text() -> Rule {
 }
 
 /// An error box: the [`Error`](crate::prelude::Error) container painted on the
-/// material `Error`/`OnError` pair, for surfacing a failure inline (eg a render
-/// error beside a broken widget).
+/// material `ErrorContainer`/`OnErrorContainer` pair, the one meant to be read
+/// at the size of a sentence, for surfacing a failure inline (eg a render error
+/// beside a broken widget).
 pub fn error_box() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ERROR_BOX))
-		.with_token(style::properties::BackgroundColor,colors::Error).unwrap()
-		.with_token(style::properties::ForegroundColor,colors::OnError).unwrap()
-		.with_token(TypographyProps,typography::BodySmall).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::ErrorContainer).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnErrorContainer).unwrap()
+		.with_token(TypographyProps,typography::BodyMedium).unwrap()
+		.with_token(ShapeProps,geometry::ShapeSmall).unwrap()
+		.with_value(style::properties::Padding, Spacing {
+			top: Length::Rem(0.75),
+			bottom: Length::Rem(0.75),
+			left: Length::Rem(1.),
+			right: Length::Rem(1.),
+		})
+}
+
+/// The [`error_box`] of a terminal, whose rows are a gap already and whose
+/// columns are few - a cell to each side.
+pub fn error_box_terminal() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Terminal)
+		.with_selector(Selector::class(ERROR_BOX))
+		.with_value(style::properties::Padding, Spacing {
+			left: Length::Rem(0.5),
+			right: Length::Rem(0.5),
+			..Spacing::DEFAULT
+		})
+}
+
+/// The paragraphs of an [`error_box`], a line each, whose padding is the box's.
+pub fn error_box_text() -> Rule {
+	Rule::new()
+		.with_selector(Selector::descendant(
+			Selector::class(ERROR_BOX),
+			Selector::tag("p"),
+		))
+		.with_value(style::properties::MarginProp, Spacing::DEFAULT)
 }

@@ -222,6 +222,8 @@ mod test {
 			.await
 			.xpect_contains("<h1>Field Hand</h1>")
 			.xpect_contains("&lt;Actor kind=")
+			// wrapped, an instruction being as long as its author wrote it
+			.xpect_contains(r#"<pre class="inline-"#)
 			.xnot()
 			.xpect_contains("<p>Survey the field.</p>");
 	}

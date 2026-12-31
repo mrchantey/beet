@@ -10,6 +10,8 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
+use beet_ui::style::WhiteSpace;
+use beet_ui::style::properties::WhiteSpaceProp;
 use std::sync::Arc;
 
 /// Serves the document at `document` of the package linked above the route,
@@ -287,12 +289,18 @@ impl PageBody {
 				meta.insert_into(entity, &types.read())?;
 				let class = format!("language-{language}");
 				entity.insert_template(
-					rsx! { <pre><code class=class>{text}</code></pre> },
+					rsx! { <pre {wrapped()}><code class=class>{text}</code></pre> },
 				)?;
 			}
 		}
 		Ok(())
 	}
+}
+
+/// What wraps a block of prose shown as it is written, whose lines are as long
+/// as its author made them.
+fn wrapped() -> impl Bundle {
+	inline_class![(WhiteSpaceProp, WhiteSpace::PreWrap)]
 }
 
 /// Says that a page's document failed to compile, or its package to reload,
@@ -316,7 +324,7 @@ pub fn OutdatedNotice(
 	rsx! {
 		<aside role="alert" {Classes::new([classes::CARD_FILLED])}>
 			<p {Classes::new([classes::ERROR_TEXT])}>{notice}</p>
-			<pre><code>{reason}</code></pre>
+			<pre {wrapped()}><code>{reason}</code></pre>
 		</aside>
 	}
 }

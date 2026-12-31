@@ -266,6 +266,8 @@ fn control_rules() -> Vec<Rule> {
 		select_option_selected(),
 		error_text(),
 		error_box(),
+		error_box_terminal(),
+		error_box_text(),
 	]
 }
 
