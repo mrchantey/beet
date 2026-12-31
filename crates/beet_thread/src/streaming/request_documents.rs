@@ -5,6 +5,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
+use bevy::ecs::system::SystemParam;
 use core::time::Duration;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -48,6 +49,8 @@ impl ReadDocuments {
 #[derive(Debug, Default, Clone)]
 pub struct RequestDocuments {
 	texts: HashMap<PostId, Arc<str>>,
+	/// The first of the context still to be rendered, if any.
+	unread: Option<PostId>,
 }
 
 /// On a window: the text of each document its agents have read, by post, so
@@ -98,6 +101,10 @@ impl RequestDocuments {
 		self.texts.get(&post).map(|text| &**text)
 	}
 
+	/// The first document of the context not rendered yet, which a reader
+	/// taking each post as it lands waits for.
+	pub(crate) fn unread(&self) -> Option<PostId> { self.unread }
+
 	/// What a reader is sent of `post`: its document's text, else the line
 	/// naming it.
 	pub fn read(&self, post: &LoadedPost) -> String {
@@ -138,26 +145,17 @@ impl RequestDocuments {
 	#[cfg(feature = "action")]
 	pub async fn for_agent(caller: &AsyncEntity) -> Result<Self> {
 		let (thread, media_type, documents, unrendered) = caller
-			.with_state::<(
-				ThreadQuery,
-				Query<&ReadDocuments>,
-				Query<&DocumentTexts>,
-			), _>(|entity, (query, reads, kept)| -> Result<_> {
-				let (thread, _, records) = query.thread_and_records(entity)?;
-				let reader = query.actor_id(entity)?;
-				let ReadDocuments { media_type } =
-					reads.get(entity).cloned().unwrap_or_default();
-				let shown = records.shown(..);
-				let bounds = records.context_bounds(&shown, &reader);
-				let context = shown
-					.within(|post| ThreadRecords::in_context(post, bounds));
-				let (documents, unrendered) = Self::plan(
-					context.iter().filter_map(|post| PostDocument::of(post)),
-					&media_type,
-					kept.get(thread).ok(),
-				);
-				(thread, media_type, documents, unrendered).xok()
-			})
+			.with_state::<(ThreadQuery, RequestDocumentsQuery), _>(
+				|entity, (query, documents)| -> Result<_> {
+					let (thread, _, records) =
+						query.thread_and_records(entity)?;
+					let reader = query.actor_id(entity)?;
+					let (planned, unrendered) =
+						documents.plan(entity, thread, records, &reader);
+					(thread, documents.media_type(entity), planned, unrendered)
+						.xok()
+				},
+			)
 			.await??;
 		documents
 			.render(&caller.world().entity(thread), media_type, unrendered)
@@ -189,6 +187,7 @@ impl RequestDocuments {
 				}),
 			}
 		}
+		planned.unread = unrendered.iter().map(|document| document.post).min();
 		(planned, unrendered)
 	}
 
@@ -221,6 +220,7 @@ impl RequestDocuments {
 			})
 			.detach();
 		self.texts.extend(rendered.recv().await?);
+		self.unread = None;
 		self.xok()
 	}
 
@@ -286,6 +286,56 @@ impl RequestDocuments {
 			}
 		}
 		texts
+	}
+}
+
+/// What each agent's documents read as so far.
+#[derive(SystemParam)]
+pub(crate) struct RequestDocumentsQuery<'w, 's> {
+	reads: Query<'w, 's, &'static ReadDocuments>,
+	kept: Query<'w, 's, &'static DocumentTexts>,
+}
+
+impl RequestDocumentsQuery<'_, '_> {
+	/// The media type the agent at `agent` reads a document as.
+	fn media_type(&self, agent: Entity) -> MediaType {
+		self.reads
+			.get(agent)
+			.cloned()
+			.unwrap_or_default()
+			.media_type
+	}
+
+	/// The documents already rendered of the context of the agent at `agent`,
+	/// `reader` in the `records` of the window at `window`.
+	#[cfg(feature = "action")]
+	pub fn rendered(
+		&self,
+		agent: Entity,
+		window: Entity,
+		records: &ThreadRecords,
+		reader: &ActorId,
+	) -> RequestDocuments {
+		self.plan(agent, window, records, reader).0
+	}
+
+	/// [`Self::rendered`], and the rest, to render.
+	fn plan(
+		&self,
+		agent: Entity,
+		window: Entity,
+		records: &ThreadRecords,
+		reader: &ActorId,
+	) -> (RequestDocuments, Vec<Unrendered>) {
+		let shown = records.shown(..);
+		let bounds = records.context_bounds(&shown, reader);
+		let context =
+			shown.within(|post| ThreadRecords::in_context(post, bounds));
+		RequestDocuments::plan(
+			context.iter().filter_map(|post| PostDocument::of(post)),
+			&self.media_type(agent),
+			self.kept.get(window).ok(),
+		)
 	}
 }
 
@@ -471,7 +521,7 @@ impl Unrendered {
 }
 
 #[cfg(all(test, feature = "agent"))]
-mod test {
+pub(crate) mod test {
 	use crate::prelude::*;
 	use crate::streaming::request_test;
 	use beet_action::prelude::*;
@@ -518,7 +568,7 @@ mod test {
 	}
 
 	/// A table of two rooms under a heading, holding `rate`.
-	fn rooms(app: &mut App, rate: &str) -> Map {
+	pub(crate) fn rooms(app: &mut App, rate: &str) -> Map {
 		scene(app, rsx! {
 			<article>
 				<h1>"Rooms"</h1>

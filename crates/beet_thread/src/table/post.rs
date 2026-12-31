@@ -201,6 +201,42 @@ impl LoadedPost {
 		Self::new(author, thread, log, PostStatus::Completed)
 	}
 
+	/// The post its document's components make, by `author` on `thread`,
+	/// minted now.
+	///
+	/// ## Errors
+	///
+	/// Errors on a post naming as its content a component it lacks.
+	pub(crate) fn from_components(
+		author: ActorId,
+		thread: ThreadId,
+		post: Post,
+		body: EntityBody,
+	) -> Result<Self> {
+		let post = Self {
+			id: PostId::now(),
+			thread,
+			author,
+			post,
+			body,
+			bytes: Vec::new(),
+		};
+		post.assert_content()?;
+		post.xok()
+	}
+
+	/// Refuse a post naming as its content a component it lacks.
+	fn assert_content(&self) -> Result {
+		if !self.body.contains(self.post.content.as_str()) {
+			bevybail!(
+				"the post {} names `{}` as its content and holds none",
+				self.id,
+				self.post.content
+			);
+		}
+		Ok(())
+	}
+
 	/// A post whose content is the component `content`, its value `value`.
 	pub(crate) fn from_value(
 		author: ActorId,
@@ -478,41 +514,9 @@ impl std::fmt::Display for LoadedPost {
 	}
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// Seeds
-// ═══════════════════════════════════════════════════════════════════════
-
-impl Post {
-	/// Author a seed post in rust as a child of its [`Actor`], ie
-	/// `children![Post::spawn("hello")]`, as `<CreatePost>` does in markup. The
-	/// author-to-behavior reduction resolves its author (the actor parent) and
-	/// thread, hoists it into the [`ThreadRecords`] and despawns the entity,
-	/// leaving only the record. An entry continuing a thread discards it unread.
-	///
-	/// See [`Self::spawn_with`] / `<CreatePost>` to author an in-progress
-	/// post.
-	pub fn spawn(content: impl Into<IntoPost>) -> SeedPost {
-		SeedPost {
-			content: content.into(),
-			status: PostStatus::Completed,
-		}
-	}
-
-	/// As [`Self::spawn`], with `status`. This is the resolver `<CreatePost>` wraps.
-	pub fn spawn_with(
-		content: impl Into<IntoPost>,
-		status: PostStatus,
-	) -> SeedPost {
-		SeedPost {
-			content: content.into(),
-			status,
-		}
-	}
-}
-
 /// Content for constructing a new [`LoadedPost`].
 ///
-/// Used by spawners like [`Post::spawn`] (via [`SeedPost`]).
+/// What an entry posts ([`EntryPosts`]) and an edit writes ([`EditPost`]).
 /// Prefer [`AgentPost`] constructors for full control over kind and status.
 #[derive(Debug, Clone)]
 pub enum IntoPost {

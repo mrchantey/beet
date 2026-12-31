@@ -222,7 +222,10 @@ impl RealtimeStreamer {
 	///
 	/// Errors when compaction fails or the connection failed.
 	pub(crate) async fn take_turn(self, caller: AsyncEntity) -> Result<bool> {
-		if Compact::prepare(&caller).await? {
+		let compacted = Compact::prepare(&caller).await?;
+		// rendered first, so the response reads every document of its context
+		RequestDocuments::for_agent(&caller).await?;
+		if compacted {
 			caller
 				.with_world(|world, entity| {
 					RealtimeCall::reconnect(world, entity)
@@ -351,7 +354,7 @@ pub(crate) mod voice_test {
 		format!(
 			r#"<RepeatTimes total_times={times} {{RunThread}}>
 	<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-		<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+		<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
 		<CreateActor name="Person" kind="User" {{UserInput}}/>
 		<CreateActor name="Agent" kind="Agent" {{{agent}}}>{children}</CreateActor>
 	</Thread>
@@ -364,7 +367,7 @@ pub(crate) mod voice_test {
 	pub fn call() -> String {
 		r#"<RepeatTimes total_times=1 {RunThread}>
 	<Thread {(Race, MountThreadStore{path:"chat"})}>
-		<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+		<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
 		<Parallel>
 			<CreateActor name="Person" kind="User" {UserInput}/>
 			<CreateActor name="Agent" kind="Agent" {(MockPostStreamer, RealtimeStreamer{respond:Provider})}/>

@@ -808,7 +808,7 @@ mod test {
 			&format!(
 				r#"
 <Thread {{Sequence}}>
-	<CreateActor name="Owner" kind="User"><CreatePost text="go"/></CreateActor>
+	<CreateActor name="Owner" kind="User"><Text text="go"/></CreateActor>
 	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{script:[{}]}}}}>
 		<Router>{toolset}</Router>
 	</CreateActor>

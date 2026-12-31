@@ -54,7 +54,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<RouteToolCall>()
 			.install_types::<RouteTool>()
 			// a seed post read from a route's answer
-			.install_types::<RoutePost>()
+			.register_type::<RoutePost>()
 			// the OpenResponses streamer is an action
 			.register_type::<O11sStreamer>()
 			// turns: a person's waits on the records, an agent's may be cut
@@ -73,6 +73,8 @@ impl Plugin for ThreadPlugin {
 			.install_types::<(CompactInstructions, ReadPosts)>()
 			.register_type::<ReadPostsCall>()
 			.add_observer(interrupt_turn)
+			// an actor run from its own document
+			.add_observer(link_actor_instance)
 			// voice: an agent's voice, its thread's voice flipped from any
 			// window, and the scripted provider
 			.register_type::<RealtimeStreamer>()
@@ -189,7 +191,7 @@ impl Plugin for ThreadPlugin {
 			// the media type an agent reads documents as
 			.register_type::<ReadDocuments>()
 			// ── Markup templates ──────────────────────────────────────────
-			.install_types::<(CreatePost, CreateActor)>()
+			.install_types::<CreateActor>()
 			.add_observer(reapply_string_enum_options)
 			// _
 			;

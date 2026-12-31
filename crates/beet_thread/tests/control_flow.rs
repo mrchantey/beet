@@ -26,7 +26,7 @@ fn setup(mut commands: Commands) {
 			BypassErrors(ChildError::NO_ACTION),
 			Sequence::new(),
 			children![
-				(Actor::system(), children![Post::spawn(
+				(Actor::system(), children![Text::new(
 					"you are robot, make beep boop noises"
 				)]),
 				(Actor::agent(), OllamaProvider::default_12gb()),

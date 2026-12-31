@@ -272,7 +272,11 @@ async fn every_content_as_each_protocol_sends_it() {
 			.map(|item| {
 				format!(
 					"{:?}",
-					crate::realtime::RealtimePriming::item(&COACH, item)
+					crate::realtime::RealtimePriming::item(
+						&COACH,
+						item,
+						&default()
+					)
 				)
 			})
 			.collect::<Vec<_>>()

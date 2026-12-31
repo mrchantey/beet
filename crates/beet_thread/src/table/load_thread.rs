@@ -635,7 +635,7 @@ impl Thread {
 	/// 1. claim the thread, creating the store's tables, and refuse a second
 	///    canonical window ([`ThreadWindows::assert_canonical`]);
 	/// 2. creating: record `spawned_by` and `branch_of`, and for a fresh
-	///    thread resolve each [`SeedSource`] in author order and reduce the
+	///    thread write each seed post without its text yet, in author order, and reduce the
 	///    scene keeping its seed posts;
 	/// 3. continuing, or branching: reduce the scene dropping its seed posts,
 	///    reading no seed source;
@@ -707,9 +707,9 @@ impl Thread {
 			})
 			.await?;
 
-		// 2. creating: resolve each seed source; 3. continuing reads none
+		// 2. creating: write each seed post; 3. continuing reads none
 		if keep_seeds {
-			SeedSource::resolve_all(world, entity, &entry).await?;
+			SeedQuery::write(world, entity, &entry).await?;
 		}
 		world
 			.with(move |world: &mut World| {
@@ -1011,7 +1011,7 @@ mod test {
 	async fn resolving_and_opening_write_nothing() {
 		let store = BlobStore::temp();
 		let (mut app, thread) =
-			spawned(&store, mount("threads"), Post::spawn("be brief"));
+			spawned(&store, mount("threads"), Text::new("be brief"));
 		opened(&mut app, thread, request(&[]))
 			.await
 			.unwrap()
@@ -1029,7 +1029,7 @@ mod test {
 		let (stored, _) = enter(
 			&store,
 			mount("threads"),
-			Post::spawn("be brief"),
+			Text::new("be brief"),
 			request(&[]),
 		)
 		.await
@@ -1040,7 +1040,7 @@ mod test {
 			.unwrap()
 			.len();
 		let (mut app, thread) =
-			spawned(&store, mount("threads"), Post::spawn("unread"));
+			spawned(&store, mount("threads"), Text::new("unread"));
 		opened(&mut app, thread, request(&[]))
 			.await
 			.unwrap()
@@ -1110,7 +1110,7 @@ mod test {
 		let (app, thread) = entered(
 			&BlobStore::temp(),
 			mount("threads/{claim}"),
-			Post::spawn("be brief"),
+			Text::new("be brief"),
 			request(&[("claim", "per-weekend")]),
 		)
 		.await
@@ -1123,19 +1123,15 @@ mod test {
 			.xpect_eq(Some("per-weekend"));
 	}
 
-	/// A continued thread reads no seed file and calls no seed route: both
-	/// sources would fail if read, and it enters with its stored posts.
+	/// A continued thread writes no seed post, one that would fail among them,
+	/// and enters with its stored posts.
 	#[beet_core::test]
 	async fn a_continued_thread_reads_no_seed() {
 		let store = BlobStore::temp();
-		store
-			.insert(&fwd_path!("seeds/system.md"), "be brief".to_string())
-			.await
-			.unwrap();
 		let (first, _) = enter(
 			&store,
 			mount("threads"),
-			SeedSource::document(DocPath::parse("seeds/system.md").unwrap()),
+			Text::new("be brief"),
 			request(&[]),
 		)
 		.await
@@ -1143,12 +1139,7 @@ mod test {
 		let (thread, records) = enter(
 			&store,
 			mount("threads"),
-			(
-				SeedSource::document(
-					DocPath::parse("seeds/missing.md").unwrap(),
-				),
-				children![SeedSource::route("nowhere")],
-			),
+			RoutePost::new("nowhere"),
 			request(&[]),
 		)
 		.await
@@ -1157,21 +1148,21 @@ mod test {
 		texts(&records).xpect_eq(vec!["be brief".to_string()]);
 	}
 
-	/// A thread being created reads its seed, and one that cannot be read
-	/// fails the entry, naming it.
+	/// A thread being created writes its seed, and a post that cannot be
+	/// written fails the entry, naming it.
 	#[beet_core::test]
 	async fn a_created_thread_reads_its_seed() {
 		let store = BlobStore::temp();
 		enter(
 			&store,
 			mount("threads"),
-			SeedSource::document(DocPath::parse("seeds/missing.md").unwrap()),
+			RoutePost::new("nowhere"),
 			request(&[]),
 		)
 		.await
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("<CreatePost src=\"seeds/missing.md\">");
+		.xpect_contains("the seed route `nowhere`");
 	}
 
 	/// The filled path is the key: two values keep two threads, the same
@@ -1184,7 +1175,7 @@ mod test {
 			let (thread, _) = enter(
 				&store,
 				mount("threads/{claim}"),
-				Post::spawn("hi"),
+				Text::new("hi"),
 				request(&[("claim", claim)]),
 			)
 			.await
@@ -1205,14 +1196,9 @@ mod test {
 		let mut captures = PathCaptures::new();
 		captures.push("rubric", ["acme".into(), "01-plan".into()]);
 		request.request_parts_mut().set_captures(captures);
-		enter(
-			&store,
-			mount("threads/{rubric}"),
-			Post::spawn("hi"),
-			request,
-		)
-		.await
-		.unwrap();
+		enter(&store, mount("threads/{rubric}"), Text::new("hi"), request)
+			.await
+			.unwrap();
 		stored(&store, "threads/acme/01-plan")
 			.await
 			.len()
@@ -1231,7 +1217,7 @@ mod test {
 			enter(
 				&BlobStore::temp(),
 				mount("threads/{claim}"),
-				Post::spawn("hi"),
+				Text::new("hi"),
 				request(&[("claim", value)]),
 			)
 			.await
@@ -1251,7 +1237,7 @@ mod test {
 			enter(
 				&store,
 				MountThreadStore::new(fwd_path!("threads")).always_new(),
-				Post::spawn("hi"),
+				Text::new("hi"),
 				request(&[]),
 			)
 			.await
@@ -1266,7 +1252,7 @@ mod test {
 	async fn new_and_thread_pick_the_thread() {
 		let store = BlobStore::temp();
 		let enter = async |params: &[(&str, &str)]| {
-			enter(&store, mount("threads"), Post::spawn("hi"), request(params))
+			enter(&store, mount("threads"), Text::new("hi"), request(params))
 				.await
 				.map(|(thread, _)| thread.id())
 		};
@@ -1293,7 +1279,7 @@ mod test {
 		let (parent, records) = enter(
 			&store,
 			mount("threads"),
-			Post::spawn("be brief"),
+			Text::new("be brief"),
 			request(&[]),
 		)
 		.await
@@ -1309,18 +1295,13 @@ mod test {
 			.seed()
 			.xpect_eq(Some(point.post()));
 		// a second entry joins the parent after the branch point
-		enter(
-			&store,
-			mount("threads"),
-			Post::spawn("unread"),
-			request(&[]),
-		)
-		.await
-		.unwrap();
+		enter(&store, mount("threads"), Text::new("unread"), request(&[]))
+			.await
+			.unwrap();
 		let (branch, records) = enter(
 			&store,
 			mount("threads"),
-			SeedSource::document(DocPath::parse("seeds/missing.md").unwrap()),
+			RoutePost::new("nowhere"),
 			request(&[("branch-of", &point.to_string())]),
 		)
 		.await
@@ -1348,16 +1329,16 @@ mod test {
 	async fn a_branch_is_refused() {
 		let store = BlobStore::temp();
 		let enter_helper = async |store: &BlobStore, path: &str| {
-			enter(store, mount(path), Post::spawn("hi"), request(&[]))
+			enter(store, mount(path), Text::new("hi"), request(&[]))
 				.await
 				.unwrap()
 		};
 		let (parent, _) =
-			enter(&store, mount("threads"), Post::spawn("hi"), request(&[]))
+			enter(&store, mount("threads"), Text::new("hi"), request(&[]))
 				.await
 				.unwrap();
 		let enter = async |params: &[(&str, &str)]| {
-			enter(&store, mount("threads"), Post::spawn("hi"), request(params))
+			enter(&store, mount("threads"), Text::new("hi"), request(params))
 				.await
 				.unwrap_err()
 				.to_string()

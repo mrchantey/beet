@@ -18,7 +18,7 @@ process runs until Ctrl+C.
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>
 				<CreateActor name="System" kind="System">
-					<CreatePost text="this is a roleplay, keep responses under 50 words."/>
+					<Text text="this is a roleplay, keep responses under 50 words."/>
 				</CreateActor>
 				<CreateActor name="Beet lover" kind="Agent" {ModelStreamer{provider:OpenAi, instructions:"You love beets"}}/>
 				<CreateActor name="Beet disliker" kind="Agent" {ModelStreamer{provider:OpenAi, instructions:"You think beets are bad but dont want to hurt feelings"}}/>

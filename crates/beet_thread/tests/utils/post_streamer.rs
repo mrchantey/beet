@@ -12,7 +12,7 @@ pub async fn basic_text_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(Actor::user(), children![Post::spawn(
+		(Actor::user(), children![Text::new(
 			"complete the sequence: one, two, three, ____"
 		)]),
 		(Actor::agent(), streamer),
@@ -30,7 +30,7 @@ pub async fn streaming_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(Actor::user(), children![Post::spawn("Count from 1 to 5.")]),
+		(Actor::user(), children![Text::new("Count from 1 to 5.")]),
 		(Actor::agent(), streamer),
 	])
 	.await
@@ -45,10 +45,10 @@ pub async fn streaming_response(
 /// Use a system prompt and verify the response follows it.
 pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 	oneshot(children![
-		(Actor::system(), children![Post::spawn(
+		(Actor::system(), children![Text::new(
 			"You are a pirate. Always respond in pirate speak, beginning with 'ahoy'."
 		)]),
-		(Actor::user(), children![Post::spawn(
+		(Actor::user(), children![Text::new(
 			"Say hello in exactly 5 words."
 		)]),
 		(Actor::agent(), streamer),
@@ -81,7 +81,7 @@ pub async fn tool_calling(streamer: impl Component + PostStreamer + Clone) {
 	.into();
 
 	let (name, args) = oneshot(children![
-		(Actor::user(), children![Post::spawn(
+		(Actor::user(), children![Text::new(
 			"What's the weather like in San Francisco?"
 		)]),
 		(Actor::agent(), streamer, children![(Router, children![
@@ -109,35 +109,9 @@ pub async fn image_input(streamer: impl Component + PostStreamer + Clone) {
 		return;
 	}
 
-	// 1x1 blue pixel PNG https://png-pixel.com/
-	let image_bytes = base64::Engine::decode(
-		&base64::prelude::BASE64_STANDARD,
-		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==",
-	)
-	.unwrap();
-
-	oneshot(children![
-		(
-			Actor::user(),
-			children![
-				Post::spawn(
-					"What color is this image? Answer in one word, either 'red' 'green' or 'blue'."
-				),
-				Post::spawn(IntoPost::Bytes {
-					media_type: MediaType::Png,
-					bytes: image_bytes,
-					file_stem: None,
-				}),
-			]
-		),
-		(Actor::agent(), streamer),
-	])
-	.await
-	.into_iter()
-	.filter(|post| post.is::<Text>() || post.is::<Refusal>())
-	.map(|post| post.to_string())
-	.collect::<String>()
-	.xmap(|said| expect_says(&said, "blue"));
+	name_image_color(streamer, MediaType::Png, blue_pixel())
+		.await
+		.xmap(|said| expect_says(&said, "blue"));
 }
 
 /// Multi-turn conversation: verify the model retains context across turns.
@@ -177,7 +151,7 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 
 	// Step 1: ask the agent to generate a blue image
 	let posts = oneshot(children![
-		(Actor::user(), children![Post::spawn(
+		(Actor::user(), children![Text::new(
 			"Create a solid blue 1x1 pixel image. Return only the image."
 		)]),
 		(Actor::agent(), streamer.clone()),
@@ -186,47 +160,55 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 
 	// Step 2: extract the generated image, falling back to a known blue pixel
 	// if the model or pipeline doesn't support image generation responses yet
-	let image_post = posts
+	let (media_type, image_bytes) = posts
 		.iter()
 		.find_map(|post| match post.as_agent_post()? {
 			AgentPost::Media(view) if view.media_type().is_image() => {
-				Some(IntoPost::Bytes {
-					media_type: view.media_type(),
-					bytes: post.file_bytes(0)?.to_vec(),
-					file_stem: None,
-				})
+				Some((view.media_type(), post.file_bytes(0)?.to_vec()))
 			}
 			_ => None,
 		})
-		.unwrap_or_else(|| IntoPost::Bytes {
-			media_type: MediaType::Png,
-			bytes: base64::Engine::decode(
-				&base64::prelude::BASE64_STANDARD,
-				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==",
-			)
-			.unwrap(),
-			file_stem: None,
-		});
+		.unwrap_or_else(|| (MediaType::Png, blue_pixel()));
 
 	// Step 3: ask the agent to interpret the image
-	oneshot(children![
-		(
-			Actor::user(),
-			children![
-				Post::spawn(
-					"What color is this image? Answer in one word, either 'red' 'green' or 'blue'."
-				),
-				Post::spawn(image_post),
-			]
-		),
-		(Actor::agent(), streamer),
-	])
-	.await
-	.into_iter()
-	.find(|post| post.is::<Text>() || post.is::<Refusal>())
+	name_image_color(streamer, media_type, image_bytes)
+		.await
+		.xmap(|said| expect_says(&said, "blue"));
+}
+
+/// A 1x1 blue pixel, <https://png-pixel.com/>.
+fn blue_pixel() -> Vec<u8> {
+	base64::Engine::decode(
+		&base64::prelude::BASE64_STANDARD,
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==",
+	)
 	.unwrap()
-	.to_string()
-	.xmap(|said| expect_says(&said, "blue"));
+}
+
+/// Post an image as a person asking its color: what the agent said.
+async fn name_image_color(
+	streamer: impl Component + PostStreamer + Clone,
+	media_type: MediaType,
+	bytes: Vec<u8>,
+) -> String {
+	reply_after_joining(streamer, |records, thread, person, _| {
+		records.upsert_post(AgentPost::new_text(
+			person.clone(),
+			thread,
+			"What color is this image? Answer in one word, either 'red' 'green' or 'blue'.",
+			PostStatus::Completed,
+		));
+		records.upsert_post(AgentPost::new_media(
+			person,
+			thread,
+			media_type,
+			bytes,
+			None,
+			PostStatus::Completed,
+		));
+		Ok(())
+	})
+	.await
 }
 
 /// A thread opening with a note, the joins of its person and its agent ahead

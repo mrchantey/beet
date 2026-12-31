@@ -432,7 +432,7 @@ mod test {
 			..request_test::model()
 		});
 		Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("hi")]),
+			(Actor::user(), children![Text::new("hi")]),
 			(Actor::agent(), streamer),
 		])
 		.await

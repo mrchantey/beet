@@ -29,6 +29,7 @@ pub use inline_record::RecordOrphans;
 pub use inline_record::RecordWrites;
 pub(crate) use instance::Activating;
 pub use instance::Activation;
+pub use instance::ActivationQuery;
 pub use instance::InstanceTemplate;
 pub use instance::TransientScene;
 pub(crate) use instance::activate_on_insert;
