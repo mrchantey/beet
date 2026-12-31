@@ -251,7 +251,7 @@ impl<'a> IssueNode<'a> {
 	fn nodes(
 		&self,
 		indices: &'a [usize],
-	) -> impl 'a + DoubleEndedIterator<Item = IssueNode<'a>> {
+	) -> impl 'a + DoubleEndedIterator<Item = IssueNode<'a>> + use<'a> {
 		let tree = self.tree;
 		indices.iter().map(move |&index| IssueNode { tree, index })
 	}
@@ -298,7 +298,7 @@ impl<'a> IssueNode<'a> {
 	pub fn faults(&self) -> &'a [IssueFault] { &self.node().document.faults }
 
 	/// The issues it waits on itself, completed or not.
-	pub fn waits(&self) -> impl 'a + Iterator<Item = IssueNode<'a>> {
+	pub fn waits(&self) -> impl 'a + Iterator<Item = IssueNode<'a>> + use<'a> {
 		self.nodes(&self.node().waits)
 	}
 
@@ -308,17 +308,21 @@ impl<'a> IssueNode<'a> {
 	}
 
 	/// The issues it is directly above, in path order.
-	pub fn children(&self) -> impl 'a + Iterator<Item = IssueNode<'a>> {
+	pub fn children(
+		&self,
+	) -> impl 'a + Iterator<Item = IssueNode<'a>> + use<'a> {
 		self.nodes(&self.node().children)
 	}
 
 	/// The issues it is beneath, nearest first.
-	pub fn above(&self) -> impl 'a + Iterator<Item = IssueNode<'a>> {
+	pub fn above(&self) -> impl 'a + Iterator<Item = IssueNode<'a>> + use<'a> {
 		core::iter::successors(self.parent(), IssueNode::parent)
 	}
 
 	/// Every issue beneath it, each followed by those beneath that.
-	pub fn beneath(&self) -> impl 'a + Iterator<Item = IssueNode<'a>> {
+	pub fn beneath(
+		&self,
+	) -> impl 'a + Iterator<Item = IssueNode<'a>> + use<'a> {
 		let mut stack: Vec<_> =
 			self.nodes(&self.node().children).rev().collect();
 		core::iter::from_fn(move || {
