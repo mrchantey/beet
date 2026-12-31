@@ -1166,3 +1166,69 @@ mod test {
 		}
 	}
 }
+
+#[cfg(all(test, feature = "fs", not(target_arch = "wasm32")))]
+mod sweep_holes {
+	use super::*;
+	use crate::store::document::doc_test::Words;
+	use crate::store::document::doc_test::words;
+
+	fn long(text: &str) -> String { text.repeat(80_000) }
+
+	/// Two folders whose names differ only in case are two partitions of
+	/// their rows, and one folder of blobs on a disk that tells no case.
+	#[beet_core::test]
+	async fn two_folders_by_case_keep_their_own_blobs() {
+		let dir = TempDir::new_ws().unwrap();
+		let blobs =
+			BlobStore::new(FsStore::new(AbsPath::new(dir.join("")).unwrap()));
+		let docs = TableDocStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			DocBlobs::beside(&blobs),
+		)
+		.with_partition(DocPartition::Child);
+		// what a Mac's or a Windows disk does with the two names
+		std::fs::create_dir_all(dir.join("blobs/Notes")).unwrap();
+		std::os::unix::fs::symlink(
+			dir.join("blobs/Notes"),
+			dir.join("blobs/notes"),
+		)
+		.unwrap();
+		let store = DocStore::new(docs.clone());
+		let (upper, lower) = (fwd_path!("Notes/a"), fwd_path!("notes/a"));
+		store.create(&upper, words(long("a"))).await.unwrap();
+		store.create(&lower, words(long("b"))).await.unwrap();
+		for _ in 0..2 {
+			cross_log!("{:?}", docs.sweep_after(Duration::ZERO).await.unwrap());
+		}
+		for path in [&upper, &lower] {
+			store.get::<Words>(path).await.unwrap().xpect_some();
+		}
+	}
+
+	/// A blob named again between two sweeps is let go of anew: whoever holds
+	/// the row that did has the whole of the grace to read it.
+	#[beet_core::test]
+	async fn the_grace_begins_again_with_each_name() {
+		let docs = TableDocStore::temp();
+		let store = DocStore::new(docs.clone());
+		let path = fwd_path!("post");
+		let grace = Duration::from_millis(400);
+		store.create(&path, words(long("a"))).await.unwrap();
+		store.set(&path, words(long("b"))).await.unwrap();
+		docs.sweep_after(grace).await.unwrap();
+		time_ext::sleep(grace * 2).await;
+		// put back, read by somebody, and changed again at once
+		store.set(&path, words(long("a"))).await.unwrap();
+		let held = store.get::<()>(&path).await.unwrap().unwrap();
+		store.set(&path, words(long("b"))).await.unwrap();
+		docs.sweep_after(grace).await.unwrap();
+		store
+			.load::<Words>(&held)
+			.await
+			.unwrap()
+			.0
+			.len()
+			.xpect_eq(80_000);
+	}
+}
