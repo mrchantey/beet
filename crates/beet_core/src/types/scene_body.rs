@@ -324,4 +324,100 @@ mod test {
 		}
 		body.attribute(&EntityKey::ROOT, "class").xpect_none();
 	}
+
+	/// A scene body written out and read again is the same body: generated
+	/// trees, postcard round-trip, structural equality. Postcard is the
+	/// lossless wire a record persists in, so this is the round-trip Beet
+	/// really makes; json and toml drop a null or a NaN for reasons that are
+	/// the format's, not a fault here. The generator holds what has hurt
+	/// before: a component under a name the binary has no type for, kept whole
+	/// (an arbitrary map key); a value at its type's default (`Value::Null`);
+	/// and text with control and bidirectional characters in it.
+	#[cfg(feature = "property")]
+	#[crate::test]
+	fn a_body_written_and_read_is_the_same_body() -> Result<(), String> {
+		use crate::testing::Arbitrary;
+		use crate::testing::PropGen;
+		use crate::testing::check;
+		use indexmap::IndexMap;
+
+		/// A value, finite floats only: a NaN is never equal to itself, so it
+		/// cannot be asserted equal across any round-trip, though postcard does
+		/// keep its bits. Recursion is bounded by `depth`.
+		fn value(source: &mut PropGen, depth: u8) -> Value {
+			let kinds = if depth == 0 { 7 } else { 9 };
+			match source.below(kinds) {
+				0 => Value::Null,
+				1 => Value::Bool(bool::arbitrary(source)),
+				2 => Value::Int(i64::arbitrary(source)),
+				3 => Value::Uint(u64::arbitrary(source)),
+				4 => {
+					let float = f64::arbitrary(source);
+					Value::Float(if float.is_nan() { 0.0 } else { float })
+				}
+				// a string carries the odd characters the char generator bites with
+				5 => Value::Str(SmolStr::arbitrary(source)),
+				6 => Value::Bytes(Vec::<u8>::arbitrary(source)),
+				7 => Value::Map(map(source, depth - 1)),
+				_ => Value::List(
+					(0..source.below(4))
+						.map(|_| value(source, depth - 1))
+						.collect(),
+				),
+			}
+		}
+
+		/// A map of arbitrary string keys, ie a component under a name the
+		/// binary has no type for, to values.
+		fn map(source: &mut PropGen, depth: u8) -> Map {
+			let mut map = Map::default();
+			for _ in 0..source.below(5) {
+				map.insert(SmolStr::arbitrary(source), value(source, depth));
+			}
+			map
+		}
+
+		/// A scene body: resources, then entities under minted keys in file
+		/// order, each body the same arbitrary map.
+		#[derive(Clone, Debug)]
+		struct Body(SceneBody);
+		impl Arbitrary for Body {
+			fn arbitrary(source: &mut PropGen) -> Self {
+				let resources = EntityBody::from(map(source, 2));
+				let mut entities =
+					<IndexMap<EntityKey, EntityBody, FixedHasher>>::default();
+				for index in 0..source.below(4) as u32 {
+					entities.insert(
+						EntityKey::minted(index),
+						EntityBody::from(map(source, 2)),
+					);
+				}
+				Self(SceneBody {
+					resources,
+					entities,
+				})
+			}
+			fn shrink(&self) -> Vec<Self> {
+				let mut out = Vec::new();
+				// drop the last entity, then shrink resources to nothing
+				if !self.0.entities.is_empty() {
+					let mut body = self.0.clone();
+					body.entities.pop();
+					out.push(Self(body));
+				} else if !self.0.resources.is_empty() {
+					out.push(Self(SceneBody {
+						resources: EntityBody::default(),
+						entities: self.0.entities.clone(),
+					}));
+				}
+				out
+			}
+		}
+
+		check(|Body(body): &Body| {
+			let bytes = body.to_bytes(MediaType::Postcard).unwrap();
+			let read: SceneBody = bytes.deserialize().unwrap();
+			read.clone().xpect_eq(body.clone());
+		})
+	}
 }

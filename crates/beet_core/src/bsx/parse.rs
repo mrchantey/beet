@@ -1235,4 +1235,37 @@ mod test {
 			}
 		})
 	}
+
+	/// Over generated bodies, none holding a close token: in a dialect that
+	/// pairs its tags, a comment opened and never closed is always an error,
+	/// never swallowed to the end of the file in silence. A concrete case and
+	/// the lenient html reading, which reads one to the end, are covered above.
+	#[cfg(feature = "property")]
+	#[crate::test]
+	fn no_unclosed_comment_is_ever_accepted() -> Result<(), String> {
+		use crate::testing::Arbitrary;
+		use crate::testing::PropGen;
+		use crate::testing::check;
+
+		/// `<!--` followed by a body with every close token removed.
+		#[derive(Clone, Debug)]
+		struct Unclosed(String);
+		impl Arbitrary for Unclosed {
+			fn arbitrary(source: &mut PropGen) -> Self {
+				let mut body = String::arbitrary(source);
+				// a seam can form a new close, so remove until none remains
+				while body.contains("-->") {
+					body = body.replace("-->", "");
+				}
+				Self(format!("<!--{body}"))
+			}
+			fn shrink(&self) -> Vec<Self> {
+				self.0.shrink().into_iter().map(Self).collect()
+			}
+		}
+
+		check(|Unclosed(source): &Unclosed| {
+			BsxNode::parse_document(source, &BsxParseConfig::bsx()).xpect_err();
+		})
+	}
 }
