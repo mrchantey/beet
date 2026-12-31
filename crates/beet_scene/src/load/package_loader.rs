@@ -174,6 +174,19 @@ impl PackageLoader {
 	/// a [`PdsStore`] of the same scope and record, through the same cache,
 	/// a release's starting at the folders `package` was read with.
 	pub fn package_store(&self, package: &LoadedPackage) -> BlobStore {
+		BlobStore::new(self.pds_store(package))
+	}
+
+	/// The documents of `package`, as it was read, sharing the folders and
+	/// the blobs this keeps.
+	pub fn documents(&self, package: &LoadedPackage) -> Result<DocStore> {
+		PackageDocStore::new(self.pds_store(package))
+			.at(package.body().try_get::<RootFolder>()?)
+			.xmap(DocStore::new)
+			.xok()
+	}
+
+	fn pds_store(&self, package: &LoadedPackage) -> PdsStore {
 		let store = PdsStore::new(
 			self.pds.clone(),
 			package.package().name.clone(),
@@ -186,7 +199,7 @@ impl PackageLoader {
 		{
 			store.hold_root(root.map(|root| root.0));
 		}
-		BlobStore::new(store)
+		store
 	}
 
 	/// Read the package `name` at its `variant`: the package record of a

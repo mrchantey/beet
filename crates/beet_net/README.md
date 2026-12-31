@@ -110,6 +110,14 @@ A `DocStore` (`src/store/document`) is a package's documents as one tree of path
 - **A large component spills.** Past 64KiB a row moves its largest components to blobs it names, each kept before the row is, so a listing stays small and a write cut short leaves the last version whole. A read naming a spilled component fetches it, `DocStore::load` any other, and a component an index reads never spills.
 - **Who may** is one function, `DocRequest::check`, asked by every read and write with the `DocCaller` the store acts for. No rule is in it yet.
 
+Every package has one, landed on its entry's root as it links, and `DocStoreQuery` answers it for any entity of the package. A compiled package's documents are in it as they compiled (`PackageDocStore`), read only since the truth is the text their author keeps, a listing answering their frontmatter without fetching a scene. A folder written as the package runs is given a store by its entry, and nothing written there changes a record of the package's:
+
+```html
+<SqliteStore bx:ref="threads" path="threads.db"/>
+<FsStore bx:ref="files" path="threads"/>
+<DocFolder path="threads" store=$entity:threads blobs=$entity:files partition="Child"/>
+```
+
 What backs a folder is a `DocProvider`. `TableDocStore` is one over any table store below, a row of `org.beet.document` a document, its key the path. Under `DocPartition::Child` each folder directly beneath is a partition of its own, one a thread say: `document_partitions` lists them, and the listing above holds a copy of each one's `index` document, so listing them opens none. A backing of its own passes `document/doc_test.rs`, the suite every one runs.
 
 ## AWS
