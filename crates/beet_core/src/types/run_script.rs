@@ -47,6 +47,8 @@ impl NeedsRuntime for OnEvent {
 impl OnEvent {
 	/// A press of the element, by a pointer or a key.
 	pub const CLICK: &'static str = "click";
+	/// A form sent, its script reading each named field as `input.values`.
+	pub const SUBMIT: &'static str = "submit";
 
 	/// Answer the event named `event`.
 	pub fn new(event: impl Into<SmolStr>) -> Self {

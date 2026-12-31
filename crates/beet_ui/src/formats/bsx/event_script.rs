@@ -1,13 +1,31 @@
-//! The concrete `bx:event:<event>` handler: a `click` reaching an element runs each
-//! of its `OnEvent { event: "click" }` children against the live world.
+//! The concrete `bx:event:<event>` handlers: a `click` reaching an element, or a
+//! `submit` reaching a form, runs each of its [`OnEvent`] children naming it against
+//! the live world.
 use crate::prelude::*;
 use alloc::collections::VecDeque;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::system::SystemParam;
 
 /// Runs the `click` handlers of the entity a [`PointerDown`] reaches, once
 /// per entity it propagates through, so a click on a button's label runs the
 /// button's handler, none in an [`Inert`] subtree.
+pub(super) fn run_click_scripts(
+	ev: On<PointerDown>,
+	mut scripts: EventScripts,
+) {
+	scripts.run(ev.target, OnEvent::CLICK, default());
+}
+
+/// Runs the `submit` handlers of the form a [`Submit`] reaches, each reading
+/// the form's named fields as its `input.values`.
+pub(super) fn run_submit_scripts(ev: On<Submit>, mut scripts: EventScripts) {
+	let mut input = Map::default();
+	input.insert("values", ev.values.clone());
+	scripts.run(ev.form, OnEvent::SUBMIT, input);
+}
+
+/// Runs the scripts answering an event at an element.
 ///
 /// Each handler is an [`OnEvent`] child, its source read through
 /// [`ElementTextQuery::script_source`] when it fires, so a handler loaded from
@@ -19,39 +37,50 @@ use beet_core::prelude::*;
 ///
 /// A page's scripts run one at a time ([`ScriptTurns`]), so of two elements a
 /// click reaches the outer one reads what the inner wrote.
-pub(super) fn run_click_scripts(
-	ev: On<PointerDown>,
-	inert: AncestorQuery<(), With<Inert>>,
-	children: Query<&Children>,
-	events: Query<&OnEvent>,
-	text: ElementTextQuery,
-	configs: Query<&ScriptConfig>,
-	surfaces: SurfaceQuery,
-	mut commands: Commands,
-) {
-	let host = ev.target;
-	if inert.contains(host) {
-		return;
-	}
-	let config = configs.get(host).cloned().unwrap_or_default();
-	let root = surfaces.render_root(host);
-	for handler in children.get(host).into_iter().flatten().filter(|child| {
-		events
-			.get(**child)
-			.is_ok_and(|on_event| on_event.event == OnEvent::CLICK)
-	}) {
-		let turn = ScriptTurn {
-			host,
-			script: Script::new(ScriptBody::event(
-				&text.script_source(*handler),
-			)),
-			config: config.clone(),
-		};
-		// queued rather than run inline: the evaluation needs the world, and
-		// every `world` call it makes is served at a sync point.
-		commands.queue(move |world: &mut World| {
-			ScriptTurns::push(world, root, turn)
-		});
+#[derive(SystemParam)]
+pub(super) struct EventScripts<'w, 's> {
+	inert: AncestorQuery<'w, 's, (), With<Inert>>,
+	children: Query<'w, 's, &'static Children>,
+	events: Query<'w, 's, &'static OnEvent>,
+	text: ElementTextQuery<'w, 's>,
+	configs: Query<'w, 's, &'static ScriptConfig>,
+	surfaces: SurfaceQuery<'w, 's>,
+	commands: Commands<'w, 's>,
+}
+
+impl EventScripts<'_, '_> {
+	/// Run each handler of `event` that `host` holds, `input` what the event
+	/// says beside its target, none in an [`Inert`] subtree.
+	fn run(&mut self, host: Entity, event: &str, mut input: Map) {
+		if self.inert.contains(host) {
+			return;
+		}
+		input.insert("target", entity_id::encode(host));
+		let config = self.configs.get(host).cloned().unwrap_or_default();
+		let root = self.surfaces.render_root(host);
+		for handler in
+			self.children
+				.get(host)
+				.into_iter()
+				.flatten()
+				.filter(|child| {
+					self.events
+						.get(**child)
+						.is_ok_and(|on_event| on_event.event == event)
+				}) {
+			let turn = ScriptTurn {
+				input: input.clone(),
+				script: Script::new(ScriptBody::event(
+					&self.text.script_source(*handler),
+				)),
+				config: config.clone(),
+			};
+			// queued rather than run inline: the evaluation needs the world, and
+			// every `world` call it makes is served at a sync point.
+			self.commands.queue(move |world: &mut World| {
+				ScriptTurns::push(world, root, turn)
+			});
+		}
 	}
 }
 
@@ -100,21 +129,18 @@ impl ScriptTurns {
 	}
 }
 
-/// One script an event at `host` runs.
+/// One script an event runs.
 struct ScriptTurn {
-	host: Entity,
+	/// The event as a value: its target, and what it carries.
+	input: Map,
 	script: Script<Value, Value>,
 	config: ScriptConfig,
 }
 
 impl ScriptTurn {
-	/// Run the script with the event as a value: its target now, room for a
-	/// payload (a key, a form value) as more triggers are registered.
 	async fn run(self, world: AsyncWorld) -> Result {
-		let mut input = Map::default();
-		input.insert("target", entity_id::encode(self.host));
 		self.script
-			.run(Value::Map(input), world, &self.config)
+			.run(Value::Map(self.input), world, &self.config)
 			.await
 			.map(|_| ())
 	}
@@ -171,6 +197,40 @@ mod test {
 		count(&world, doc, "count").xpect_eq(1);
 		click(&mut world, button).await;
 		count(&world, doc, "count").xpect_eq(2);
+	}
+
+	/// A form's script reads the fields it was submitted with, its button
+	/// pressed.
+	#[beet_core::test]
+	async fn a_submit_carries_its_values() {
+		let mut world = core::mem::take(
+			world_ext::ui_app()
+				.install_types::<FormPlugin>()
+				.world_mut(),
+		);
+		let doc = world
+			.spawn(Record::inline(value!({ "sent": "nothing" })))
+			.id();
+		let form = click_target(
+			&mut world,
+			doc,
+			r#"<Form bx:event:submit="target.set_field('sent', input.values.name)"><input name="name" value="ada"/><button type="submit">send</button></Form>"#,
+		);
+		let button = world
+			.query::<(Entity, &Element)>()
+			.iter(&world)
+			.find(|(_, element)| element.tag() == "button")
+			.unwrap()
+			.0;
+		world.entity_mut(button).trigger(PointerUp::new(form));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.entity(doc)
+			.get::<Record>()
+			.unwrap()
+			.read_field::<String>(&FieldPath::parse("sent"))
+			.unwrap()
+			.xpect_eq("ada");
 	}
 
 	/// Clicks made together run in turn, each reading what the one before it

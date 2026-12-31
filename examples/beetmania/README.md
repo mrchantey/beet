@@ -49,14 +49,13 @@ The site is the router under the `serve` command:
 		<RoutesFolder src="routes"/>
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes cache="1h"/>
-		<ServeScriptSandbox/>
 	</Router>
 </Route>
 ```
 
 - The servers own the route: `HttpServer`, `TuiServer`, `SshTuiServer` and `DomServer` are transport components, and `--server` selects which boot, so the same markup serves every target with no host binary. A server a binary cannot boot (`SshTuiServer` in a lean build, `HttpServer` in the browser) boots nothing there and the entry keeps its shape.
 - `<Router>` is the `beet_router` dispatch component, the servers' child, and a url space of its own: its pages are rooted at `/` however deep the command, and no request reaches a sibling command.
-- `{ServePackage}` publishes the site's own folder read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`, and `beet-thin`, the script that serves a page needing no world; `<ServeScriptSandbox/>` serves the frame a page's event scripts run in.
+- `{ServePackage}` publishes the site's own folder read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`, and `beet-thin`, the script that serves a page needing no world. The frame a page's event scripts run in is the router's own to answer.
 - `<RuntimeConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html held by the Worker's cache, which every deploy and `sync` starts empty), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.
@@ -82,7 +81,7 @@ The same site renders on the web (a full HTML document), in the terminal (charce
 
 - **Window (in-process):** `beet serve --server=window` draws the same page in pixels in a window of its own, by a binary built with the `window` feature.
 - **Terminal (in-process):** `beet serve --server=tui` drives the same `$record:count` and event scripts natively through the document sync, the count repainting in charcell on each click.
-- **Web (the thin runtime):** `beet serve --server=http` serves the page as its first paint, its bindings listed beside it with the script of each click. The thin runtime the `<Package>` ships (`<Runtime name="beet-thin" platform="thin-web"/>`), a few kilobytes of JavaScript, runs a click's `bx:event:click` script in the sandboxed frame `<ServeScriptSandbox/>` serves, stores the count in the browser's own IndexedDB and shows it in place, with no wasm and no network round-trip.
+- **Web (the thin runtime):** `beet serve --server=http` serves the page as its first paint, its bindings listed beside it with the script of each click. The thin runtime the `<Package>` ships (`<Runtime name="beet-thin" platform="thin-web"/>`), a few kilobytes of JavaScript, runs a click's `bx:event:click` script in a sandboxed frame, stores the count in the browser's own IndexedDB and shows it in place, with no wasm and no network round-trip.
 
 A page asking for more than a value to show and a field to write boots the browser runtime: the `<Wasm route="serve"/>` in `templates/Layout.bsx` boots the wasm `beet` binary on this same entry, read through `/package`, dispatching `serve` under `--server=dom` and opening at the page's own url. The tab then runs the page's world, reading the count the thin runtime stored.
 

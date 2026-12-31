@@ -34,10 +34,8 @@ pub struct PageTable {
 	/// the first of them.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub upstream: Option<Value>,
-	/// The address of the document its scripts run in, absent where its router
-	/// serves none, so a full runtime runs them.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub sandbox: Option<SmolStr>,
+	/// The address of the document its scripts run in.
+	pub sandbox: SmolStr,
 	/// The records shown and written.
 	pub subjects: Vec<PageSubject>,
 	/// Each place a field is shown, in the order of the page.

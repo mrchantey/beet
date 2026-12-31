@@ -11,6 +11,10 @@ use beet_net::prelude::*;
 /// it is a child of (a [`CliServer`] resolves its boot by routing down into this
 /// dispatch, an [`HttpServer`] parks and routes each socket request into it).
 ///
+/// Beet's own files a page loads, ie the document its scripts run in, are answered
+/// ahead of any route ([`BeetFile`]), and every answer names its type as final
+/// (`x-content-type-options: nosniff`).
+///
 /// Middleware is opt-in, [`HelpHandler`] included: a router that should answer
 /// `--help` / `?help` declares it, as a spread in markup (`<Router {HelpHandler}>`)
 /// or through [`Router::with_defaults`] in Rust. An api-only router is entitled to
@@ -25,6 +29,8 @@ use beet_net::prelude::*;
 // segment prepends, so a site mounted under a command route keeps its own urls
 // and a dispatching surface cannot reach routes outside the namespace it serves.
 #[require(PathPartial = PathPartial::root())]
+// where a page it serves runs its scripts, a document it answers itself
+#[cfg_attr(feature = "std", require(ScriptSandbox))]
 #[component(on_add = Action::<Request, Response>::assert_provider::<Self>)]
 pub struct Router;
 
@@ -93,168 +99,223 @@ impl Router {
 	pub fn action() -> Action<Request, Response> {
 		Action::new_async(
 			async move |cx: ActionContext<Request>| -> Result<Response> {
-				let caller = cx.caller.clone();
-				let world = cx.world();
-				let mut request = cx.input;
-				let path = request.path().clone();
-				// a url spells its whole path, so only a command line's tail
-				// joins it
-				let nested = match request.arrived_by() {
-					ArrivedBy::CommandLine => request
-						.params()
-						.nested_args()
-						.into_iter()
-						.map(SmolStr::from)
-						.collect(),
-					ArrivedBy::InProcess | ArrivedBy::Server => Vec::new(),
-				};
-
-				// find the matching route in the tree, holding it in flight in
-				// the same access so a swap landing before the handler answers
-				// retires the route rather than despawning it mid-call
-				let FoundRoute {
-					node,
-					answered,
-					in_flight: _in_flight,
-					rejects_unknown_params,
-					incomplete,
-					unreachable,
-				} = find_route(&world, caller.id(), path.clone(), nested).await;
-				// the tail after a `--` filled the route's greedy capture, so
-				// it is path from here on
-				if let Some(answered) = answered {
-					let parts = request.request_parts_mut();
-					parts.url_mut().set_path(answered);
-					parts.params_mut().remove(RequestParams::NESTED_ARGS);
-				}
-
-				// a draft page never reaches production, live-served as well as
-				// exported: it is answered exactly as an unknown url, so a 404
-				// never confirms that the page exists.
-				#[cfg(feature = "std")]
-				let node = match node {
-					Ok(Some(matched))
-						if hides_draft(
-							&world,
-							matched.entity,
-							BootstrapConfig::get().is_prod(),
-						)
-						.await =>
-					{
-						Ok(None)
-					}
-					node => node,
-				};
-
-				// resolve the inner action and dispatch entity from the matched route
-				let (inner_action, dispatch_entity) = match &node {
-					Ok(Some(node)) => {
-						// a route declaring a method answers 405 to any other,
-						// rather than running the handler against a request shape
-						// it never expected: a `GET` on the POST-only analytics
-						// beacon reached the body parser and logged an internal
-						// error for every bot probe.
-						match node.method {
-							Some(allowed)
-								if !allowed.allows(request.method()) =>
-							{
-								return HttpError::from_status(
-									StatusCode::METHOD_NOT_ALLOWED,
-								)
-								.xmap(Response::from)
-								.xok();
-							}
-							_ => {}
-						}
-						// one address per page: a slashed path answers a 301 to
-						// the slashless one it matched
-						if let Some(location) = slashless_location(&request) {
-							return Response::permanent_redirect(location)
-								.xok();
-						}
-						// a posted form's fields are params, as a link's query is
-						request = match request.read_form().await {
-							Ok(request) => request,
-							Err(err) => return err.into_response().xok(),
-						};
-						// the matched dynamic segments (`:id`) are the
-						// request's captures, a source of their own
-						node.capture_path(request.request_parts_mut());
-						// refuse a param the route cannot take before it runs,
-						// a strict url space an undeclared one too, the
-						// captures validated with the params
-						let validation = match rejects_unknown_params {
-							true => ParamsValidation::Strict,
-							false => ParamsValidation::Readable,
-						};
-						if let Err(err) = node.validate_params(
-							request.request_parts(),
-							validation,
-						) {
-							return Response::from(err).xok();
-						}
-						let entity = world.entity(node.entity);
-						// dispatch through call resolution: the route's canonical
-						// `Action<Request, Response>`, else the `ActionOverload`
-						// adapting a typed handler or a `Sequence`
-						let action = Action::<Request, Response>::new_async(
-							async |cx: ActionContext<Request>| -> Result<Response> {
-								cx.caller.call::<Request, Response>(cx.input).await
-							},
-						);
-						(action, entity)
-					}
-					Ok(None) => {
-						// a strict url space refuses a misspelt route exactly as
-						// it refuses a misspelt param
-						if incomplete.is_none()
-							&& let Some(refusal) = unreachable
-						{
-							return Response::from(refusal).xok();
-						}
-						let action = match incomplete {
-							// a strict url space names the positional a path stops
-							// short of, behind the middleware so `--help` is
-							// answered first
-							Some(node) => Action::<Request, Response>::new_async(
-								async move |cx: ActionContext<Request>| -> Result<Response> {
-									node.missing_positional(cx.input.request_parts())
-										.xmap(Response::from)
-										.xok()
-								},
-							),
-							// no matching route — std builds a not-found response through the
-							// contextual help system so middleware still applies; no_std falls
-							// back to a plain-text route listing (no scene pipeline).
-							#[cfg(feature = "std")]
-							None => ContextualNotFound.into_action(),
-							#[cfg(not(feature = "std"))]
-							None => not_found_action(),
-						};
-						(action, cx.caller.clone())
-					}
-					Err(err) => return Ok(bevyhow!("{err}").into_response()),
-				};
-
-				let err = match dispatch_entity
-					.call_with_middleware(inner_action, request)
-					.await
-				{
-					Ok(response) => return response.xok(),
-					Err(err) => err,
-				};
-				// a param the request got wrong is the caller's error, named as
-				// the route's `--help` lists it
-				match (err.downcast_ref::<ParamError>().cloned(), node) {
-					(Some(param), Ok(Some(node))) => {
-						refuse_param(&node, &param)
-					}
-					_ => err.into_response(),
-				}
-				.xok()
+				Self::dispatch(cx).await?.xmap(Self::finish).xok()
 			},
 		)
 	}
+
+	/// What every answer of a router carries: a browser takes its type as it is
+	/// named, so a file of another type is never run as a script.
+	fn finish(mut response: Response) -> Response {
+		response
+			.parts
+			.headers
+			.set_raw("x-content-type-options", "nosniff");
+		response
+	}
+
+	/// Answer the request by the route its path matches.
+	async fn dispatch(cx: ActionContext<Request>) -> Result<Response> {
+		let caller = cx.caller.clone();
+		let world = cx.world();
+		let mut request = cx.input;
+		let path = request.path().clone();
+		// a file of beet's own, whatever routes the url space holds
+		#[cfg(feature = "std")]
+		if let Some(response) = beet_file(&world, &request).await {
+			return response.xok();
+		}
+		// a url spells its whole path, so only a command line's tail
+		// joins it
+		let nested = match request.arrived_by() {
+			ArrivedBy::CommandLine => request
+				.params()
+				.nested_args()
+				.into_iter()
+				.map(SmolStr::from)
+				.collect(),
+			ArrivedBy::InProcess | ArrivedBy::Server => Vec::new(),
+		};
+
+		// find the matching route in the tree, holding it in flight in
+		// the same access so a swap landing before the handler answers
+		// retires the route rather than despawning it mid-call
+		let FoundRoute {
+			node,
+			answered,
+			in_flight: _in_flight,
+			rejects_unknown_params,
+			incomplete,
+			unreachable,
+		} = find_route(&world, caller.id(), path.clone(), nested).await;
+		// the tail after a `--` filled the route's greedy capture, so
+		// it is path from here on
+		if let Some(answered) = answered {
+			let parts = request.request_parts_mut();
+			parts.url_mut().set_path(answered);
+			parts.params_mut().remove(RequestParams::NESTED_ARGS);
+		}
+
+		// a draft page never reaches production, live-served as well as
+		// exported: it is answered exactly as an unknown url, so a 404
+		// never confirms that the page exists.
+		#[cfg(feature = "std")]
+		let node = match node {
+			Ok(Some(matched))
+				if hides_draft(
+					&world,
+					matched.entity,
+					BootstrapConfig::get().is_prod(),
+				)
+				.await =>
+			{
+				Ok(None)
+			}
+			node => node,
+		};
+
+		// resolve the inner action and dispatch entity from the matched route
+		let (inner_action, dispatch_entity) = match &node {
+			Ok(Some(node)) => {
+				// a route declaring a method answers 405 to any other,
+				// rather than running the handler against a request shape
+				// it never expected: a `GET` on the POST-only analytics
+				// beacon reached the body parser and logged an internal
+				// error for every bot probe.
+				match node.method {
+					Some(allowed) if !allowed.allows(request.method()) => {
+						return HttpError::from_status(
+							StatusCode::METHOD_NOT_ALLOWED,
+						)
+						.xmap(Response::from)
+						.xok();
+					}
+					_ => {}
+				}
+				// one address per page: a slashed path answers a 301 to
+				// the slashless one it matched
+				if let Some(location) = slashless_location(&request) {
+					return Response::permanent_redirect(location).xok();
+				}
+				// a posted form's fields are params, as a link's query is
+				request = match request.read_form().await {
+					Ok(request) => request,
+					Err(err) => return err.into_response().xok(),
+				};
+				// the matched dynamic segments (`:id`) are the
+				// request's captures, a source of their own
+				node.capture_path(request.request_parts_mut());
+				// refuse a param the route cannot take before it runs,
+				// a strict url space an undeclared one too, the
+				// captures validated with the params
+				let validation = match rejects_unknown_params {
+					true => ParamsValidation::Strict,
+					false => ParamsValidation::Readable,
+				};
+				if let Err(err) =
+					node.validate_params(request.request_parts(), validation)
+				{
+					return Response::from(err).xok();
+				}
+				let entity = world.entity(node.entity);
+				// dispatch through call resolution: the route's canonical
+				// `Action<Request, Response>`, else the `ActionOverload`
+				// adapting a typed handler or a `Sequence`
+				let action = Action::<Request, Response>::new_async(
+					async |cx: ActionContext<Request>| -> Result<Response> {
+						cx.caller.call::<Request, Response>(cx.input).await
+					},
+				);
+				(action, entity)
+			}
+			Ok(None) => {
+				// a strict url space refuses a misspelt route exactly as
+				// it refuses a misspelt param
+				if incomplete.is_none()
+					&& let Some(refusal) = unreachable
+				{
+					return Response::from(refusal).xok();
+				}
+				let action = match incomplete {
+					// a strict url space names the positional a path stops
+					// short of, behind the middleware so `--help` is
+					// answered first
+					Some(node) => Action::<Request, Response>::new_async(
+						async move |cx: ActionContext<Request>| -> Result<Response> {
+							node.missing_positional(cx.input.request_parts())
+								.xmap(Response::from)
+								.xok()
+						},
+					),
+					// no matching route — std builds a not-found response through the
+					// contextual help system so middleware still applies; no_std falls
+					// back to a plain-text route listing (no scene pipeline).
+					#[cfg(feature = "std")]
+					None => ContextualNotFound.into_action(),
+					#[cfg(not(feature = "std"))]
+					None => not_found_action(),
+				};
+				(action, cx.caller.clone())
+			}
+			Err(err) => return Ok(bevyhow!("{err}").into_response()),
+		};
+
+		let err = match dispatch_entity
+			.call_with_middleware(inner_action, request)
+			.await
+		{
+			Ok(response) => return response.xok(),
+			Err(err) => err,
+		};
+		// a param the request got wrong is the caller's error, named as
+		// the route's `--help` lists it
+		match (err.downcast_ref::<ParamError>().cloned(), node) {
+			(Some(param), Ok(Some(node))) => refuse_param(&node, &param),
+			_ => err.into_response(),
+		}
+		.xok()
+	}
+}
+
+/// The answer to a page asking for one of beet's own files ([`BeetFile`]), `None`
+/// where `request` is for no installed one, ie a command line's. One an address
+/// of this build names is cached for good, and another build's never.
+#[cfg(feature = "std")]
+async fn beet_file(world: &AsyncWorld, request: &Request) -> Option<Response> {
+	let [folder, name] = request.path().as_slice() else {
+		return None;
+	};
+	if folder != BeetFile::FOLDER
+		|| request.arrived_by() == ArrivedBy::CommandLine
+		|| !matches!(request.method(), HttpMethod::Get | HttpMethod::Head)
+	{
+		return None;
+	}
+	let name = name.clone();
+	let file = world
+		.with(move |world: &mut World| {
+			world
+				.get_resource::<BeetFiles>()
+				.and_then(|files| files.get(&name))
+				.cloned()
+		})
+		.await?;
+	let is_this_build = request
+		.get_param(BeetFile::VERSION_PARAM)
+		.is_some_and(|version| version == file.version());
+	let mut response =
+		Response::ok_body(file.body().to_string(), file.media_type().clone())
+			.with_header("cache-control", match is_this_build {
+				true => "public, max-age=31536000, immutable",
+				false => "no-store",
+			});
+	if let Some(policy) = file.policy() {
+		response
+			.parts
+			.headers
+			.set::<header::ContentSecurityPolicy>(policy.clone());
+	}
+	response.xsome()
 }
 
 /// The `Location` a matched `GET`/`HEAD` with a trailing slash redirects to,

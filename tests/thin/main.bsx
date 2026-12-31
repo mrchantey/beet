@@ -15,7 +15,7 @@ the browser's own storage, as a site declares them.
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
-		<ServeScriptSandbox/>
+		<Route path="files" {AssetsFolder{src:"files"}}/>
 		<ServerIslands/>
 		<Route path="/" {ScenePage{document:"garden.bsx"}}/>
 		<Route path="moved" {ScenePage{document:"moved.bsx"}}/>

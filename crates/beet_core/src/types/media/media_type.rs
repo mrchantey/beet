@@ -713,6 +713,48 @@ impl MediaType {
 		)
 	}
 
+	/// Whether a browser runs a file of this type as a script: javascript by
+	/// any of its names in the
+	/// [MIME sniffing standard](https://mimesniff.spec.whatwg.org/#javascript-mime-type).
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// MediaType::from_content_type("text/ecmascript; charset=utf-8")
+	/// 	.is_script()
+	/// 	.xpect_true();
+	/// MediaType::Json.is_script().xpect_false();
+	/// ```
+	pub fn is_script(&self) -> bool {
+		let name = match self {
+			MediaType::Javascript => return true,
+			MediaType::Other(name) => {
+				name.split(';').next().unwrap_or_default().trim()
+			}
+			_ => return false,
+		};
+		let Some((kind, name)) = name.split_once('/') else {
+			return false;
+		};
+		let name = name.strip_prefix("x-").unwrap_or(name);
+		match kind {
+			"application" => matches!(name, "javascript" | "ecmascript"),
+			"text" => {
+				name.starts_with("javascript")
+					|| matches!(name, "ecmascript" | "jscript" | "livescript")
+			}
+			_ => false,
+		}
+	}
+
+	/// This type, a [script](Self::is_script)'s as plain bytes: how a file
+	/// whoever asked put there is answered, so no page of the origin runs it.
+	pub fn without_script(self) -> Self {
+		match self.is_script() {
+			true => MediaType::Bytes,
+			false => self,
+		}
+	}
+
 	/// Whether this is a raster image format suitable for vision model input.
 	pub fn is_image(&self) -> bool {
 		matches!(

@@ -25,7 +25,7 @@ A runtime tier is a named subset of what a page can ask of its runtime: the call
 </Package>
 ```
 
-A package ships a thin runtime by declaring one for the platform `thin-web`, which takes no features and is built from no crate. Its router serves `<ServeRuntimes/>`, which serves the runtime's files, and `<ServeScriptSandbox/>`, which serves the document a page runs its scripts in. Without the second a full runtime runs every script.
+A package ships a thin runtime by declaring one for the platform `thin-web`, which takes no features and is built from no crate. Its router holds `<ServeRuntimes/>`, which serves the runtime's files. The document a page runs its scripts in needs no declaring, since every router answers it.
 
 Nothing else of a package names a tier. A type's `NeedsRuntime` says how soon it needs a runtime, and whether a thin one serves it, and a type that says nothing needs none. The need of a page is computed as it is rendered.
 

@@ -3,10 +3,10 @@
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
 
-/// Where a page's sandbox document is served, spawned by the route serving it.
-/// A [`SandboxDocument`] is the realm a script runs in when no engine is compiled
-/// in: a frame of an opaque origin, a worker inside it, and a policy that fetches
-/// nothing.
+/// Where a page's sandbox document is served, held by every router serving
+/// pages, which answers it ([`SandboxDocument::file`]). A [`SandboxDocument`] is
+/// the realm a script runs in when no engine is compiled in: a frame of an opaque
+/// origin, a worker inside it, and a policy that fetches nothing.
 ///
 /// ## The walls
 ///
@@ -37,16 +37,29 @@ use bevy::platform::sync::LazyLock;
 ///
 /// ## Served, or inline
 ///
-/// A served document has a policy of its own. Where the world holds no
-/// [`ScriptSandbox`] the page frames the same document inline
-/// ([`SandboxDocument::inline_html`]), which the page's own policy bounds too:
-/// under one forbidding `eval` or inline script it never starts, and the run
-/// fails.
+/// A served document has a policy of its own. A world with no router, so no
+/// [`ScriptSandbox`], frames the same document inline
+/// ([`SandboxDocument::inline_html`]), as a runtime on a page no beet server
+/// answered does. The page's own policy bounds that one too: under one forbidding
+/// `eval` or inline script it never starts, and the run fails.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
 pub struct ScriptSandbox {
 	/// The document's address, on the page's own origin.
 	pub src: SmolStr,
+}
+
+/// The document every router answers.
+impl Default for ScriptSandbox {
+	fn default() -> Self {
+		static SRC: LazyLock<SmolStr> = LazyLock::new(|| {
+			SandboxDocument::default()
+				.file()
+				.map(|file| file.src())
+				.unwrap_or_default()
+		});
+		Self::new(SRC.clone())
+	}
 }
 
 impl ScriptSandbox {
@@ -111,8 +124,15 @@ impl SandboxDocument {
 		&WORKER
 	}
 
-	/// The document's body, the one a route answers with
-	/// [`policy`](Self::policy) in its header.
+	/// The document as a page frames it, under its [`policy`](Self::policy).
+	pub fn file(&self) -> Result<BeetFile> {
+		BeetFile::new("script-sandbox", MediaType::Html, self.html())
+			.with_policy(self.policy()?)
+			.xok()
+	}
+
+	/// The document's body, answered with [`policy`](Self::policy) in its
+	/// header.
 	pub fn html(&self) -> String { self.html_with("") }
 
 	/// The document carrying its policy in its own markup, for a frame's

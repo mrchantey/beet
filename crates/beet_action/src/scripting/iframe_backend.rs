@@ -83,13 +83,13 @@ impl FrameDocument {
 	fn unanswered(&self) -> BevyError {
 		match self {
 			Self::Served(src) => bevyhow!(
-				"iframe: the script sandbox at `{src}` never started: is its \
-route served, and does the page's own policy let it be framed?"
+				"iframe: the script sandbox at `{src}` never started: does a \
+beet router answer this page's origin, and its policy let itself be framed?"
 			),
 			Self::Inline(_) => bevyhow!(
 				"iframe: the inline script sandbox never started, as under a page \
-whose own policy forbids `eval` or inline script: declare \
-`<ServeScriptSandbox/>` at the router's root"
+whose own policy forbids `eval` or inline script: a world with a `Router` frames the \
+one its server answers"
 			),
 		}
 	}

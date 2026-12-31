@@ -35,8 +35,8 @@ the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` h
 the build, at the features the `<Runtime>` names, which `just build-wasm-ui`
 provides and a deploy builds before publishing (`<WebRuntime/>`), and
 `runtime/beet-thin/thin-web/` the script that shows and answers what needs no
-world, the counter's bindings and event scripts, run in the sandbox
-`<ServeScriptSandbox/>` serves. A page asking for more boots this same entry in
+world, the counter's bindings and event scripts, run in the sandbox every
+router answers. A page asking for more boots this same entry in
 the tab through the layout's `<Wasm route="serve"/>`, dispatching `serve` with
 the page's own url as the opening route (see `templates/Layout.bsx`).
 
@@ -240,7 +240,6 @@ judge or delete.
 			<Route path="package" {ServePackage}/>
 			<Route path="assets" {AssetsFolder{src:"assets", cache:"1h"}}/>
 			<ServeRuntimes cache="1h"/>
-			<ServeScriptSandbox/>
 		</Router>
 	</Route>
 	<!-- the font the assets borrow from the workspace and the files they derive, into this

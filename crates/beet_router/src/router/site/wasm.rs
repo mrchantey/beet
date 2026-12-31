@@ -187,7 +187,7 @@ pub fn Wasm(
 					loader,
 					store: page.user_store()?,
 					upstream: page.upstream()?,
-					sandbox: page.sandbox()?.map(|src| mounted(&src)),
+					sandbox: mounted(&page.sandbox()?),
 				})
 				.xok();
 			}
@@ -319,7 +319,7 @@ pub struct PageRuntimeQuery<'w, 's> {
 	linked: LinkedPackageQuery<'w, 's>,
 	repos: AncestorQuery<'w, 's, &'static PackageRepo>,
 	upstreams: AncestorQuery<'w, 's, &'static UpstreamRecord>,
-	sandboxes: Query<'w, 's, (Entity, &'static ScriptSandbox)>,
+	sandboxes: Query<'w, 's, &'static ScriptSandbox>,
 	#[cfg(feature = "json")]
 	commit_routes: Query<'w, 's, (), With<CommitFileRoute>>,
 }
@@ -384,18 +384,13 @@ impl PageRuntimeQuery<'_, '_> {
 			.xok()
 	}
 
-	/// The address the page's router serves the document a script is run in
-	/// at, `None` where it serves none.
-	pub fn sandbox(&self) -> Result<Option<SmolStr>> {
-		let router = self.context()?.router();
+	/// The address the page's router answers the document a script is run in
+	/// at.
+	pub fn sandbox(&self) -> Result<SmolStr> {
 		self.sandboxes
-			.iter()
-			.find(|(entity, _)| {
-				self.parents
-					.iter_ancestors(*entity)
-					.any(|ancestor| ancestor == router)
-			})
-			.map(|(_, sandbox)| sandbox.src.clone())
+			.get(self.context()?.router())?
+			.src
+			.clone()
 			.xok()
 	}
 
@@ -854,7 +849,7 @@ mod page_test {
 		format!(
 			r#"<Package name="todos" version="0.1.0">{runtimes}</Package>
 <IndexedDbStore bx:cfg="feature:web" db_name="todos" {{(JsonTableStore{{path:".records"}}, UserTableStore)}}/>
-<Router {{Layout(Document("Page.bsx"))}}><ServeScriptSandbox/><RoutesFolder src="routes"/></Router>"#
+<Router {{Layout(Document("Page.bsx"))}}><RoutesFolder src="routes"/></Router>"#
 		)
 	}
 
@@ -910,11 +905,7 @@ mod page_test {
 	/// A table as a snapshot reads best.
 	fn shown(table: &PageTable) -> String {
 		// the sandbox's address without the digest of what it holds
-		let sandbox = table
-			.sandbox
-			.as_ref()
-			.and_then(|src| src.split('?').next())
-			.map(SmolStr::from);
+		let sandbox = table.sandbox.split('?').next().unwrap().into();
 		json_ext::to_string_pretty(&PageTable {
 			sandbox,
 			..table.clone()

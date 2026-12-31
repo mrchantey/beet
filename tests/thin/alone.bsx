@@ -9,7 +9,6 @@ what a script can, and a call beyond that is refused.
 	<IndexedDbStore bx:cfg="feature:web" db_name="beet-test-thin" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<ServeRuntimes/>
-		<ServeScriptSandbox/>
 		<Route path="scripts" {ScenePage{document:"scripts.bsx"}}/>
 	</Router>
 </CallOnReady>
