@@ -155,11 +155,11 @@ impl CallOnReady {
 		let (parts, body) = response.into_parts();
 		let exit = match parts.status_to_exit_code() {
 			Ok(()) => {
-				stream_body_to_stdout(body).await?;
+				Self::stream_answer(body).await?;
 				AppExit::Success
 			}
 			Err(code) if parts.is_answer() => {
-				stream_body_to_stdout(body).await?;
+				Self::stream_answer(body).await?;
 				AppExit::Error(code)
 			}
 			Err(code) => {
@@ -180,6 +180,21 @@ impl CallOnReady {
 			}
 		};
 		host.world().write_message(exit).await;
+		Ok(())
+	}
+
+	/// Stream a one-shot's answer to stdout: a pipe gets its bytes and nothing
+	/// else, a terminal the end of its last line too, so neither the prompt nor
+	/// the next log line runs on from it.
+	async fn stream_answer(body: Body) -> Result {
+		let last = stream_body_to_stdout(body).await?;
+		// a console ends each line it is given
+		if cfg!(not(target_arch = "wasm32"))
+			&& last.is_some_and(|last| last != b'\n')
+			&& super::cli_server::stdout_is_terminal()
+		{
+			cross_log!("");
+		}
 		Ok(())
 	}
 
@@ -208,11 +223,40 @@ impl CallOnReady {
 			.await
 			.unwrap_or(false)
 		{
-			entity.call::<Request, Response>(request).await
+			let asked = ServerFilter::from_params(request.params())
+				.or_else(|| BootstrapConfig::get().server.clone());
+			match entity.call::<Request, Response>(request).await {
+				Err(err) => Self::unmatched_servers(&err, asked)
+					.map(Ok)
+					.unwrap_or(Err(err)),
+				response => response,
+			}
 		} else {
 			RunOnReady::call(entity).await?;
 			Response::ok().xok()
 		}
+	}
+
+	/// The refusal of a start `asked` of servers the entity does not declare, ie
+	/// a misspelt `--server`, naming those it does. `None` for any other `err`.
+	fn unmatched_servers(
+		err: &BevyError,
+		asked: Option<ServerFilter>,
+	) -> Option<Response> {
+		let servers = ControlFlowError::none_started(err)?
+			.iter()
+			.map(|server| format!("`{server}`"))
+			.collect::<Vec<_>>()
+			.join(", ");
+		Response::status_text(
+			StatusCode::BAD_REQUEST,
+			format!(
+				"`--server={}` names none of the servers this entry declares: \
+				 {servers}",
+				asked?
+			),
+		)
+		.xmap(Some)
 	}
 
 	/// Whether `request` is a command line asking what an entry takes. A browser
@@ -272,18 +316,23 @@ fn on_ready_call(
 
 /// Streams a [`Response`] body to stdout chunk-by-chunk, its bytes as they
 /// are, so a binary body (a slide deck, a picture) pipes to a file intact.
+/// Returns the last byte written, `None` for an empty body.
 ///
 /// A stdout that will not take a chunk (`| head`, a closed terminal) is the
 /// ordinary end of a piped program's output, not a fault: stop reading the
 /// body and let the response's own status decide the exit code. A body that
 /// fails to produce a chunk IS a fault and fails the load.
-pub(crate) async fn stream_body_to_stdout(mut body: Body) -> Result {
+pub(crate) async fn stream_body_to_stdout(
+	mut body: Body,
+) -> Result<Option<u8>> {
+	let mut last = None;
 	while let Some(chunk) = body.next().await? {
 		if beet_core::CrossLog::bytes(&chunk).is_err() {
 			break;
 		}
+		last = chunk.last().copied().or(last);
 	}
-	Ok(())
+	last.xok()
 }
 
 #[cfg(test)]
@@ -447,6 +496,38 @@ mod test {
 			.to_string()
 			.xnot()
 			.xpect_contains("failed");
+	}
+
+	/// REGRESSION: a misspelt `--server` is told which servers there are. It
+	/// read `declared facets [cli] all declined this start`.
+	#[cfg(all(unix, feature = "http"))]
+	#[beet_core::test]
+	async fn a_misspelt_server_names_the_declared_ones() {
+		let output = child_output(
+			"a_misspelt_server_names_the_declared_ones",
+			"--server=clu",
+			Response::ok,
+		)
+		.await;
+		output.status.code().xpect_eq(Some(64));
+		String::from_utf8_lossy(&output.stderr)
+			.to_string()
+			.xpect_contains(
+				"`--server=clu` names none of the servers this entry declares: `cli`",
+			);
+	}
+
+	/// A pipe gets an answer's bytes alone: only a terminal has its last line
+	/// ended.
+	#[cfg(all(unix, feature = "http"))]
+	#[beet_core::test]
+	async fn a_piped_answer_gains_no_newline() {
+		child_output("a_piped_answer_gains_no_newline", "list", || {
+			Response::ok_text("[]")
+		})
+		.await
+		.stdout
+		.xpect_eq(b"[]".to_vec());
 	}
 
 	/// An inert build loads the tree and stops: [`Inert`] on the root is what

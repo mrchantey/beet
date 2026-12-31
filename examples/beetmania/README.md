@@ -23,7 +23,7 @@ beet check examples/beetmania
 just build-wasm-ui
 ```
 
-Because the site is runtime files, edits to `main.bsx`, the templates, and the routes need no rebuild, just rerun (or re-request, in HTTP mode). Install the CLI with `cargo binstall beet-cli`, or from a checkout `cargo install --path crates/beet-cli` (serving needs only default features).
+Because the site is runtime files, edits to `main.bsx`, the templates, and the routes need no rebuild, just rerun (or re-request, in HTTP mode). The [first tutorial](https://beet.org/docs/tutorials/guestbook-scenes) installs the CLI, whose default features serve it.
 
 ## Layout
 
@@ -66,7 +66,7 @@ The site is the router under the `serve` command:
 
 ## Bindings
 
-All interpolation is reactive and source-prefixed with `@` (the canonical grammar reference is the `beet_scene::formats::bsx` module doc). The site uses two of the sources:
+All interpolation is reactive and prefixed with `$` and its source (the canonical grammar reference is the `beet_scene::formats::bsx` module doc). The site uses two of the sources:
 
 - `$record:` document state: the beet counter binds `{$record:count=0}` and the buttons mutate it from a one-line event script, `bx:event:click="target.with_field('count', count => count + 1)"`.
 - `$prop:` document props: `Card.bsx` declares a `title` field (`<StringField name="title" required/>`) and binds its heading to `{$prop:title}`, filled by the instance's `props={title:"Today"}` and checked against the field at compile.
