@@ -57,13 +57,11 @@ impl ThinWebRuntime {
 				]),
 				ThinWebRuntime::value_names(),
 				format!(
-					"const CONTRACT={},REPLICA_BYTES={},GRACE={};\n\
-					 const fileOf=partition=>partition?`{}`:{:?};",
+					"const CONTRACT={},REPLICA_BYTES={},GRACE={};\n{}",
 					PageTable::CONTRACT,
 					PaintReplica::MAX_BYTES,
 					ScriptSandbox::GRACE.as_millis(),
-					JsonTableStore::file_name(Some("${partition}")),
-					JsonTableStore::file_name(None),
+					JsonTableStore::script(),
 				),
 				js_ext::compact(&IndexedDbProtocol::script()),
 				js_ext::compact(include_str!("write.js")),
@@ -310,6 +308,34 @@ mod test {
 			(case.get("name").unwrap(), full_write(given).await.as_ref())
 				.xpect_eq((case.get("name").unwrap(), case.get("expect")));
 		}
+	}
+
+	/// A page reads the file a full runtime keeps an account's records in.
+	#[beet_core::test]
+	async fn names_the_file_a_full_runtime_does() {
+		let ids = ["did:plc:abc/notes~1f", "did:web:localhost~3A8337/Todo~2B"]
+			.map(|id| PartitionId::parse(id).unwrap());
+		let script = Script::<Value, Value>::new(format!(
+			"(() => {{ {}\nreturn input.map(fileOf); }})()",
+			JsonTableStore::script()
+		));
+		let input = core::iter::once(String::new())
+			.chain(ids.iter().map(PartitionId::file_path))
+			.map(Value::str)
+			.collect();
+		let names = AsyncPlugin::world()
+			.run_async_local_then(move |world| async move {
+				script
+					.run(Value::List(input), world, &ScriptConfig::default())
+					.await
+			})
+			.await
+			.unwrap();
+		let expected = core::iter::once(JsonTableStore::file_name(None))
+			.chain(ids.iter().map(|id| JsonTableStore::file_name(Some(id))))
+			.map(Value::str)
+			.collect();
+		names.xpect_eq(Value::List(expected));
 	}
 
 	/// The file a full runtime leaves making the changes of `given`, its clock

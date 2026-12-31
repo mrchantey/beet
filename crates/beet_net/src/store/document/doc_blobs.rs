@@ -30,9 +30,19 @@ impl DocBlobs {
 	}
 
 	/// In `store`, which the documents of other folders may name too, for
-	/// those of `folder`: the folder of that path within `blobs`.
-	pub fn beside_folder(store: &BlobStore, folder: &FwdPath) -> Self {
-		Self::Store(store.with_subfolder(Self::FOLDER.join(folder)))
+	/// those of `folder`: the folder of that path within `blobs`, no other's
+	/// on any filesystem ([`percent_ext::encode_name`]).
+	pub fn beside_folder(store: &BlobStore, folder: &FwdPath) -> Result<Self> {
+		folder
+			.segments()
+			.iter()
+			.map(|segment| percent_ext::encode_name(segment, ""))
+			.collect::<Vec<_>>()
+			.join("/")
+			.xmap(FwdPath::new)?
+			.xmap(|folder| store.with_subfolder(Self::FOLDER.join(&folder)))
+			.xmap(Self::Store)
+			.xok()
 	}
 
 	/// The blobs of the partition `id` in `store`, each at its cid.

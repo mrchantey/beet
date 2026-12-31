@@ -454,19 +454,22 @@ async fn open(host: &BrowserHost, account: Option<&str>) {
 #[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
 async fn an_account_is_shown_its_own_settings() {
 	let mut host = fresh("/theme").await;
-	let choose = async |host: &BrowserHost, account, scheme: &str| {
-		write_beside(
-			host,
-			HomeTableStore::DEVICE_DB,
-			&JsonTableStore::file_name(account),
-			&format!(
-				"() => JSON.stringify({{ 'org.beet.ui.theme': \
+	let choose =
+		async |host: &BrowserHost, account: Option<&str>, scheme: &str| {
+			write_beside(
+				host,
+				HomeTableStore::DEVICE_DB,
+				&JsonTableStore::file_name(
+					account.map(|id| PartitionId::parse(id).unwrap()).as_ref(),
+				),
+				&format!(
+					"() => JSON.stringify({{ 'org.beet.ui.theme': \
 				 {{ self: {{ scheme: {scheme:?} }} }} }})"
-			),
-		)
-		.await;
-		wait_says(host, &format!("scheme {scheme}")).await;
-	};
+				),
+			)
+			.await;
+			wait_says(host, &format!("scheme {scheme}")).await;
+		};
 	choose(&host, None, "Light").await;
 	frames(&host, "/theme").await.xpect_eq("scheme Light");
 	open(&host, Some(LOVER)).await;

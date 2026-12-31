@@ -471,8 +471,8 @@ impl From<&TableSpec> for TableSpec {
 
 /// The name of one partition: 1 to 512 characters of `A-Za-z0-9._:~-` per
 /// segment (an rkey's alphabet, so a DID is one), segments joined by `/` for
-/// a partition of a partition. Every backend addresses it as given: a path
-/// segment, a database file name, a Durable Object's name.
+/// a partition of a partition. A backend addresses it as given, ie as a Durable
+/// Object's name, or on a disk by its [`file_names`](Self::file_names).
 #[derive(
 	Debug,
 	Clone,
@@ -527,8 +527,52 @@ impl PartitionId {
 	/// nested one: a character no segment holds.
 	const FOLDER_JOIN: &'static str = "+";
 
+	/// Each segment as the name of a file or folder, a nested partition's in
+	/// the folder before it, no two partitions' the same on any filesystem
+	/// ([`percent_ext::encode_name`]): one ignoring letter case would
+	/// otherwise keep `Notes` and `notes` as one.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let id = PartitionId::parse("lobby/Notes")?;
+	/// id.file_names().collect::<Vec<_>>().xpect_eq(["lobby", "%4Eotes"]);
+	/// # Ok::<_, BevyError>(())
+	/// ```
+	pub fn file_names(&self) -> impl Iterator<Item = String> {
+		self.segments()
+			.map(|segment| percent_ext::encode_name(segment, ""))
+	}
+
+	/// The path of its file, with no extension, or of its folder: its
+	/// [`file_names`](Self::file_names), each within the one before.
+	pub fn file_path(&self) -> String {
+		self.file_names().collect::<Vec<_>>().join("/")
+	}
+
+	/// The partition whose [`file_names`](Self::file_names) are `names`.
+	///
+	/// ## Errors
+	/// Errors where they are no partition's.
+	pub fn of_file_names<'a>(
+		names: impl IntoIterator<Item = &'a str>,
+	) -> Result<Self> {
+		let names = names.into_iter().collect::<Vec<_>>();
+		let id = names
+			.iter()
+			.map(|name| percent_ext::decode(name, false))
+			.collect::<Vec<_>>()
+			.join("/")
+			.xmap(|id| Self::parse(&id))?;
+		if !id.file_names().eq(names.iter().copied()) {
+			bevybail!("the partition `{id}` is not kept at `{names:?}`");
+		}
+		id.xok()
+	}
+
 	/// The name of the folder holding what is kept beside the rows of the
-	/// partition `id`, ie its blobs, `+` for a declaration's own.
+	/// partition `id`, ie its blobs: its [`file_names`](Self::file_names) as
+	/// one, `+` for a declaration's own.
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
@@ -541,9 +585,11 @@ impl PartitionId {
 	/// ```
 	pub fn folder_name(id: Option<&Self>) -> Result<PathSegment> {
 		match id {
-			Some(id) => {
-				PathSegment::parse(&id.0.replace('/', Self::FOLDER_JOIN))
-			}
+			Some(id) => id
+				.file_names()
+				.collect::<Vec<_>>()
+				.join(Self::FOLDER_JOIN)
+				.xmap(|name| PathSegment::parse(&name)),
 			None => PathSegment::parse(Self::FOLDER_JOIN),
 		}
 	}
@@ -554,7 +600,7 @@ impl PartitionId {
 		match name == Self::FOLDER_JOIN {
 			true => None,
 			false => {
-				Self::parse(&name.replace(Self::FOLDER_JOIN, "/"))?.xsome()
+				Self::of_file_names(name.split(Self::FOLDER_JOIN))?.xsome()
 			}
 		}
 		.xok()
