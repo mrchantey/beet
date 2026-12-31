@@ -245,7 +245,11 @@ impl PageBody {
 					.is_some_and(|actor| actor.kind == ActorKind::Agent)
 			});
 		let Some(meta) = agent else {
-			return linked.prefab(world, &document).await?.xmap(Self::Scene).xok();
+			return linked
+				.prefab(world, &document)
+				.await?
+				.xmap(Self::Scene)
+				.xok();
 		};
 		let bytes = owner.store().get(&path).await?;
 		Self::Definition {

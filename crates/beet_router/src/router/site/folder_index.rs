@@ -636,8 +636,10 @@ fn index_entry(
 		true => rsx! { <hr/> },
 		false => Snippet::from_bundle(()),
 	};
-	let href =
-		FolderEntry::href(meta, served.get(entry.path()).map(DocumentPage::url));
+	let href = FolderEntry::href(
+		meta,
+		served.get(entry.path()).map(DocumentPage::url),
+	);
 	let title = meta
 		.title
 		.clone()
