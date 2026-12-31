@@ -650,6 +650,41 @@ mod test {
 		}
 	}
 
+	/// A listing reads no blob, so one goes on over a store whose blobs are
+	/// gone, and only what had spilled is missed, by name.
+	#[beet_core::test]
+	async fn a_listing_reads_no_blob() {
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let open = |blobs: BlobStore| {
+			DocStore::new(TableDocStore::new(
+				tables.clone(),
+				DocBlobs::Store(blobs),
+			))
+		};
+		let progress = doc_test::Progress::new(0.5);
+		open(BlobStore::temp())
+			.create(
+				&fwd_path!("post"),
+				words("a".repeat(80_000)).with(&progress).unwrap(),
+			)
+			.await
+			.unwrap();
+		let store = open(BlobStore::temp());
+		store
+			.list::<doc_test::Progress>(DocScan::beneath(default()))
+			.await
+			.unwrap()
+			.rows[0]
+			.value()
+			.xpect_eq(progress);
+		store
+			.list::<Words>(DocScan::beneath(default()))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("post");
+	}
+
 	/// A write cut short between its blob and its row leaves the version
 	/// before it whole.
 	#[beet_core::test]
@@ -700,7 +735,8 @@ mod test {
 							TableStore::new(SqliteStore::new(path.clone())),
 							DocBlobs::Store(BlobStore::temp()),
 						)
-						.with_partition(DocPartition::Child),
+						.with_partition(DocPartition::Child)
+						.with_indexes(DocMeta::indexes()),
 					)
 				}
 			};
@@ -774,10 +810,20 @@ mod test {
 			let listed =
 				time(20, &|_| read(store.clone(), before.clone())).await;
 			let start = time(5, &|_| read(open(), before.clone())).await;
+			let whole = Instant::now();
+			store
+				.list::<Words>(DocScan::beneath(fwd_path!("chat/posts")))
+				.await
+				.unwrap()
+				.rows
+				.len()
+				.xpect_eq(len + 120);
+			let whole = whole.elapsed().as_secs_f64();
 			cross_log!(
 				"{len} posts: filled in {filling:.1} s, append {append:.2} ms, \
 				 append of 84 KB {spilled:.2} ms, edit {edit:.2} ms, newest \
-				 fifty {listed:.2} ms, opened and read {start:.2} ms"
+				 fifty {listed:.2} ms, opened and read {start:.2} ms, read \
+				 whole in {whole:.2} s"
 			);
 		}
 	}

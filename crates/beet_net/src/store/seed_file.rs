@@ -137,9 +137,8 @@ impl SeedFile {
 		path: &FwdPath,
 		bytes: impl Into<Bytes>,
 	) -> Result<SeedDocument> {
-		let mut document =
-			MediaBytes::new(super::document_media_type(path), bytes)
-				.deserialize::<SeedDocument>()?;
+		let mut document = MediaBytes::new(super::seed_media_type(path), bytes)
+			.deserialize::<SeedDocument>()?;
 		document.schema = document.schema.resolve_documents(path)?;
 		document.xok()
 	}
@@ -156,7 +155,7 @@ impl SeedFile {
 	) -> Result {
 		Self::assert_target(blob, create).await?;
 		let (_, bytes) = document
-			.to_bytes(super::document_media_type(blob.path()))?
+			.to_bytes(super::seed_media_type(blob.path()))?
 			.take();
 		blob.insert(bytes).await
 	}
@@ -377,22 +376,21 @@ async fn read_seed_file(
 	let failure = |kind: RecordFailureKind, error: BevyError| {
 		RecordFailure::new(id.clone(), Owner::Package, kind, error)
 	};
-	let read =
-		match MediaBytes::new(super::document_media_type(blob.path()), bytes)
-			.deserialize::<SeedDocument>()
+	let read = match MediaBytes::new(super::seed_media_type(blob.path()), bytes)
+		.deserialize::<SeedDocument>()
+	{
+		Ok(mut document) => match document
+			.assert_valid(
+				SchemaResolver::default().with_schemas(&snapshot),
+				blob.path().as_str(),
+			)
+			.await
 		{
-			Ok(mut document) => match document
-				.assert_valid(
-					SchemaResolver::default().with_schemas(&snapshot),
-					blob.path().as_str(),
-				)
-				.await
-			{
-				Ok(()) => Ok(document),
-				Err(error) => Err(failure(RecordFailureKind::Invalid, error)),
-			},
-			Err(error) => Err(failure(RecordFailureKind::Unreadable, error)),
-		};
+			Ok(()) => Ok(document),
+			Err(error) => Err(failure(RecordFailureKind::Invalid, error)),
+		},
+		Err(error) => Err(failure(RecordFailureKind::Unreadable, error)),
+	};
 	let mut document = match read {
 		Ok(document) => {
 			entity.take::<RecordFailure>().await?;
@@ -473,7 +471,7 @@ async fn write_seed_file(
 		.await??;
 	// the byte-deterministic form a reopen re-saves identically
 	let (_, bytes) = document
-		.to_bytes(super::document_media_type(blob.path()))?
+		.to_bytes(super::seed_media_type(blob.path()))?
 		.take();
 	last_written.write(blob, bytes).await
 }
@@ -512,7 +510,7 @@ mod test {
 		let inner = InMemoryBlobStore::new();
 		let store = BlobStore::new(inner.clone());
 		store
-			.insert_document(
+			.insert_seed(
 				&fwd_path!("todos.json"),
 				&SeedDocument::new(
 					rows_schema(),
@@ -660,7 +658,7 @@ mod test {
 		let (mut app, data) = todo_app().await;
 		count_loads(&mut app);
 		store_of(&mut app)
-			.insert_document(
+			.insert_seed(
 				&fwd_path!("todos.json"),
 				&SeedDocument::new(rows_schema(), value!([])),
 			)
@@ -686,7 +684,7 @@ mod test {
 			value!([{ "label": 3, "done": false }]),
 		);
 		store_of(&mut app)
-			.insert_document(&fwd_path!("todos.json"), &refused)
+			.insert_seed(&fwd_path!("todos.json"), &refused)
 			.await
 			.unwrap();
 		app.update_async().await;
@@ -705,7 +703,7 @@ mod test {
 			.await
 			.xpect_eq(refused.value);
 		store_of(&mut app)
-			.insert_document(
+			.insert_seed(
 				&fwd_path!("todos.json"),
 				&SeedDocument::new(rows_schema(), value!([])),
 			)

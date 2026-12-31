@@ -239,36 +239,25 @@ where
 	Fut: Future<Output = T>,
 {
 	let limit = limit.max(1);
-	let mut futures: Vec<Option<Pin<Box<Fut>>>> =
-		futures.into_iter().map(|fut| Some(Box::pin(fut))).collect();
+	let futures = futures.into_iter().collect::<Vec<_>>();
 	let mut results: Vec<Option<T>> = core::iter::repeat_with(|| None)
 		.take(futures.len())
 		.collect();
-	// exclusive high-water mark of futures admitted, and how many of those are
-	// still pending
-	let mut admitted = 0;
-	let mut in_flight = 0;
+	let mut waiting = futures.into_iter().enumerate();
+	// only these are looked at in a round, however many have finished
+	let mut in_flight: Vec<(usize, Pin<Box<Fut>>)> = Vec::new();
 
 	core::future::poll_fn(move |cx| {
 		loop {
-			// fill the free slots from the tail of the queue
-			while in_flight < limit && admitted < futures.len() {
-				admitted += 1;
-				in_flight += 1;
-			}
-			let mut completed = false;
-			for idx in 0..admitted {
-				let Some(fut) = futures[idx].as_mut() else {
-					continue;
-				};
-				if let Poll::Ready(value) = fut.as_mut().poll(cx) {
-					results[idx] = Some(value);
-					futures[idx] = None;
-					in_flight -= 1;
-					completed = true;
-				}
-			}
-			if in_flight == 0 && admitted == futures.len() {
+			let free = limit - in_flight.len();
+			in_flight.extend(
+				waiting
+					.by_ref()
+					.take(free)
+					.map(|(idx, fut)| (idx, Box::pin(fut))),
+			);
+			let admitted = in_flight.len();
+			if admitted == 0 {
 				return Poll::Ready(
 					results
 						.iter_mut()
@@ -276,8 +265,15 @@ where
 						.collect(),
 				);
 			}
+			in_flight.retain_mut(|(idx, fut)| match fut.as_mut().poll(cx) {
+				Poll::Ready(value) => {
+					results[*idx] = Some(value);
+					false
+				}
+				Poll::Pending => true,
+			});
 			// a completion freed a slot, so loop round to admit its replacement
-			if !completed {
+			if in_flight.len() == admitted {
 				return Poll::Pending;
 			}
 		}

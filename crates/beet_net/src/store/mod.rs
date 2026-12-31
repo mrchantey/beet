@@ -180,11 +180,11 @@ pub use published_lexicons::*;
 #[cfg(feature = "std")]
 mod analytics;
 #[cfg(feature = "json")]
-mod document_store;
-#[cfg(feature = "json")]
 mod row_takedowns;
 #[cfg(feature = "json")]
 mod seed_file;
+#[cfg(feature = "json")]
+mod seed_store;
 #[cfg(feature = "json")]
 mod space_members;
 // a file computed from declared sources, regenerated when stale: the store
@@ -209,9 +209,9 @@ pub use analytics::*;
 #[cfg(feature = "std")]
 pub use derivation::*;
 #[cfg(feature = "json")]
-pub(crate) use document_store::*;
-#[cfg(feature = "json")]
 pub use seed_file::*;
+#[cfg(feature = "json")]
+pub(crate) use seed_store::*;
 #[cfg(feature = "json")]
 pub use space_members::*;
 #[cfg(feature = "std")]
@@ -375,6 +375,8 @@ impl Plugin for StorePlugin {
 		// a folder of the package's documents and the store backing it
 		#[cfg(all(feature = "std", feature = "json", feature = "postcard"))]
 		app.register_type::<DocFolder>()
+			.register_type::<DocMeta>()
+			.register_type_data::<DocMeta, ReflectDocIndexes>()
 			.add_observer(on_insert_doc_folder);
 		#[cfg(all(
 			feature = "std",
