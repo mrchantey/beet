@@ -421,6 +421,10 @@ pub(crate) mod test {
 	/// A native runtime is downloaded by its name: the machine asking is told
 	/// where its own archive is, by what it says of itself or what its browser
 	/// does, and one it was not built for is told which there are.
+	///
+	/// Native alone, as a compile that runs in a browser leaves native builds
+	/// out, so what it links has no archive to name.
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_native_runtime_is_downloaded_by_name() {
 		let main = r#"<Package name="todo" version="0.1.0">
