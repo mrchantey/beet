@@ -145,7 +145,7 @@ beet --server=http
 ```
 
 ```text
-INFO Mini HTTP server listening on http://127.0.0.1:8080
+INFO Server listening on http://127.0.0.1:8080
 ```
 
 The process stays up. `--server` names the servers to start, and without it `beet` starts every one the file lists. A command naming a route, ie `beet list`, starts the command line's alone, so it runs beside this one.
@@ -239,7 +239,7 @@ Now, with the server still running, edit `main.bsx`. Change the heading and add 
 Save the file and watch the first terminal:
 
 ```text
-INFO Mini HTTP server listening on http://127.0.0.1:8080
+INFO Server listening on http://127.0.0.1:8080
 ```
 
 The file was compiled again and the server restarted from it. Ask for the page again:

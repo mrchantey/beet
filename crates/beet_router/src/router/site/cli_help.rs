@@ -100,6 +100,13 @@ impl CliHelpPage {
 		Self {
 			routes: nodes
 				.iter()
+				// one a runtime's own pages call, ie `__client_io`
+				.filter(|node| {
+					node.path
+						.annotated_path()
+						.last_segment()
+						.is_none_or(|segment| !segment.starts_with("__"))
+				})
 				.map(|node| {
 					let path = node.path.annotated_path().to_string();
 					let path = if path.is_empty() { "/".into() } else { path };
@@ -192,6 +199,7 @@ mod test {
 					}
 				),
 				(PathPartial::new("greet"), Greet),
+				(PathPartial::new("__greet"), Greet),
 			])]))
 			.flush();
 		world.entity(root).get::<Children>().unwrap()[0]
@@ -223,6 +231,8 @@ mod test {
 			.xpect_contains("  /      Guestbook\n")
 			.xpect_contains("  greet  Greets whoever is named.\n")
 			.xpect_contains(" <route> --help` says all that a route takes.")
+			.xnot()
+			.xpect_contains("__greet")
 			.xpect_contains("--entry")
 			.xnot()
 			.xpect_contains("Waves, too")

@@ -112,6 +112,32 @@ impl Layout {
 	pub fn document(document: impl Into<FwdPath>) -> Self {
 		Self(TemplateSource::document(document))
 	}
+
+	/// Build the layout `declarer` declares around `content`, the page `route`
+	/// answered `request` with, as the page's render root. What it reads may
+	/// still be arriving.
+	///
+	/// Read per request, so a live edit to the declaration or its document is
+	/// the next request's.
+	///
+	/// ## Errors
+	/// Errors when what the declaration names does not load, and when
+	/// `content` is no render root.
+	pub(crate) async fn wrap(
+		declarer: &AsyncEntity,
+		request: RenderRequest,
+		route: Entity,
+		content: Entity,
+	) -> Result<Entity> {
+		let layout = declarer.get::<Layout, _>(Layout::clone).await?;
+		let source = layout.0.load(declarer).await?;
+		declarer
+			.world()
+			.with(move |world: &mut World| {
+				wrap_content(world, request, route, content, source)
+			})
+			.await
+	}
 }
 
 /// Component hook: push this declaration onto its own entity's
@@ -137,22 +163,13 @@ fn push_layout_middleware(mut world: DeferredWorld, cx: HookContext) {
 							// reliable in-tree anchor for tree-scoped widgets (the
 							// rendered content may be detached)
 							let route = next.id();
-							// read per request, so a live edit to the declaration
-							// or its document is the next request's
-							let declarer = next.world().entity(declarer);
-							let layout = declarer
-								.get::<Layout, _>(Layout::clone)
-								.await?;
-							let source = layout.0.load(&declarer).await?;
-							let layout = next
-								.world()
-								.clone()
-								.with(move |world: &mut World| {
-									wrap_content(
-										world, request, route, content, source,
-									)
-								})
-								.await?;
+							let layout = Layout::wrap(
+								&next.world().entity(declarer),
+								request,
+								route,
+								content,
+							)
+							.await?;
 							settle_layout(next.world(), layout).await?;
 							Ok::<_, BevyError>(layout)
 						}

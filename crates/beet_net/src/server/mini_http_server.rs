@@ -43,7 +43,7 @@ impl HttpServer {
 		let addr = listener.local_addr()?;
 		// build the TLS acceptor (if any) before logging so the printed scheme is real
 		let tls = MaybeTls::resolve(&entity).await?;
-		HttpServer::log_listening("Mini HTTP server", tls.http_scheme(), &addr);
+		HttpServer::log_listening("Server", tls.http_scheme(), &addr);
 		// the bound address as data on the entity, and the process loopback port
 		// when canonical
 		Listening::register(&entity, addr.clone()).await?;

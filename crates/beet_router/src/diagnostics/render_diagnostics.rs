@@ -327,12 +327,19 @@ impl Diagnostic {
 	/// binary registers everything, where a held component means a typo. A type
 	/// only a browser or a Worker acts on is registered natively too, a
 	/// declaration that lands nothing there, ie [`IndexedDbStore`].
-	pub fn unregistered(name: &str, severity: DiagnosticSeverity) -> Self {
+	///
+	/// It says what of `registry` the name most likely misspells.
+	pub fn unregistered(
+		registry: &TypeRegistry,
+		name: &str,
+		severity: DiagnosticSeverity,
+	) -> Self {
 		Self::new(
 			DiagnosticKind::Unregistered,
 			severity,
 			format!(
-				"unregistered `{name}`: no component, resource or template registered"
+				"unregistered `{name}`: no component, resource or template registered{}",
+				UnregisteredReport::meant(registry, name)
 			),
 		)
 	}
@@ -405,6 +412,7 @@ pub(super) struct DiagnosticsQuery<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	sources: SourceQuery<'w, 's>,
 	packages: LinkedPackageQuery<'w, 's>,
+	types: Res<'w, AppTypeRegistry>,
 }
 
 impl DiagnosticsQuery<'_, '_> {
@@ -511,6 +519,7 @@ impl DiagnosticsQuery<'_, '_> {
 		root: Entity,
 		severity: DiagnosticSeverity,
 	) -> Vec<Diagnostic> {
+		let registry = self.types.read();
 		self.unregistered
 			.collect(root)
 			.into_iter()
@@ -519,7 +528,7 @@ impl DiagnosticsQuery<'_, '_> {
 				unregistered
 					.keys()
 					.map(|name| {
-						Diagnostic::unregistered(name, severity)
+						Diagnostic::unregistered(&registry, name, severity)
 							.with_position(position.clone())
 					})
 					.collect::<Vec<_>>()

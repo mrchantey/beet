@@ -10,6 +10,9 @@
 //! only the route's [`DespawnAfterRender`] ephemerals are despawned, never the
 //! `content` entity, which for a [`FixedPage`] is the persistent [`RouteTree`]
 //! node that every later request reuses.
+//!
+//! A [`Layout`] is chrome around every route beneath it, so it is built and
+//! scanned once, around the first of the routes checked.
 
 use super::render_diagnostics::DiagnosticsQuery;
 use crate::prelude::*;
@@ -300,7 +303,7 @@ impl CheckReport {
 		// the static GET routes worth checking, plus the route tree + config snapshot
 		// every per-route scan validates against, the document's own inert tags
 		// and the discovered files that failed to become routes.
-		let (route_entities, route_tree, config, unserved) = world
+		let (route_entities, layouts, route_tree, config, unserved) = world
 			.with(move |world: &mut World| -> Result<_> {
 				let route_tree = RouteTree::of(world, root)?.clone();
 				let config = world
@@ -332,7 +335,19 @@ impl CheckReport {
 					.collect::<Vec<_>>();
 				let mut unserved = unregistered_tags(world, root, &config);
 				unserved.extend(unmounted_actions(world, root, &config));
-				Ok((route_entities, Arc::new(route_tree), config, unserved))
+				let layouts = layouts_around(
+					world,
+					route_entities
+						.iter()
+						.map(|(entity, path, _)| (*entity, path)),
+				);
+				Ok((
+					route_entities,
+					layouts,
+					Arc::new(route_tree),
+					config,
+					unserved,
+				))
 			})
 			.await?;
 
@@ -364,6 +379,18 @@ impl CheckReport {
 				.await;
 			report.diagnostics.extend(diagnostics);
 			report.checked.push(path);
+		}
+		for (layout, route, path) in layouts {
+			PackageWatchPlugin::settle(world).await;
+			let route_tree = route_tree.clone();
+			let config = config.clone();
+			report.diagnostics.extend(
+				scan_apart(world, move |world| async move {
+					scan_layout(&world, layout, route, path, route_tree, config)
+						.await
+				})
+				.await,
+			);
 		}
 		// a persistent route's content is reachable from both the document scan
 		// and its own route scan; drop the routeless duplicate.
@@ -737,15 +764,131 @@ async fn check_route(
 	route_tree: Arc<RouteTree>,
 	config: RenderDiagnostics,
 ) -> Vec<Diagnostic> {
+	scan_apart(world, move |world| async move {
+		build_and_scan(&world, entity, path, route_tree, config).await
+	})
+	.await
+}
+
+/// What `scan` finds, run as a world task of its own so a caller cancelled
+/// as it runs orphans nothing it built.
+async fn scan_apart<Fut>(
+	world: &AsyncWorld,
+	scan: impl 'static + Send + FnOnce(AsyncWorld) -> Fut,
+) -> Vec<Diagnostic>
+where
+	Fut: 'static + MaybeSend + Future<Output = Vec<Diagnostic>>,
+{
 	let (send, recv) = OnceValue::oneshot();
 	world
 		.run_async(move |world| async move {
-			send.signal(
-				build_and_scan(&world, entity, path, route_tree, config).await,
-			);
+			send.signal(scan(world).await);
 		})
 		.await;
 	recv.wait().await
+}
+
+/// Each entity declaring a [`Layout`] around one of `routes`, with the first
+/// of them it wraps.
+fn layouts_around<'a>(
+	world: &mut World,
+	routes: impl IntoIterator<Item = (Entity, &'a FwdPath)>,
+) -> Vec<(Entity, Entity, FwdPath)> {
+	world.with_state::<AncestorQuery<(), With<Layout>>, _>(|query| {
+		let mut layouts = Vec::<(Entity, Entity, FwdPath)>::new();
+		for (route, path) in routes {
+			for layout in query.get_entities(route) {
+				if !layouts.iter().any(|(listed, ..)| *listed == layout) {
+					layouts.push((layout, route, path.clone()));
+				}
+			}
+		}
+		layouts
+	})
+}
+
+/// What a scan of the [`Layout`] declared at `declarer` finds, built around
+/// the page `route` answers `path` with. Of no route, since each it wraps
+/// shows the same.
+///
+/// The page's own faults are its route's to report ([`check_route`]), so one
+/// that does not build leaves its layout unscanned.
+async fn scan_layout(
+	world: &AsyncWorld,
+	declarer: Entity,
+	route: Entity,
+	path: FwdPath,
+	route_tree: Arc<RouteTree>,
+	config: RenderDiagnostics,
+) -> Vec<Diagnostic> {
+	let taken = world
+		.with(move |world: &mut World| Retired::taken(world, route))
+		.await;
+	if taken {
+		return Vec::new();
+	}
+	let Ok(PageRequest(content)) = build_page(world, route, &path).await else {
+		return Vec::new();
+	};
+	let request = RenderRequest {
+		parts: RequestParts::get(path.with_leading_slash()),
+		extensions: default(),
+	};
+	let built =
+		Layout::wrap(&world.entity(declarer), request, route, content).await;
+	let layout = match built {
+		Ok(layout) => layout,
+		Err(error) => {
+			return world
+				.with(move |world: &mut World| {
+					despawn_ephemerals(world, content);
+					// a reload took what it was declared at
+					if Retired::taken(world, declarer) {
+						return Vec::new();
+					}
+					match config.severity(DiagnosticKind::Unregistered) {
+						DiagnosticSeverity::Off => Vec::new(),
+						severity => vec![Diagnostic::new(
+							DiagnosticKind::Unregistered,
+							severity,
+							format!("failed to build layout: {error}"),
+						)],
+					}
+				})
+				.await;
+		}
+	};
+	// one still arriving is scanned as it stands
+	TemplatePending::settle_tree_before(&world.entity(layout), PAGE_DEADLINE)
+		.await
+		.ok();
+	world
+		.with(move |world: &mut World| {
+			let rule_set = rules_of(world, layout);
+			let found = render_diagnostics(
+				world,
+				layout,
+				&route_tree,
+				&rule_set,
+				&config,
+			);
+			despawn_ephemerals(world, layout);
+			found
+		})
+		.await
+}
+
+/// Every style rule in `content`'s scope, each layer as its stylesheet bakes
+/// them.
+fn rules_of(world: &mut World, content: Entity) -> RuleSet {
+	world
+		.run_system_cached_with(
+			|In(content): In<Entity>, style: StyleQuery| {
+				style.rule_set(content).into_owned()
+			},
+			content,
+		)
+		.unwrap_or_default()
 }
 
 /// The body of [`check_route`]. The route's own `Action<Request, PageRequest>`
@@ -783,16 +926,8 @@ async fn build_and_scan(
 			world
 				.with(move |world: &mut World| {
 					// re-read the rule set *after* the build, so an inline rule this
-					// route registered is present and not flagged unknown, every
-					// layer of the page's scope as its stylesheet bakes them.
-					let rule_set = world
-						.run_system_cached_with(
-							|In(content): In<Entity>, style: StyleQuery| {
-								style.rule_set(content).into_owned()
-							},
-							content,
-						)
-						.unwrap_or_default();
+					// route registered is present and not flagged unknown.
+					let rule_set = rules_of(world, content);
 					let diagnostics = render_diagnostics(
 						world,
 						content,
@@ -1408,7 +1543,7 @@ mod test {
 		errors(r#"<IndexedDbStor db_name="todos"/>"#)
 			.await
 			.xpect_eq(vec![
-				"unregistered `IndexedDbStor`: no component, resource or template registered"
+				"unregistered `IndexedDbStor`: no component, resource or template registered, did you mean `IndexedDbStore`?"
 					.to_string(),
 			]);
 	}
@@ -1523,6 +1658,55 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("body");
+	}
+
+	/// REGRESSION: a mistyped tag in a site's layout left its part out of every
+	/// page and was told of nowhere. Each layout is scanned once, however many
+	/// pages it is around, one of a nested route among them.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_layout_is_scanned_once() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<Router {Layout(Document("Site.bsx"))}><RoutesFolder src="routes"/><Route path="blog" {Layout(Document("Post.bsx"))}><RoutesFolder src="blog"/></Route></Router>"#,
+			),
+			(
+				"Site.bsx",
+				"<html>\n<body>\n<RouteSidebr/>\n<a href=\"/lost\">x</a>\n<main><slot/></main>\n</body>\n</html>",
+			),
+			("Post.bsx", "<article>\n<Bylin/>\n<slot/>\n</article>"),
+			("routes/index.md", "home"),
+			("routes/about.md", "about"),
+			("blog/first.md", "first"),
+			("blog/second.md", "second"),
+		])
+		.await;
+		test_package::load(&mut world, &store).await;
+		let router = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		let mut places = check(&mut world, router)
+			.await
+			.diagnostics
+			.into_iter()
+			.map(|diagnostic| {
+				format!(
+					"{} {}",
+					diagnostic.kind.as_ref(),
+					diagnostic.position.unwrap()
+				)
+			})
+			.collect::<Vec<_>>();
+		places.sort();
+		places.xpect_eq(vec![
+			"BrokenHref Site.bsx:4:1".to_string(),
+			"Unregistered Post.bsx:2:1".to_string(),
+			"Unregistered Site.bsx:3:1".to_string(),
+		]);
+		ephemerals(&mut world).xpect_eq(0);
 	}
 
 	/// A diagnostic says where the entity it is of was written, in a page's
