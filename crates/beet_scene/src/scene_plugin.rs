@@ -157,6 +157,7 @@ impl Plugin for SceneStorePlugin {
 			.init_resource::<RecordFailures>()
 			.init_resource::<SceneLayers>()
 			.add_systems(Startup, SceneLayers::follow_other_runtimes)
+			.add_observer(SceneLayers::tables_written)
 			.register_type::<RecordRows>()
 			.add_observer(LayeredRecord::mark_bound)
 			.add_observer(LayeredRecord::unmark_unbound)

@@ -120,6 +120,10 @@ mod user_table_store;
 #[cfg(feature = "json")]
 pub use user_table_store::*;
 #[cfg(feature = "json")]
+mod tables_written;
+#[cfg(feature = "json")]
+pub use tables_written::*;
+#[cfg(feature = "json")]
 mod sync_table_store;
 #[cfg(feature = "json")]
 pub use sync_table_store::*;
@@ -308,6 +312,13 @@ impl Plugin for StorePlugin {
 		app.init_resource::<FsBlobWatchers>()
 			.add_observer(add_watch_dir)
 			.add_observer(remove_watch_dir);
+
+		#[cfg(all(
+			feature = "json",
+			feature = "fs",
+			not(target_arch = "wasm32")
+		))]
+		app.add_observer(TableWatchOf::tables_landed);
 
 		// the seeds a package holds, read out of the store onto their own
 		// entities

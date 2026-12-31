@@ -319,6 +319,15 @@ impl TableProvider for JsonTableProvider {
 			.any(|file| self.blobs.matches_object(event, file))
 	}
 
+	fn watch_paths(&self) -> Vec<AbsPath> {
+		// its own file, since the directory may be a whole package's
+		self.blobs
+			.watch_dir()
+			.map(|dir| dir.join(self.file_name()))
+			.into_iter()
+			.collect()
+	}
+
 	fn get_row(
 		&self,
 		table: &TableSpec,
