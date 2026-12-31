@@ -8,6 +8,7 @@
 beet::test_main!();
 
 use beet::prelude::*;
+use std::path::Path;
 use std::process::Child;
 use std::process::Command;
 
@@ -271,6 +272,24 @@ async fn shares_a_list() {
 		.xpect_contains(r#""title":"login","done":false"#);
 }
 
+/// Writes the files `guide` has its reader make for a board into `dir`:
+/// frontmatter opens each, so the page names them in its text alone.
+fn board_documents(guide: &Guide, dir: &Path) {
+	let documents = [
+		"issues/index.md",
+		"issues/order-paint.md",
+		"issues/paint-shed.md",
+		"actors/robin.md",
+	];
+	let fences = guide.fences();
+	for (path, (_, body)) in documents
+		.into_iter()
+		.zip(fences.iter().filter(|(lang, _)| *lang == "md"))
+	{
+		fs_ext::write(dir.join(path), body).unwrap();
+	}
+}
+
 /// The board as its reader makes it, checked and served: the painting waits on
 /// the paint, and may be started once the paint's own file says it is done.
 #[beet::test(timeout_ms = 120_000)]
@@ -280,19 +299,7 @@ async fn keeps_work_on_a_board() {
 	for (_, body) in fences.iter().filter(|(lang, _)| *lang == "jsx") {
 		guide.write(body).xpect_true();
 	}
-	// frontmatter opens a file, so the page names these in its text alone
-	let documents = [
-		"issues/index.md",
-		"issues/order-paint.md",
-		"issues/paint-shed.md",
-		"actors/robin.md",
-	];
-	for (path, (_, body)) in documents
-		.into_iter()
-		.zip(fences.iter().filter(|(lang, _)| *lang == "md"))
-	{
-		fs_ext::write(guide.dir.path().join(path), body).unwrap();
-	}
+	board_documents(&guide, guide.dir.path());
 	guide.run("beet check .");
 	guide.run("beet schema Issue").xpect_contains("waits");
 
@@ -346,11 +353,7 @@ async fn puts_a_board_on_a_site() {
 	write("templates/Layout.bsx", &find(&site, "<PageShell"));
 	write("routes/index.md", "# Field Notes\n");
 	write("templates/Board.bsx", &find(&board, "<FrontmatterHeader"));
-	write(
-		"issues/index.md",
-		"+++\ntitle = \"The shed\"\n\n[Issue]\n+++\n",
-	);
-	write("actors/robin.md", &find(&board, "+++\ntitle = \"Robin\""));
+	board_documents(&board, site.dir.path());
 	let routes = "\t<RoutesFolder src=\"routes\"/>\n";
 	write(
 		"main.bsx",
@@ -367,5 +370,5 @@ async fn puts_a_board_on_a_site() {
 	page.matches("id=\"page-footer\"").count().xpect_eq(1);
 	page.as_str()
 		.xpect_contains("The shed")
-		.xpect_contains("Doing");
+		.xpect_contains("Paint the shed");
 }
