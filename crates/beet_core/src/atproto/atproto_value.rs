@@ -95,7 +95,46 @@ impl AtprotoValue {
 
 	/// Back to a beet value: every [`FLOAT`](Self::FLOAT) object a float and
 	/// every `$bytes` a byte string again.
-	pub fn decode(self) -> Value { Self::decode_value(self.0) }
+	pub fn decode(self) -> Value {
+		let mut value = self.0;
+		Self::decode_value(&mut value);
+		value
+	}
+
+	/// A record in `collection` holding `components`, in the data model since
+	/// each of them is and its `$type` makes it no float, bytes or link.
+	pub(super) fn of_components(
+		collection: &Nsid,
+		components: impl IntoIterator<Item = (DefId, Self)>,
+	) -> Self {
+		core::iter::once((
+			SmolStr::from("$type"),
+			Value::Str(collection.as_str().into()),
+		))
+		.chain(
+			components
+				.into_iter()
+				.map(|(def, value)| (def.as_str().into(), value.0)),
+		)
+		.collect::<Map>()
+		.xmap(Value::Map)
+		.xmap(Self)
+	}
+
+	/// The members of an object, each in the data model since the whole is.
+	///
+	/// ## Errors
+	/// Errors where it is no object.
+	pub fn into_members(self) -> Result<impl Iterator<Item = (SmolStr, Self)>> {
+		match self.0 {
+			Value::Map(map) => map
+				.0
+				.into_iter()
+				.map(|(key, value)| (key, Self(value)))
+				.xok(),
+			other => bevybail!("expected an object, found {}", other.kind()),
+		}
+	}
 
 	/// This value as the body of a record in `collection`: an object, its
 	/// `$type` written as the collection when absent. A body that is not an
@@ -127,47 +166,56 @@ impl AtprotoValue {
 	#[cfg(feature = "serde")]
 	pub fn blob_refs(&self) -> Vec<BlobRef> { BlobRef::all_in(&self.0) }
 
-	fn encode(value: Value) -> Value {
+	/// Write every float and byte string as its object, in place: few values
+	/// hold either, and a map rebuilt hashes every key again.
+	fn encode(value: &mut Value) {
 		match value {
-			Value::Float(float) => value!({
-				"$type": (Self::FLOAT.as_str()),
-				"value": (float.to_string())
-			}),
-			Value::Bytes(bytes) => value!({
-				"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
-					.encode(bytes))
-			}),
-			Value::List(items) => {
-				Value::List(items.into_iter().map(Self::encode).collect())
+			Value::Float(float) => {
+				*value = value!({
+					"$type": (Self::FLOAT.as_str()),
+					"value": (float.to_string())
+				});
 			}
-			Value::Map(map) => Value::Map(
-				map.into_iter()
-					.map(|(key, value)| (key, Self::encode(value)))
-					.collect(),
-			),
-			other => other,
+			Value::Bytes(bytes) => {
+				*value = value!({
+					"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
+						.encode(bytes))
+				});
+			}
+			Value::List(items) => {
+				for item in items {
+					Self::encode(item);
+				}
+			}
+			Value::Map(map) => {
+				for value in map.0.values_mut() {
+					Self::encode(value);
+				}
+			}
+			_ => {}
 		}
 	}
 
-	fn decode_value(value: Value) -> Value {
+	/// Read every float and byte string back from its object, in place.
+	fn decode_value(value: &mut Value) {
 		match value {
 			Value::List(items) => {
-				Value::List(items.into_iter().map(Self::decode_value).collect())
+				for item in items {
+					Self::decode_value(item);
+				}
 			}
 			Value::Map(map) => {
-				if let Some(float) = Self::as_float(&map) {
-					return Value::Float(float);
+				if let Some(float) = Self::as_float(map) {
+					*value = Value::Float(float);
+				} else if let Some(bytes) = Self::as_bytes(map) {
+					*value = Value::Bytes(bytes);
+				} else {
+					for value in map.0.values_mut() {
+						Self::decode_value(value);
+					}
 				}
-				if let Some(bytes) = Self::as_bytes(&map) {
-					return Value::Bytes(bytes);
-				}
-				Value::Map(
-					map.into_iter()
-						.map(|(key, value)| (key, Self::decode_value(value)))
-						.collect(),
-				)
 			}
-			other => other,
+			_ => {}
 		}
 	}
 
@@ -194,10 +242,7 @@ impl AtprotoValue {
 				}
 			}
 			Value::Map(map) => {
-				let is_float =
-					map.get("$type").ok().and_then(|ty| ty.as_str().ok())
-						== Some(Self::FLOAT.as_str());
-				if is_float && Self::as_float(map).is_none() {
+				if Self::is_float(map) && Self::as_float(map).is_none() {
 					bevybail!(
 						"an `{}` must hold one `value` string reading as a float, \
 						 found {map}",
@@ -209,7 +254,7 @@ impl AtprotoValue {
 					bevybail!("`$bytes` must be base64, found {map}");
 				}
 				if map.len() == 1
-					&& let Ok(link) = map.get("$link")
+					&& let Some(link) = map.0.get("$link")
 				{
 					let Ok(link) = link.as_str() else {
 						bevybail!("`$link` must be a cid string, found {link}");
@@ -225,20 +270,30 @@ impl AtprotoValue {
 		Ok(())
 	}
 
+	/// Whether `map` declares itself a [`FLOAT`](Self::FLOAT) object.
+	fn is_float(map: &Map) -> bool {
+		// absent from nearly every map, so nothing that words an error
+		matches!(
+			map.0.get("$type"),
+			Some(Value::Str(r#type)) if r#type.as_str() == Self::FLOAT.as_str()
+		)
+	}
+
 	/// The float a [`FLOAT`](Self::FLOAT) object holds, `None` for any other
 	/// map.
 	fn as_float(map: &Map) -> Option<f64> {
-		(map.len() == 2
-			&& map.get("$type").ok().and_then(|ty| ty.as_str().ok())
-				== Some(Self::FLOAT.as_str()))
-		.then(|| map.get("value").ok()?.as_str().ok()?.parse::<f64>().ok())
-		.flatten()
+		(map.len() == 2 && Self::is_float(map))
+			.then(|| map.0.get("value")?.as_str().ok()?.parse::<f64>().ok())
+			.flatten()
 	}
 
 	/// The bytes a `$bytes` object holds, `None` for any other map.
-	fn as_bytes(map: &Map) -> Option<Vec<u8>> {
-		match map.into_iter().collect::<Vec<_>>().as_slice() {
-			[(key, Value::Str(base64))] if key.as_str() == "$bytes" => {
+	pub fn as_bytes(map: &Map) -> Option<Vec<u8>> {
+		if map.len() != 1 {
+			return None;
+		}
+		match map.0.first()? {
+			(key, Value::Str(base64)) if key.as_str() == "$bytes" => {
 				base64::engine::general_purpose::STANDARD_NO_PAD
 					.decode(base64.trim_end_matches('='))
 					.ok()
@@ -251,7 +306,9 @@ impl AtprotoValue {
 impl TryFrom<Value> for AtprotoValue {
 	type Error = BevyError;
 	fn try_from(value: Value) -> Result<Self> {
-		Self::from_wire(Self::encode(value))
+		let mut value = value;
+		Self::encode(&mut value);
+		Self::from_wire(value)
 	}
 }
 

@@ -117,7 +117,8 @@ impl Row {
 	/// sorted ([`Value::sort_maps`]), so rows equal by content store the same
 	/// text.
 	pub fn into_json_form(self) -> Value {
-		let mut value = Self::encode_bytes(Value::Map(self.0));
+		let mut value = Value::Map(self.0);
+		Self::encode_bytes(&mut value);
 		value.sort_maps();
 		value
 	}
@@ -132,14 +133,12 @@ impl Row {
 	/// A row from its json form as a value, every `$bytes` object among its
 	/// fields a byte string again.
 	pub fn from_json_form(value: Value) -> Result<Self> {
+		let mut row = Self::from_value(value)?;
 		// each field, never the row: a row of one `$bytes` field is a row
-		Self::from_value(value)?
-			.0
-			.into_iter()
-			.map(|(key, value)| (key, Self::decode_bytes(value)))
-			.collect::<Map>()
-			.xmap(Self)
-			.xok()
+		for value in row.0.values_mut() {
+			Self::decode_bytes(value);
+		}
+		row.xok()
 	}
 
 	/// The row its [`to_json_string`](Self::to_json_string) text holds,
@@ -149,53 +148,47 @@ impl Row {
 		Self::from_json_form(Value::parse_json(text)?)
 	}
 
-	fn encode_bytes(value: Value) -> Value {
+	/// Write every byte string as a `$bytes` object, in place: few rows hold
+	/// one, and a map rebuilt hashes every key again.
+	fn encode_bytes(value: &mut Value) {
 		match value {
-			Value::Bytes(bytes) => value!({
-				"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
-					.encode(bytes))
-			}),
-			Value::List(items) => {
-				Value::List(items.into_iter().map(Self::encode_bytes).collect())
+			Value::Bytes(bytes) => {
+				*value = value!({
+					"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
+						.encode(bytes))
+				});
 			}
-			Value::Map(map) => Value::Map(
-				map.into_iter()
-					.map(|(key, value)| (key, Self::encode_bytes(value)))
-					.collect(),
-			),
-			other => other,
+			Value::List(items) => {
+				for item in items {
+					Self::encode_bytes(item);
+				}
+			}
+			Value::Map(map) => {
+				for value in map.0.values_mut() {
+					Self::encode_bytes(value);
+				}
+			}
+			_ => {}
 		}
 	}
 
-	fn decode_bytes(value: Value) -> Value {
+	/// Read every `$bytes` object back as a byte string, in place.
+	fn decode_bytes(value: &mut Value) {
 		match value {
 			Value::List(items) => {
-				Value::List(items.into_iter().map(Self::decode_bytes).collect())
-			}
-			Value::Map(map) => {
-				let bytes =
-					match (&map).into_iter().collect::<Vec<_>>().as_slice() {
-						[(key, Value::Str(base64))]
-							if key.as_str() == "$bytes" =>
-						{
-							base64::engine::general_purpose::STANDARD_NO_PAD
-								.decode(base64.trim_end_matches('='))
-								.ok()
-						}
-						_ => None,
-					};
-				match bytes {
-					Some(bytes) => Value::Bytes(bytes),
-					None => Value::Map(
-						map.into_iter()
-							.map(|(key, value)| {
-								(key, Self::decode_bytes(value))
-							})
-							.collect(),
-					),
+				for item in items {
+					Self::decode_bytes(item);
 				}
 			}
-			other => other,
+			Value::Map(map) => match AtprotoValue::as_bytes(map) {
+				Some(bytes) => *value = Value::Bytes(bytes),
+				None => {
+					for value in map.0.values_mut() {
+						Self::decode_bytes(value);
+					}
+				}
+			},
+			_ => {}
 		}
 	}
 }
@@ -210,7 +203,9 @@ impl Serialize for Row {
 		&self,
 		serializer: S,
 	) -> Result<S::Ok, S::Error> {
-		Self::encode_bytes(Value::Map(self.0.clone())).serialize(serializer)
+		let mut value = Value::Map(self.0.clone());
+		Self::encode_bytes(&mut value);
+		value.serialize(serializer)
 	}
 }
 

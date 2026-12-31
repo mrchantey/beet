@@ -767,7 +767,7 @@ mod test {
 		);
 		let mut record = post.to_record(None).unwrap();
 		record.remove(&PostText::DEF).unwrap();
-		PostComponents::read(&record)
+		PostComponents::read(&record, &default())
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("org.beet.thread#postText");

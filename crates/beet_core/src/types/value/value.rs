@@ -395,7 +395,10 @@ impl Value {
 	pub fn sort_maps(&mut self) {
 		match self {
 			Value::Map(map) => {
-				map.0.sort_unstable_keys();
+				// sorting one rebuilds its table
+				if !map.0.keys().is_sorted() {
+					map.0.sort_unstable_keys();
+				}
 				for value in map.0.values_mut() {
 					value.sort_maps();
 				}

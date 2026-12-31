@@ -50,6 +50,10 @@ impl FwdPath {
 	/// Errors on a leading `/`, or a `..` above the path's start.
 	pub fn new(path: impl AsRef<str>) -> Result<Self> {
 		let raw = path.as_ref();
+		// a path read back is clean already
+		if Self::is_canonical(raw) {
+			return Self(SmolPath::new_unchecked(raw)).xok();
+		}
 		let cleaned = SmolPath::new(raw);
 		if cleaned.is_absolute() {
 			bevybail!(

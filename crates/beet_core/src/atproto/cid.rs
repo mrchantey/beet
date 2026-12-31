@@ -207,13 +207,14 @@ impl Cid {
 		let mut out = Vec::with_capacity(text.len() * 5 / 8);
 		let (mut buffer, mut bits) = (0u32, 0u32);
 		for char in text.bytes() {
-			let Some(value) =
-				Self::BASE32.iter().position(|item| *item == char)
-			else {
-				bevybail!(
+			// its place in the alphabet
+			let value = match char {
+				b'a'..=b'z' => char - b'a',
+				b'2'..=b'7' => char - b'2' + 26,
+				_ => bevybail!(
 					"`{}` is not a lowercase base32 character",
 					char as char
-				);
+				),
 			};
 			buffer = (buffer << 5) | value as u32;
 			bits += 5;

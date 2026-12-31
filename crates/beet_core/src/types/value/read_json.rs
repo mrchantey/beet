@@ -202,10 +202,12 @@ impl JsonReader<'_> {
 					reader.skip_space();
 					reader.expect(":")?;
 					let value = reader.value(depth + 1)?;
-					if map.insert(key.clone(), value).is_some() {
+					let (index, replaced) = map.0.insert_full(key, value);
+					if replaced.is_some() {
 						reader.offset = start;
 						return Err(reader.error(&format!(
-							"the key `{key}` is named twice"
+							"the key `{}` is named twice",
+							map.0.keys()[index]
 						)));
 					}
 					Ok(())

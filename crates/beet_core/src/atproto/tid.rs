@@ -121,13 +121,14 @@ impl Tid {
 		}
 		let mut value = 0u64;
 		for (i, byte) in text.bytes().enumerate() {
-			let Some(digit) =
-				Self::ALPHABET.iter().position(|item| *item == byte)
-			else {
-				bevybail!(
+			// its place in the alphabet
+			let digit = match byte {
+				b'2'..=b'7' => byte - b'2',
+				b'a'..=b'z' => byte - b'a' + 6,
+				_ => bevybail!(
 					"tid `{text}` contains `{}`: only `2-7a-z` are allowed",
 					byte as char
-				);
+				),
 			};
 			// the first character carries the zero high bit, so its top
 			// half of the alphabet is out of range

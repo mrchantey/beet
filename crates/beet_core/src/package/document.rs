@@ -401,12 +401,17 @@ impl<T: DocComponents> LoadedDocument<T> {
 		cid: Cid,
 		record: DocumentRecord,
 	) -> Result<Self> {
-		let (meta, value) = <(Option<DocMeta>, T)>::read(&record)
-			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
+		let read = || -> Result<(DocMeta, T)> {
+			let meta = record.try_get::<DocMeta>()?.unwrap_or_default();
+			let value = T::read(&record, &meta)?;
+			(meta, value).xok()
+		};
+		let (meta, value) =
+			read().map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		Self {
 			path,
 			cid,
-			meta: meta.unwrap_or_default(),
+			meta,
 			value,
 			record,
 			unlisted: Vec::new(),
@@ -481,18 +486,23 @@ pub trait DocComponents: Sized {
 	/// those whose blob is gone is left spilled, where a missing one of
 	/// [`defs`](Self::defs) is an error.
 	fn reads_all() -> bool { false }
-	/// Read it from `record`, nothing its [`defs`](Self::defs) name spilled.
-	fn read(record: &DocumentRecord) -> Result<Self>;
+	/// Read it from `record`, nothing its [`defs`](Self::defs) name spilled,
+	/// `meta` the document's [`DocMeta`], decoded already.
+	fn read(record: &DocumentRecord, meta: &DocMeta) -> Result<Self>;
 }
 
 impl<T: LexiconDef + DeserializeOwned> DocComponents for T {
 	fn defs() -> Vec<DefId> { vec![T::DEF] }
-	fn read(record: &DocumentRecord) -> Result<Self> { record.get() }
+	fn read(record: &DocumentRecord, _: &DocMeta) -> Result<Self> {
+		record.get()
+	}
 }
 
 impl<T: LexiconDef + DeserializeOwned> DocComponents for Option<T> {
 	fn defs() -> Vec<DefId> { vec![T::DEF] }
-	fn read(record: &DocumentRecord) -> Result<Self> { record.try_get() }
+	fn read(record: &DocumentRecord, _: &DocMeta) -> Result<Self> {
+		record.try_get()
+	}
 }
 
 macro_rules! impl_doc_components_tuple {
@@ -506,8 +516,11 @@ macro_rules! impl_doc_components_tuple {
 			}
 			fn reads_all() -> bool { false $(|| $name::reads_all())* }
 			#[allow(clippy::unused_unit)]
-			fn read(_record: &DocumentRecord) -> Result<Self> {
-				Ok(($($name::read(_record)?,)*))
+			fn read(
+				_record: &DocumentRecord,
+				_meta: &DocMeta,
+			) -> Result<Self> {
+				Ok(($($name::read(_record, _meta)?,)*))
 			}
 		}
 	};

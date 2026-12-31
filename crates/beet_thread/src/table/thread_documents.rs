@@ -323,10 +323,10 @@ impl DocComponents for PostComponents {
 	///
 	/// Errors on a post naming as its content a component it lacks, or
 	/// crediting nobody.
-	fn read(record: &DocumentRecord) -> Result<Self> {
+	fn read(record: &DocumentRecord, meta: &DocMeta) -> Result<Self> {
 		let post = record.get::<Post>()?;
 		post.check_content(record.contains(&post.content)?)?;
-		let mut meta = record.try_get::<DocMeta>()?.unwrap_or_default();
+		let mut meta = meta.clone();
 		if meta.authors.is_empty() {
 			bevybail!("the post credits no author");
 		}

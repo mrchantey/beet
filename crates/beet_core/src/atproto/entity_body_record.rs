@@ -132,17 +132,7 @@ impl EntityBodyRecord {
 /// The body written flat: `$type` then every component, in sorted order.
 impl From<EntityBodyRecord> for AtprotoValue {
 	fn from(body: EntityBodyRecord) -> Self {
-		let mut map = Map::default();
-		map.insert(
-			EntityBodyRecord::TYPE_KEY,
-			Value::Str(body.collection.as_str().into()),
-		);
-		for (def, value) in body.components {
-			map.insert(def.as_str(), value.into_wire());
-		}
-		// every member was already in the data model
-		AtprotoValue::from_wire(Value::Map(map))
-			.expect("an entity body record is in the data model")
+		Self::of_components(&body.collection, body.components)
 	}
 }
 
@@ -160,18 +150,17 @@ impl TryFrom<Value> for EntityBodyRecord {
 impl TryFrom<AtprotoValue> for EntityBodyRecord {
 	type Error = BevyError;
 	fn try_from(value: AtprotoValue) -> Result<Self> {
-		let Value::Map(map) = value.into_wire() else {
-			bevybail!("an entity body record is an object");
-		};
+		let members = value
+			.into_members()
+			.map_err(|err| bevyhow!("an entity body record: {err}"))?;
 		let mut collection = None;
 		let mut components = BTreeMap::new();
-		for (key, value) in map.0 {
+		for (key, value) in members {
 			if key == Self::TYPE_KEY {
 				collection = Some(Nsid::parse(value.as_str()?)?);
 				continue;
 			}
-			components
-				.insert(DefId::parse(&key)?, AtprotoValue::from_wire(value)?);
+			components.insert(DefId::parse(&key)?, value);
 		}
 		let Some(collection) = collection else {
 			bevybail!("an entity body record names its collection in `$type`");
