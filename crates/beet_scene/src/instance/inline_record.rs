@@ -1778,12 +1778,15 @@ pub(super) mod test {
 			edit(&mut world, 0, count);
 			world.update_local();
 		}
-		let landing = tables.calls(TableOp::Put) + 1;
-		tables.clone().with_fault_after(
-			TableOp::Put,
-			landing,
-			TableFault::Unavailable,
-		);
+		// a save is a put, or a batch where a sync's ledger is kept with it
+		for op in [TableOp::Put, TableOp::Apply] {
+			let landing = tables.calls(op) + 1;
+			tables.clone().with_fault_after(
+				op,
+				landing,
+				TableFault::Unavailable,
+			);
+		}
 		drop(held);
 		settle(&mut world).await;
 		counts(&mut world)
