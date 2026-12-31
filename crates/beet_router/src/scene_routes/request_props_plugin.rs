@@ -1101,17 +1101,10 @@ mod test {
 			.body()
 			.get::<CompileWarnings>()
 			.unwrap()
-			.0
-			.into_iter()
-			.find_map(|warning| match warning {
-				CompileWarning::FailedDocument { document, reason }
-					if document.as_str() == "page.bsx" =>
-				{
-					Some(reason.to_string())
-				}
-				_ => None,
-			})
+			.failed_document(&fwd_path!("page.bsx"))
 			.unwrap()
+			.0
+			.as_str()
 			.xpect_contains("which has no shape");
 	}
 

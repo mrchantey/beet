@@ -183,7 +183,9 @@ impl Failures {
 		};
 		let mut reasons = BTreeMap::<FwdPath, Vec<SmolStr>>::new();
 		for warning in warnings.0 {
-			if let CompileWarning::FailedDocument { document, reason } = warning
+			if let CompileWarning::FailedDocument {
+				document, reason, ..
+			} = warning
 			{
 				reasons.entry(document).or_default().push(reason);
 			}

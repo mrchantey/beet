@@ -100,13 +100,17 @@ pub enum CompileWarning {
 		/// The key's path in the record.
 		key: SmolStr,
 	},
-	/// A document that failed to compile, served as a page naming the
-	/// refusal in its place while every other document serves as written.
+	/// A document that failed to compile, its last version that did standing
+	/// in for it, or a page naming the refusal where none did, while every
+	/// other document serves as written.
 	FailedDocument {
 		/// The document.
 		document: FwdPath,
 		/// Why it failed, placed where it was written.
 		reason: SmolStr,
+		/// The source of the version standing in for it, kept by this
+		/// reference until the document compiles again.
+		standing: Option<BlobRef>,
 	},
 	/// An instance the schemas refuse as a branch's patches leave them, of a
 	/// patched document or made by one, written whatever the check finds,
@@ -117,6 +121,24 @@ pub enum CompileWarning {
 		/// The refusal, naming the instance and its field.
 		message: SmolStr,
 	},
+}
+
+impl CompileWarnings {
+	/// Why the document at `path` failed to compile and the source standing
+	/// in for it, `None` where it compiled.
+	pub fn failed_document(
+		&self,
+		path: &FwdPath,
+	) -> Option<(&SmolStr, Option<&BlobRef>)> {
+		self.0.iter().find_map(|warning| match warning {
+			CompileWarning::FailedDocument {
+				document,
+				reason,
+				standing,
+			} if document == path => Some((reason, standing.as_ref())),
+			_ => None,
+		})
+	}
 }
 
 impl CompileWarning {
@@ -205,12 +227,18 @@ impl core::fmt::Display for CompileWarning {
 				 fields do not declare, so nothing reads it: remove it, or \
 				 declare the field again"
 			),
-			Self::FailedDocument { document, reason } => {
-				write!(
-					f,
-					"`{document}` does not compile, its page shows why: {reason}"
-				)
-			}
+			Self::FailedDocument {
+				document,
+				reason,
+				standing,
+			} => write!(
+				f,
+				"`{document}` does not compile, {}: {reason}",
+				match standing {
+					Some(_) => "its last version that did stands",
+					None => "its page shows why",
+				}
+			),
 			Self::FailingInstance { message, .. } => write!(f, "{message}"),
 		}
 	}

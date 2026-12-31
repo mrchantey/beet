@@ -102,7 +102,9 @@ The board keeps its filter and grouping in the page's address.
 			.map(|warnings| warnings.0)
 			.unwrap_or_default()
 		{
-			if let CompileWarning::FailedDocument { document, reason } = warning
+			if let CompileWarning::FailedDocument {
+				document, reason, ..
+			} = warning
 			{
 				bevybail!("{document}: {reason}");
 			}

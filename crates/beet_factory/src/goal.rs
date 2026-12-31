@@ -175,7 +175,9 @@ impl Goals {
 		let warnings = package.body().try_get::<CompileWarnings>();
 		let unknown = warnings.as_ref().err().map(ToString::to_string);
 		for warning in warnings.ok().flatten().unwrap_or_default().0 {
-			if let CompileWarning::FailedDocument { document, reason } = warning
+			if let CompileWarning::FailedDocument {
+				document, reason, ..
+			} = warning
 			{
 				fault(&document, reason);
 			}

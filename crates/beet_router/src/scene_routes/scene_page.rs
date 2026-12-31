@@ -98,8 +98,9 @@ impl ScenePage {
 	/// body ([`RequestContext::extensions`], [`RequestContext::body`]). One
 	/// document is activated onto the root itself, so it carries the
 	/// document's own components, several into a `<section>` each. Where the
-	/// package last failed to reload ([`ReloadFailure`]) the page says so
-	/// before its content, which is the last that did.
+	/// package last failed to reload ([`ReloadFailure`]), or one of
+	/// `documents` to compile, the page says so before its content, which is
+	/// the last that did.
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		request: Request,
@@ -114,6 +115,20 @@ impl ScenePage {
 				linked.get(entity)
 			})
 			.await??;
+		// a document its last good version stands in for, which one with none
+		// says in its own page
+		let broken = linked
+			.package()
+			.body()
+			.try_get::<CompileWarnings>()?
+			.unwrap_or_default();
+		let broken = documents
+			.iter()
+			.filter_map(|document| match broken.failed_document(document) {
+				Some((reason, Some(_))) => Some(reason.clone()),
+				_ => None,
+			})
+			.collect::<Vec<_>>();
 		// each page's load set is held before it builds, so its instances
 		// build with it, under the request's context
 		let mut bodies = Vec::with_capacity(documents.len());
@@ -179,10 +194,14 @@ impl ScenePage {
 						.with_state::<AncestorQuery<&ReloadFailure>, _>(
 							|failures| failures.get(route).ok().cloned(),
 						);
-					if let Some(failure) = failure {
+					for reason in failure
+						.map(|failure| failure.reason)
+						.into_iter()
+						.chain(broken)
+					{
 						let notice = world
 							.spawn_template(rsx! {
-								<ReloadNotice reason=failure.reason/>
+								<ReloadNotice reason=reason/>
 							})?
 							.id();
 						world.entity_mut(content).insert_children(0, &[notice]);
@@ -283,14 +302,14 @@ impl PageBody {
 	}
 }
 
-/// Says that a page is its package's last good version, the package having
-/// since failed to reload for `reason`.
+/// Says that a page is its last good version, its document having since
+/// failed to compile, or its package to reload, for `reason`.
 #[template]
 pub fn ReloadNotice(#[prop] reason: SmolStr) -> impl Bundle {
 	rsx! {
 		<aside role="alert" {Classes::new([classes::CARD_FILLED])}>
 			<p {Classes::new([classes::ERROR_TEXT])}>
-				"This page is out of date: its package failed to reload."
+				"This page is out of date: what was last written does not load."
 			</p>
 			<pre><code>{reason}</code></pre>
 		</aside>
@@ -332,15 +351,61 @@ mod test {
 			.await
 			.xpect_contains("as written")
 			.xnot()
-			.xpect_contains("failed to reload");
+			.xpect_contains("out of date");
 		world.entity_mut(root).insert(ReloadFailure {
 			reason: "a record is too large".into(),
 		});
 		page(&mut world)
 			.await
 			.xpect_contains("as written")
-			.xpect_contains("failed to reload")
+			.xpect_contains("out of date")
 			.xpect_contains("a record is too large");
+	}
+
+	/// A page whose document no longer compiles shows the version that did,
+	/// saying why it is out of date.
+	#[beet_core::test]
+	async fn a_broken_page_shows_its_last_good_version() {
+		let store = test_package::store(&[
+			("page.md", "# as written"),
+			(
+				"main.bsx",
+				r#"<Router><Route path="page" {ScenePage{document:"page.md"}}/></Router>"#,
+			),
+		])
+		.await;
+		let page = async || {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = test_package::load(&mut world, &store).await;
+			world
+				.entity_mut(root)
+				.exchange(
+					Request::get("page")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.unwrap_str()
+				.await
+		};
+		page()
+			.await
+			.xpect_contains("as written")
+			.xnot()
+			.xpect_contains("out of date");
+		store
+			.insert(
+				&fwd_path!("page.md"),
+				"+++\ncreated = \"someday\"\n+++\n\n# rewritten".to_string(),
+			)
+			.await
+			.unwrap();
+		page()
+			.await
+			.xpect_contains("as written")
+			.xpect_contains("out of date")
+			.xpect_contains("someday")
+			.xnot()
+			.xpect_contains("rewritten");
 	}
 
 	/// REGRESSION: a document marking its route a [`PageRoute`] was held to

@@ -489,6 +489,9 @@
       "type": "array"
     },
     "compileWarningsItemFailedDocument": {
+      "nullable": [
+        "standing"
+      ],
       "org.beet.core#shape": {
         "closed": true
       },
@@ -500,6 +503,10 @@
         "reason": {
           "description": "Why it failed, placed where it was written.",
           "type": "string"
+        },
+        "standing": {
+          "description": "The source of the version standing in for it, kept by this reference until the document compiles again.",
+          "type": "blob"
         }
       },
       "required": [

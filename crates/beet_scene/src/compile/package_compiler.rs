@@ -130,6 +130,50 @@ struct PackageDocuments {
 	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
 }
 
+/// What a branch last compiled, whose versions stand in for the documents
+/// that fail this time.
+struct LastCompiled<'a> {
+	/// The package's space, holding every blob its record names.
+	space: &'a Pds,
+	/// The files its package record lists.
+	files: &'a FileIndex,
+	/// What it warned of, a document that failed then among it.
+	warnings: CompileWarnings,
+}
+
+impl LastCompiled<'_> {
+	/// The document at `path` from the last source of it that compiled, and
+	/// that source, `None` where there is none or it no longer compiles
+	/// against `namespace`, ie one naming a file since removed.
+	async fn compile(
+		&self,
+		parsers: &DocParsers,
+		namespace: &Namespace,
+		path: &FwdPath,
+	) -> Result<Option<(CompiledDocument, BlobRef)>> {
+		// one that failed last time too is listed as it was written then
+		let source = match self.warnings.failed_document(path) {
+			Some((_, standing)) => standing,
+			None => self.files.blob(path),
+		};
+		let Some(source) = source else {
+			return None.xok();
+		};
+		let Some(bytes) = self.space.get_blob(&source.cid).await? else {
+			return None.xok();
+		};
+		CompiledDocument::compile(
+			parsers,
+			namespace,
+			path,
+			&MediaBytes::new(source.mime_type.clone(), bytes),
+		)
+		.ok()
+		.map(|document| (document, source.clone()))
+		.xok()
+	}
+}
+
 impl PackageCompiler {
 	/// How many times [`compile_current`](Self::compile_current) compiles
 	/// before a conflict with another compile is the error.
@@ -1007,6 +1051,13 @@ impl PackageCompiler {
 					&entry,
 					&namespace,
 					&source,
+					&LastCompiled {
+						space: &space,
+						files: previous_package.files(),
+						warnings: previous_package
+							.try_get::<CompileWarnings>()?
+							.unwrap_or_default(),
+					},
 					&mut warnings,
 				)
 				.await?;
@@ -1870,6 +1921,7 @@ impl PackageCompiler {
 		entry: &FwdPath,
 		namespace: &Namespace,
 		source: &PackageSource,
+		last: &LastCompiled<'_>,
 		warnings: &mut Vec<CompileWarning>,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
 		let declared = parsers.def_ids().declared();
@@ -1918,17 +1970,26 @@ impl PackageCompiler {
 				// a failed document is never cached, so the next compile
 				// raises it again until it is fixed
 				Err(err) => {
+					let (document, standing) =
+						match last.compile(parsers, namespace, path).await? {
+							Some((document, blob)) => (document, Some(blob)),
+							None => (
+								CompiledDocument::compile(
+									parsers,
+									namespace,
+									path,
+									&Self::failed_page(path, &err),
+								)?,
+								None,
+							),
+						};
 					let warning = CompileWarning::FailedDocument {
 						document: path.clone(),
 						reason: err.to_string().into(),
+						standing,
 					};
 					error!("{warning}");
-					documents.push(Arc::new(CompiledDocument::compile(
-						parsers,
-						namespace,
-						path,
-						&Self::failed_page(path, &err),
-					)?));
+					documents.push(Arc::new(document));
 					warnings.push(warning);
 				}
 			}
@@ -1944,8 +2005,9 @@ impl PackageCompiler {
 	}
 
 	/// The page standing in for the document at `path`, which failed to
-	/// compile with `err`: the refusal where its content would be, so a
-	/// reader of the page sees why.
+	/// compile with `err` and has no version that did: the refusal where its
+	/// content would be, so a reader of the page sees why. It declares no
+	/// metadata, since what the document says of itself is not known.
 	fn failed_page(path: &FwdPath, err: &BevyError) -> MediaBytes {
 		MediaBytes::new_string(
 			MediaType::Markdown,
@@ -4375,11 +4437,9 @@ pub(super) mod test {
 			.0
 			.into_iter()
 			.find_map(|warning| match warning {
-				CompileWarning::FailedDocument { document, reason }
-					if document.as_str() == path =>
-				{
-					Some(reason.to_string())
-				}
+				CompileWarning::FailedDocument {
+					document, reason, ..
+				} if document.as_str() == path => Some(reason.to_string()),
 				_ => None,
 			})
 			.unwrap_or_else(|| panic!("`{path}` compiled"))
@@ -4452,6 +4512,106 @@ pub(super) mod test {
 		)
 		.await
 		.xpect_contains("`bx:nope`");
+	}
+
+	/// Two documents alike beneath their frontmatter are two scenes, each
+	/// holding its own.
+	#[beet_core::test]
+	async fn frontmatter_keeps_two_alike_apart() {
+		let source = source(&[
+			("todos/main.bsx", "<Entity/>"),
+			("todos/one.md", "+++\ntitle = \"One\"\n+++\n\nsow"),
+			("todos/two.md", "+++\ntitle = \"Two\"\n+++\n\nsow"),
+		])
+		.await;
+		let report = compile(&source).await.unwrap();
+		for (path, title) in [("one.md", "One"), ("two.md", "Two")] {
+			scene(&source, &report, path)
+				.await
+				.body()
+				.get::<DocMeta>()
+				.unwrap()
+				.title
+				.xpect_eq(Some(title.to_string()));
+		}
+	}
+
+	/// A document broken after it compiled keeps the version that did, its
+	/// metadata with it, however often it fails and whichever compiler
+	/// follows, the compile naming it each time. One never compiled says
+	/// nothing of itself.
+	#[beet_core::test]
+	async fn a_broken_document_keeps_its_last_good_version() {
+		const GOOD: &str =
+			"+++\ntitle = \"Seeds\"\ndraft = true\n+++\n\nsow in spring";
+		let source = source(&[
+			("todos/main.bsx", "<Entity/>"),
+			("todos/note.md", GOOD),
+			("todos/new.md", "+++\ncreated = \"someday\"\n+++"),
+		])
+		.await;
+		let good = compile(&source).await.unwrap();
+		let good_scene = scene(&source, &good, "note.md").await.body().clone();
+		let compile_text = async |text: &str| {
+			source
+				.insert(&fwd_path!("todos/note.md"), text.to_string())
+				.await
+				.unwrap();
+			let report = compile(&source).await.unwrap();
+			let package = package_record(
+				&source,
+				report.package_record.uri.rkey().as_str(),
+			)
+			.await;
+			let warnings = package
+				.body()
+				.try_get::<CompileWarnings>()
+				.unwrap()
+				.unwrap_or_default();
+			let scene = scene(&source, &report, "note.md").await.body().clone();
+			(warnings, scene)
+		};
+		let failed = |warnings: &CompileWarnings, path: &str| {
+			warnings
+				.failed_document(&FwdPath::new(path).unwrap())
+				.map(|(_, standing)| standing.cloned())
+		};
+		// broken twice, each a compiler of its own
+		for text in ["+++\ntitle = [\n+++", "+++\ncreated = \"someday\"\n+++"] {
+			let (warnings, scene) = compile_text(text).await;
+			failed(&warnings, "note.md")
+				.unwrap()
+				.xpect_eq(Some(BlobRef::of(
+					GOOD.as_bytes(),
+					MediaType::Markdown,
+				)));
+			scene.xpect_eq(good_scene.clone());
+			warnings
+				.0
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join("\n")
+				.xpect_contains("`note.md` does not compile, its last")
+				.xpect_contains("`new.md` does not compile, its page");
+			failed(&warnings, "new.md").unwrap().xpect_none();
+		}
+		good_scene.get::<DocMeta>().unwrap().draft.xpect_true();
+		scene(&source, &good, "new.md")
+			.await
+			.body()
+			.try_get::<DocMeta>()
+			.unwrap()
+			.xpect_none();
+		// mended, it is as written
+		let (warnings, scene) =
+			compile_text("+++\ntitle = \"Soil\"\n+++").await;
+		failed(&warnings, "note.md").xpect_none();
+		scene
+			.get::<DocMeta>()
+			.unwrap()
+			.title
+			.xpect_eq(Some("Soil".to_string()));
 	}
 
 	/// The entry declares its package, so its failure fails the compile.

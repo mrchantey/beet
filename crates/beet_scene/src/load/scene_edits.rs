@@ -1171,6 +1171,66 @@ mod test {
 			.xpect_eq(vec!["title".to_string()]);
 	}
 
+	/// A patch of one frontmatter field moves what a listing reads of the
+	/// document, across a compile of its text too, and never the text.
+	#[beet_core::test]
+	async fn a_patched_field_moves_the_listing_alone() {
+		const TEXT: &str =
+			"+++\ntitle = \"Seeds\"\ndescription = \"Spring\"\n+++\n\nsow";
+		let todos =
+			Todos::new(&[("main.bsx", "<Entity/>"), ("note.md", TEXT)]).await;
+		let path = fwd_path!("note.md");
+		let listed = async || {
+			let meta = todos
+				.open()
+				.await
+				.package()
+				.files()
+				.scene(&path)
+				.unwrap()
+				.meta
+				.get(DefId::of::<DocMeta>().as_str())
+				.unwrap()
+				.clone()
+				.into_serde::<DocMeta>()
+				.unwrap();
+			(meta.title.unwrap(), meta.description.unwrap())
+		};
+		let pair = |title: &str, description: &str| {
+			(title.to_string(), description.to_string())
+		};
+		listed().await.xpect_eq(pair("Seeds", "Spring"));
+
+		let mut edited = todos.compiled("note.md").await;
+		set_field(&mut edited, "title", "Bulbs");
+		todos.write("note.md", &edited).await;
+		listed().await.xpect_eq(pair("Bulbs", "Spring"));
+		todos
+			.source
+			.get(&path)
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(TEXT.as_bytes().to_vec());
+
+		// the author goes on writing beneath it
+		todos
+			.compile("note.md", &TEXT.replace("Spring", "Autumn"))
+			.await;
+		listed().await.xpect_eq(pair("Bulbs", "Autumn"));
+	}
+
+	/// Set `field` of the [`DocMeta`] at `body`'s root to `text`.
+	fn set_field(body: &mut SceneBody, field: &str, text: &str) {
+		let root = SceneMetaHoist::root(body).unwrap().clone();
+		let Some(Value::Map(meta)) =
+			body.entities[&root].get_mut(DefId::of::<DocMeta>().as_str())
+		else {
+			panic!("the root declares no metadata");
+		};
+		meta.insert(field, Value::str(text));
+	}
+
 	/// A package compiled from `documents` in a source store, and a way to
 	/// open its main branch as it now stands.
 	struct Todos {
