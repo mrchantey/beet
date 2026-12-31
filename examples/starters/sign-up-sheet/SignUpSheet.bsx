@@ -4,6 +4,10 @@
 	<UserAccountControl/>
 	<Show when=$entity:UserAccount/UserAccount.did>
 		<template>
+			<div {Record{id:"org.beet.beetmania.heading/self"}}>
+				<h2>{$record:title}</h2>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input value=$record:title/></label>
+			</div>
 			<ul {RecordRows{collection:"org.beet.beetmania.slot"}}>
 				<template><li>
 					<strong>{$record:what}</strong>

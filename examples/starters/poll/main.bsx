@@ -1,6 +1,6 @@
 <!-- One question, answered by whoever is in, each answer its author's. -->
 <Package name="poll" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-ui" platform="browser"/>
 </Package>
 <RuntimeConfig title="A poll" homepage="http://127.0.0.1:8080"/>
 <!-- who is in, let in by whoever the package belongs to -->

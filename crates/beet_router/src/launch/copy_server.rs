@@ -440,7 +440,7 @@ impl CopyLaunch {
 			world,
 			&self.resolved,
 			BlobCache::local(),
-			(Inert, RequestHost, PackageStore),
+			(Inert, PackageStore),
 		)
 		.await?;
 		TemplatePending::settle(world).await;
@@ -457,9 +457,11 @@ impl CopyLaunch {
 		CallOnReady::call(world.entity(server), request).await
 	}
 
-	/// Give the loaded copy its origin and its databases, answering its
-	/// server.
+	/// Give the loaded copy its origin and its databases, no longer held,
+	/// answering its server.
 	fn prepare(self, world: &mut World, root: Entity) -> Result<Entity> {
+		// held only as it loads, so its server starts by the call alone
+		world.entity_mut(root).remove::<Inert>();
 		world.resource_mut::<RuntimeConfig>().homepage = Some(self.homepage);
 		let tables =
 			world.with_state::<PackageTableStoreQuery, _>(|tables| {

@@ -1,11 +1,16 @@
 <!-- Who does what by when, one list for whoever is in it. -->
 <Package name="shared-list" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-ui" platform="browser"/>
 </Package>
 <RuntimeConfig title="A shared list" homepage="http://127.0.0.1:8080"/>
 <!-- who is in, let in by whoever the package belongs to -->
 <Collection name="org.beet.core.packageMember" owner="package"
 	read="members" create="role:admin" delete="role:admin"/>
+<!-- what whoever it belongs to calls it -->
+<Collection name="org.beet.beetmania.heading" owner="package" key="literal:self"
+	read="members" create="role:admin" set="role:admin">
+	<StringField name="title" default="Our list"/>
+</Collection>
 <Collection name="org.beet.beetmania.task" owner="package" key="tid"
 	read="members" create="members" set="members" delete="members">
 	<StringField name="title"/>

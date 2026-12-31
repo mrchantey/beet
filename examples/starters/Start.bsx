@@ -29,7 +29,7 @@
 			<h2>Yours</h2>
 			<ul {RecordRows{collection:"org.beet.core.packageCopy"}}>
 				<template><li {HeldVerb{verb:RecordVerb::Delete}}>
-					<a href=$record:address>Open your {$record:starter}</a>
+					<a href=$record:address>Open your {$record:starter}</a> {$record:address}
 					<button bx:event:click="target.delete_record()">Stop it</button>
 				</li></template>
 			</ul>

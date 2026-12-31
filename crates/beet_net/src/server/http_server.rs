@@ -20,9 +20,11 @@ pub struct Listening(pub StreamAddr);
 impl Listening {
 	/// Record a bound listener on its server entity: insert this component and,
 	/// when the server is canonical and on a port, claim the process
-	/// [`CanonicalPort`] (the real port even for `port: 0`). An entity with no
-	/// [`HttpServer`] (eg a bare test router) still claims it, matching the
-	/// `canonical` default of `true`.
+	/// [`CanonicalPort`] (the real port even for `port: 0`), a homepage on this
+	/// machine ([`RuntimeConfig::homepage`]) then at that port: what a call is
+	/// signed for is the host it names. An entity with no [`HttpServer`] (eg a
+	/// bare test router) still claims it, matching the `canonical` default of
+	/// `true`.
 	pub async fn register(entity: &AsyncEntity, addr: StreamAddr) -> Result {
 		if let Some(port) = addr.socket_addr().map(|addr| addr.port())
 			&& entity
@@ -31,8 +33,28 @@ impl Listening {
 				.unwrap_or(true)
 		{
 			CanonicalPort::set(port);
+			entity
+				.world()
+				.with(move |world: &mut World| {
+					Self::follow_homepage(world, port)
+				})
+				.await;
 		}
 		entity.insert(Self(addr)).await
+	}
+
+	/// Move the runtime's homepage to `port` where it is on this machine.
+	fn follow_homepage(world: &mut World, port: u16) {
+		if let Some(mut config) = world.get_resource_mut::<RuntimeConfig>()
+			&& let Some(homepage) = &config.homepage
+			&& homepage.is_loopback()
+			&& homepage.port_or_default() != Some(port)
+			&& let Some(host) = homepage.host()
+		{
+			let moved =
+				homepage.clone().with_authority(format!("{host}:{port}"));
+			config.homepage = Some(moved);
+		}
 	}
 
 	/// The url this machine reaches it by: the address it is bound to, or
@@ -749,6 +771,26 @@ pub(crate) mod test {
 				.local_url()
 				.unwrap()
 				.xpect_eq(url);
+		}
+	}
+
+	/// A homepage on this machine is wherever its server listens, and one
+	/// elsewhere is its own.
+	#[beet_core::test]
+	fn a_loopback_homepage_is_where_it_listens() {
+		let mut world = World::new();
+		for (homepage, port, moved) in [
+			("http://127.0.0.1:8080/", 9000, "http://127.0.0.1:9000/"),
+			("http://localhost/", 9000, "http://localhost:9000/"),
+			("https://garden.example/", 9000, "https://garden.example/"),
+		] {
+			world.insert_resource(RuntimeConfig {
+				homepage: Some(Url::parse(homepage).unwrap()),
+				..default()
+			});
+			Listening::follow_homepage(&mut world, port);
+			let config = world.resource::<RuntimeConfig>();
+			config.homepage.clone().unwrap().to_string().xpect_eq(moved);
 		}
 	}
 

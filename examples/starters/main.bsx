@@ -1,7 +1,7 @@
 <!-- Somewhere to start: a handful of ready made packages, each somebody's own
      with one button. -->
 <Package name="starters" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-ui" platform="browser"/>
 </Package>
 <RuntimeConfig title="Start something" homepage="http://127.0.0.1:8080"/>
 <!-- a copy belongs to whoever made it, and anybody signed in may make one. Write
