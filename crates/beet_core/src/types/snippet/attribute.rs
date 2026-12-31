@@ -38,6 +38,19 @@ impl Attribute {
 	/// Whether the key names an event handler (`on*`).
 	pub fn is_event(&self) -> bool { self.0.starts_with("on") }
 
+	/// Whether an element is without this attribute where it holds `value`: a
+	/// boolean one ([`html_ext::is_boolean_attribute`]) says yes by being
+	/// there, so a `false` is no attribute. Neither is a null where it
+	/// `follows` a field, one the record does not hold, while an authored null
+	/// is the bare `checked`.
+	pub fn is_absent(&self, value: &Value, follows: bool) -> bool {
+		(match value {
+			Value::Bool(false) => true,
+			Value::Null => follows,
+			_ => false,
+		}) && html_ext::is_boolean_attribute(&self.0)
+	}
+
 	/// Build a single markup attribute as a [`Bundle`], for use as an `rsx!`
 	/// block attribute: `<a {Attribute::bundle("href", url)}/>`. Attributes
 	/// accumulate, so this sits alongside the element's literal attributes rather

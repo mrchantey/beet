@@ -192,7 +192,8 @@ fn sync_value(world: &mut World, entity: Entity) {
 }
 
 /// An attribute entity added or edited: set on its element, or taken off where
-/// it is left out ([`HtmlRenderer::leaves_out`]), and bound to it.
+/// it is absent ([`Attribute::is_absent`]) or left out
+/// ([`HtmlRenderer::leaves_out`]), and bound to it.
 fn sync_attribute(world: &mut World, entity: Entity) {
 	let Ok(entity_ref) = world.get_entity(entity) else {
 		return;
@@ -215,6 +216,8 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 	let name = attribute.to_string();
 	let text = DomRenderer::text_of(value);
 	let bound = entity_ref.contains::<DomNode>();
+	let is_absent =
+		attribute.is_absent(value, entity_ref.contains::<FieldRef>());
 	let text = match name.as_str() {
 		"href" => world
 			.with_state::<LinkQuery, _>(|links| {
@@ -223,8 +226,8 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 			.unwrap_or(text),
 		_ => text,
 	};
-	let is_left_out =
-		world.get::<Element>(element_entity).is_some_and(|element| {
+	let is_left_out = is_absent
+		|| world.get::<Element>(element_entity).is_some_and(|element| {
 			HtmlRenderer::leaves_out(element.tag(), &name, &text)
 		});
 	match name.as_str() {
@@ -550,6 +553,122 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use wasm_bindgen::JsCast;
+
+	/// A box in each row of a list shows what its record holds, as the row
+	/// arrives and after, on a page painted before any did.
+	///
+	/// REGRESSION: a row's `false` was written as `checked="false"`, which html
+	/// reads as ticked, so everything in a shared list was done.
+	#[cfg(feature = "scene")]
+	#[beet_core::test(browser)]
+	async fn a_listed_box_shows_its_record() {
+		use beet_net::prelude::*;
+
+		let mut app = dom_app();
+		app.install_types::<(
+			AsyncPlugin,
+			StorePlugin,
+			beet_scene::prelude::SceneStorePlugin,
+		)>();
+		let source = BlobStore::temp();
+		for (path, text) in [
+			(
+				"main.bsx",
+				r#"<main>
+	<Collection name="org.beet.beetmania.todo" key="tid" seed="todos.json">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.todo">
+		<li><input type="checkbox" checked=$record:done/><button disabled=$record:done>Water</button></li>
+	</ul>
+</main>"#,
+			),
+			(
+				"todos.json",
+				r#"{
+	"3lf2a7kq3xc2a": {"title": "Sow", "done": false},
+	"3lf2a7kq3xc2b": {"title": "Water", "done": true},
+	"3lf2a7kq3xc2c": {"title": "Pick"}
+}"#,
+			),
+		] {
+			source
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
+		}
+		// the runtime's own package, its user's rows kept in the page
+		let root = app
+			.world_mut()
+			.spawn((
+				PackageStore::root(source.clone()),
+				UserTableStore,
+				InMemoryTableStore::default(),
+			))
+			.id();
+		let host = app.world_mut().spawn_empty().add_child(root).id();
+		let target = paint(&mut app, host);
+		app.world_mut()
+			.run_async_local_then(async move |world| {
+				beet_scene::prelude::LinkedPackage::compile(
+					&world,
+					&source,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await
+			.unwrap();
+		let settle = async |app: &mut App| {
+			for _ in 0..8 {
+				AsyncRunner::settle_async_tasks(app.world_mut()).await;
+				app.update();
+			}
+		};
+		let ticked = |target: &web_sys::Element| {
+			let boxes = target.query_selector_all("input").unwrap();
+			(0..boxes.length())
+				.map(|i| {
+					let input = boxes
+						.get(i)
+						.unwrap()
+						.unchecked_into::<web_sys::HtmlInputElement>();
+					let button = input.next_element_sibling().unwrap();
+					(input.checked(), button.has_attribute("disabled"))
+				})
+				.collect::<Vec<_>>()
+		};
+		settle(&mut app).await;
+		ticked(&target).xpect_eq(vec![
+			(false, false),
+			(true, true),
+			(false, false),
+		]);
+		// the page a server sends of the same rows ticks the same one
+		let served = serve(&mut app, host);
+		ticked(&served).xpect_eq(ticked(&target));
+
+		// and another's change shows in a box nobody here has touched
+		for mut record in app
+			.world_mut()
+			.query::<&mut Record>()
+			.iter_mut(app.world_mut())
+			.filter(|record| record.value.get("done").is_some())
+		{
+			let done = record.value["done"] == Value::Bool(true);
+			record.value.insert("done", !done).unwrap();
+		}
+		settle(&mut app).await;
+		ticked(&target).xpect_eq(vec![
+			(true, true),
+			(false, false),
+			(true, true),
+		]);
+	}
 
 	/// An element whose tag changes, as a shape's does on rounding its
 	/// corners, is painted afresh where it stood, in its namespace, with its

@@ -303,7 +303,8 @@ impl PageRecords<'_, '_> {
 	}
 
 	/// Where the attribute `bound` of `element` is shown, `None` where it is
-	/// no attribute, a control's state decides it or it is a list.
+	/// no attribute, a control's state decides it, it is a list, or it is a
+	/// boolean one, which shows by its presence and never a text.
 	fn attribute_slot(
 		&self,
 		builder: &TableBuilder,
@@ -328,6 +329,7 @@ impl PageRecords<'_, '_> {
 			|| is_repeated
 			|| name.eq_ignore_ascii_case("values")
 			|| html_ext::holds_script(name)
+			|| html_ext::is_boolean_attribute(name)
 		{
 			return None;
 		}
