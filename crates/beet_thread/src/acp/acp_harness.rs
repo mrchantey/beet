@@ -385,9 +385,10 @@ impl AcpHarnessLink {
 
 	/// Wait for the harness to end a turn it was told to cancel, dropping
 	/// what it said meanwhile, whose turn is closed. Answers whether it did,
-	/// within [`CANCEL_WAIT`].
+	/// within [`CANCEL_WAIT`]. The answer stays awaited until it is had, so a
+	/// turn interrupted as it waits leaves the next one waiting too.
 	async fn settle(&self) -> bool {
-		let cancelled = self.cancelled.lock().unwrap().take();
+		let cancelled = self.cancelled.lock().unwrap().clone();
 		if let Some(answered) = cancelled {
 			if async_ext::timeout(CANCEL_WAIT, answered.recv())
 				.await
@@ -395,6 +396,7 @@ impl AcpHarnessLink {
 			{
 				return false;
 			}
+			*self.cancelled.lock().unwrap() = None;
 			while self.updates.try_recv().is_ok() {}
 		}
 		true
