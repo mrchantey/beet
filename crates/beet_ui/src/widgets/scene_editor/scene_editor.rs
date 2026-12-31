@@ -216,6 +216,13 @@ impl SceneEditorRoot {
 			});
 			return Ok(());
 		};
+		// a refused edit is still said to be, its document opening again
+		let refusal = world
+			.get::<ScenePreviewOf>(editor)
+			.and_then(|preview| world.get::<SceneDocument>(preview.host))
+			.filter(|scene| scene.path() == &target.document)
+			.and_then(SceneDocument::refusal)
+			.cloned();
 		if let Some(preview) = world.entity_mut(editor).take::<ScenePreviewOf>()
 		{
 			preview.close(world);
@@ -237,6 +244,11 @@ impl SceneEditorRoot {
 		);
 		let host = world.spawn((ChildOf(editor), Derived)).id();
 		SceneDocument::open(world, host, &prefab)?;
+		if let Some(refusal) = refusal
+			&& let Some(mut scene) = world.get_mut::<SceneDocument>(host)
+		{
+			scene.keep_refusal(refusal);
+		}
 		world
 			.entity_mut(host)
 			.insert(SceneSelection(target.entity.clone()));

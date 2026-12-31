@@ -129,6 +129,13 @@ impl PdsProvider for GatedPds {
 		self.repo.did_change(event)
 	}
 
+	fn hold(&self) -> SendBoxedFuture<Result<Option<PdsWriter>>> {
+		let repo = self.repo.clone();
+		Box::pin(async move { repo.hold().await })
+	}
+
+	fn alone(&self) -> Result<Option<PdsAlone>> { self.repo.alone() }
+
 	fn scope(&self) -> &RepoScope { self.repo.scope() }
 
 	fn proxies(&self, aud: &str) -> bool { self.repo.proxies(aud) }

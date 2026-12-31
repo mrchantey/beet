@@ -5,6 +5,7 @@ use super::style::*;
 use crate::prelude::Button;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
 /// Says whether the open scene is the user's edit, its branch's patches laid
@@ -12,8 +13,9 @@ use beet_scene::prelude::*;
 /// whether the source has changed under them since, with what else the
 /// compile warns of them, ie a moved patch reaching its entity by a counted
 /// key, an orphaned patch or an instance they leave failing, beside a button discarding the patches: the package then shows
-/// what the source compiles to, and every instance of it reloads. Empty
-/// while the open scene is unpatched, and
+/// what the source compiles to, and every instance of it reloads. Says too
+/// where an edit was not kept, another process serving the package or its
+/// scene having moved under the edit ([`SceneDocument::refusal`]). Empty while the open scene is unpatched, and
 /// [busy](html_ext::BUSY_ATTRIBUTE) while an edit to it is still being
 /// written, so leaving the page would lose it.
 #[template]
@@ -25,6 +27,8 @@ pub fn SceneEditStatus() -> impl Bundle {
 #[derive(Debug, Default, Component)]
 pub(super) struct EditStatusHolder {
 	shown: Option<EditShown>,
+	/// Why an edit was not kept.
+	refused: Option<EditRefusal>,
 }
 
 /// What a [`SceneEditStatus`] shows of a patched scene.
@@ -123,22 +127,27 @@ pub(super) fn rebuild_edit_statuses(
 	mut commands: Commands,
 ) -> Result {
 	for (holder_entity, mut holder, children) in holders.iter_mut() {
-		let wanted = match (
-			scene
-				.host(holder_entity)
-				.and_then(|host| scenes.get(host).ok()),
-			linked.get(holder_entity),
-		) {
+		let open = scene
+			.host(holder_entity)
+			.and_then(|host| scenes.get(host).ok());
+		let refused = open.and_then(SceneDocument::refusal).cloned();
+		let wanted = match (open, linked.get(holder_entity)) {
 			(Some(scene), Ok(linked)) => {
 				EditShown::of(linked.package(), scene.path())?
 			}
 			_ => None,
 		};
-		if holder.shown == wanted {
+		if holder.shown == wanted && holder.refused == refused {
 			continue;
 		}
 		for child in children.into_iter().flat_map(|children| children.iter()) {
 			commands.entity(child).despawn();
+		}
+		if let Some(refusal) = &refused {
+			let note = format!("Edit not kept: {refusal}");
+			commands
+				.spawn(ChildOf(holder_entity))
+				.insert_template(rsx! { <p>{note}</p> });
 		}
 		if let Some(shown) = &wanted {
 			let note = match shown.moved {
@@ -163,6 +172,7 @@ pub(super) fn rebuild_edit_statuses(
 			}
 		}
 		holder.shown = wanted;
+		holder.refused = refused;
 	}
 	Ok(())
 }
@@ -190,7 +200,17 @@ fn discard_on_activate(
 	commands.queue_async_local(async move |world: AsyncWorld| -> Result {
 		let parsers =
 			world.with(|world: &mut World| DocParsers::of(world)).await;
-		linked.discard_patches(&parsers, path.as_str()).await?;
+		let discarded = linked.discard_patches(&parsers, path.as_str()).await;
+		if let Err(err) = &discarded
+			&& let Some(refusal) = PdsHeld::of(err).cloned()
+		{
+			return world
+				.with(move |world: &mut World| {
+					SceneDocument::refuse(world, host, refusal)
+				})
+				.await;
+		}
+		discarded?;
 		world
 			.with(move |world: &mut World| {
 				if world.get_entity(button).is_ok() {
@@ -221,6 +241,61 @@ mod test {
 				.attribute_str(html_ext::BUSY_ATTRIBUTE)
 				== Some("true")
 		})
+	}
+
+	/// An edit another process's hold refuses is said not to be kept, on a
+	/// page holding no edit of its own.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn says_an_edit_was_not_kept() {
+		let (mut world, host) = test_ext::editor().await;
+		SceneDocument::refuse(&mut world, host, PdsHeld {
+			root: "garden/.beet/pds".into(),
+			holder: " (pid 7)".into(),
+		})
+		.unwrap();
+		test_ext::settle(&mut world).await;
+		test_ext::render_charcell(&mut world).xpect_contains("Edit not kept");
+		world.query_once::<&DiscardEdit>().xpect_empty();
+	}
+
+	/// An edit of an entity removed elsewhere since is said not to be kept,
+	/// over the scene as it now stands.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn says_an_edit_no_longer_applied() {
+		let (mut world, host) = test_ext::editor().await;
+		let text = test_ext::key(&world, host, "\"Garden\"");
+		let value = world.get::<Record>(host).unwrap().value.clone();
+		let mut other = value.clone();
+		SceneEntities::of_mut(&mut other)
+			.unwrap()
+			.remove_entity(text.clone());
+		let other = SceneBody::from_value(other).unwrap();
+		let linked = world
+			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(host))
+			.unwrap();
+		let parsers = DocParsers::of(&world);
+		world
+			.run_async_local_then(async move |_| {
+				linked
+					.write_patches(&parsers, &test_ext::PAGE_PATH, &other)
+					.await
+			})
+			.await
+			.unwrap();
+		// the editor still shows the scene it opened
+		let mut document = world.get_mut::<Record>(host).unwrap();
+		document.value.xref().xpect_eq(value);
+		SceneEntities::of_mut(&mut document.value)
+			.unwrap()
+			.insert_component(text, &DefId::of::<Value>(), "Party")
+			.unwrap();
+		RecordSync::settle(&mut world);
+		test_ext::settle(&mut world).await;
+		test_ext::settle(&mut world).await;
+		test_ext::render_charcell(&mut world)
+			.xpect_contains("Edit not kept")
+			.xnot()
+			.xpect_contains("Party");
 	}
 
 	/// An edit the editor writes is listed as the user's, and discarding it

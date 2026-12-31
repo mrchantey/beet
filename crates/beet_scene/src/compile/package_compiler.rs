@@ -322,6 +322,7 @@ impl PackageCompiler {
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<CompileReport> {
+		let _holding = self.pds.hold().await?;
 		let mut report = self
 			.compile_package(source.clone(), entry.clone(), Vec::new())
 			.await?;
@@ -367,6 +368,7 @@ impl PackageCompiler {
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<CompileReport> {
+		let _holding = self.pds.hold().await?;
 		let mut attempt = 1;
 		loop {
 			match self.compile(source, entry).await {
@@ -410,7 +412,7 @@ impl PackageCompiler {
 
 	/// The folder of the package whose entry is `entry` in `source`, as a
 	/// store of its own, and the entry within it: the root its compiled form
-	/// lives under ([`PackageLoader::writable_pds`]), whoever compiles it, a
+	/// lives under ([`PackageLoader::shared_pds`]), whoever compiles it, a
 	/// launch, an editor or a verb.
 	pub fn package_root(
 		source: &BlobStore,
@@ -2802,7 +2804,7 @@ pub(super) mod test {
 			.xpect_eq("at:space/did:web:localhost/org.beet.space.package/todos/did:web:localhost/org.beet.package/todos:main");
 		let before = snapshot(&source).await;
 		let second = compile(&source).await.unwrap();
-		second.wrote_nothing().xpect_true();
+		second.is_unchanged().xpect_true();
 		second.package_record.xpect_eq(first.package_record);
 		snapshot(&source).await.xpect_eq(before);
 	}
@@ -2836,7 +2838,7 @@ pub(super) mod test {
 		.await;
 		let other = other.unwrap();
 		let held = held.unwrap();
-		held.wrote_nothing().xpect_true();
+		held.is_unchanged().xpect_true();
 		held.branch_record.xpect_eq(other.branch_record);
 	}
 
