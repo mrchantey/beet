@@ -417,6 +417,7 @@ fn submit_form_on_activate(
 }
 
 /// Gather a form's named controls in document order and fire [`Submit`] on it,
+/// or where a `required` one is empty focus that instead, as a browser does,
 /// each control carrying its typed [`Value`] (an untouched `<select>` falls back
 /// to its first option, like a browser), and the `submitter`, the button
 /// activated, its `name` carrying its `value` as a browser's form data does, so
@@ -429,6 +430,10 @@ pub(crate) fn trigger_form_submit(
 	values: &Query<&Value>,
 	commands: &mut Commands,
 ) {
+	if let Some(entity) = missing_field(form, elements, values) {
+		commands.trigger(RequestFocus { entity });
+		return;
+	}
 	let pressed = submitter
 		.and_then(|submitter| elements.get(submitter).ok())
 		.and_then(|view| {
@@ -449,6 +454,32 @@ pub(crate) fn trigger_form_submit(
 		form,
 		values: gathered,
 	});
+}
+
+/// The first control of `form` that is `required` and holds nothing, an unticked
+/// checkbox among them. A `novalidate` form is submitted however it is filled.
+fn missing_field(
+	form: Entity,
+	elements: &ElementQuery,
+	values: &Query<&Value>,
+) -> Option<Entity> {
+	if elements.get(form).ok()?.attribute("novalidate").is_some() {
+		return None;
+	}
+	elements
+		.iter_descendants_inclusive(form)
+		.filter(|view| {
+			matches!(view.tag(), "input" | "textarea" | "select")
+				&& view.attribute("required").is_some()
+				&& view.attribute("disabled").is_none()
+		})
+		.find(|view| match field_value(elements, values, view) {
+			Value::Null => true,
+			Value::Str(text) => text.is_empty(),
+			Value::Bool(is_ticked) => view.is_checkbox() && !is_ticked,
+			_ => false,
+		})
+		.map(|view| view.entity)
 }
 
 /// The current value of a form field: its edited [`Value`], else its authored
@@ -696,6 +727,45 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_eq("engineer");
+	}
+
+	/// A form whose required field is empty is not submitted, by its button or
+	/// by Enter, and the field takes the focus to be filled in.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn a_required_field_is_filled_before_a_submit() {
+		let mut app = test_ext::form_app();
+		let captured = Store::new(None::<Value>);
+		app.world_mut().add_observer(move |ev: On<Submit>| {
+			captured.set(Some(ev.values.clone()));
+		});
+		app.world_mut()
+			.spawn_template(rsx! {
+				<Form>
+					<TextField name="note"/>
+					<input type="text" name="title" required/>
+					<Button>"Add"</Button>
+				</Form>
+			})
+			.unwrap();
+		app.update();
+		let button = test_ext::element(&mut app, "button");
+		test_ext::click(&mut app, button);
+		app.update();
+		captured.get().xpect_none();
+
+		let title = test_ext::elements_in(app.world_mut(), "input")[1];
+		app.world().entity(title).contains::<Focus>().xpect_true();
+		app.world_mut()
+			.entity_mut(title)
+			.insert(Value::str("leaks"));
+		test_ext::click(&mut app, button);
+		captured
+			.get()
+			.unwrap()
+			.get("title")
+			.cloned()
+			.xpect_eq(Some(Value::str("leaks")));
 	}
 
 	/// A form submitted in the frame that drew it carries what it was authored
