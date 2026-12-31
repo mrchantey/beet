@@ -24,11 +24,11 @@ use bevy::platform::sync::RwLock;
 ///
 /// # Retiring
 ///
-/// An edit leaves behind the folders it rewrote, which its branch or package
-/// record lists ([`DroppedFolders`]). Once a record lists
+/// An edit leaves behind the folders it rewrote, which the record it swaps
+/// lists ([`DroppedFolders`]). Once a record lists
 /// [`RETIRE_AFTER`](Self::RETIRE_AFTER) of them its next swap deletes those
-/// that no branch, package or release of the repo reaches, found by walking
-/// every one. A folder reached by nothing and listed by nobody, a write in
+/// that no branch, package, release or backup of the repo reaches, found by
+/// walking every one. A folder reached by nothing and listed by nobody, a write in
 /// flight's or one that failed, is only listed, for a later swap to delete
 /// if it is still unreached: a write is never that long in flight. The one
 /// write that could still name a folder as it is deleted is one putting back
@@ -56,7 +56,8 @@ pub struct FolderTree {
 	pub files: FileIndex,
 }
 
-/// A branch, package or release record and the tree it names, read together.
+/// A record naming a tree, a branch's, a package's, a release's or a backup's,
+/// and the tree, read together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeRecord {
 	/// The record as it was read, what a write of it is conditional on.
@@ -756,13 +757,14 @@ impl FolderStore {
 		OK
 	}
 
-	/// The root of every branch, package and release of this repo.
+	/// The root of every branch, package, release and backup of this repo.
 	async fn roots(&self) -> Result<HashSet<Cid>> {
 		let mut roots = HashSet::default();
 		for collection in [
 			BranchRecord::COLLECTION,
 			PackageRecord::COLLECTION,
 			ReleaseRecord::COLLECTION,
+			BackupRecord::COLLECTION,
 		] {
 			for entry in self.pds.list_records(&collection).await? {
 				if let Some(RootFolder(root)) =
@@ -1286,5 +1288,54 @@ mod test {
 			.to_string()
 			.xpect_contains(root.as_str())
 			.xpect_contains(altered.cid().as_str());
+	}
+
+	/// A folder's backup outlives every retiring of a branch beside it,
+	/// though the branch never named its folders.
+	#[beet_core::test]
+	async fn a_branch_retires_no_backup() {
+		let space = space().await;
+		upload(&space, &["row", "one", "two"]).await;
+		let folders = FolderStore::new(space.clone());
+		let edit = folders
+			.edit(None, [file("rows/lobby.0000.db", "row")])
+			.await
+			.unwrap();
+		let folder = BackupFolder::new(
+			PackageName::parse("todos").unwrap(),
+			fwd_path!("threads"),
+		);
+		folders
+			.swap::<BackupRecord>(
+				EntityBodyRecord::new(BackupRecord::COLLECTION)
+					.with(&Provenance::default())
+					.unwrap()
+					.with(&folder)
+					.unwrap(),
+				&edit,
+				Precondition::Absent,
+			)
+			.await
+			.unwrap();
+		// enough to list whatever nothing reaches, then to delete it
+		for index in 0..FolderStore::RETIRE_AFTER * 2 + 2 {
+			let edits = (0..=index % 3).map(|at| {
+				file(
+					&format!("notes/{index}-{at}.md"),
+					["one", "two"][index % 2],
+				)
+			});
+			commit::<BranchRecord>(&folders, edits).await;
+		}
+		FolderStore::new(space)
+			.read(&BackupRecord::COLLECTION, &folder.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.tree
+			.files
+			.0
+			.len()
+			.xpect_eq(1);
 	}
 }

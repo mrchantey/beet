@@ -51,6 +51,9 @@ pub struct TableArchiveReport {
 }
 
 impl TableArchive {
+	/// The page size of a file, which it grows by.
+	pub(crate) const PAGE: u64 = 1024;
+
 	/// Archive the rows of `table` within `scan`'s bounds (its limit,
 	/// direction and cursor are ignored).
 	pub fn new<T: TableStoreRow>(table: &Table<T>, scan: Scan) -> Self {
@@ -93,7 +96,11 @@ impl TableArchive {
 			merged.sort_by(|left, right| left.key().cmp(right.key()));
 			rows = merged;
 		}
-		let bytes = self.build(&rows).await?;
+		let rows = rows
+			.into_iter()
+			.map(|row| (self.table.clone(), row))
+			.collect::<Vec<_>>();
+		let bytes = Self::file(&rows).await?;
 		bucket.insert(path, bytes.clone()).await?;
 		if bucket.get(path).await? != bytes {
 			bevybail!(
@@ -133,55 +140,66 @@ impl TableArchive {
 		store.scan_all(self.table.clone(), self.scan.clone()).await
 	}
 
-	/// The database holding `rows`, built in memory, verified row for row
-	/// against them, and serialized.
-	async fn build(&self, rows: &[StoredRow]) -> Result<Vec<u8>> {
+	/// The bytes of a SQLite file holding `rows`, each in the table beside
+	/// it, those of a table together and in key order. The same rows are the
+	/// same bytes, whichever store they were read from.
+	///
+	/// ## Errors
+	/// Errors where the file reads back otherwise than `rows`.
+	pub(crate) async fn file(
+		rows: &[(TableSpec, StoredRow)],
+	) -> Result<Vec<u8>> {
 		let database = SqliteStore::memory(format!(
 			"table-archive-{}",
 			FastRandom::default().random::<u64>()
 		));
-		let tables = TableStore::new(database.clone());
-		let result = async {
-			tables
-				.apply(
-					rows.iter()
-						.map(|row| TableWrite::Put {
-							table: self.table.clone(),
-							row: row.clone(),
-							precondition: Precondition::Any,
-						})
-						.collect(),
-				)
-				.await?;
-			let copied = Self {
-				store: tables.clone(),
-				table: self.table.clone(),
-				scan: Scan::default(),
-			}
-			.scan_all(&tables)
+		let built = Self::fill(&database, rows).await;
+		database.store_remove().await?;
+		built
+	}
+
+	/// Write `rows` to the empty `database`, read them back, and serialize it.
+	async fn fill(
+		database: &SqliteStore,
+		rows: &[(TableSpec, StoredRow)],
+	) -> Result<Vec<u8>> {
+		// a file is never less than three pages, and most partitions are small
+		database
+			.execute(&format!("PRAGMA page_size = {}", Self::PAGE))
 			.await?;
-			// the content hashed again, not only the cid carried with it
-			let contents = |rows: &[StoredRow]| {
+		let tables = TableStore::new(database.clone());
+		tables
+			.apply(
 				rows.iter()
-					.map(|row| {
-						(row.key().clone(), row.cid().clone(), row.row().cid()?)
-							.xok()
+					.map(|(table, row)| TableWrite::Put {
+						table: table.clone(),
+						row: row.clone(),
+						precondition: Precondition::Any,
 					})
-					.collect::<Result<Vec<_>>>()
-			};
-			if contents(&copied)? != contents(rows)? {
+					.collect(),
+			)
+			.await?;
+		for written in rows.chunk_by(|(left, _), (right, _)| left == right) {
+			let table = &written[0].0;
+			let copied =
+				tables.scan_all(table.clone(), Scan::default()).await?;
+			// the content hashed again, not only the cid carried with it
+			let mut agrees = copied.len() == written.len();
+			for ((_, row), copy) in written.iter().zip(&copied) {
+				agrees &= row.key() == copy.key()
+					&& row.cid() == copy.cid()
+					&& row.row().cid()? == copy.row().cid()?;
+			}
+			if !agrees {
 				bevybail!(
-					"table archive of `{}` failed verification: the copy holds {} rows of {}",
-					self.table.name,
+					"a file of `{}` failed verification: it holds {} rows of {}",
+					table.name,
 					copied.len(),
-					rows.len()
+					written.len()
 				);
 			}
-			database.to_bytes().await
 		}
-		.await;
-		database.store_remove().await?;
-		result
+		database.to_bytes().await
 	}
 }
 

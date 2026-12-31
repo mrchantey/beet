@@ -54,6 +54,7 @@ impl LexiconSet {
 		set.insert_record::<ReleaseRecord>()?;
 		set.insert_record::<SceneRecord>()?;
 		set.insert_record::<EntityRecord>()?;
+		set.insert_record::<BackupRecord>()?;
 		set.insert_record::<HomeRecord>()?;
 		set.insert_collection(
 			&FolderRecord::COLLECTION,
@@ -106,6 +107,7 @@ impl LexiconSet {
 					SceneRecord::COLLECTION,
 					FolderRecord::COLLECTION,
 					EntityRecord::COLLECTION,
+					BackupRecord::COLLECTION,
 					PatchRecord::COLLECTION,
 					UpstreamRecord::COLLECTION,
 					AuthorizationRecord::COLLECTION,
