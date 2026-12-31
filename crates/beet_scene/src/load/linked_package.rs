@@ -744,6 +744,19 @@ impl LinkedPackage {
 	/// whose directory is the branch it compiled and takes their writes.
 	pub fn is_source_launch(&self) -> bool { self.sources.is_some() }
 
+	/// Whether `path` of the store the package runs from is the package's to
+	/// publish: a file its record holds, or a part of its compiled form.
+	pub fn publishes(&self, path: &FwdPath) -> bool {
+		let folder = self.directory.as_ref().map(|(_, folder)| folder);
+		path.strip_prefix(&PackageLoader::PDS_FOLDER).is_some()
+			|| path.strip_prefix(&CompiledEntries::FOLDER).is_some()
+			|| match folder {
+				Some(folder) => path.strip_prefix(folder),
+				None => Some(path.clone()),
+			}
+			.is_some_and(|path| self.package.files().get(&path).is_some())
+	}
+
 	/// The prefab `document` names, if its set has been loaded, a
 	/// dependency's through its prefix.
 	pub fn held(
