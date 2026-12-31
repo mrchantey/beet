@@ -37,12 +37,14 @@ impl PaintReplica {
 		format!("{database}/{table}/{key}").into()
 	}
 
-	/// The name the places in `partition` of `database` start with.
+	/// The name the places in `partition` of `database` start with, by its
+	/// [`file_path`](PartitionId::file_path) as a page's script names it.
 	fn partitioned(database: &str, partition: &str) -> String {
 		format!("{database}@{partition}")
 	}
 
-	/// The item naming the partition of `database` its user's records are in.
+	/// The item naming the partition of `database` its user's records are in,
+	/// by its [`file_path`](PartitionId::file_path).
 	fn partition_item(database: &str) -> String {
 		format!("{}{database}", Self::PARTITION)
 	}
@@ -110,12 +112,12 @@ impl PaintReplica {
 			return;
 		};
 		let item = Self::partition_item(database);
-		let partition = partition.map(PartitionId::as_str);
-		if storage.get_item(&item).ok().flatten().as_deref() == partition {
+		let partition = partition.map(PartitionId::file_path);
+		if storage.get_item(&item).ok().flatten() == partition {
 			return;
 		}
 		match partition {
-			Some(partition) => storage.set_item(&item, partition).ok(),
+			Some(partition) => storage.set_item(&item, &partition).ok(),
 			None => storage.remove_item(&item).ok(),
 		};
 		RecordsChannel::announce();
@@ -462,7 +464,8 @@ impl PaintedTableStore {
 	fn database(&self) -> SmolStr {
 		match (self.browser_database(), &self.partition) {
 			(Some(database), Some(partition)) => {
-				PaintReplica::partitioned(&database, partition.as_str()).into()
+				PaintReplica::partitioned(&database, &partition.file_path())
+					.into()
 			}
 			(Some(database), None) => database,
 			(None, _) => self.inner.describe().into(),

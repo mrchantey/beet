@@ -1001,6 +1001,69 @@ mod test {
 		}
 	}
 
+	/// Folders whose names differ only in letter case, or in what a disk drops
+	/// from a name, are kept in files and folders no disk takes for one, their
+	/// rows and what they spilled alike.
+	///
+	/// REGRESSION: `Notes` and `notes` shared one database and one folder of
+	/// blobs on a Mac or on Windows, and the sweep of either removed the
+	/// other's.
+	#[cfg(all(
+		feature = "fs",
+		feature = "sqlite",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn no_two_folders_share_a_file() {
+		let open_json = |dir: &AbsPath| {
+			JsonTableStore::over(BlobStore::new(FsStore::new(dir.join("rows"))))
+				.unwrap()
+		};
+		let open_sqlite = |dir: &AbsPath| {
+			TableStore::new(SqliteStore::new(dir.join("rows/all.db")))
+		};
+		let open: [&dyn Fn(&AbsPath) -> TableStore; 2] =
+			[&open_json, &open_sqlite];
+		for open in open {
+			let dir = TempDir::new_ws().unwrap();
+			let docs = TableDocStore::new(
+				open(dir.path()),
+				DocBlobs::Store(BlobStore::new(FsStore::new(
+					dir.path().join("blobs"),
+				))),
+			)
+			.with_partition(DocPartition::Child);
+			let store = DocStore::new(docs.clone());
+			let folders = ["Notes", "notes", "NOTES", "notes.", "aux", "Été"];
+			for name in folders {
+				let path = FwdPath::new(format!("{name}/a")).unwrap();
+				store
+					.create(&path, words(name.repeat(40_000)))
+					.await
+					.unwrap();
+			}
+			for _ in 0..2 {
+				let swept = docs.sweep_after(Duration::ZERO).await.unwrap();
+				(swept.unwrap().named).xpect_eq(folders.len());
+			}
+			// as a disk that ignores case names them, and Windows
+			let mut names = HashSet::<String>::default();
+			for path in ReadDir::files_recursive(dir.path()).unwrap() {
+				let path = path.to_string_lossy().to_lowercase();
+				for name in path.split('/') {
+					name.ends_with('.').xpect_false();
+					["aux", "aux.db", "aux.json"].contains(&name).xpect_false();
+				}
+				names.insert(path).xpect_true();
+			}
+			for name in folders {
+				let path = FwdPath::new(format!("{name}/a")).unwrap();
+				let words = store.get::<Words>(&path).await.unwrap().unwrap();
+				words.0.xref().xpect_eq(name.repeat(40_000));
+			}
+		}
+	}
+
 	/// A repo reclaims its own blobs, and no sweep is had over tables without
 	/// atomic batches.
 	#[beet_core::test]

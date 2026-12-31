@@ -129,11 +129,11 @@ impl SqliteStore {
 	/// as against any database.
 	pub fn partition_store(&self, id: &PartitionId) -> Self {
 		let mut path = self.partitions_dir();
-		let segments = id.segments().collect::<Vec<_>>();
-		for (idx, segment) in segments.iter().enumerate() {
-			path = match idx + 1 == segments.len() {
-				true => path.join(format!("{segment}.db")),
-				false => path.join(segment),
+		let names = id.file_names().collect::<Vec<_>>();
+		for (idx, name) in names.iter().enumerate() {
+			path = match idx + 1 == names.len() {
+				true => path.join(format!("{name}.db")),
+				false => path.join(name),
 			};
 		}
 		Self::new(path)
