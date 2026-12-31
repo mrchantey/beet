@@ -160,14 +160,16 @@ impl PackageCompiler {
 	/// table's name is its type's, under the authority of the crate defining
 	/// it.
 	///
-	/// A name is checked against each `<AtprotoAccount/>` the entry declares,
-	/// its actor's handle reversed: under one of them or refused, and with
-	/// none declared a warning that publishing will check it.
+	/// A name is checked against `authorities`, each account's the entry
+	/// declares ([`check_accounts`](Self::check_accounts)): under one of them
+	/// or refused, and with none declared a warning that publishing will
+	/// check it.
 	pub(super) async fn check_collections(
 		documents: &[Arc<CompiledDocument>],
 		collections: &Collections,
 		scenes: &SceneSet,
 		entry: &FwdPath,
+		authorities: &[String],
 		seeds: &BTreeMap<FwdPath, Bytes>,
 	) -> Result<Vec<CompileWarning>> {
 		let shapes = collections
@@ -216,13 +218,8 @@ impl PackageCompiler {
 			}
 		}
 		let mut warnings = Vec::new();
-		let entry_document = documents
-			.iter()
-			.find(|document| document.path == *entry)
-			.expect("the entry is a document");
-		let authorities = Self::authorities(scenes, entry_document)?;
 		for (def, _) in scenes.schema_defs.offered() {
-			Self::check_authority("schema", def.as_str(), &authorities)?;
+			Self::check_authority("schema", def.as_str(), authorities)?;
 		}
 		for decl in collections
 			.0
@@ -232,7 +229,7 @@ impl PackageCompiler {
 			Self::check_authority(
 				"collection",
 				decl.name.as_str(),
-				&authorities,
+				authorities,
 			)?;
 			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
 				continue;
@@ -249,44 +246,6 @@ impl PackageCompiler {
 				.extend(Self::check_seed(decl, fields, &path, bytes).await?);
 		}
 		warnings.xok()
-	}
-
-	/// The authority of each account the entry declares: the handle of the
-	/// [`AtprotoIdentity`] its actor document holds, or spread beside it,
-	/// reversed.
-	///
-	/// ## Errors
-	/// Errors when an account's actor holds no identity.
-	fn authorities(
-		scenes: &SceneSet,
-		entry: &CompiledDocument,
-	) -> Result<Vec<String>> {
-		let body = MediaType::Postcard.deserialize::<SceneBody>(&entry.blob)?;
-		let mut authorities = Vec::new();
-		for entity in body.entities.values() {
-			if entity.contains_typed::<AtprotoIdentity>() {
-				authorities
-					.push(entity.get_typed::<AtprotoIdentity>()?.authority());
-			}
-			let Some(actor) = entity
-				.get(DefId::of::<AtprotoAccount>().as_str())
-				.ok()
-				.and_then(|account| account.get("actor"))
-				.and_then(|actor| actor.as_str().ok())
-			else {
-				continue;
-			};
-			let path = DocPath::parse(actor)?.resolve(&entry.path)?;
-			let identity =
-				scenes.meta::<AtprotoIdentity>(&path)?.ok_or_else(|| {
-					bevyhow!(
-						"an account names the actor `{path}`, whose \
-						 frontmatter holds no `[AtprotoIdentity]`"
-					)
-				})?;
-			authorities.push(identity.authority());
-		}
-		authorities.xok()
 	}
 
 	/// Refuse `name`, a `kind`'s, outside each of `authorities`, warning

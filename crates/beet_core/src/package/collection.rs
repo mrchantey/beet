@@ -25,8 +25,8 @@ use alloc::collections::BTreeMap;
 /// <Collection name="org.beet.profile" from="home" permissions=["space:org.beet.space.home?collection=org.beet.profile&action=read&action=update"]/>
 /// ```
 ///
-/// - `name` is under the package's authority, the domain of its
-///   `<AtprotoAccount>` reversed, unless `from` is given.
+/// - `name` is under the package's authority, the handle of its
+///   `<AtprotoAccount/>` reversed, unless `from` is given.
 /// - `owner` is `user` by default, each user keeping their own records, or
 ///   `package`, one shared copy its server writes.
 /// - `from`, `home` or `public`, names a collection of the user's another

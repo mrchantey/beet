@@ -144,6 +144,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(doc)]
 use beet_net::prelude::*;
+mod account_check;
 mod collection_check;
 mod derived_files;
 mod document;

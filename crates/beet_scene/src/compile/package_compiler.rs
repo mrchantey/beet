@@ -1210,11 +1210,18 @@ impl PackageCompiler {
 					seeds.insert(path, bytes);
 				}
 			}
+			let authorities = Self::check_accounts(
+				&documents,
+				&scenes,
+				&entry_path,
+				&CompileWarnings(warnings.clone()),
+			)?;
 			let leftover = Self::check_collections(
 				&documents,
 				&collections,
 				&scenes,
 				&entry_path,
+				&authorities,
 				&seeds,
 			)
 			.await?;

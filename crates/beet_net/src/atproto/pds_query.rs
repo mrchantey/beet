@@ -15,10 +15,17 @@ pub struct AccountRef(#[entities] pub Entity);
 /// tree built apart reached through its [`ScopeOf`], that carries a `Pds` (an
 /// `<AtprotoAccount/>` or any other provider) or an [`AccountRef`] naming one,
 /// else the account whoever it is shown to is signed in as ([`UserAccount`]).
+/// An `<AtprotoAccount/>` whose `Pds` never landed is an error to what sits
+/// beneath it, never passed over for an account further up or the user's.
 #[derive(SystemParam)]
 pub struct PdsQuery<'w, 's> {
-	accounts: AncestorQuery<'w, 's, AnyOf<(&'static Pds, &'static AccountRef)>>,
-	pds: Query<'w, 's, &'static Pds>,
+	accounts: AncestorQuery<
+		'w,
+		's,
+		AnyOf<(&'static Pds, &'static AtprotoAccount, &'static AccountRef)>,
+	>,
+	named:
+		Query<'w, 's, (Option<&'static Pds>, Option<&'static AtprotoAccount>)>,
 	users: Query<'w, 's, (), With<UserAccount>>,
 }
 
@@ -34,20 +41,46 @@ impl PdsQuery<'_, '_> {
 	/// its PDS.
 	pub fn get(&self, entity: Entity) -> Result<Pds> {
 		match self.accounts.get(entity) {
-			Ok((Some(pds), _)) => pds.clone().xok(),
-			Ok((None, Some(AccountRef(account)))) => {
-				self.pds.get(*account).cloned().map_err(|_| {
-					bevyhow!(
-						"entity {entity} names account {account}, which has no \
-						 PDS: it must be an `<AtprotoAccount/>`, and this build \
-						 must link the `atproto` feature to reach it"
-					)
-				})
+			Ok((Some(pds), ..)) => pds.clone().xok(),
+			Ok((None, Some(account), _)) => {
+				Err(Self::unlanded(entity, account))
+			}
+			Ok((None, None, Some(AccountRef(account)))) => {
+				match self.named.get(*account) {
+					Ok((Some(pds), _)) => pds.clone().xok(),
+					Ok((None, Some(declared))) => {
+						Err(Self::unlanded(entity, declared))
+					}
+					_ => bevybail!(
+						"entity {entity} names account {account}, which is no \
+						 `<AtprotoAccount/>`"
+					),
+				}
 			}
 			_ => bevybail!(
 				"entity {entity} has no PDS: declare it under an \
 				 `<AtprotoAccount/>`, name one with \
 				 `{{AccountRef($entity:account)}}`, or sign in"
+			),
+		}
+	}
+
+	/// Why `account`, which `entity` reads and writes as, has no PDS.
+	fn unlanded(entity: Entity, account: &AtprotoAccount) -> BevyError {
+		match (account.actor(), cfg!(feature = "atproto")) {
+			(_, false) => bevyhow!(
+				"entity {entity} is an `<AtprotoAccount/>`'s, which this \
+				 build reaches no PDS of: link the `atproto` feature"
+			),
+			(Some(actor), true) => bevyhow!(
+				"entity {entity} is the account's whose actor is `{actor}`, \
+				 and it has no PDS: the actor's frontmatter gave it no \
+				 `[AtprotoIdentity]`"
+			),
+			(None, true) => bevyhow!(
+				"entity {entity} is an `<AtprotoAccount/>`'s that says \
+				 nobody: name the document of its `actor`, or spread its \
+				 `AtprotoIdentity`"
 			),
 		}
 	}
@@ -102,9 +135,22 @@ mod test {
 		};
 		is_user(&mut world, nested).xpect_false();
 		is_user(&mut world, orphan).xpect_true();
+		// an account that never landed is broken, never the user's
+		let broken = world
+			.spawn(
+				AtprotoAccount::default()
+					.with_actor(fwd_path!("actors/ada.md").into()),
+			)
+			.id();
+		let beneath = world.spawn(ChildOf(broken)).id();
+		let named = world.spawn(AccountRef(broken)).id();
 		// signed in, what declares no account is the user's
 		world.global_mut().insert(Pds::temp());
 		PdsQuery::resolve(&mut world, orphan).unwrap();
 		is_user(&mut world, orphan).xpect_true();
+		for entity in [broken, beneath, named] {
+			PdsQuery::resolve(&mut world, entity).unwrap_err();
+			is_user(&mut world, entity).xpect_false();
+		}
 	}
 }

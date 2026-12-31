@@ -133,13 +133,16 @@ impl Nsid {
 			.unwrap_or_default()
 	}
 
+	/// The authority names are given under by whoever holds `domain`, ie
+	/// `org.beet` of `beet.org`.
+	pub fn authority_of(domain: &str) -> String {
+		domain.split('.').rev().collect::<Vec<_>>().join(".")
+	}
+
 	/// The domain the authority reverses, ie `beet.org` of `org.beet.scene`.
 	pub fn authority_domain(&self) -> String {
-		self.authority()
-			.split('.')
-			.rev()
-			.collect::<Vec<_>>()
-			.join(".")
+		// a reversal undoes itself
+		Self::authority_of(self.authority())
 	}
 
 	/// The DNS TXT record naming the account that publishes this NSID's

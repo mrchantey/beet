@@ -130,9 +130,9 @@ impl AtprotoHandleBlock {
 			.map(|entity| {
 				let account = accounts.get(*entity).map_err(|_| {
 					bevyhow!(
-						"'{}' publishes entity {entity}, which is no \
-						 `<AtprotoAccount/>` naming an actor with an \
-						 `AtprotoIdentity`",
+						"'{}' publishes entity {entity}, which holds no \
+						 `AtprotoIdentity`: name an `<AtprotoAccount/>`, \
+						 whose `actor`'s document or its own tag gives one",
 						self.domain
 					)
 				})?;
