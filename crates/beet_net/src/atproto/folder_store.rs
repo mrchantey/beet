@@ -1290,17 +1290,13 @@ mod test {
 			.xpect_contains(altered.cid().as_str());
 	}
 
-	/// A folder's backup outlives every retiring of a branch beside it,
-	/// though the branch never named its folders.
+	/// A folder's backup keeps what it names, though a branch that held the
+	/// same retires it.
 	#[beet_core::test]
 	async fn a_branch_retires_no_backup() {
-		let space = space().await;
-		upload(&space, &["row", "one", "two"]).await;
+		let space = about_to_retire().await;
 		let folders = FolderStore::new(space.clone());
-		let edit = folders
-			.edit(None, [file("rows/lobby.0000.db", "row")])
-			.await
-			.unwrap();
+		let edit = folders.edit(None, [file("note.md", "kept")]).await.unwrap();
 		let folder = BackupFolder::new(
 			PackageName::parse("todos").unwrap(),
 			fwd_path!("threads"),
@@ -1317,16 +1313,7 @@ mod test {
 			)
 			.await
 			.unwrap();
-		// enough to list whatever nothing reaches, then to delete it
-		for index in 0..FolderStore::RETIRE_AFTER * 2 + 2 {
-			let edits = (0..=index % 3).map(|at| {
-				file(
-					&format!("notes/{index}-{at}.md"),
-					["one", "two"][index % 2],
-				)
-			});
-			commit::<BranchRecord>(&folders, edits).await;
-		}
+		commit::<BranchRecord>(&folders, [file("note.md", "last")]).await;
 		FolderStore::new(space)
 			.read(&BackupRecord::COLLECTION, &folder.rkey())
 			.await
@@ -1334,8 +1321,8 @@ mod test {
 			.unwrap()
 			.tree
 			.files
-			.0
-			.len()
-			.xpect_eq(1);
+			.blob(&fwd_path!("note.md"))
+			.unwrap()
+			.xpect_eq(BlobRef::of(b"kept", MediaType::Text));
 	}
 }

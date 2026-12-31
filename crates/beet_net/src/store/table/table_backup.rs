@@ -908,6 +908,21 @@ mod test {
 			agrees(&tables, &held).await.xpect_true();
 			kept.list().await.unwrap().len().xpect_eq(1);
 		}
+
+		// one the repo holds for another record, though no store here does
+		let elsewhere = BlobRef::of(b"elsewhere", MediaType::Text);
+		pds.upload_blob(b"elsewhere".to_vec(), MediaType::Text)
+			.await
+			.unwrap();
+		post(&tables, "lobby", "5", "five", Some(&elsewhere)).await;
+		backup(&tables, &BlobStore::temp(), &pds)
+			.run()
+			.await
+			.unwrap()
+			.missing
+			.xpect_eq(missing);
+		let (_, kept) = restored(&pds).await;
+		kept.list().await.unwrap().len().xpect_eq(2);
 	}
 
 	/// A folder's rows never reach the public repo.

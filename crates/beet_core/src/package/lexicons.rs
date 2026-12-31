@@ -14,8 +14,8 @@ impl LexiconSet {
 	/// rehearsal's `beetmania.beet.org` for the same lexicons as
 	/// `org.beet.beetmania.*`.
 	///
-	/// Each record collection of design item 86 with every component it
-	/// names, [`FolderRecord`]'s, [`PatchRecord`]'s, [`UpstreamRecord`]'s,
+	/// Each record of a package with every component it names,
+	/// [`BackupRecord`]'s among them, [`FolderRecord`]'s, [`PatchRecord`]'s, [`UpstreamRecord`]'s,
 	/// [`AuthorizationRecord`]'s, [`MovedRecord`]'s, [`ActiveRuntimeRecord`]'s
 	/// and [`RuntimeCopyRecord`]'s,
 	/// the scene body a standard site document's `content` carries inline
