@@ -926,6 +926,7 @@ mod test {
 
 	/// What a component moved to a blob names is named by its document's row,
 	/// and a cid that is no reference names nothing.
+	#[cfg(feature = "postcard")]
 	#[beet_core::test]
 	async fn keeps_what_a_spilled_component_names() {
 		let partition = Partition::new();
@@ -1031,13 +1032,18 @@ mod test {
 	}
 
 	/// Writers and sweeps taking turns at random at every step, over so few
-	/// texts that they are forever naming what another just let go.
+	/// texts that they are forever naming what another just let go. A page
+	/// takes far longer over each order, so tries fewer.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn never_removes_what_a_writer_is_about_to_name() {
 		let texts: [&[&str]; 4] =
 			[&["one"], &["two"], &["one", "two"], &["two", "three"]];
+		let orders = match cfg!(target_arch = "wasm32") {
+			true => 30,
+			false => 150,
+		};
 		let mut removed = 0;
-		for seed in 1..150u64 {
+		for seed in 1..=orders {
 			let mut source = FastRandom::from_seed(seed);
 			let mut random = |below: usize| source.random_range(0..below);
 			let partition = Partition::new();
@@ -1097,7 +1103,7 @@ mod test {
 			removed += removals.get();
 		}
 		// they did meet
-		(removed > 75).xpect_true();
+		(removed as u64 > orders / 2).xpect_true();
 	}
 
 	#[beet_core::test]
