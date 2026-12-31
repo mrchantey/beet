@@ -1331,7 +1331,7 @@ impl RecordRows {
 		key: Option<Rkey>,
 	) -> Result<Rkey> {
 		let mut resolved = PackageCollections::of(entity).await?;
-		let decl = resolved.decl(collection)?;
+		let decl = resolved.decl(collection)?.clone();
 		let key = match key {
 			Some(key) => {
 				decl.check_key(&key)?;
@@ -1341,7 +1341,7 @@ impl RecordRows {
 		};
 		let id = RecordId::named(collection.clone(), key.clone());
 		let fields = resolved.fields(entity, &id, collection).await?;
-		Self::assert_required(collection, &fields, &value)?;
+		decl.check_required(&fields, &value)?;
 		if resolved.records.stored(&id).await?.is_some() {
 			bevybail!("`{id}` is held already, and a create never overwrites");
 		}
@@ -1352,31 +1352,6 @@ impl RecordRows {
 		records.put(&id, record).await?;
 		UserSaved::tell(entity, records.save_place(&id)).await;
 		key.xok()
-	}
-
-	/// Refuse a create of `collection` whose `value` omits a field its
-	/// `fields` require, naming it: a required field is never stored as its
-	/// kind's zero.
-	fn assert_required(
-		collection: &Nsid,
-		fields: &ValueSchema,
-		value: &Value,
-	) -> Result {
-		let ValueSchema::Struct(schema) = fields else {
-			return OK;
-		};
-		match schema
-			.fields
-			.iter()
-			.find(|field| field.required && value.get(&field.key).is_none())
-		{
-			Some(field) => bevybail!(
-				"a record of `{collection}` is created without its required \
-				 field `{}`",
-				field.key
-			),
-			None => OK,
-		}
 	}
 
 	/// The named record `subject` is bound to, as a binding beneath it
