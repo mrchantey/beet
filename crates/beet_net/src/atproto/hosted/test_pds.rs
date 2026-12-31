@@ -908,6 +908,64 @@ mod test {
 		host.seen().nonce_refusals.xpect_eq(before + 1);
 	}
 
+	/// A session granted creating or updating alone writes what it was
+	/// granted, whether its caller says what it found or not, and is told
+	/// the one it lacks of the other.
+	#[beet_core::test]
+	async fn a_write_asks_for_the_one_action_it_is() {
+		let host = TestPds::spawn(did()).await;
+		let granted = async |action: &str| {
+			let session = AtprotoSignIn::public(did().as_str())
+				.with_pds(host.url.as_str())
+				.with_scope(format!(
+					"atproto repo:{}?action={action}",
+					collection()
+				))
+				.with_presenter(|url| Box::pin(TestPds::approve(url)))
+				.login(&crate::oauth::threaded_world())
+				.await
+				.unwrap();
+			host.pds(&session).0
+		};
+		let creator = granted("create").await;
+		let updater = granted("update").await;
+		let refused = |written: Result<StrongRef>, action: &str| {
+			written
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(&format!("?action={action}`"));
+		};
+
+		let first = creator.put_record(&collection(), note("a")).await.unwrap();
+		creator
+			.put_record_if(&collection(), note("b"), Precondition::Absent)
+			.await
+			.unwrap();
+		RecordConflict::of(
+			&creator
+				.put_record_if(&collection(), note("b"), Precondition::Absent)
+				.await
+				.unwrap_err(),
+		)
+		.is_some()
+		.xpect_true();
+		refused(creator.put_record(&collection(), note("a")).await, "update");
+
+		let over = Precondition::Matches(first.cid.clone());
+		refused(
+			creator
+				.put_record_if(&collection(), note("a"), over.clone())
+				.await,
+			"update",
+		);
+		updater
+			.put_record_if(&collection(), note("a"), over)
+			.await
+			.unwrap();
+		updater.put_record(&collection(), note("b")).await.unwrap();
+		refused(updater.put_record(&collection(), note("c")).await, "create");
+	}
+
 	/// The bearer token of an older program's sign in.
 	struct AppPasswordSession(String);
 

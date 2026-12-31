@@ -620,7 +620,7 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains(
-				"space:org.beet.space.package?collection=com.example.note&action=create",
+				"space:org.beet.space.package?collection=com.example.note&action=update",
 			)
 			.xpect_contains("beet roles/set");
 		garden
@@ -628,7 +628,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("repo:org.beet.release?action=create");
+			.xpect_contains("repo:org.beet.release?action=update");
 
 		members.remove(&bob()).await.unwrap();
 		garden.put_record(&release, note()).await.unwrap_err();
@@ -741,7 +741,7 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains(
-				"space:org.atgrp.members?collection=org.atgrp.role&action=create",
+				"space:org.atgrp.members?collection=org.atgrp.role&action=update",
 			)
 			.xpect_contains("beet atproto/login");
 	}
