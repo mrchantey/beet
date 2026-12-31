@@ -6,11 +6,9 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "action")]
 use beet_net::prelude::*;
-#[cfg(feature = "action")]
 use beet_scene::prelude::*;
 use bevy::ecs::component::Components;
 use bevy::ecs::system::SystemParam;
-use core::any::TypeId;
 
 /// The posts authored beneath a thread's actors, each credited to the actor
 /// it is beneath.
@@ -67,7 +65,8 @@ impl SeedQuery<'_, '_> {
 	///
 	/// ## Errors
 	///
-	/// Errors on a post holding none of the content it names.
+	/// Errors on a post holding none of the content it names, and on a
+	/// component that does not serialize, naming it.
 	pub fn read(
 		&self,
 		entity: Entity,
@@ -77,25 +76,16 @@ impl SeedQuery<'_, '_> {
 		let (entity, post) = self.posts.get(entity)?;
 		let mut body = Map::default();
 		if let Some(registry) = &self.registry {
-			let registry = registry.read();
-			for registration in entity
-				.archetype()
-				.components()
-				.iter()
-				.filter_map(|id| self.components.get_info(*id)?.type_id())
-				.filter(|type_id| *type_id != TypeId::of::<Post>())
-				.filter_map(|type_id| registry.get(type_id))
+			for (def, value) in SceneMetaHoist::values_of(
+				entity,
+				self.components,
+				&registry.read(),
+				|_| {},
+			)?
+			.into_iter()
+			.filter(|(def, _)| *def != Post::DEF)
 			{
-				if let Some(def) = registration.data::<ReflectLexiconDef>()
-					&& let Some(component) = registration
-						.data::<ReflectComponent>()
-						.and_then(|component| component.reflect(entity))
-					&& let Some(value) = reflect_value_ext::reflect_to_value(
-						component.as_partial_reflect(),
-						&registry,
-					) {
-					body.insert(def.def().as_str(), value);
-				}
+				body.insert(def.as_str(), value);
 			}
 		}
 		LoadedPost::from_components(author, thread, post.clone(), body.into())
