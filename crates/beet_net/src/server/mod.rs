@@ -61,6 +61,12 @@ mod server_backend;
 #[cfg(feature = "action")]
 pub use server_backend::*;
 
+// Whether a server showing the package's pages is up.
+#[cfg(feature = "action")]
+mod page_servers;
+#[cfg(feature = "action")]
+pub use page_servers::*;
+
 // Whether every server running is reached by the process's operator alone.
 #[cfg(feature = "action")]
 mod sole_user;

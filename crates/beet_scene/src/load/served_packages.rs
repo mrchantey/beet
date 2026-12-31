@@ -1,58 +1,96 @@
-//! [`ServedPackages`]: a process that serves a package keeps it.
+//! [`ServedPackages`]: a process that serves a package claims it.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// This process's hold on the directory of each package it compiles, kept for
-/// as long as it runs once a server of it listens ([`PdsLock::serve`]).
+/// This process's claim on each package it compiles, from when a server of it
+/// shows pages until none does ([`PdsLock::serve`]).
 ///
 /// A page it serves is edited and its sources followed for as long as it
 /// runs, so another process is refused as a second writer rather than taking
-/// turns with it. A process that serves nothing, ie a verb, holds a package
-/// for each write alone ([`SourceCompile::compile`]).
+/// turns with it. One starting to serve a package already served follows it,
+/// taking no edit, and claims it once the first ends. A process that serves
+/// nothing, ie a verb, holds a package for each write alone
+/// ([`SourceCompile::compile`]).
 #[derive(Debug, Default, Resource)]
-pub struct ServedPackages(Vec<PdsWriter>);
+pub struct ServedPackages {
+	claims: Vec<PdsServing>,
+	/// Whether the packages are being claimed, or are.
+	claiming: bool,
+}
 
 impl ServedPackages {
-	/// Whether this process holds a package it serves.
-	pub fn is_empty(&self) -> bool { self.0.is_empty() }
+	/// How often a package another process serves is asked for again.
+	const FOLLOW: Duration = Duration::from_secs(1);
 
-	/// Observer: a server listens, so hold every package compiled here. One
-	/// another process already serves is followed, its edits that process's.
-	pub(super) fn hold_as_served(
-		_ev: On<Insert<Listening>>,
+	/// Whether this process claims no package.
+	pub fn is_empty(&self) -> bool { self.claims.is_empty() }
+
+	/// Claim every package compiled here as a server showing pages starts, and
+	/// let them go once none does.
+	pub(super) fn follow_servers(
+		serves: ServesPages,
 		compiles: Query<&SourceCompile>,
+		mut served: ResMut<Self>,
 		mut commands: Commands,
 	) {
-		for lock in compiles.iter().filter_map(|compile| compile.lock.clone()) {
+		let is_serving = serves.is_serving();
+		if is_serving == served.claiming {
+			return;
+		}
+		// a package is claimed once it is there to claim
+		let locks = compiles
+			.iter()
+			.filter_map(|compile| compile.lock.clone())
+			.collect::<Vec<_>>();
+		if is_serving && locks.is_empty() {
+			return;
+		}
+		served.claiming = is_serving;
+		served.claims.clear();
+		for lock in locks.into_iter().filter(|_| is_serving) {
 			commands.queue(move |world: &mut World| {
-				world.run_async_local(
-					async move |world: AsyncWorld| -> Result {
-						match lock.serve().await {
-							Ok(writer) => {
-								world
-									.with(move |world: &mut World| {
-										world
-											.get_resource_or_init::<Self>()
-											.0
-											.push(writer);
-									})
-									.await;
-								OK
-							}
-							Err(err) if PdsHeld::of(&err).is_some() => {
-								warn!(
-									"serving a package another process serves, so \
-								 no edit made in this one's pages is taken: \
-								 {err}"
-								);
-								OK
-							}
-							Err(err) => Err(err),
-						}
-					},
-				);
+				world.run_async_local(async move |world: AsyncWorld| {
+					Self::claim(&world, lock).await
+				});
 			});
+		}
+	}
+
+	/// Claim the package of `lock`, waiting for another process serving it to
+	/// end for as long as this one serves.
+	async fn claim(world: &AsyncWorld, lock: PdsLock) -> Result {
+		let mut follows = false;
+		loop {
+			let claim = lock.serve().await?;
+			let claimed = claim.is_some();
+			let done = world
+				.with(move |world: &mut World| {
+					let mut served = world.resource_mut::<Self>();
+					if !served.claiming {
+						return true;
+					}
+					served.claims.extend(claim);
+					if claimed && follows {
+						SceneDocument::clear_refusals(world);
+						// what changed as nobody served it
+						PackageWatchPlugin::sources_changed(world);
+					}
+					claimed
+				})
+				.await;
+			if done {
+				return OK;
+			}
+			if !follows {
+				warn!(
+					"another process serves this package, so no edit made in \
+					 this one's pages is taken until it ends"
+				);
+				follows = true;
+			}
+			// nothing to settle: the other process ends when it ends
+			AsyncSpawner::idle(time_ext::sleep(Self::FOLLOW)).await;
 		}
 	}
 }

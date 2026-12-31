@@ -82,12 +82,13 @@ impl CheckRuntime {
 			self.package,
 		)?));
 		let world = RouterPlugin.into_world();
-		let compiler = PackageCompiler::new(
-			DocParsers::of(&world).clone(),
-			PackageLoader::local_pds(&example),
-		)
-		.with_registration(Some(crate_registration!().with_skip_prefix()));
 		// two checks booting runtimes of one example compile it at once
+		let (pds, _) = PackageLoader::shared_pds(&example).await?;
+		let compiler =
+			PackageCompiler::new(DocParsers::of(&world).clone(), pds)
+				.with_registration(Some(
+					crate_registration!().with_skip_prefix(),
+				));
 		let report = compiler
 			.compile_current(&example, &FwdPath::new(self.entry)?)
 			.await?;

@@ -71,6 +71,7 @@ impl SshTuiServer {
 		let default_boot = self.default_boot;
 		let pty_timeout = self.pty_timeout;
 		move |entity: &mut EntityCommands| {
+			PageServers::declare(entity, "ssh");
 			RunningSet::<Request, Response>::add(
 				entity,
 				"ssh",
