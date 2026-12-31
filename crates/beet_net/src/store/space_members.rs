@@ -31,7 +31,7 @@ pub struct SpaceMembers {
 
 impl SpaceMembers {
 	/// How long a reading answers without its host confirming it.
-	pub const BOUND: Duration = Duration::from_secs(5 * 60);
+	pub const BOUND: Duration = RosterChange::REMOVED_WITHIN;
 
 	/// Who is in the space `space` is scoped within, readings kept in
 	/// `tables`.
@@ -155,15 +155,27 @@ impl SpaceMembers {
 	/// What the space's host answers of `did`, and whether for a group.
 	async fn read(&self, did: &Did) -> Result<(bool, MemberAccess)> {
 		let Some(policy) = self.space.space_policy().await? else {
-			// no space, so nobody is in it but its authority
-			return match self.space.scope().space_ref() {
+			// no space, so nobody is in it but its authority: a package
+			// never given its account, and no answer to who its members are
+			let space = self.space.scope().space_ref();
+			return match space {
 				Some(space) if &space.authority == did => {
-					MemberAccess::authority(did.clone())
+					(false, MemberAccess::authority(did.clone())).xok()
 				}
-				_ => MemberAccess::none(did.clone()),
-			}
-			.xmap(|access| (false, access))
-			.xok();
+				Some(space)
+					if space.authority.as_str() == LinkedRepo::LOCAL_DID =>
+				{
+					bevybail!(
+						"this server is given no account to have members of: \
+						 declare an `<AtprotoAccount/>` above what it serves, \
+						 or name one there by `{{AccountRef($entity:account)}}`"
+					)
+				}
+				_ => bevybail!(
+					"the package's space is not made yet, so nobody was let \
+					 in to it"
+				),
+			};
 		};
 		let access = self.space.member_access_under(&policy, did).await?;
 		(policy.group()?.is_some(), access).xok()
@@ -375,6 +387,32 @@ mod test {
 		is_down(&over(Pds::temp())).await.xpect_true();
 	}
 
+	/// A package with no space has no members to ask, which it says rather
+	/// than calling each of them a stranger.
+	#[beet_core::test]
+	async fn says_a_space_was_never_made() {
+		let why = async |did: &str| {
+			let host = Pds::new(EmulatorPds::new(
+				Did::parse(did).unwrap(),
+				BlobStore::temp(),
+			));
+			let members = SpaceMembers::new(
+				host.package_space("todos").unwrap(),
+				tables(),
+			);
+			match members.access(&ada()).await.unwrap() {
+				CallerAccess::Unread { why } => why,
+				access => panic!("somebody was let in to it: {access:?}"),
+			}
+		};
+		why(LinkedRepo::LOCAL_DID)
+			.await
+			.xpect_contains("AccountRef");
+		why("did:web:group.example")
+			.await
+			.xpect_contains("not made yet");
+	}
+
 	/// A space whose policy its reader may not read is unread, saying why,
 	/// for everyone but its authority.
 	#[beet_core::test]
@@ -445,11 +483,8 @@ mod test {
 		let space = Pds::temp().package_space("todos").unwrap();
 		// never created, so the space has no policy record to read
 		let members = SpaceMembers::new(space.clone(), tables());
-		// a non authority is in nothing
-		let visitor = members.access(&ada()).await.unwrap();
-		let visitor = visitor.known().unwrap();
-		visitor.read.xpect_false();
-		visitor.write.xpect_false();
+		// a non authority is in nothing, and is told why
+		members.access(&ada()).await.unwrap().known().xpect_none();
 		// its authority holds everything
 		let authority = space.did().clone();
 		let owner = members.access(&authority).await.unwrap();

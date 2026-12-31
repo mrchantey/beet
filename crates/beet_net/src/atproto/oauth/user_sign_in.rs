@@ -42,6 +42,10 @@ use bevy::platform::sync::atomic::Ordering;
 /// browser that approved it. It asks for no home, and keeps what they save in
 /// their own space for the package ([`AccountSpaceTables`]).
 ///
+/// Beside the user's own session one may be kept for each group they manage
+/// from a page ([`for_group`](Self::for_group)), which acts as the group and
+/// ends with theirs.
+///
 /// On the entity standing for the user: the global one of a runtime that is
 /// one person's, a browser's ([`open`](Self::open)) or a terminal's while it
 /// serves nobody else ([`terminal`](Self::terminal)), else the surface of the
@@ -70,6 +74,9 @@ pub struct UserSignIn {
 	/// their own.
 	#[set_with(skip)]
 	pasted: Option<PastedSignIn>,
+	/// The group the session kept acts as, `None` for the user's own.
+	#[set_with(skip)]
+	group: Option<Did>,
 	/// Moved each time what is kept changes, so every connection it is kept
 	/// for lands it again.
 	#[set_with(skip)]
@@ -105,6 +112,10 @@ struct KeptSignIn {
 	package: PackageAddress,
 	/// The page it began on, within the origin.
 	return_to: SmolStr,
+	/// The group it signs in as beside the user's own session, `None` for
+	/// that session itself.
+	#[serde(default)]
+	group: Option<Did>,
 }
 
 impl KeptSignIn {
@@ -128,6 +139,8 @@ impl UserSignIn {
 	const FOLDER: &'static str = "user-account";
 	/// The user's session.
 	const SESSION: SecretRef = SecretRef::new_static("session");
+	/// What a session acting as a group is kept by, before its did's digest.
+	const GROUP: &'static str = "group-";
 	/// Why the last sign in failed or the session ended.
 	const FAILURE: SecretRef = SecretRef::new_static("failure");
 	/// What a sign in under way is kept by, before its state's digest.
@@ -139,6 +152,9 @@ impl UserSignIn {
 	const SESSION_LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 	/// What a user is told of a session that lapsed.
 	const LAPSED: &'static str = "your sign in has ended, sign in again";
+	/// What a user is told of a group's session that ended.
+	const GROUP_LAPSED: &'static str =
+		"this page no longer acts as the group: ask to change who is in again";
 
 	/// Where what it keeps is kept.
 	pub(super) fn store(&self) -> &SecretStore { &self.store }
@@ -174,7 +190,52 @@ impl UserSignIn {
 			resolver: default(),
 			clock: Timestamp::now,
 			pasted: None,
+			group: None,
 			changes: default(),
+		}
+	}
+
+	/// The sign in of `group` beside its user's own, who stays who they are:
+	/// a session acting as the group, no further than the roles of whoever
+	/// approved it, for the scope it is begun with, ie
+	/// [`AtprotoOAuth::MANAGE_MEMBERS`]. It begins and finishes as the user's
+	/// own does, is read by [`group_account`](Self::group_account), and ends
+	/// as they sign out or another signs in.
+	pub fn for_group(&self, group: Did) -> Self {
+		Self {
+			group: Some(group),
+			..self.clone()
+		}
+	}
+
+	/// The group this acts as, over the session kept for it, `None` where
+	/// none is kept or this is a user's own.
+	///
+	/// ## Errors
+	/// Errors where the store cannot be read.
+	pub async fn group_account(&self) -> Result<Option<Pds>> {
+		if self.group.is_none() {
+			return Ok(None);
+		}
+		self.session()
+			.await?
+			.map(|session| {
+				OutboundHosts::allow_account(&session.did);
+				session.server.allow_endpoints();
+				self.pds(
+					session.did.clone(),
+					session.scope.clone(),
+					session.tokens().signed_in_at(),
+				)
+			})
+			.xok()
+	}
+
+	/// What the session is kept as.
+	fn session_ref(&self) -> SecretRef {
+		match &self.group {
+			Some(group) => Self::digested(Self::GROUP, group.as_str()),
+			None => Self::SESSION,
 		}
 	}
 
@@ -696,6 +757,7 @@ impl UserSignIn {
 			pending,
 			package,
 			return_to,
+			group: self.group.clone(),
 		};
 		self.store
 			.overwrite(&secret, &json_ext::to_string(&kept)?, None, None)
@@ -723,6 +785,7 @@ impl UserSignIn {
 			pending,
 			package,
 			return_to,
+			group,
 		}) = self.taken(landed).await?
 		else {
 			self.fail("that sign in is no longer under way, start again")
@@ -731,7 +794,13 @@ impl UserSignIn {
 		};
 		let key = pending.clone();
 		match pending.finish(landed, (self.clock)()).await {
-			Ok(session) => self.keep(session, package).await?,
+			Ok(session) => {
+				let sign_in = Self {
+					group,
+					..self.clone()
+				};
+				sign_in.keep(session, package).await?
+			}
 			Err(err) => {
 				key.abandon().await?;
 				self.refuse(&err).await?;
@@ -853,20 +922,22 @@ impl UserSignIn {
 	}
 
 	/// Keep `session`, asked by `package`, in place of the last, which is
-	/// ended.
+	/// ended, and with it each group's where another account signs in.
 	async fn keep(
 		&self,
 		session: AtprotoSession,
 		package: PackageAddress,
 	) -> Result {
 		let session = self.named(session).await;
+		let did = session.did.clone();
+		let secret = self.session_ref();
 		let last = {
 			// a refresh under way would write the last over it
-			let _lock = self.store.lock(&Self::SESSION).await?;
+			let _lock = self.store.lock(&secret).await?;
 			let last = self.session().await?;
 			self.store
 				.overwrite(
-					&Self::SESSION,
+					&secret,
 					&session.with_package(package).to_secret()?,
 					Some("the user's atproto session"),
 					None,
@@ -876,8 +947,33 @@ impl UserSignIn {
 		};
 		self.store.delete(&[Self::FAILURE]).await?;
 		self.announce();
+		if self.group.is_none()
+			&& last.as_ref().is_none_or(|last| last.did != did)
+		{
+			self.end_groups().await?;
+		}
 		if let Some(last) = last {
 			self.end(last).await;
+		}
+		OK
+	}
+
+	/// End every session acting as a group, whoever approved it.
+	async fn end_groups(&self) -> Result {
+		for entry in self.store.list().await? {
+			if !entry.secret.label().starts_with(Self::GROUP) {
+				continue;
+			}
+			let session = {
+				// a refresh under way would write the session back
+				let _lock = self.store.lock(&entry.secret).await?;
+				let session = self.session_in(&entry.secret).await?;
+				self.store.delete(&[entry.secret.clone()]).await?;
+				session
+			};
+			if let Some(session) = session {
+				self.end(session).await;
+			}
 		}
 		OK
 	}
@@ -897,15 +993,21 @@ impl UserSignIn {
 	}
 
 	/// Sign the user out: the session gone from this device at once, whatever
-	/// its server answers, every tab told, then ended at the server.
+	/// its server answers, every tab told, then ended at the server, and each
+	/// group's with it. A group's own ends alone.
 	pub async fn sign_out(&self) -> Result {
+		let secret = self.session_ref();
 		let session = {
 			// a refresh under way would write the session back
-			let _lock = self.store.lock(&Self::SESSION).await?;
+			let _lock = self.store.lock(&secret).await?;
 			let session = self.session().await?;
-			self.store.delete(&[Self::SESSION, Self::FAILURE]).await?;
+			self.store.delete(&[secret.clone()]).await?;
 			session
 		};
+		if self.group.is_none() {
+			self.store.delete(&[Self::FAILURE]).await?;
+			self.end_groups().await?;
+		}
 		self.announce();
 		if let Some(session) = session {
 			self.end(session).await;
@@ -921,7 +1023,7 @@ impl UserSignIn {
 		scope: impl Into<SmolStr>,
 		signed_in: Timestamp,
 	) -> Pds {
-		let secret = StoredSecret::new(self.store.clone(), Self::SESSION);
+		let secret = StoredSecret::new(self.store.clone(), self.session_ref());
 		let auth = UserAuth {
 			oauth: AtprotoOAuth::new(did.clone(), secret)
 				.with_clock(self.clock),
@@ -947,8 +1049,17 @@ impl UserSignIn {
 
 	/// Land the user's kept session on `user`, the entity standing for them,
 	/// or what is left of the last where there is none, ie why a connected
-	/// person's lapsed.
+	/// person's lapsed. A group's sign in lands its user's own.
 	pub async fn restore(&self, user: &AsyncEntity) -> Result {
+		Self {
+			group: None,
+			..self.clone()
+		}
+		.restore_own(user)
+		.await
+	}
+
+	async fn restore_own(&self, user: &AsyncEntity) -> Result {
 		if self.signs_in_by_paste() {
 			self.sweep_lapsed().await?;
 		}
@@ -1105,7 +1216,15 @@ impl UserSignIn {
 
 	/// The session kept, one that no longer reads being none.
 	async fn session(&self) -> Result<Option<AtprotoSession>> {
-		let Some(value) = self.store.get(&Self::SESSION).await? else {
+		self.session_in(&self.session_ref()).await
+	}
+
+	/// The session kept as `secret`, as [`session`](Self::session).
+	async fn session_in(
+		&self,
+		secret: &SecretRef,
+	) -> Result<Option<AtprotoSession>> {
+		let Some(value) = self.store.get(secret).await? else {
 			return Ok(None);
 		};
 		AtprotoSession::parse(&self.store.describe(), value.expose())
@@ -1190,10 +1309,14 @@ impl UserSignIn {
 
 	/// What the sign in of `state` is kept as.
 	fn pending(state: &str) -> SecretRef {
+		Self::digested(Self::PENDING, state)
+	}
+
+	/// The secret named `prefix` and the digest of `text`.
+	fn digested(prefix: &str, text: &str) -> SecretRef {
 		SecretRef::new(format!(
-			"{}{:x}",
-			Self::PENDING,
-			digest_ext::stable_u64(state.as_bytes())
+			"{prefix}{:x}",
+			digest_ext::stable_u64(text.as_bytes())
 		))
 	}
 }
@@ -1218,7 +1341,7 @@ struct LandedSession(Option<Timestamp>);
 pub(crate) struct HeardChanges(u64);
 
 /// The user's session on every call, a session their server ended signing
-/// them out rather than refusing each call to come.
+/// them out rather than refusing each call to come, and a group's let go of.
 #[derive(Debug, Clone)]
 struct UserAuth {
 	oauth: AtprotoOAuth,
@@ -1236,6 +1359,13 @@ impl UserAuth {
 		if let Err(err) = &outcome
 			&& OAuthSessionError::is_signed_out(err)
 		{
+			if self.sign_in.group.is_some() {
+				self.sign_in
+					.store
+					.delete(&[self.sign_in.session_ref()])
+					.await?;
+				bevybail!("{}", UserSignIn::GROUP_LAPSED);
+			}
 			self.sign_in.fail(UserSignIn::LAPSED).await?;
 		}
 		outcome

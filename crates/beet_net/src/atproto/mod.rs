@@ -134,6 +134,7 @@ mod takedown;
 mod user_account;
 mod user_group;
 mod user_moderation;
+mod user_roster;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -161,6 +162,7 @@ pub use sync::*;
 pub use user_account::*;
 pub use user_group::*;
 pub use user_moderation::*;
+pub use user_roster::*;
 #[cfg(feature = "atproto")]
 mod account_key;
 #[cfg(feature = "atproto")]
@@ -194,6 +196,8 @@ mod lexicon_resolver;
 	not(target_arch = "wasm32")
 ))]
 mod live_test;
+#[cfg(feature = "atproto")]
+mod manage_roster;
 #[cfg(feature = "atproto")]
 mod oauth;
 #[cfg(feature = "atproto")]

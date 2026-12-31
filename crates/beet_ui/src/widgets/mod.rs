@@ -78,6 +78,7 @@ mod group_view;
 mod icon;
 #[cfg(feature = "scene")]
 mod moderation_controls;
+mod roster_view;
 // `<InlineSvg src>` reads through `beet_net`'s package files.
 #[cfg(all(feature = "net", feature = "scene"))]
 mod inline_svg;
@@ -152,6 +153,7 @@ pub use record_action::*;
 pub use record_list::*;
 #[cfg(feature = "scene")]
 pub use request_prompt::*;
+pub use roster_view::*;
 #[cfg(feature = "scene")]
 pub use save_place_told::*;
 #[cfg(feature = "scene")]

@@ -87,6 +87,8 @@ pub trait GroupAsk: 'static + Send + Sync + core::fmt::Debug + Clone {
 ///
 /// - [`ReadGroup`], [`ReadInvitations`] and [`ChangeGroup`], how they stand
 ///   in one
+/// - [`ReadRoster`], [`ManageGroup`], [`ChangeRoster`] and
+///   [`StopManagingGroup`], who is in one, for a user whose role changes that
 /// - [`ReadGroupTerms`], [`ReportToGroup`], [`AppealToGroup`],
 ///   [`ReadGroupNotices`] and [`ReadGroupLabels`], how one moderates what
 ///   they read and write

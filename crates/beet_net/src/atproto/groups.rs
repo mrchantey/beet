@@ -247,7 +247,10 @@ impl PersonGroups {
 
 	/// The roles the person holds in `group`, `None` where it has not let
 	/// them in, or has since let them go.
-	async fn roles(&self, group: &Did) -> Result<Option<Vec<RoleId>>> {
+	pub(super) async fn roles(
+		&self,
+		group: &Did,
+	) -> Result<Option<Vec<RoleId>>> {
 		match self
 			.account
 			.group_members(group)?

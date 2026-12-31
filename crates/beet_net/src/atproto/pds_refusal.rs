@@ -69,6 +69,30 @@ impl PdsRefusal {
 	/// The refusal `err` carries, if it is one.
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 
+	/// What to tell whoever asked and was refused with `err`: the message
+	/// alone of a refusal, this one's or a server's (`XrpcError`), and any
+	/// other error without where in the code it was raised.
+	///
+	/// ```
+	/// # use beet_net::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// let err = PdsRefusal::new("InvalidHandle", "`bea` is no handle").into();
+	/// PdsRefusal::words(&err).xpect_eq("`bea` is no handle");
+	/// PdsRefusal::words(&bevyhow!("no such file")).xpect_eq("no such file");
+	/// ```
+	pub fn words(err: &BevyError) -> String {
+		let message = Self::of(err).map(|refusal| refusal.message.as_str());
+		#[cfg(feature = "atproto")]
+		let message = message.or_else(|| {
+			err.downcast_ref::<XrpcError>()
+				.map(|refusal| refusal.message.as_str())
+		});
+		match message.filter(|message| !message.is_empty()) {
+			Some(message) => message.to_string(),
+			None => BevyhowError::unlocated(&err.to_string()),
+		}
+	}
+
 	/// Whether `err` is the refusal `name`.
 	pub fn is(err: &BevyError, name: &str) -> bool {
 		Self::of(err).is_some_and(|refusal| refusal.name == name)

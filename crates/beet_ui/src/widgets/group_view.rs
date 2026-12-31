@@ -52,6 +52,56 @@ pub(crate) trait GroupView:
 		})
 	}
 
+	/// The words of `values`' field `name`, `None` where it says none.
+	fn said(values: &Value, name: &str) -> Option<SmolStr> {
+		values[name]
+			.as_str()
+			.ok()
+			.map(str::trim)
+			.filter(|words| !words.is_empty())
+			.map(SmolStr::from)
+	}
+
+	/// Do `task` on the control a button sits in as it is pressed.
+	fn on_press<Task, Fut>(task: Task) -> OnSpawn
+	where
+		Task: 'static + Send + Sync + Clone + Fn(AsyncEntity) -> Fut,
+		Fut: 'static + Future<Output = Result>,
+	{
+		OnSpawn::observe(
+			move |ev: On<PointerUp>,
+			      views: AncestorQuery<Entity, With<Self>>,
+			      mut commands: Commands|
+			      -> Result {
+				let view = views.get(ev.event_target())?;
+				GroupRefusal::attempt(&mut commands, view, task.clone());
+				OK
+			},
+		)
+	}
+
+	/// Do `task` on the control a form sits in with what it holds as it is
+	/// sent.
+	fn on_submit<Task, Fut>(task: Task) -> OnSpawn
+	where
+		Task: 'static + Send + Sync + Clone + Fn(AsyncEntity, Value) -> Fut,
+		Fut: 'static + Future<Output = Result>,
+	{
+		OnSpawn::observe(
+			move |ev: On<Submit>,
+			      views: AncestorQuery<Entity, With<Self>>,
+			      mut commands: Commands|
+			      -> Result {
+				let view = views.get(ev.form)?;
+				let (task, values) = (task.clone(), ev.values.clone());
+				GroupRefusal::attempt(&mut commands, view, move |view| {
+					task(view, values)
+				});
+				OK
+			},
+		)
+	}
+
 	/// Keep each one what its user reads.
 	fn install(app: &mut App) {
 		app.add_observer(Self::placed)
@@ -130,9 +180,10 @@ pub(crate) struct GroupReads(usize);
 pub(crate) struct GroupRefusal;
 
 impl GroupRefusal {
-	/// Say why, beneath what `view` shows.
+	/// Say why, beneath what `view` shows, in the refusal's own words
+	/// ([`PdsRefusal::words`]).
 	pub(crate) fn draw(world: &mut World, view: Entity, err: &BevyError) {
-		let err = err.to_string();
+		let err = PdsRefusal::words(err);
 		world.spawn((ChildOf(view), Self, rsx! {
 			<p role="alert">{err}</p>
 		}));
@@ -218,7 +269,8 @@ pub(super) mod test_ext {
 			.to_string()
 	}
 
-	/// Press the first button saying `words`.
+	/// Press the first button saying `words`, whether or not it is drawn
+	/// open.
 	pub(crate) async fn press(world: &mut World, words: &str) {
 		let button = world
 			.query_once::<(&Value, &ChildOf)>()

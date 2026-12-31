@@ -156,6 +156,41 @@ impl RoleRecord {
 		}
 	}
 
+	/// Whether its holders, acting as the group, let people in and put them
+	/// out: it writes and deletes a [`MembershipRecord`].
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// RoleRecord::admin().manages_members().xpect_true();
+	/// RoleRecord::member().manages_members().xpect_false();
+	/// ```
+	pub fn manages_members(&self) -> bool {
+		let permissions = PermissionSet::expand(&self.permissions.join(" "));
+		let may = |action: &str| {
+			permissions
+				.split(' ')
+				.filter_map(|scope| scope.strip_prefix("space:"))
+				.filter_map(|scope| scope.split_once('?'))
+				.filter(|(space, _)| {
+					["*", SpaceRef::MEMBERS.as_str()].contains(space)
+				})
+				.any(|(_, params)| {
+					let names = |param: &str, wanted: &str| {
+						params.split('&').any(|held| {
+							held.split_once('=').is_some_and(|(name, value)| {
+								name == param && ["*", wanted].contains(&value)
+							})
+						})
+					};
+					// one naming no action holds every one
+					names("collection", MembershipRecord::COLLECTION.as_str())
+						&& (names("action", action)
+							|| !params.contains("action="))
+				})
+		};
+		may("create") && may("delete")
+	}
+
 	/// The role every member holds.
 	pub fn member() -> Self {
 		Self {

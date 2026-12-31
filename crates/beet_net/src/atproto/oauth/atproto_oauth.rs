@@ -118,6 +118,11 @@ impl AtprotoOAuth {
 	pub const MODERATE: &'static str = "include:org.atgrp.authModerate \
 		space:org.beet.space.package?skey=*&collection=*&action=read \
 		space:org.beet.space.package?skey=*&collection=com.atproto.label.record&action=create&action=delete";
+	/// What changing who is in a group as it takes: its members, its
+	/// invitations and who asks to join, which a page asks its user for as
+	/// they go to ([`UserSignIn::for_group`]) and never as they sign in.
+	pub const MANAGE_MEMBERS: &'static str =
+		PermissionSet::ManageMembers.scope();
 	/// The error a resource server refuses a lapsed token with.
 	const EXPIRED: [&'static str; 3] =
 		["ExpiredToken", "InvalidToken", "invalid_token"];

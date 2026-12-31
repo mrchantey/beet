@@ -1,7 +1,8 @@
 //! The controls a page puts its user's part in a group in reach with:
-//! [`GroupMembership`], [`GroupMembers`] and [`GroupInvitations`].
+//! [`GroupMembership`] and [`GroupInvitations`].
 use super::group_view::GroupRefusal;
 use super::group_view::GroupView;
+use super::roster_view::RosterView;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -32,20 +33,6 @@ pub fn GroupMembership(group: Option<Did>) -> impl Bundle {
 	GroupControl::Membership.bundle(group)
 }
 
-/// Who is in a group, each by the handle they go by and with the roles they
-/// hold, for a user who is in it too:
-///
-/// ```html
-/// <GroupMembers/>
-/// ```
-///
-/// A member is listed once they said themselves that they are in it. The
-/// group, and how the control is served, are as [`GroupMembership`]'s.
-#[template]
-pub fn GroupMembers(group: Option<Did>) -> impl Bundle {
-	GroupControl::Members.bundle(group)
-}
-
 /// Every group's invitation waiting for the page's user, what it says and
 /// the two answers to it:
 ///
@@ -64,15 +51,12 @@ pub fn GroupInvitations() -> impl Bundle {
 /// A page holding one shows its user's own as it opens.
 impl NeedsRuntime for GroupMembership {}
 /// A page holding one shows its user's own as it opens.
-impl NeedsRuntime for GroupMembers {}
-/// A page holding one shows its user's own as it opens.
 impl NeedsRuntime for GroupInvitations {}
 
 /// Which of the group controls an entity is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupControl {
 	Membership,
-	Members,
 	Invitations,
 }
 
@@ -84,7 +68,6 @@ impl GroupControl {
 	fn class(self) -> ClassName {
 		match self {
 			Self::Membership => ClassName::new_static("group-membership"),
-			Self::Members => ClassName::new_static("group-members"),
 			Self::Invitations => ClassName::new_static("group-invitations"),
 		}
 	}
@@ -93,7 +76,6 @@ impl GroupControl {
 	fn signed_out(self) -> &'static str {
 		match self {
 			Self::Membership => "Sign in to join",
-			Self::Members => "Sign in to see who is in",
 			Self::Invitations => "Sign in to see your invitations",
 		}
 	}
@@ -134,8 +116,7 @@ struct GroupButton {
 
 /// What a group control read.
 pub(crate) enum GroupShown {
-	/// The group, of a [`GroupControl::Membership`] or
-	/// [`GroupControl::Members`].
+	/// The group, of a [`GroupControl::Membership`].
 	Group(UserGroup),
 	/// The user's invitations.
 	Invitations(Vec<UserInvitation>),
@@ -165,14 +146,11 @@ impl GroupView for GroupControlView {
 	}
 
 	fn draw(self, world: &mut World, view: Entity, shown: GroupShown) {
-		match (shown, self.control) {
-			(GroupShown::Group(group), GroupControl::Members) => {
-				Self::draw_members(world, view, group)
-			}
-			(GroupShown::Group(group), _) => {
+		match shown {
+			GroupShown::Group(group) => {
 				Self::draw_membership(world, view, group)
 			}
-			(GroupShown::Invitations(invitations), _) => {
+			GroupShown::Invitations(invitations) => {
 				Self::draw_invitations(world, view, invitations)
 			}
 		}
@@ -251,27 +229,6 @@ impl GroupControlView {
 		};
 	}
 
-	/// Who is in `group`.
-	fn draw_members(world: &mut World, view: Entity, group: UserGroup) {
-		if !matches!(
-			group.standing,
-			GroupStanding::Member { .. } | GroupStanding::Admitted
-		) {
-			let private = format!("Only who is in {} sees who is", group.name);
-			world.spawn((ChildOf(view), rsx! { <p>{private}</p> }));
-			return;
-		}
-		let members = group
-			.members
-			.into_iter()
-			.map(|member| {
-				let roles = Self::roles(&member.roles);
-				rsx! { <li><strong>{member.name}</strong>" "<span>{roles}</span></li> }
-			})
-			.collect::<Vec<_>>();
-		world.spawn((ChildOf(view), rsx! { <ul>{members}</ul> }));
-	}
-
 	/// The user's invitations, each with its answers.
 	fn draw_invitations(
 		world: &mut World,
@@ -306,7 +263,7 @@ impl GroupControlView {
 	}
 
 	/// `roles` as a line.
-	fn roles(roles: &[RoleId]) -> String {
+	pub(crate) fn roles(roles: &[RoleId]) -> String {
 		roles
 			.iter()
 			.map(|role| role.as_str())
@@ -370,8 +327,11 @@ impl Plugin for GroupControlsPlugin {
 		.register_type_data::<GroupMembership, ReflectNeedsRuntime>()
 		.register_type_data::<GroupMembers, ReflectNeedsRuntime>()
 		.register_type_data::<GroupInvitations, ReflectNeedsRuntime>()
-		.add_observer(GroupControlView::group_changed);
+		.add_observer(GroupControlView::group_changed)
+		.add_observer(RosterView::roster_changed)
+		.add_observer(RosterView::group_changed);
 		GroupControlView::install(app);
+		RosterView::install(app);
 	}
 }
 
@@ -403,19 +363,33 @@ mod test {
 		});
 		world.add_observer(
 			|ev: On<AskGroups<ReadGroup>>, garden: Res<Garden>| {
-				let members = match garden.standing {
-					GroupStanding::Member { .. } => vec![UserGroupMember {
-						did: did(EmulatorPds::TEST_DID),
-						name: "ada.example".into(),
-						roles: vec![RoleId::ADMIN, RoleId::MEMBER],
-					}],
-					_ => default(),
-				};
 				ev.reply.claim().unwrap().signal(Ok(UserGroup {
 					group: ev.ask.group.clone(),
 					name: "Garden club".into(),
 					standing: garden.standing.clone(),
-					members,
+					members: default(),
+				}));
+			},
+		);
+		world.add_observer(
+			|ev: On<AskGroups<ReadRoster>>, garden: Res<Garden>| {
+				let is_in =
+					matches!(garden.standing, GroupStanding::Member { .. });
+				ev.reply.claim().unwrap().signal(Ok(UserRoster {
+					group: ev.ask.group.clone(),
+					name: "Garden club".into(),
+					access: match is_in {
+						true => RosterAccess::Member,
+						false => RosterAccess::Outside,
+					},
+					people: vec![RosterPerson {
+						did: did(EmulatorPds::TEST_DID),
+						name: "ada.example".into(),
+						roles: vec![RoleId::ADMIN, RoleId::MEMBER],
+						is_confirmed: true,
+						is_user: true,
+					}],
+					waiting: default(),
 				}));
 			},
 		);

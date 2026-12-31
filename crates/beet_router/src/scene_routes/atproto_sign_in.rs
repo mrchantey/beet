@@ -60,6 +60,10 @@ use beet_ui::prelude::*;
 /// group: whose host grants them no more than their own roles in it do. A
 /// server grants a person signing in as themselves none of it.
 ///
+/// `members` lets a `<GroupMembers manage=true/>` act as its group for who is
+/// in it and nothing else, asked for as its user goes to and never as they
+/// sign in, who stays signed in as themselves.
+///
 /// `home` asks for the user's whole home, so what they set everywhere on this
 /// device and what they allowed each package is on their every other
 /// ([`AccountHomeTables`]). Declared only by a site its users trust as they
@@ -71,13 +75,15 @@ use beet_ui::prelude::*;
 pub fn AtprotoSignInRoutes(
 	#[prop] groups: bool,
 	#[prop] moderation: bool,
+	#[prop] members: bool,
 	#[prop] home: bool,
 	#[prop] space: bool,
 	#[prop] extensions: Vec<SmolStr>,
 ) -> impl Bundle {
 	let asks = SignInAsks {
-		groups: groups || moderation,
+		groups: groups || moderation || members,
 		moderation,
+		members,
 		home,
 		space,
 	};
@@ -126,6 +132,8 @@ pub(crate) struct SignInAsks {
 	groups: bool,
 	/// Its pages moderate a group, as it.
 	moderation: bool,
+	/// Its pages change who is in a group, as it.
+	members: bool,
 	/// It syncs its user's home, so asks for the whole of it.
 	home: bool,
 	/// It keeps what a connected user saves in their own space for it.
@@ -134,7 +142,8 @@ pub(crate) struct SignInAsks {
 
 /// Signs a page's user in and out of their own account: the
 /// [`AtprotoSignInRoutes`] and the answers to a [`SignIn`], an [`OfferAccount`],
-/// a [`CreateAccount`], an [`AnswerSignIn`] and a [`SignOut`].
+/// a [`CreateAccount`], an [`AnswerSignIn`], a [`SignOut`] and a
+/// [`ManageGroup`].
 #[derive(Default)]
 pub struct AtprotoSignInPlugin;
 
@@ -145,7 +154,8 @@ impl Plugin for AtprotoSignInPlugin {
 			.add_observer(AtprotoSignInRoutes::offer_account)
 			.add_observer(AtprotoSignInRoutes::create_account)
 			.add_observer(AtprotoSignInRoutes::answer_sign_in)
-			.add_observer(AtprotoSignInRoutes::sign_out);
+			.add_observer(AtprotoSignInRoutes::sign_out)
+			.add_observer(AtprotoSignInRoutes::manage_group);
 	}
 }
 
@@ -223,25 +233,77 @@ if (answer) {
 					)
 					.await;
 				}
-				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-				if sign_in.is_local_terminal() {
-					return sign_in
-						.login(&user, &account, &scope, package)
-						.await;
-				}
-				if sign_in.window().is_some() {
-					let account = AtprotoSignIn::public(account);
-					return Self::by_window(
-						&entity, &user, &sign_in, account, &scope, package,
-					)
-					.await;
-				}
-				let url = sign_in
-					.begin(&account, &scope, package, Self::here()?)
-					.await?;
-				Self::leave(&url)
+				Self::go(&entity, &user, &sign_in, &account, &scope, package)
+					.await
 			},
 		);
+	}
+
+	/// Observer: have the page act as a group for who is in it, a session
+	/// beside its user's own ([`UserSignIn::for_group`]).
+	fn manage_group(
+		ev: On<AskGroups<ManageGroup>>,
+		asks: Query<&SignInAsks>,
+		mut commands: Commands,
+	) {
+		let group = ev.ask.group.clone();
+		let is_declared = asks.iter().any(|asks| asks.members);
+		Self::answer(
+			&mut commands,
+			ev.entity,
+			&ev.reply,
+			async move |entity, user, sign_in| {
+				if !is_declared {
+					bevybail!(
+						"this site asks for no say in who is in a group: \
+						 `<AtprotoSignInRoutes members=true/>`"
+					);
+				}
+				if sign_in.signs_in_by_paste() {
+					bevybail!(
+						"who is in a group is changed from the page in a \
+						 browser, or a terminal of your own"
+					);
+				}
+				let package = Self::package(&entity).await?;
+				let scope = format!(
+					"{} {}",
+					AtprotoOAuth::ATPROTO,
+					AtprotoOAuth::MANAGE_MEMBERS
+				);
+				let account = group.to_string();
+				let sign_in = sign_in.for_group(group);
+				Self::go(&entity, &user, &sign_in, &account, &scope, package)
+					.await
+			},
+		);
+	}
+
+	/// Send `user` to `account`'s server to consent to `scope`, by whichever
+	/// way their own device has.
+	async fn go(
+		entity: &AsyncEntity,
+		user: &AsyncEntity,
+		sign_in: &UserSignIn,
+		account: &str,
+		scope: &str,
+		package: PackageAddress,
+	) -> Result {
+		#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+		if sign_in.is_local_terminal() {
+			return sign_in.login(user, account, scope, package).await;
+		}
+		if sign_in.window().is_some() {
+			let account = AtprotoSignIn::public(account);
+			return Self::by_window(
+				entity, user, sign_in, account, scope, package,
+			)
+			.await;
+		}
+		let url = sign_in
+			.begin(account, scope, package, Self::here()?)
+			.await?;
+		Self::leave(&url)
 	}
 
 	/// Observer: ask a provider what it says of the accounts it gives.
@@ -352,13 +414,20 @@ if (answer) {
 		entity: &AsyncEntity,
 		did: Option<&Did>,
 	) -> Result<(String, PackageAddress)> {
-		let scope = SignInScope::of(entity, did).await?;
-		let package = entity
+		(
+			SignInScope::of(entity, did).await?,
+			Self::package(entity).await?,
+		)
+			.xok()
+	}
+
+	/// The address of the package `entity` is under.
+	async fn package(entity: &AsyncEntity) -> Result<PackageAddress> {
+		entity
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
 				linked.get(entity)?.address()
 			})
-			.await??;
-		(scope, package).xok()
+			.await?
 	}
 
 	/// Finish `account`'s sign in by the runtime's [`SignInWindow`], what stops
@@ -504,6 +573,11 @@ if (answer) {
 ///   ([`PartitionAction::Account`]), and a shell of its machine's where one is
 ///   opened to accounts ([`ShellAttach`]).
 ///
+/// What acting as a group for who is in it takes
+/// ([`AtprotoOAuth::MANAGE_MEMBERS`]) is asked for as its user goes to, where
+/// `members=true` says a page does, so it is in the client's metadata and in
+/// no sign in of their own.
+///
 /// Someone connected to a server ([`ConnectedUser`]) is on nobody's own device,
 /// so they are asked for their space, the public collections and the methods of
 /// the package's own alone: never their home, their groups, their moderating or
@@ -563,7 +637,8 @@ impl SignInScope<'_, '_> {
 	}
 
 	/// Everything the package `entity` is under asks of anyone, which its
-	/// client's metadata lists: what its pages ask, and where
+	/// client's metadata lists: what its pages ask, what they ask of a group
+	/// whose members they change, and where
 	/// `<AtprotoSignInRoutes space=true/>` says a server keeps the records of
 	/// whoever is connected to it, their space.
 	///
@@ -589,6 +664,10 @@ impl SignInScope<'_, '_> {
 		{
 			scope.push(' ');
 			scope.push_str(&space);
+		}
+		if self.asks.iter().any(|asks| asks.members) {
+			scope.push(' ');
+			scope.push_str(AtprotoOAuth::MANAGE_MEMBERS);
 		}
 		scope.xok()
 	}
@@ -750,6 +829,19 @@ mod test {
 		test_package::load(world, &store).await
 	}
 
+	/// Press the first button saying `words`.
+	async fn press(world: &mut World, words: &str) {
+		let button = world
+			.query_once::<(&Value, &ChildOf)>()
+			.into_iter()
+			.find(|(value, _)| **value == Value::str(words))
+			.unwrap()
+			.1
+			.parent();
+		world.entity_mut(button).trigger(PointerUp::new(button));
+		AsyncRunner::settle_async_tasks(world).await;
+	}
+
 	/// A page's user joins the group that invited them through the group's
 	/// own host, sees who is in it and leaves, on the page and in the
 	/// terminal alike.
@@ -797,17 +889,6 @@ mod test {
 					.unwrap()
 					.to_string(),
 			]
-		};
-		let press = async |world: &mut World, words: &str| {
-			let button = world
-				.query_once::<(&Value, &ChildOf)>()
-				.into_iter()
-				.find(|(value, _)| **value == Value::str(words))
-				.unwrap()
-				.1
-				.parent();
-			world.entity_mut(button).trigger(PointerUp::new(button));
-			AsyncRunner::settle_async_tasks(world).await;
 		};
 
 		AsyncRunner::settle_async_tasks(&mut world).await;
@@ -938,17 +1019,6 @@ mod test {
 				.trigger(|entity| UserAccountChanged { entity });
 			AsyncRunner::settle_async_tasks(world).await;
 		};
-		let press = async |world: &mut World, words: &str| {
-			let button = world
-				.query_once::<(&Value, &ChildOf)>()
-				.into_iter()
-				.find(|(value, _)| **value == Value::str(words))
-				.unwrap()
-				.1
-				.parent();
-			world.entity_mut(button).trigger(PointerUp::new(button));
-			AsyncRunner::settle_async_tasks(world).await;
-		};
 
 		sign_in(&mut world, &account).await;
 		shown(&mut world)
@@ -991,6 +1061,7 @@ mod test {
 		for (routes, groups, moderation, home) in [
 			("<AtprotoSignInRoutes/>", false, false, false),
 			("<AtprotoSignInRoutes groups=true/>", true, false, false),
+			("<AtprotoSignInRoutes members=true/>", true, false, false),
 			("<AtprotoSignInRoutes moderation=true/>", true, true, false),
 			("<AtprotoSignInRoutes home=true/>", false, false, true),
 			("<AtprotoSignInRoutes space=true/>", false, false, false),
@@ -1009,14 +1080,20 @@ mod test {
 			scope.contains(AtprotoOAuth::PARTICIPATE).xpect_eq(groups);
 			scope.contains(AtprotoOAuth::MODERATE).xpect_eq(moderation);
 			AtprotoOAuth::grants_home(&scope).xpect_eq(home);
+			scope.contains(AtprotoOAuth::MANAGE_MEMBERS).xpect_false();
 			// its pages keep nothing in it, though its client asks for it of
 			// whoever is connected
 			scope.contains(space.as_str()).xpect_false();
-			world
+			let declared = world
 				.with_state::<SignInScope, _>(|scope| scope.declared(root))
-				.unwrap()
+				.unwrap();
+			declared
 				.contains(space.as_str())
 				.xpect_eq(routes.contains("space"));
+			// asked as they go to, and of nobody signing in
+			declared
+				.contains(AtprotoOAuth::MANAGE_MEMBERS)
+				.xpect_eq(routes.contains("members"));
 			// whoever is connected is asked for their space alone
 			let surface = world.spawn(ConnectedUser).id();
 			let page =
@@ -1025,6 +1102,108 @@ mod test {
 				.with_state::<SignInScope, _>(|scope| scope.get(page))
 				.unwrap()
 				.xpect_eq(format!("{} {space}", AtprotoOAuth::ATPROTO));
+		}
+	}
+
+	/// Whoever runs a group lets somebody in from the page their list is on,
+	/// the page asking to act as the group where its site declares it, and
+	/// saying so where it does not.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_pages_user_changes_who_is_in_their_group() {
+		const SITE: &str = "https://garden.example";
+		const WINDOW: &str = "https://garden.extensions.example/";
+		let did = |did: &str| Did::parse(did).unwrap();
+		let garden = did("did:plc:gardengardengardengarden");
+		let ada = did("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
+		let bob = did("did:plc:cccccccccccccccccccccccc");
+		let host = TestPds::spawn(ada.clone()).await;
+		host.add_account(&bob).await;
+		host.set_handle(&ada, "ada.pds.example").await;
+		host.set_handle(&bob, "bob.pds.example").await;
+		host.add_group(&garden, &ada).await.unwrap();
+		host.approve_as(&garden, &ada);
+		for (routes, is_declared) in [
+			("<AtprotoSignInRoutes groups=true/>", false),
+			("<AtprotoSignInRoutes members=true/>", true),
+		] {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			world.insert_resource(host.resolver());
+			world.insert_resource(RuntimeConfig {
+				homepage: Some(Url::coerce(SITE)),
+				..default()
+			});
+			let entry = format!(
+				r#"<Package name="garden" version="0.1.0"/>
+<Router>{routes}</Router>
+<main><GroupMembers group="{garden}" manage=true/></main>"#
+			);
+			let store = test_package::store(&[("main.bsx", &entry)]).await;
+			let root = test_package::load(&mut world, &store).await;
+			let scope = world
+				.with_state::<SignInScope, _>(|scope| scope.declared(root))
+				.unwrap();
+			host.publish_client(OAuthPublic::metadata(
+				SITE,
+				"Garden",
+				&scope,
+				&[WINDOW.into()],
+			));
+			let sign_in = UserSignIn::new(
+				SecretStore::new(MemorySecretStore::default()),
+				SITE,
+			)
+			.with_handles(host.handles())
+			.with_resolver(host.resolver())
+			.with_window(Some(SignInWindow::new(WINDOW, |url| {
+				Box::pin(async move {
+					TestPds::approve(url).await?.unwrap().to_string().xok()
+				})
+			})));
+			world.global_mut().insert(sign_in);
+			let (event, outcome) = SignIn::new(root, "ada.pds.example");
+			world.entity_mut(root).trigger(|_| event);
+			world
+				.run_async_local_then(async move |_| outcome.wait().await)
+				.await
+				.unwrap();
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			let shown = |world: &mut World| {
+				HtmlRenderer::new()
+					.render(&mut RenderContext::new(
+						world,
+						root,
+						&RequestParts::default(),
+					))
+					.unwrap()
+					.to_string()
+			};
+			shown(&mut world)
+				.xpect_contains("admin, member, you")
+				.xpect_contains("Invite or take out");
+			press(&mut world, "Invite or take out").await;
+			if !is_declared {
+				shown(&mut world).xpect_contains("members=true");
+				continue;
+			}
+			let form = world
+				.query_once::<(Entity, &Element)>()
+				.into_iter()
+				.find(|(_, element)| element.tag() == "form")
+				.unwrap()
+				.0;
+			let values = value!({ "account": "bob.pds.example" });
+			world
+				.entity_mut(form)
+				.trigger(|form| Submit { form, values });
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			shown(&mut world).xpect_contains("bob.pds.example is in");
+			world
+				.global()
+				.get::<UserAccount>()
+				.unwrap()
+				.did
+				.clone()
+				.xpect_eq(Some(ada.clone()));
 		}
 	}
 

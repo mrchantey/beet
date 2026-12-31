@@ -1,11 +1,13 @@
 //! Answers what a page asks about its user's groups, each [`AskGroups`],
 //! over their own account.
+use super::manage_roster::ManageRoster;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Answers each [`AskGroups`] as the runtime's user ([`PersonGroups`]), never
 /// as an account the scene declares: a site publishing as an account of its
-/// own shows its visitors none of that account's groups.
+/// own shows its visitors none of that account's groups. A [`ManageGroup`] is
+/// the package's to answer, whose sign in it is.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UserGroupsPlugin;
 
@@ -14,6 +16,9 @@ impl Plugin for UserGroupsPlugin {
 		app.add_observer(Self::answer::<ReadGroup>)
 			.add_observer(Self::answer::<ReadInvitations>)
 			.add_observer(Self::answer::<ChangeGroup>)
+			.add_observer(Self::answer::<ReadRoster>)
+			.add_observer(Self::answer::<ChangeRoster>)
+			.add_observer(Self::answer::<StopManagingGroup>)
 			.add_observer(Self::answer::<ReadGroupTerms>)
 			.add_observer(Self::answer::<ReportToGroup>)
 			.add_observer(Self::answer::<AppealToGroup>)
@@ -144,6 +149,59 @@ impl AnswerGroups for ChangeGroup {
 		})
 		.await;
 		standing.xok()
+	}
+}
+
+impl AnswerGroups for ReadRoster {
+	async fn answer(
+		self,
+		entity: &AsyncEntity,
+		groups: &PersonGroups,
+	) -> Result<UserRoster> {
+		ManageRoster::of(entity, groups, self.group)
+			.await?
+			.read()
+			.await
+	}
+}
+
+impl AnswerGroups for ChangeRoster {
+	async fn answer(
+		self,
+		entity: &AsyncEntity,
+		groups: &PersonGroups,
+	) -> Result<RosterChange> {
+		let Self { group, op } = self;
+		let change = ManageRoster::of(entity, groups, group.clone())
+			.await?
+			.change(op)
+			.await?;
+		UserGroupsPlugin::tell(entity, RosterChanged {
+			group,
+			change: Some(change.clone()),
+		})
+		.await;
+		change.xok()
+	}
+}
+
+impl AnswerGroups for StopManagingGroup {
+	async fn answer(
+		self,
+		entity: &AsyncEntity,
+		groups: &PersonGroups,
+	) -> Result {
+		let group = self.group;
+		ManageRoster::of(entity, groups, group.clone())
+			.await?
+			.stop()
+			.await?;
+		UserGroupsPlugin::tell(entity, RosterChanged {
+			group,
+			change: None,
+		})
+		.await;
+		OK
 	}
 }
 

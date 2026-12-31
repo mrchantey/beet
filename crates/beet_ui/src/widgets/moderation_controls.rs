@@ -1,7 +1,6 @@
 //! The controls a page moderates what its group writes with:
 //! [`ReportControl`], [`ModerationLabels`] and [`ModerationNotices`] for who
 //! reads and writes it, and [`ModerationQueue`] for its moderators.
-use super::group_view::GroupRefusal;
 use super::group_view::GroupView;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -190,64 +189,13 @@ impl ModerationTarget {
 	}
 }
 
-/// The words of `values`' field `name`, `None` where it says none.
-fn said(values: &Value, name: &str) -> Option<SmolStr> {
-	values[name]
-		.as_str()
-		.ok()
-		.map(str::trim)
-		.filter(|words| !words.is_empty())
-		.map(SmolStr::from)
-}
-
-/// Do `task` on the control a button sits in as it is pressed.
-fn on_press<View, Task, Fut>(task: Task) -> OnSpawn
-where
-	View: GroupView,
-	Task: 'static + Send + Sync + Clone + Fn(AsyncEntity) -> Fut,
-	Fut: 'static + Future<Output = Result>,
-{
-	OnSpawn::observe(
-		move |ev: On<PointerUp>,
-		      views: AncestorQuery<Entity, With<View>>,
-		      mut commands: Commands|
-		      -> Result {
-			let view = views.get(ev.event_target())?;
-			GroupRefusal::attempt(&mut commands, view, task.clone());
-			OK
-		},
-	)
-}
-
-/// Do `task` on the control a form sits in with what it holds as it is sent.
-fn on_submit<View, Task, Fut>(task: Task) -> OnSpawn
-where
-	View: GroupView,
-	Task: 'static + Send + Sync + Clone + Fn(AsyncEntity, Value) -> Fut,
-	Fut: 'static + Future<Output = Result>,
-{
-	OnSpawn::observe(
-		move |ev: On<Submit>,
-		      views: AncestorQuery<Entity, With<View>>,
-		      mut commands: Commands|
-		      -> Result {
-			let view = views.get(ev.form)?;
-			let (task, values) = (task.clone(), ev.values.clone());
-			GroupRefusal::attempt(&mut commands, view, move |view| {
-				task(view, values)
-			});
-			OK
-		},
-	)
-}
-
 /// The form asking `group`'s moderators to look at `subject` again, for a
 /// `View`.
 fn appeal_form<View: GroupView>(moderated: Moderated) -> impl Bundle {
-	let send = on_submit::<View, _, _>(move |view, values| {
+	let send = View::on_submit(move |view, values| {
 		let Moderated { group, subject } = moderated.clone();
 		async move {
-			let note = said(&values, "note");
+			let note = View::said(&values, "note");
 			// a row a package labels itself is one the group's host knows no
 			// label of, so its author's word reaches the queue as a report
 			let row = PackageCollections::of(&view)
@@ -385,7 +333,7 @@ impl GroupView for ReportView {
 impl ReportView {
 	/// The button opening the form.
 	fn opener() -> impl Bundle {
-		let open = on_press::<Self, _, _>(async |view| {
+		let open = Self::on_press(async |view| {
 			Self::advance(&view, ReportStage::Open).await
 		});
 		rsx! {
@@ -450,23 +398,23 @@ impl ReportView {
 		});
 		let send_label = format!("Report to {name}");
 		let send_to = name;
-		let send = on_submit::<Self, _, _>(move |view, values| {
+		let send = Self::on_submit(move |view, values| {
 			let (Moderated { group, subject }, name) =
 				(moderated.clone(), send_to.clone());
 			async move {
-				let reason = said(&values, "reason")
+				let reason = Self::said(&values, "reason")
 					.map(ReportReason::from)
 					.unwrap_or(ReportReason::Other);
 				let mut report = ModReport::new(subject, reason);
-				report.reason = said(&values, "note");
-				report.rule = said(&values, "rule")
+				report.reason = Self::said(&values, "note");
+				report.rule = Self::said(&values, "rule")
 					.map(|rule| AtUri::parse(&rule))
 					.transpose()?;
 				AskGroups::ask(&view, ReportToGroup { group, report }).await?;
 				Self::advance(&view, ReportStage::Sent(name)).await
 			}
 		});
-		let close = on_press::<Self, _, _>(async |view| {
+		let close = Self::on_press(async |view| {
 			Self::advance(&view, ReportStage::Closed).await
 		});
 		world.spawn((ChildOf(view), rsx! {
@@ -810,7 +758,7 @@ impl QueueView {
 			.collect::<Vec<_>>();
 		let button = |op: ReviewOp| {
 			let (group, subject) = (group.clone(), subject.clone());
-			on_press::<Self, _, _>(move |view| {
+			Self::on_press(move |view| {
 				let (group, subject) = (group.clone(), subject.clone());
 				async move { Self::decide(&view, group, subject, op).await }
 			})
