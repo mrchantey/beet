@@ -73,6 +73,8 @@ impl Plugin for ThreadPlugin {
 			.install_types::<(CompactInstructions, ReadPosts)>()
 			.register_type::<ReadPostsCall>()
 			.add_observer(interrupt_turn)
+			// an actor run from its own document
+			.add_observer(link_actor_instance)
 			// voice: an agent's voice, its thread's voice flipped from any
 			// window, and the scripted provider
 			.register_type::<RealtimeStreamer>()

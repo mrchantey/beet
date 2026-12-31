@@ -1,4 +1,10 @@
 #[cfg(feature = "action")]
+mod actor_instance;
+#[cfg(feature = "action")]
+pub use actor_instance::ActorInstance;
+#[cfg(feature = "action")]
+pub(crate) use actor_instance::link_actor_instance;
+#[cfg(feature = "action")]
 mod repeat_while_function_call_output;
 #[cfg(feature = "action")]
 pub use repeat_while_function_call_output::*;

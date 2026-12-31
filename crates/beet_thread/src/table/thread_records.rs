@@ -2,6 +2,8 @@ use crate::prelude::*;
 #[cfg(feature = "action")]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "action")]
+use beet_scene::prelude::*;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
@@ -335,6 +337,21 @@ impl ThreadRecords {
 	/// what happened.
 	pub fn content_posts(&self) -> impl Iterator<Item = AuthoredPost<'_>> {
 		self.authored_posts().filter(|view| !view.post.is_log())
+	}
+
+	/// Whether `actor` has its tools' answers yet to read, the newest thing in
+	/// its name being an answer to a call of its own, so its next call to a
+	/// model goes on with the turn it is in.
+	#[cfg(feature = "action")]
+	pub(crate) fn owes_reading(&self, actor: &ActorId) -> bool {
+		self.posts
+			.iter()
+			.rev()
+			.find(|post| !post.is_log() && post.author() == actor)
+			.is_some_and(|post| {
+				post.kind() == &PostKind::ToolOutput
+					&& post.status() == PostStatus::Completed
+			})
 	}
 
 	/// The newest post that is not a log.
@@ -1170,7 +1187,7 @@ impl ThreadRecords {
 	/// its seed is kept ([`Thread::enter`]). So does a window in a page
 	/// ([`PageWindow`]), whose mount is its route's rather than none, in the
 	/// frames between its page's build and its open, after which it holds
-	/// records.
+	/// records. One naming an actor's document still loading waits for that.
 	///
 	/// Idempotent: gated on `Without<ThreadRecords>`, so it runs once per thread.
 	pub fn reduce(
@@ -1186,6 +1203,7 @@ impl ThreadRecords {
 		for (entity, thread) in threads.iter() {
 			#[cfg(feature = "action")]
 			if pages.contains(entity)
+				|| reduction.is_loading(entity)
 				|| reduction
 					.children
 					.iter_descendants(entity)
@@ -1274,6 +1292,43 @@ impl ThreadRecords {
 		}
 	}
 
+	/// Reduce the actor at `actor`, the changed definition of `id` in a
+	/// thread already entered: the records take its name, and its seed posts
+	/// go unread, since the thread has begun.
+	#[cfg(feature = "action")]
+	pub(crate) fn redefine_actor(
+		world: &mut World,
+		actor: Entity,
+		id: ActorId,
+	) {
+		let Some(definition) = world.entity_mut(actor).take::<Actor>() else {
+			return;
+		};
+		world.entity_mut(actor).insert(ActorRef(id.clone()));
+		for child in world.entity_mut(actor).iter_descendants_inclusive() {
+			if world.get::<SeedPost>(child).is_some()
+				|| world.get::<SeedSource>(child).is_some()
+			{
+				world.entity_mut(child).despawn();
+			}
+		}
+		let window = world.with_state::<ThreadRecordsQuery, _>(|query| {
+			query.thread_entity(actor).ok()
+		});
+		if let Some(window) = window
+			&& let Some(mut records) = world.get_mut::<ThreadRecords>(window)
+			&& records
+				.actor(&id)
+				.is_ok_and(|held| held.name() != definition.name())
+		{
+			records.insert_actor(Actor::new_with_id(
+				id,
+				definition.name(),
+				definition.kind(),
+			));
+		}
+	}
+
 	/// Run [`ThreadRecords::reduce`] immediately and flush, for manual consumers that
 	/// pump the world directly (eg `Post::run_oneshot`, tests) rather than the schedule.
 	pub fn reduce_now(world: &mut World) {
@@ -1314,6 +1369,14 @@ pub struct Reduction<'w, 's> {
 	sources: Query<'w, 's, (), With<SeedSource>>,
 	#[cfg(feature = "action")]
 	behaviors: Query<'w, 's, (), With<ActionMeta>>,
+	#[cfg(feature = "action")]
+	parents: Query<'w, 's, &'static ChildOf>,
+	#[cfg(feature = "action")]
+	activations: Query<'w, 's, &'static Activation>,
+	#[cfg(feature = "action")]
+	instances: Query<'w, 's, (), (With<Instance>, Without<Activation>)>,
+	#[cfg(feature = "action")]
+	pending: Query<'w, 's, &'static TemplatePending>,
 }
 
 impl Reduction<'_, '_> {
@@ -1336,10 +1399,26 @@ impl Reduction<'_, '_> {
 			.filter(|child| self.actors.contains(*child))
 			.collect::<Vec<_>>();
 
+		// the documents instanced so far
+		#[cfg(feature = "action")]
+		let mut instanced = HashSet::new();
+
 		for actor_entity in actor_entities {
 			let actor = self.actors.get(actor_entity)?.clone();
-			// two actors of one id would share every post and turn
-			if let Ok(existing) = records.actor(actor.id()) {
+			// one document in two places of a thread is one actor, its seed
+			// read once, and two actors of one id would share every post
+			#[cfg(feature = "action")]
+			let instance = self.instance_of(actor_entity);
+			#[cfg(feature = "action")]
+			let is_again = instance.is_some_and(|(_, activation)| {
+				!instanced.insert((
+					activation.package.clone(),
+					activation.path.clone(),
+				))
+			});
+			#[cfg(not(feature = "action"))]
+			let is_again = false;
+			if !is_again && let Ok(existing) = records.actor(actor.id()) {
 				bevybail!(
 					"the actors `{}` and `{}` share the id `{}`: give one an id of its own, ie `<CreateActor name=\"{}\" id=\"..\"/>`",
 					existing.name(),
@@ -1358,7 +1437,7 @@ impl Reduction<'_, '_> {
 				self.children.iter_descendants_depth_first(actor_entity)
 			{
 				if let Ok(seed_post) = self.seeds.get(child) {
-					if keep_seeds {
+					if keep_seeds && !is_again {
 						records.upsert_post(
 							seed_post
 								.clone()
@@ -1383,7 +1462,17 @@ impl Reduction<'_, '_> {
 					.entity(actor_entity)
 					.remove::<Actor>()
 					.insert(ActorRef(actor_id.clone()));
+				#[cfg(feature = "action")]
+				if let Some((site, _)) = instance
+					&& site != actor_entity
+				{
+					commands.entity(site).insert(ActorInstance {
+						actor: Some(actor_id),
+					});
+				}
 			} else {
+				#[cfg(feature = "action")]
+				let actor_entity = instance.map(|(site, _)| site).unwrap_or(actor_entity);
 				commands.entity(actor_entity).despawn();
 			}
 		}
@@ -1393,6 +1482,33 @@ impl Reduction<'_, '_> {
 			records.set_seed(records.last_post().map(LoadedPost::id));
 		}
 		records.xok()
+	}
+
+	/// Whether the document of an instance beneath `thread` is still loading,
+	/// which the instance or the build it is part of is pending on.
+	#[cfg(feature = "action")]
+	fn is_loading(&self, thread: Entity) -> bool {
+		self.children
+			.iter_descendants(thread)
+			.filter(|child| self.instances.contains(*child))
+			.any(|site| {
+				self.parents
+					.iter_ancestors_inclusive(site)
+					.filter_map(|entity| self.pending.get(entity).ok())
+					.any(|pending| !pending.is_empty())
+			})
+	}
+
+	/// The instance the actor at `actor` is of, itself where the actor's
+	/// action is the instance's own, `None` for one written in place.
+	#[cfg(feature = "action")]
+	fn instance_of(&self, actor: Entity) -> Option<(Entity, &Activation)> {
+		if let Ok(activation) = self.activations.get(actor) {
+			return Some((actor, activation));
+		}
+		let site = self.parents.get(actor).ok()?.parent();
+		let activation = self.activations.get(site).ok()?;
+		(activation.root == actor).then_some((site, activation))
 	}
 }
 
