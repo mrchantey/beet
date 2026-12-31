@@ -42,8 +42,8 @@ pub struct StatusReport {
 	pub title: SmolStr,
 	/// The package's description.
 	pub description: SmolStr,
-	/// The package's version.
-	pub version: SmolStr,
+	/// The package's version, where it declares one.
+	pub version: Option<SmolStr>,
 	/// The launch's stage, ie `dev` or `prod`.
 	pub stage: String,
 	/// Seconds since the process started, `0` without a clock.
@@ -75,7 +75,7 @@ impl StatusReport {
 				<h1>"Status"</h1>
 				<p>"Title: "{title}</p>
 				<p>"Description: "{description}</p>
-				<p>"Version: "{version}</p>
+				{version.map(|version| rsx! { <p>"Version: "{version}</p> })}
 				<p>"Stage: "{stage}</p>
 				<p>"Uptime: "{uptime}</p>
 				<p>"Requests: "{requests.to_string()}</p>

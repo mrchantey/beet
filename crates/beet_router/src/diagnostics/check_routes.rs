@@ -1551,7 +1551,7 @@ mod test {
 		errors(r#"<IndexedDbStor db_name="todos"/>"#)
 			.await
 			.xpect_eq(vec![
-				"unregistered `IndexedDbStor`: no component, resource or template registered, did you mean `IndexedDbStore`?"
+				"this runtime has no `IndexedDbStor`, so it does nothing here, did you mean `IndexedDbStore`?"
 					.to_string(),
 			]);
 	}
@@ -1751,7 +1751,8 @@ mod test {
 			"Card.bsx:2:2 broken internal link `href=\"/lost\"`".to_string(),
 			"post.md:7:1 broken internal link `href=\"/gone\"`".into(),
 			"post.md:9:1 unknown class `nope`".into(),
-			"post.md:9:19 unregistered `Typo`".into(),
+			"post.md:9:19 this runtime has no `Typo`, so it does nothing here"
+				.into(),
 		]);
 	}
 

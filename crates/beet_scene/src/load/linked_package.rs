@@ -480,6 +480,7 @@ impl LinkedPackage {
 		let linked = self.clone();
 		world
 			.with(move |world: &mut World| -> Result {
+				linked.land_version(world, root);
 				world
 					.entity_mut(root)
 					.insert(linked)
@@ -488,6 +489,57 @@ impl LinkedPackage {
 				Ok(())
 			})
 			.await
+	}
+
+	/// Give the runtime's [`RuntimeConfig`] the version this package declares,
+	/// about to be linked on the entry's `root`, before the entry patches what
+	/// it says itself. Leaves it alone where the package linked there declared
+	/// the same, none included.
+	pub(crate) fn land_version(&self, world: &mut World, root: Entity) {
+		let version = self.package.declared_version();
+		let linked = world
+			.get::<Self>(root)
+			.and_then(|linked| linked.package.declared_version());
+		if version != linked
+			&& let Some(mut config) = world.get_resource_mut::<RuntimeConfig>()
+		{
+			config.version = version.map(|version| version.to_string().into());
+		}
+	}
+
+	/// Each document drawn as `document` is whose last version that compiled
+	/// stands in for what was last written, itself first, and why that did
+	/// not: every member of its load set, ie a card a layout holds.
+	///
+	/// ## Errors
+	/// Errors as [`locate`](Self::locate) does.
+	pub fn outdated(
+		&self,
+		document: &DocPath,
+	) -> Result<Vec<(FwdPath, SmolStr)>> {
+		let (owner, local) = self.locate(document)?;
+		let package = owner.package();
+		let (path, _) = package.scene(&local)?;
+		let warnings = package.compile_warnings();
+		let files = package.files();
+		let members = files.load_set(&path).map(|set| &set.scenes);
+		let mut outdated = warnings
+			.failed_documents()
+			.filter(|(failed, _)| {
+				warnings
+					.failed_document(failed)
+					.is_some_and(|(_, stand_in)| *stand_in == StandIn::LastGood)
+			})
+			.filter(|(failed, _)| {
+				**failed == path
+					|| files.scene(failed).zip(members).is_some_and(
+						|(scene, members)| members.contains(&scene.record.body),
+					)
+			})
+			.map(|(failed, reason)| (failed.clone(), reason.clone()))
+			.collect::<Vec<_>>();
+		outdated.sort_by_key(|(failed, _)| *failed != path);
+		outdated.xok()
 	}
 
 	/// The key this package's documents are held under in [`PrefabCache`]

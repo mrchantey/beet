@@ -83,7 +83,7 @@ Write `main.bsx`:
 </CallOnReady>
 ```
 
-`<RuntimeConfig>` names the site in its header and footer, and `Theme` draws every color of it from the one you give. Start it:
+`<RuntimeConfig>` names the site in its header and footer, and `Theme` draws every color of it from the one you give. The footer also says `stage=dev`, until the site is published, and a version once the package [declares one](/docs/versions). Start it:
 
 ```sh
 beet --server=http --watch

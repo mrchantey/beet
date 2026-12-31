@@ -209,6 +209,8 @@ impl CallOnReady {
 		code: core::num::NonZeroU8,
 		report: impl core::fmt::Display,
 	) {
+		#[cfg(feature = "std")]
+		let report = PrettyTracing::told(report);
 		error!("`{command}` failed with exit code {code}: {report}");
 	}
 
