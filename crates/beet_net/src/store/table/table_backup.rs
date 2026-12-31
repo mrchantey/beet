@@ -56,7 +56,7 @@ use serde::Serialize;
 /// # })
 /// # .unwrap();
 /// ```
-#[derive(Debug, Clone, SetWith)]
+#[derive(Debug, Clone, Get, SetWith)]
 pub struct TableBackup {
 	/// The folder's tables.
 	#[set_with(skip)]

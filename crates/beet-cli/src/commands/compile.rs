@@ -436,7 +436,7 @@ impl CompileRun {
 	) -> Result<Self> {
 		Self::with_source(cx, source, path, branch, async |_| {
 			EmulatorPds::new(
-				Did::parse(PackageLoader::LOCAL_DID)?,
+				Did::parse(LinkedRepo::LOCAL_DID)?,
 				BlobStore::temp(),
 			)
 			.xmap(Pds::new)

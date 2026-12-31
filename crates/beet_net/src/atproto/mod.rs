@@ -111,6 +111,7 @@ mod folder_store;
 // its gate's channels are `std`'s alone
 #[cfg(feature = "std")]
 mod gated_pds;
+mod linked_repo;
 mod pds;
 mod pds_blob;
 mod pds_directory;
@@ -139,6 +140,7 @@ pub use emulator_pds::*;
 pub use folder_store::*;
 #[cfg(feature = "std")]
 pub use gated_pds::*;
+pub use linked_repo::*;
 pub use pds::*;
 pub use pds_blob::*;
 pub use pds_directory::*;

@@ -1,0 +1,106 @@
+//! [`LinkedRepo`]: where a package was read from, and the space it is kept
+//! in.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// On a package's root: the repo its records were read from, and its name
+/// there.
+#[derive(Debug, Clone, Component)]
+pub struct LinkedRepo {
+	pds: Pds,
+	name: PackageName,
+}
+
+impl LinkedRepo {
+	/// The did a source directory's PDS answers for before any account syncs
+	/// it, its own repo in each space laid out under `self` all the same.
+	pub const LOCAL_DID: &'static str = "did:web:localhost";
+
+	/// The package `name` read from `pds`.
+	pub fn new(pds: Pds, name: PackageName) -> Self { Self { pds, name } }
+
+	/// The package's name.
+	pub fn name(&self) -> &PackageName { &self.name }
+
+	/// Whether it was read from this runtime's own store, which names no
+	/// account.
+	pub fn is_local(&self) -> bool {
+		self.pds.did().as_str() == Self::LOCAL_DID
+	}
+
+	/// The package's space under its account, `account` the one declared for
+	/// it: that account's where the package was read from this runtime's own
+	/// store, `None` where none is declared.
+	pub fn account_space(&self, account: Option<&Pds>) -> Result<Option<Pds>> {
+		if self.is_local() {
+			return account
+				.map(|account| account.package_space(self.name.as_str()))
+				.transpose();
+		}
+		match self.pds.scope().space_ref() {
+			Some(space) => self.pds.scoped(RepoScope::space(
+				space.clone(),
+				space.authority.clone(),
+			)),
+			None => self.pds.package_space(self.name.as_str()),
+		}
+		.map(Some)
+	}
+
+	/// The package's space as this runtime may write it: through `account`
+	/// where it is the package's own, else the repo the package was read from
+	/// where that is this runtime's own store or a session. `None` for one
+	/// read as anybody may, ie a published release.
+	pub fn writable_space(&self, account: Option<&Pds>) -> Result<Option<Pds>> {
+		let own = account.filter(|account| {
+			self.is_local() || account.did() == self.pds.did()
+		});
+		match own {
+			Some(account) => Some(account),
+			None if self.is_local() || self.pds.is_session() => Some(&self.pds),
+			None => None,
+		}
+		.map(|pds| pds.package_space(self.name.as_str()))
+		.transpose()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	fn repo(did: &str) -> Pds {
+		Pds::new(EmulatorPds::new(
+			Did::parse(did).unwrap(),
+			BlobStore::temp(),
+		))
+	}
+
+	/// The did whose space of the package a runtime writes, reading it from
+	/// `read` with `account` declared.
+	fn writes(read: &str, account: Option<&str>) -> Option<SmolStr> {
+		let name = PackageName::parse("todos").unwrap();
+		LinkedRepo::new(repo(read), name)
+			.writable_space(account.map(repo).as_ref())
+			.unwrap()
+			.map(|space| {
+				space.scope().space_ref().xpect_some();
+				space.did().as_str().into()
+			})
+	}
+
+	#[beet_core::test]
+	fn writes_only_the_packages_own_space() {
+		const ADA: &str = "did:web:ada.example";
+		const BEN: &str = "did:web:ben.example";
+		const LOCAL: &str = LinkedRepo::LOCAL_DID;
+		// a source directory's own, or the account it is declared for
+		writes(LOCAL, None).unwrap().xpect_eq(LOCAL);
+		writes(LOCAL, Some(ADA)).unwrap().xpect_eq(ADA);
+		// a release, by its account alone
+		writes(ADA, Some(ADA)).unwrap().xpect_eq(ADA);
+		writes(ADA, None).xpect_none();
+		writes(ADA, Some(BEN)).xpect_none();
+	}
+}

@@ -34,7 +34,9 @@ use bevy::ecs::system::SystemParam;
 #[component(on_insert = hook_ext::component_hook(|linked: &LinkedPackage| {
 	let upstream = linked.upstream().ok();
 	let documents = linked.loader.documents(&linked.package).ok();
+	let repo = linked.repo();
 	move |entity: &mut EntityCommands| {
+		entity.insert(repo);
 		if let Some(documents) = documents {
 			entity.insert(documents);
 		}
@@ -505,6 +507,14 @@ impl LinkedPackage {
 		}
 		.xmap(UpstreamRecord::new)
 		.xok()
+	}
+
+	/// Where the package was read from, landed beside this.
+	pub fn repo(&self) -> LinkedRepo {
+		LinkedRepo::new(
+			self.loader.pds().clone(),
+			self.package.package().name.clone(),
+		)
 	}
 
 	/// The package by did and name, whatever release or branch is linked:
@@ -1299,10 +1309,12 @@ mod test {
 	store=$entity:threads
 	blobs=$entity:files
 	partition="Child"
+	backup="12h"
 />
 "#,
 			),
 			("threads/seed.bsx", "<p>seed</p>"),
+			("threads/chat/index.md", "# Hello"),
 			("Card.bsx", "<p>card</p>"),
 		])
 		.await;
@@ -1325,6 +1337,21 @@ mod test {
 					.entities
 					.is_empty()
 					.xpect_false();
+				// what its author wrote in the folder began it
+				let seed = documents
+					.get::<()>(&fwd_path!("threads/seed.bsx"))
+					.await?
+					.unwrap();
+				documents
+					.load::<SceneBody>(&seed)
+					.await?
+					.entities
+					.is_empty()
+					.xpect_false();
+				documents
+					.get::<()>(&fwd_path!("threads/chat/index.md"))
+					.await?
+					.xpect_some();
 				// what is written as it runs, reached alike
 				let post = fwd_path!("threads/chat/posts/a");
 				let written =

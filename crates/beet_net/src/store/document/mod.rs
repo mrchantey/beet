@@ -9,9 +9,13 @@
 //!   package compiled to
 //! - [`DocFolder`], an entry's word for which store backs a folder, and
 //!   [`DocStoreQuery`], the documents an entity's package has
+//! - [`FolderBackup`], a folder kept in its package's space every so often,
+//!   and [`BackupVerbs`], an operator's verbs over it
 //! - [`DocBlobs`], where a component too large for its row goes
 //! - [`DocRequest`], the one question every read and write asks, of who may
 //!   do what to which document
+//! - [`DocSeed`], what the package authors beneath a folder with a store of
+//!   its own, copied there once
 //!
 //! A folder with a store of its own ([`DocStore::with_folder`]) is reached
 //! through its parent's, so a caller gives a path and never learns what backs
@@ -23,9 +27,12 @@ mod doc_folder;
 mod doc_key;
 mod doc_provider;
 mod doc_request;
+mod doc_seed;
 mod doc_store;
 #[cfg(test)]
 pub(crate) mod doc_test;
+#[cfg(all(feature = "std", feature = "sqlite"))]
+mod folder_backup;
 #[cfg(feature = "dag_cbor")]
 mod package_doc_store;
 mod table_doc_store;
@@ -35,7 +42,10 @@ pub use doc_folder::*;
 pub(crate) use doc_key::*;
 pub use doc_provider::*;
 pub use doc_request::*;
+pub use doc_seed::*;
 pub use doc_store::*;
+#[cfg(all(feature = "std", feature = "sqlite"))]
+pub use folder_backup::*;
 #[cfg(feature = "dag_cbor")]
 pub use package_doc_store::*;
 pub use table_doc_store::*;
