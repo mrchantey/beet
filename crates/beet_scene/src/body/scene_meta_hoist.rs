@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::ecs::component::Components;
 use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::ecs::relationship::RelationshipHookMode;
@@ -694,28 +695,49 @@ impl<'a> SceneMetaHoist<'a> {
 		entity: Entity,
 		collection: Nsid,
 	) -> Result<EntityBodyRecord> {
-		let entity = world.entity(entity);
 		let mut record = EntityBodyRecord::new(collection);
-		for &component_id in entity.archetype().components().iter() {
-			let Some(type_id) = world
-				.components()
-				.get_info(component_id)
-				.and_then(|info| info.type_id())
-			else {
-				continue;
-			};
-			let Some(registration) = registry.get(type_id) else {
-				continue;
-			};
-			let path = registration.type_info().type_path();
+		for (def, value) in Self::values_of(
+			world.entity(entity),
+			world.components(),
+			registry,
+			|left_off| {
+				warn!(
+					"`{}` on a record's meta entity is no def, so it is \
+					 left off: derive and reflect `LexiconDef`",
+					left_off.type_info().type_path()
+				)
+			},
+		)? {
+			record.insert_value(def, value.try_into()?);
+		}
+		record.xok()
+	}
+
+	/// Each component of `entity` that has a name in a record, by its def id
+	/// and in the form [`record_of`](Self::record_of) writes, each other that
+	/// is registered given to `left_off`.
+	///
+	/// ## Errors
+	/// Errors when a component does not serialize, naming it.
+	pub fn values_of(
+		entity: EntityRef,
+		components: &Components,
+		registry: &TypeRegistry,
+		left_off: impl Fn(&TypeRegistration),
+	) -> Result<Vec<(DefId, Value)>> {
+		let mut values = Vec::new();
+		for registration in entity
+			.archetype()
+			.components()
+			.iter()
+			.filter_map(|id| components.get_info(*id)?.type_id())
+			.filter_map(|type_id| registry.get(type_id))
+		{
 			let (Some(def), Some(component)) = (
 				registration.data::<ReflectLexiconDef>(),
 				registration.data::<ReflectComponent>(),
 			) else {
-				warn!(
-					"`{path}` on a record's meta entity is no def, so it is \
-					 left off: derive and reflect `LexiconDef`"
-				);
+				left_off(registration);
 				continue;
 			};
 			let Some(reflected) = component.reflect(entity) else {
@@ -724,10 +746,11 @@ impl<'a> SceneMetaHoist<'a> {
 			let value = Value::from_serde(&TypedReflectSerializer::new(
 				reflected.as_partial_reflect(),
 				registry,
-			))?;
-			record.insert_value(def.def().clone(), value.try_into()?);
+			))
+			.map_err(|err| bevyhow!("`{}`: {err}", def.def()))?;
+			values.push((def.def().clone(), value));
 		}
-		record.xok()
+		values.xok()
 	}
 }
 
