@@ -450,7 +450,7 @@ impl LoadedPost {
 	/// The components of its document, mutably.
 	pub(crate) fn body_mut(&mut self) -> &mut EntityBody { &mut self.body }
 
-	/// Replace its components, as an edit does.
+	/// Replace its components, ie with those it had before an edit.
 	pub(crate) fn set_body(&mut self, body: EntityBody) { self.body = body; }
 
 	/// A copy with its components and bytes emptied, as shown in place of
