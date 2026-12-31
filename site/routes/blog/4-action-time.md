@@ -3,7 +3,7 @@ title = "Action Time!"
 description = "Moving behavior trees onto Bevy 0.17's event triggers, plus WebDriver BiDi, analytics and PDF exports."
 tags = ["release-notes", "behavior-trees"]
 created = "2025-10-07"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/yI9tuBsrW1M"
 
 [RouteMeta]

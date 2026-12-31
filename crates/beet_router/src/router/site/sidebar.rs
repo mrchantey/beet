@@ -56,12 +56,14 @@ pub fn RouteHead(
 	icon_sets: Query<&IconSet>,
 	cards: SocialCardQuery,
 	standard_site: StandardSiteQuery,
+	actors: ActorQuery,
 	pkg: Res<RuntimeConfig>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
 	// the route's own metadata, read off the rendered content exactly as the
 	// `<title>` binding resolves it, so the social card previews this page.
 	let meta = metas.get(cx.content()).cloned().unwrap_or_default();
+	let credits = actors.credits(cx.route(), &meta)?;
 	// the SSR seed: the resolved title rendered before any document sync. The
 	// binding then keeps it live and per-route, so the title is never sticky.
 	let seed = meta.title.clone().unwrap_or_else(|| pkg.title.to_string());
@@ -94,7 +96,7 @@ pub fn RouteHead(
 		.map(|(rel, href)| rsx! { <link rel={rel} href={href}/> })
 		.collect::<Vec<_>>();
 	rsx! {
-		<Head omit_title=true pinned_scheme=pinned_scheme meta=meta url=url omit_canonical=omit_canonical noindex=noindex listing=listing social_image=social_image social_image_alt=social_image_alt>
+		<Head omit_title=true pinned_scheme=pinned_scheme meta=meta credits=credits url=url omit_canonical=omit_canonical noindex=noindex listing=listing social_image=social_image social_image_alt=social_image_alt>
 			<title>{title}</title>
 			{icons}
 			{records}

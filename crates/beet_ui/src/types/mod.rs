@@ -1,6 +1,8 @@
 // the basic markup-node types moved to `beet_core::types::element`; re-export so
 // `beet_ui::prelude::*` (renderers, widgets, the macro lowering) resolves them.
 pub use beet_core::types::element::*;
+mod credits;
+pub use credits::*;
 mod route_meta;
 pub use route_meta::*;
 mod page_filter;

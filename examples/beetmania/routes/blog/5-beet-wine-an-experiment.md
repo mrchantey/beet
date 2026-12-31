@@ -3,7 +3,7 @@ title = "Beet Wine, an Experiment"
 description = "Notes from a demijohn of beet wine that may or may not work out, kept as a draft until we know which."
 tags = ["recipes"]
 created = "2026-11-19"
-authors = ["Beetmania"]
+authors = ["actors/beetmania.md"]
 draft = true
 
 [RouteMeta]

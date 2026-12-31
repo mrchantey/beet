@@ -1197,7 +1197,7 @@ mod test {
 	}
 
 	/// The `--root=content` Leaflet render of the site's own blog post at
-	/// `slug`, read off `site/routes/blog` and rendered as a request would
+	/// `slug`, read off `site/routes/blog` and `site/actors` and rendered as a request would
 	/// render it, naming no media ingest policy so its media is linked and a
 	/// run needs no assets.
 	#[cfg(all(
@@ -1207,18 +1207,28 @@ mod test {
 	))]
 	async fn blog_post(slug: &'static str) -> String {
 		let mut world = syndication_world(Some("https://beetmania.beet.org"));
-		// the posts copied into a package of their own, never compiled where
-		// the site keeps them
-		let blog = BlobStore::new(FsStore::new(
-			AbsPath::new(fs_ext::workspace_root().join("site/routes/blog"))
-				.unwrap(),
-		));
+		// the posts and whom they credit, copied into a package of their own,
+		// never compiled where the site keeps them
 		let store = BlobStore::temp();
-		for path in blog.list().await.unwrap() {
-			store
-				.insert(&path, blog.get(&path).await.unwrap())
-				.await
-				.unwrap();
+		for (folder, within) in
+			[("routes/blog", None), ("actors", Some(fwd_path!("actors")))]
+		{
+			let source = BlobStore::new(FsStore::new(
+				AbsPath::new(
+					fs_ext::workspace_root().join("site").join(folder),
+				)
+				.unwrap(),
+			));
+			for path in source.list().await.unwrap() {
+				let copied = match &within {
+					Some(within) => within.join(&path),
+					None => path.clone(),
+				};
+				store
+					.insert(&copied, source.get(&path).await.unwrap())
+					.await
+					.unwrap();
+			}
 		}
 		store
 			.insert(&fwd_path!("main.bsx"), "<RoutesFolder/>")

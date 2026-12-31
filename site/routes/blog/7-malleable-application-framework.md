@@ -3,7 +3,7 @@ title = "Malleable Application Framework"
 description = "Completing the great ECS-ification of the beet repo makes it feel more like malleable clay than ever."
 tags = ["release-notes", "architecture", "ecs", "malleable-software"]
 created = "2026-01-04"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/ycOUd6f0XRw"
 
 [RouteMeta]

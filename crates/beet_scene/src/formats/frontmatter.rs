@@ -515,7 +515,7 @@ mod test {
 	#[beet_core::test]
 	fn frontmatter_reads_article_keys() {
 		let meta = Frontmatter::parse(
-			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"Beet Lover\", \"Ada Lovelace\"]\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]\ndraft = true",
+			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"actors/beet-lover.md\", \"actors/ada.md\"]\nbyline = \"Grace Hopper\"\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]\ndraft = true",
 			MediaType::Toml,
 		)
 		.unwrap()
@@ -532,8 +532,11 @@ mod test {
 			.unwrap()
 			.to_string()
 			.xpect_eq("2025-08-01");
-		meta.authors
-			.xpect_eq(vec![SmolStr::new("Beet Lover"), "Ada Lovelace".into()]);
+		meta.authors.xpect_eq(vec![
+			fwd_path!("actors/beet-lover.md").into(),
+			fwd_path!("actors/ada.md").into(),
+		]);
+		meta.byline.xpect_eq(Some("Grace Hopper".into()));
 		meta.video_url
 			.unwrap()
 			.to_string()
@@ -609,7 +612,10 @@ mod test {
 		let meta = DocMeta {
 			title: Some("Plan: one, two".into()),
 			created: PrecisionDate::parse("2025-07-09").ok(),
-			authors: vec!["Mel Richards".into(), "Packwood, Geoff".into()],
+			authors: vec![
+				fwd_path!("actors/mel.md").into(),
+				fwd_path!("actors/packwood, geoff.md").into(),
+			],
 			..default()
 		};
 		let course = Course {
@@ -621,13 +627,13 @@ mod test {
 			(
 				MediaType::Toml,
 				"+++\ntitle = \"Plan: one, two\"\ncreated = \"2025-07-09\"\n\
-				 authors = [\"Mel Richards\", \"Packwood, Geoff\"]\n\n\
+				 authors = [\"actors/mel.md\", \"actors/packwood, geoff.md\"]\n\n\
 				 [Course]\nunit = \"BSBOPS404\"\n+++\n",
 			),
 			(
 				MediaType::Yaml,
 				"---\ntitle: \"Plan: one, two\"\ncreated: 2025-07-09\n\
-				 authors: [Mel Richards, \"Packwood, Geoff\"]\n\
+				 authors: [actors/mel.md, \"actors/packwood, geoff.md\"]\n\
 				 Course:\n  unit: BSBOPS404\n---\n",
 			),
 		] {

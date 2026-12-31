@@ -3,7 +3,7 @@ title = "User Modifiable Users"
 description = "Papert says we learn by making, so effective personal development tools must be creative and deeply modifiable."
 tags = ["malleable-software", "local-first"]
 created = "2026-05-01"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/iDhZLY5WvlM"
 
 [RouteMeta]

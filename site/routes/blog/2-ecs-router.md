@@ -3,7 +3,7 @@ title = "ECS Router"
 description = "The latest refactor landed an ECS-native router, with server actions, client islands, and static files now all unified under a single paradigm."
 tags = ["release-notes", "ecs", "web"]
 created = "2025-08-09"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/YKiHKQJmEoU"
 
 [RouteMeta]

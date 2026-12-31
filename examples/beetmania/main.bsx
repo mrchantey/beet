@@ -234,6 +234,11 @@ judge or delete.
 			     to `atproto/client-keys.json`, and the consent's landing page -->
 			<Entity bx:cfg="feature:atproto"><AtprotoClientRoutes/></Entity>
 			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
+			<!-- whoever the pages credit, each a document whose page shows who
+			     they are and what credits them -->
+			<Route path="actors" {Layout(Document("templates/ActorLayout.bsx"))}>
+				<RoutesFolder src="actors"/>
+			</Route>
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))} {FrontmatterBody{title: true, byline: true, video: true}}>
 				<RoutesFolder src="routes/blog"/>
 			</Route>

@@ -3,7 +3,7 @@ title = "Welcome to Beetmania"
 description = "The first post from the home of the humble beet, served straight from a markdown file in the site's routes."
 tags = ["news"]
 created = "2026-06-11"
-authors = ["Beetmania"]
+authors = ["actors/beetmania.md"]
 
 [RouteMeta]
 slug = "welcome-to-beetmania"

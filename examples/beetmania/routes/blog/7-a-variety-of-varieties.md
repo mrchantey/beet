@@ -3,7 +3,7 @@ title = "A Variety of Varieties"
 description = "Sixteen beets worth growing are now in the varieties folder, from Chioggia's candy stripes to a mangel the size of a pumpkin."
 tags = ["growing", "news"]
 created = "2026-12-19"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 slug = "a-variety-of-varieties"

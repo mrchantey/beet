@@ -150,9 +150,10 @@ mod test {
 		world
 			.run_async_local_then(async move |world: AsyncWorld| -> Result {
 				let store = DocStoreQuery::resolve(&world.entity(root)).await?;
-				for (path, subject, author) in
-					[("jobs/a", "sow", "ann"), ("jobs/b", "reap", "ben")]
-				{
+				for (path, subject, author) in [
+					("jobs/a", "sow", "actors/ann.md"),
+					("jobs/b", "reap", "actors/ben.md"),
+				] {
 					store
 						.create(
 							&FwdPath::new(path)?,
@@ -162,7 +163,10 @@ mod test {
 									subject: Some(subject.into()),
 								})?
 								.with(&DocMeta {
-									authors: vec![author.into(), "cat".into()],
+									authors: vec![
+										FwdPath::new(author)?.into(),
+										fwd_path!("actors/cat.md").into(),
+									],
 									..default()
 								})?,
 						)
@@ -186,12 +190,15 @@ mod test {
 							.with_scan(IndexScan::default().eq([author])),
 					)
 				};
-				by("ben").await?.rows[0]
+				by("actors/ben.md").await?.rows[0]
 					.meta()
 					.authors
 					.xref()
-					.xpect_eq(vec!["ben", "cat"]);
-				by("cat").await?.rows.len().xpect_eq(0);
+					.xpect_eq(vec![
+						fwd_path!("actors/ben.md").into(),
+						fwd_path!("actors/cat.md").into(),
+					]);
+				by("actors/cat.md").await?.rows.len().xpect_eq(0);
 				OK
 			})
 			.await

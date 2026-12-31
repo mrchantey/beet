@@ -918,7 +918,7 @@ mod test {
 		.await
 		.trim()
 		.xpect_eq(
-			"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"all about Full Stack Bevy\"\ncreated = \"2025-07-11\"\nauthors = [\"Beet Lover\"]\n+++\n\npage",
+			"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"all about Full Stack Bevy\"\ncreated = \"2025-07-11\"\nbyline = \"Beet Lover\"\n+++\n\npage",
 		);
 		get(&mut world, router, rooted(POST, "main"), MediaType::Text)
 			.await

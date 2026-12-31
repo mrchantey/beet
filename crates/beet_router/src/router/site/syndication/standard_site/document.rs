@@ -1,7 +1,7 @@
 //! `site.standard.document`, the record for one published post.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
+use beet_ui::prelude::*;
 
 /// `site.standard.document`: one published post, its metadata, the forms of
 /// its body a reader can render without visiting the site, and the
@@ -175,13 +175,21 @@ impl Contributor {
 	/// The role a page's authors are credited with.
 	pub const AUTHOR: &'static str = "author";
 
-	/// `account` credited as an author of the document.
-	pub fn author(account: &AtprotoAccount) -> Self {
-		Self {
-			did: account.did().clone(),
-			role: Some(SmolStr::new_static(Self::AUTHOR)),
-			display_name: Some(account.display_name().clone()),
-		}
+	/// Each author of `credits` with an account, in credit order. An author
+	/// without one is named by the page alone, a contributor being a did.
+	pub fn authors(credits: &Credits) -> Vec<Self> {
+		credits
+			.authors
+			.iter()
+			.filter_map(|author| {
+				Self {
+					did: author.identity.as_ref()?.did.clone(),
+					role: Some(SmolStr::new_static(Self::AUTHOR)),
+					display_name: Some(author.name()),
+				}
+				.xsome()
+			})
+			.collect()
 	}
 }
 
@@ -191,6 +199,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::*;
 
 	/// The listed pages beneath the fixture site's `blog` route, through the
 	/// walk the syndication routes share.
@@ -248,14 +257,26 @@ mod test {
 				labels: vec!["graphic-media".into()],
 				..default()
 			},
+			credits: default(),
 			route: Entity::PLACEHOLDER,
 			document: None,
 		};
-		let author = AtprotoAccount::new(
-			"beetlover.beet.org",
-			Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
-			"Beet Lover",
-		);
+		let credits = Credits {
+			authors: vec![ListedActor {
+				path: fwd_path!("actors/beetlover.md"),
+				actor: Actor::PERSON,
+				meta: DocMeta {
+					title: Some("Beet Lover".into()),
+					..default()
+				},
+				identity: Some(AtprotoIdentity {
+					handle: "beetlover.beet.org".into(),
+					did: Did::parse("did:plc:xfhml5eyathkdgloyiresv4d")
+						.unwrap(),
+				}),
+			}],
+			..default()
+		};
 		let post = StrongRef::new(
 			AtUri::parse(
 				"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22n",
@@ -276,7 +297,7 @@ mod test {
 				)
 				.unwrap(),
 			),
-			contributors: vec![Contributor::author(&author)],
+			contributors: Contributor::authors(&credits),
 			bsky_post_ref: Some(post),
 			..StandardSiteDocument::from_page(
 				&harvest(),
@@ -306,6 +327,7 @@ mod test {
 		let page = |path: &str, meta: DocMeta| SyndicationPage {
 			path: FwdPath::new(path).unwrap(),
 			meta,
+			credits: default(),
 			route: Entity::PLACEHOLDER,
 			document: None,
 		};
