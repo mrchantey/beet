@@ -114,7 +114,9 @@ impl PatchRecord {
 	/// one device and a move on the other, take the later whole, as does
 	/// anything that is no set. A list is a field's value, replaced whole,
 	/// and text is never merged by character: ordered collaborative editing
-	/// is an Automerge document's.
+	/// is an Automerge document's. An equal timestamp is settled by a stable
+	/// order of the two records, so the merge is the same whichever device
+	/// runs it.
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
@@ -133,16 +135,23 @@ impl PatchRecord {
 	/// 	.xpect_eq(PatchOp::Set(value!({ "hue": 2, "contrast": 2 })));
 	/// ```
 	pub fn merge(base: Option<&Self>, ours: &Self, theirs: &Self) -> Self {
-		let later = match ours.written >= theirs.written {
-			true => ours,
-			false => theirs,
-		};
 		if ours == theirs || base == Some(theirs) {
 			return ours.clone();
 		}
 		if base == Some(ours) {
 			return theirs.clone();
 		}
+		// the later write leads; on an equal timestamp a stable order of the
+		// two records decides, so two devices merging the pair in opposite
+		// roles reach the same patch
+		let later = match ours.written.cmp(&theirs.written).then_with(|| {
+			Value::from_serde(ours)
+				.ok()
+				.cmp(&Value::from_serde(theirs).ok())
+		}) {
+			core::cmp::Ordering::Less => theirs,
+			_ => ours,
+		};
 		let (
 			PatchOp::Set(Value::Map(our_fields)),
 			PatchOp::Set(Value::Map(their_fields)),
@@ -486,6 +495,12 @@ impl TryFrom<PatchWire> for PatchRecord {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	#[cfg(feature = "property")]
+	use crate::testing::Arbitrary;
+	#[cfg(feature = "property")]
+	use crate::testing::PropGen;
+	#[cfg(feature = "property")]
+	use crate::testing::check;
 
 	#[crate::test]
 	fn refuses_none_or_two() {
@@ -565,5 +580,76 @@ mod test {
 		.unwrap()
 		.made_against()
 		.xpect_none();
+	}
+
+	/// A patch from a small alphabet, so an equal `written` (the tie the merge
+	/// settles), a field both sides changed differently, and differing branches
+	/// all come up often.
+	#[cfg(feature = "property")]
+	fn patch(source: &mut PropGen) -> PatchRecord {
+		let target = [
+			"main.bsx#0/org.beet.ui#theme",
+			"main.bsx#1/org.beet.ui#theme",
+		][source.below(2) as usize];
+		let op = match source.below(4) {
+			0 => PatchOp::Remove,
+			_ => {
+				let mut fields = Map::default();
+				for key in ["a", "b", "c"] {
+					if source.bool() {
+						fields.insert(key, source.below(3) as i64);
+					}
+				}
+				PatchOp::Set(Value::Map(fields))
+			}
+		};
+		let mut patch = PatchRecord::parse(target, op).unwrap();
+		if source.bool() {
+			patch = patch
+				.with_written(Timestamp::from_secs(source.below(2) as i64));
+		}
+		match source.below(3) {
+			0 => patch,
+			1 => patch.with_branch(BranchName::MAIN),
+			_ => patch.with_branch(BranchName::parse("work").unwrap()),
+		}
+	}
+
+	/// Two devices' patches and the base they both last synced.
+	#[cfg(feature = "property")]
+	#[derive(Debug, Clone)]
+	struct Merge {
+		base: Option<PatchRecord>,
+		ours: PatchRecord,
+		theirs: PatchRecord,
+	}
+
+	#[cfg(feature = "property")]
+	impl Arbitrary for Merge {
+		fn arbitrary(source: &mut PropGen) -> Self {
+			let ours = patch(source);
+			let theirs = patch(source);
+			// the base is often one of the two, to reach the short-circuits
+			let base = match source.below(4) {
+				0 => None,
+				1 => Some(ours.clone()),
+				2 => Some(theirs.clone()),
+				_ => Some(patch(source)),
+			};
+			Self { base, ours, theirs }
+		}
+	}
+
+	/// Two people's changes merged in either order end the same: a stable order
+	/// settles an equal `written`, so a merge of one pair is one patch whichever
+	/// device runs it, and a space does not diverge.
+	#[cfg(feature = "property")]
+	#[crate::test]
+	fn merged_in_either_order_ends_the_same() -> Result<(), String> {
+		check(|Merge { base, ours, theirs }| {
+			let forward = PatchRecord::merge(base.as_ref(), ours, theirs);
+			let backward = PatchRecord::merge(base.as_ref(), theirs, ours);
+			forward.xpect_eq(backward);
+		})
 	}
 }
