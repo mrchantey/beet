@@ -60,9 +60,10 @@
 //! [`DurableObjectStore`](beet_net::prelude::DurableObjectStore) for the
 //! package's tables and a [`ClientIoRoute`]: a page joins as it first shows
 //! such a collection, and reads each again as it joins, for what changed
-//! before. Tables of another kind have no holder to say what changed, so
-//! nothing is said, and a page with no runtime hears the change as a DOM event
-//! at most ([`ClientIoScript`]).
+//! before. Tables of another kind have no holder, so there only
+//! [`ServeRecords`](crate::prelude::ServeRecords) says what a visitor changed,
+//! which a page open over ssh follows. A page with no runtime hears the change
+//! as a DOM event at most ([`ClientIoScript`]).
 mod client_io;
 pub use client_io::*;
 mod client_io_event;
