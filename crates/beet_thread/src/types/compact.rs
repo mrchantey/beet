@@ -212,6 +212,8 @@ struct CompactPlan {
 	read: Option<PostId>,
 	/// Each actor by id, to name a post's author.
 	actors: Vec<Actor>,
+	/// Each document the message being built holds, as it is read there.
+	documents: RequestDocuments,
 }
 
 impl CompactPlan {
@@ -266,6 +268,7 @@ impl CompactPlan {
 			backfilled: None,
 			read: records.read_through(),
 			actors: records.actors().to_vec(),
+			documents: default(),
 		};
 		if tokens <= compact.threshold {
 			return stale.then_some(plan).map(|plan| plan.refreshing(records));
@@ -467,7 +470,9 @@ impl CompactPlan {
 			let Some(subject) = subject else {
 				return Ok(false);
 			};
-			let message = self.message(&[]);
+			let message = self
+				.read_message(&caller.world().entity(window), &[])
+				.await?;
 			let answer = Self::call(caller, window, compact, message).await?;
 			self.write_answer(caller, answer, subject, Compaction {
 				text: String::new(),
@@ -486,7 +491,9 @@ impl CompactPlan {
 			) else {
 				continue;
 			};
-			let message = self.message(&chunk);
+			let message = self
+				.read_message(&caller.world().entity(window), &chunk)
+				.await?;
 			let answer = Self::call(caller, window, compact, message).await?;
 			let previous = match self.method {
 				CompactMethod::Rolling => {
@@ -508,6 +515,21 @@ impl CompactPlan {
 			self.previous = Some(id);
 		}
 		Ok(wrote)
+	}
+
+	/// [`Self::message`], the documents it holds rendered first.
+	async fn read_message(
+		&mut self,
+		window: &AsyncEntity,
+		posts: &[Arc<LoadedPost>],
+	) -> Result<String> {
+		let changed = self
+			.changes
+			.iter()
+			.filter_map(|(_, _, post)| post.clone().map(Arc::new));
+		let read = posts.iter().cloned().chain(changed).collect();
+		self.documents = RequestDocuments::of_posts(window, read).await?;
+		self.message(posts).xok()
 	}
 
 	/// The message a compaction thread is entered with, each part only when
@@ -535,11 +557,11 @@ impl CompactPlan {
 							if let Some(edited) = log.content::<PostEdited>() {
 								was.set_body(edited.was);
 							}
-							Self::changed_text(&was)
+							self.changed_text(&was)
 						})
 						.unwrap_or_else(|| RequestBlobs::UNAVAILABLE.to_string());
 					let now = match post {
-						Some(post) if !post.is_deleted() => Self::changed_text(post),
+						Some(post) if !post.is_deleted() => self.changed_text(post),
 						_ => "(deleted)".to_string(),
 					};
 					format!(
@@ -573,10 +595,11 @@ impl CompactPlan {
 	}
 
 	/// The text of a changed post, closing none of the tags around it.
-	fn changed_text(post: &LoadedPost) -> String {
-		ModelText::escape_tags(&Compaction::post_text(post), &[
-			"was", "now", "change", "changes", "posts",
-		])
+	fn changed_text(&self, post: &LoadedPost) -> String {
+		ModelText::escape_tags(
+			&Compaction::post_text(post, &self.documents),
+			&["was", "now", "change", "changes", "posts"],
+		)
 	}
 
 	/// One post of the message, as shown ([`Compaction::post_line`]).
@@ -586,7 +609,7 @@ impl CompactPlan {
 			.iter()
 			.find(|actor| actor.id() == post.author())
 			.map_or(post.author().as_str(), |actor| actor.name());
-		Compaction::post_line(post, author, false)
+		Compaction::post_line(post, author, false, &self.documents)
 	}
 
 	/// Run one compaction thread for `message` beside the window `window`,

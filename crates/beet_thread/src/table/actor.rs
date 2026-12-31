@@ -1,9 +1,9 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 
 /// A participant in a thread, a person, an agent or the system, all on equal
-/// footing: one row of its thread's `actor` table, keyed by its [`ActorId`].
+/// footing: a document of its thread's `actors` folder, named by its
+/// [`ActorId`], its role one of the thread's [`Participants`].
 #[derive(
 	Debug,
 	Clone,
@@ -75,15 +75,6 @@ impl ActorId {
 	pub const USER: Self = actor_id!("user");
 	/// The id of [`Actor::agent`].
 	pub const AGENT: Self = actor_id!("agent");
-}
-
-impl TableStoreRow for Actor {
-	fn table_name() -> SmolStr { "actor".into() }
-	fn key(&self) -> TableKey { self.id.clone().into() }
-	fn from_row(key: &TableKey, mut row: Row) -> Result<Self> {
-		row.insert("id", Value::from(key.as_str()));
-		row.into_serde()
-	}
 }
 
 /// The kind of an actor.

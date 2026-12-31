@@ -186,11 +186,7 @@ mod test {
 			post.id().tid().micros() - millis as u64 * 1000,
 			0,
 		));
-		let mut aged =
-			LoadedPost::from_row(&id.into(), post.clone().into_row().unwrap())
-				.unwrap();
-		aged.set_thread(post.thread());
-		aged
+		post.with_id(id)
 	}
 
 	/// An `App` over a store.

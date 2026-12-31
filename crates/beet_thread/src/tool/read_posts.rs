@@ -104,13 +104,16 @@ pub async fn ReadPostsCall(
 		true => run.posts().to_vec(),
 		false => run.shown(..).to_vec(),
 	};
+	let documents =
+		RequestDocuments::of_posts(&world.entity(window), posts.clone())
+			.await?;
 	let lines = posts
 		.iter()
 		.filter_map(|post| {
 			let author = run
 				.actor(post.author())
 				.map_or(post.author().as_str(), |actor| actor.name());
-			Compaction::post_line(post, author, everything)
+			Compaction::post_line(post, author, everything, &documents)
 		})
 		.collect::<Vec<_>>();
 	let listing = match lines.is_empty() {

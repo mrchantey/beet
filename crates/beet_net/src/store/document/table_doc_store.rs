@@ -81,6 +81,12 @@ impl TableDocStore {
 		)
 	}
 
+	/// What a document spills kept in `blobs`.
+	pub fn with_blobs(mut self, blobs: DocBlobs) -> Self {
+		self.blobs = blobs;
+		self
+	}
+
 	/// Divided as `partition` says.
 	pub fn with_partition(mut self, partition: DocPartition) -> Self {
 		self.partition = partition;
@@ -202,6 +208,27 @@ impl TableDocStore {
 				}
 			})
 			.await
+	}
+
+	/// The page an index would answer, over every row of a `partition` that
+	/// keeps none: its documents read and sorted here.
+	async fn scan_unindexed(
+		&self,
+		partition: &TableStore,
+		find: &DocFind,
+	) -> Result<ScanPage> {
+		let spec = self.spec();
+		let index = spec.index(&find.index)?;
+		let rows = partition.scan_all(&spec, Scan::default()).await?;
+		let mut held = PartitionRows::default();
+		for row in rows {
+			held.apply(&TableWrite::Put {
+				table: spec.clone(),
+				row,
+				precondition: Precondition::Any,
+			})?;
+		}
+		held.scan_index(&spec, index, &find.scan)
 	}
 
 	/// Whether the document at `path` is its folder's index.
@@ -427,10 +454,15 @@ impl DocProvider for TableDocStore {
 		Box::pin(async move {
 			let place = this.place(&find.folder, true)?;
 			let beneath = DocKey::beneath(&place.path);
-			let mut page = this
-				.partition(place.folder.as_ref())?
-				.scan_index(this.spec(), &find.index, find.scan)
-				.await?;
+			let partition = this.partition(place.folder.as_ref())?;
+			let mut page = match partition.supports(Capability::Indexes) {
+				true => {
+					partition
+						.scan_index(this.spec(), &find.index, find.scan)
+						.await?
+				}
+				false => this.scan_unindexed(&partition, &find).await?,
+			};
 			page.rows.retain(|row| {
 				beneath.as_ref().is_none_or(|(first, past)| {
 					row.key() >= first && row.key() < past

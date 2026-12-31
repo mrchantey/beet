@@ -98,6 +98,34 @@ impl RequestDocuments {
 		self.texts.get(&post).map(|text| &**text)
 	}
 
+	/// What a reader is sent of `post`: its document's text, else the line
+	/// naming it.
+	pub fn read(&self, post: &LoadedPost) -> String {
+		self.text(post.id())
+			.map_or_else(|| post.to_string(), str::to_string)
+	}
+
+	/// The documents among `posts`, of the window `thread`, as Markdown, for
+	/// a reader of posts out of its context, ie a compaction's.
+	#[cfg(feature = "action")]
+	pub(crate) async fn of_posts(
+		thread: &AsyncEntity,
+		posts: Vec<Arc<LoadedPost>>,
+	) -> Result<Self> {
+		let ReadDocuments { media_type } = default();
+		let read = media_type.clone();
+		let (documents, unrendered) = thread
+			.with_state::<Query<&DocumentTexts>, _>(move |entity, kept| {
+				Self::plan(
+					posts.iter().filter_map(|post| PostDocument::of(post)),
+					&read,
+					kept.get(entity).ok(),
+				)
+			})
+			.await?;
+		documents.render(thread, media_type, unrendered).await
+	}
+
 	/// What a model reads in place of a document of `content` with no text to
 	/// show, ie `[document: com.example.chart]`.
 	pub fn fallback(content: &DefId) -> String {
@@ -312,9 +340,9 @@ impl<'a> PostDocument<'a> {
 	/// view of it ([`AgentPost`]), `None` for text, a file, a call or a log,
 	/// or one whose body was taken back.
 	pub fn of(post: &'a LoadedPost) -> Option<Self> {
-		if post.is_log() || post.as_agent_post().is_some() {
+		let AgentPost::Document(_) = post.as_agent_post()? else {
 			return None;
-		}
+		};
 		let content = post.content_def();
 		Self {
 			post: post.id(),

@@ -620,6 +620,10 @@ pub use route_post::*;
 #[cfg(feature = "action")]
 mod seed_source;
 mod thread;
+mod thread_documents;
+pub use thread_documents::Participant;
+pub use thread_documents::Participants;
+pub(crate) use thread_documents::*;
 mod thread_query;
 mod thread_records;
 #[cfg(all(test, not(target_arch = "wasm32")))]

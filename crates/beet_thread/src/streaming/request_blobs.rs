@@ -12,13 +12,16 @@ use beet_net::exports::bytes::Bytes;
 /// file whatever post holds them, their bytes held in memory on the post or
 /// read from the window's [`ThreadStore`]; any older one is listed. A carried
 /// file that cannot be read is unavailable, a warning and never a failed
-/// turn. The default carries every file a post holds in memory.
+/// turn. A post that is a document is rendered as its agent reads one
+/// ([`RequestDocuments`]). The default carries every file a post holds in memory.
 #[derive(Debug, Default, Clone)]
 pub struct RequestBlobs {
 	/// The bytes read from the store, by content.
 	read: HashMap<Cid, Bytes>,
 	/// The files listed rather than carried.
 	listed: HashSet<FileKey>,
+	/// The posts that are documents, as the agent reads them.
+	documents: RequestDocuments,
 }
 
 /// One file as a request sends it ([`RequestBlobs::files`]).
@@ -89,6 +92,7 @@ impl RequestBlobs {
 		let blobs = Self {
 			read: default(),
 			listed,
+			documents: default(),
 		};
 		(blobs, missing)
 	}
@@ -146,7 +150,17 @@ impl RequestBlobs {
 				},
 			)
 			.await??;
-		blobs.read(&caller.world().entity(thread), missing).await
+		Self {
+			documents: RequestDocuments::for_agent(caller).await?,
+			..blobs.read(&caller.world().entity(thread), missing).await?
+		}
+		.xok()
+	}
+
+	/// What a request sends of `post`, a document
+	/// ([`RequestDocuments::read`]).
+	pub fn document_text(&self, post: &LoadedPost) -> String {
+		self.documents.read(post)
 	}
 
 	/// The text a tool's output reads as where its files' bytes are not

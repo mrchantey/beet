@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
-use beet_net::prelude::*;
+use beet_ui::prelude::DocMeta;
 
 /// What only a post has, beside the components any document may carry: which
 /// of them is its content, its status, its subject and where it was brought
@@ -67,33 +67,28 @@ impl Post {
 /// component of its document as data, and the author, thread and id its
 /// document and its place give it.
 ///
-/// Its id carries its time and its partition is its thread, so its row stores
-/// neither: [`Self::thread`] is set by whatever loaded it, since a branch's
-/// records hold several threads' posts. The bytes of the files a post holds
-/// ([`Self::files`]) are never in its row: they ride on it in memory
+/// Its id carries its time and its folder is its thread, so its document
+/// stores neither: a branch's records hold several threads' posts. The bytes
+/// of the files a post holds ([`Self::files`]) are never in its document: they
+/// ride on it in memory
 /// ([`Self::file_bytes`]) until a flush writes them to the blob store, and are
 /// read back for a request.
 ///
 /// Read what it says through its typed view ([`AgentPost`]) or as its own type
 /// ([`Self::content`]). Posts order by id.
-#[derive(Clone, PartialEq, Serialize, Deserialize, TypePath)]
+#[derive(Clone, PartialEq)]
 pub struct LoadedPost {
-	/// The row's key, never in its body.
-	#[serde(skip)]
+	/// Its document's name.
 	id: PostId,
-	/// The thread whose partition holds the row, set on load.
-	#[serde(skip)]
+	/// The thread whose folder holds it.
 	thread: ThreadId,
 	/// The actor that authored this post.
 	author: ActorId,
-	#[serde(flatten)]
 	post: Post,
 	/// Every other component of the post's document, by def id.
-	#[serde(default)]
 	body: EntityBody,
 	/// The bytes of each file the post holds, in [`Self::files`] order, in
-	/// memory and never serialized: empty once released.
-	#[serde(skip)]
+	/// memory alone: empty once released.
 	bytes: Vec<Bytes>,
 }
 
@@ -120,33 +115,6 @@ impl std::fmt::Debug for LoadedPost {
 impl PartialOrd for LoadedPost {
 	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
 		Some(self.id.cmp(&other.id))
-	}
-}
-
-impl TableStoreRow for LoadedPost {
-	fn table_name() -> SmolStr { "post".into() }
-	fn key(&self) -> TableKey { self.id.into() }
-	fn indexes() -> Vec<TableIndex> {
-		vec![
-			TableIndex::new("by_subject", ["subject"]),
-			TableIndex::new("by_content", ["content", "author"]),
-			TableIndex::new("by_origin", ["origin"]),
-		]
-	}
-	/// ## Errors
-	///
-	/// Errors on a post naming as its content a component it lacks.
-	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
-		let mut post = row.into_serde::<Self>()?;
-		post.id = PostId::parse(key)?;
-		if !post.body.contains(post.post.content.as_str()) {
-			bevybail!(
-				"the post {} names `{}` as its content and holds none",
-				post.id,
-				post.post.content
-			);
-		}
-		post.xok()
 	}
 }
 
@@ -252,6 +220,24 @@ impl LoadedPost {
 				..Post::new(content)
 			},
 			body: body.into(),
+			bytes: Vec::new(),
+		}
+	}
+
+	/// The post of these parts, as its document reads.
+	pub(crate) fn from_parts(
+		id: PostId,
+		thread: ThreadId,
+		author: ActorId,
+		post: Post,
+		body: EntityBody,
+	) -> Self {
+		Self {
+			id,
+			thread,
+			author,
+			post,
+			body,
 			bytes: Vec::new(),
 		}
 	}
@@ -474,7 +460,20 @@ impl std::fmt::Display for LoadedPost {
 			Some(file) => {
 				write!(f, "[{}, {} bytes]", file.media_type(), file.size())
 			}
-			None => write!(f, "[{}]", self.content_label()),
+			None if self.is_log() => write!(f, "[{}]", self.content_label()),
+			None => {
+				let title = self
+					.body()
+					.get_typed::<DocMeta>()
+					.ok()
+					.and_then(|meta| meta.title);
+				match title {
+					Some(title) => write!(f, "[document: {title}]"),
+					None => f.write_str(&RequestDocuments::fallback(
+						self.content_def(),
+					)),
+				}
+			}
 		}
 	}
 }
@@ -596,12 +595,32 @@ impl From<&str> for IntoPost {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	use beet_net::prelude::*;
 
-	/// The row is the envelope alone: neither the id, the thread nor any
-	/// bytes, and the kind its name.
+	/// `post` as its document's json.
+	fn document(post: &LoadedPost) -> String {
+		post.to_record(None)
+			.unwrap()
+			.xmap(EntityBodyRecord::from)
+			.xmap(AtprotoValue::from)
+			.to_json_string()
+	}
+
+	/// `post` written to its document and read back.
+	fn read_back(post: &LoadedPost) -> LoadedPost {
+		LoadedDocument::new(
+			ThreadPaths::post(post.thread(), post.id()).unwrap(),
+			Cid::new(Cid::DAG_CBOR, b"read back"),
+			post.to_record(None).unwrap(),
+		)
+		.and_then(LoadedPost::of_document)
+		.unwrap()
+		.0
+	}
+
+	/// The document is its components alone: neither the id, the thread nor
+	/// any bytes.
 	#[beet_core::test]
-	fn a_row_is_the_envelope() {
+	fn a_document_is_its_components() {
 		let thread = ThreadId::now();
 		let call = AgentPost::new_function_call(
 			ActorId::AGENT,
@@ -676,10 +695,7 @@ mod test {
 		]
 		.into_iter()
 		.map(|post| {
-			post.into_row()
-				.unwrap()
-				.into_json_form()
-				.to_json_string()
+			document(&post)
 				// the subject is an id minted now
 				.replace(&call.id().to_string(), "<call>")
 		})
@@ -688,24 +704,20 @@ mod test {
 		rows.xpect_snapshot();
 	}
 
-	/// A row reads back as the post it was, its id from the key.
+	/// A document reads back as the post it was, its id and thread from its
+	/// path.
 	#[beet_core::test]
-	fn reads_back_from_its_row() {
+	fn reads_back_from_its_document() {
 		let post = AgentPost::new_text(
 			ActorId::USER,
 			ThreadId::now(),
 			"hi",
 			PostStatus::Completed,
 		);
-		let mut read =
-			LoadedPost::from_row(&post.key(), post.clone().into_row().unwrap())
-				.unwrap();
-		read.set_thread(post.thread());
-		read.xpect_eq(post);
+		read_back(&post).xpect_eq(post);
 	}
 
-	/// An origin is a field of the row where there is one, so a row written
-	/// before posts had any still reads.
+	/// An origin is a field of the document where there is one.
 	#[beet_core::test]
 	fn an_origin_is_optional() {
 		let post = AgentPost::new_text(
@@ -714,19 +726,31 @@ mod test {
 			"hi",
 			PostStatus::Completed,
 		);
-		let row = post.clone().into_row().unwrap();
-		row.contains_key("origin").xpect_false();
-		LoadedPost::from_row(&post.key(), row)
-			.unwrap()
-			.origin()
-			.xpect_none();
-		let brought = post.with_origin("shop:1042");
-		let row = brought.clone().into_row().unwrap();
-		row.contains_key("origin").xpect_true();
-		LoadedPost::from_row(&brought.key(), row)
-			.unwrap()
+		document(&post)
+			.xpect_contains("status")
+			.xnot()
+			.xpect_contains("origin");
+		read_back(&post).origin().xpect_none();
+		read_back(&post.with_origin("shop:1042"))
 			.origin()
 			.map(SmolStr::as_str)
 			.xpect_eq(Some("shop:1042"));
+	}
+
+	/// A post naming a content it does not hold is refused, naming both.
+	#[beet_core::test]
+	fn refuses_a_content_it_lacks() {
+		let post = AgentPost::new_text(
+			ActorId::USER,
+			ThreadId::now(),
+			"hi",
+			PostStatus::Completed,
+		);
+		let mut record = post.to_record(None).unwrap();
+		record.remove(&Text::DEF).unwrap();
+		PostComponents::read(&record)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("org.beet.thread#text");
 	}
 }

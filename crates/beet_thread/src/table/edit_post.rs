@@ -321,24 +321,34 @@ impl ThreadStore {
 		read: &LoadedPost,
 		[changed, log]: &[LoadedPost; 2],
 	) -> Result {
-		let partition = self.partition(read.thread())?;
-		let posts = partition.table::<LoadedPost>();
-		let cid = posts.stored(read.clone())?.cid().clone();
-		let writes = vec![
-			posts.put_write(changed.clone(), Precondition::Matches(cid))?,
-			posts.put_write(log.clone(), Precondition::Absent)?,
-		];
+		let conflict = || PostChange::conflict(read.id());
+		let path = ThreadPaths::post(read.thread(), read.id())?;
+		let document = self
+			.documents()
+			.get::<PostComponents>(&path)
+			.await?
+			.ok_or_else(conflict)?;
+		let cid = document.cid().clone();
+		let (stored, meta) = LoadedPost::of_document(document)?;
+		if !stored.is_stored_as(read)? {
+			return Err(conflict());
+		}
 		self.write_blobs(core::slice::from_ref(changed)).await?;
-		match partition.apply(writes).await {
-			Err(err)
-				if matches!(
-					TableError::of(&err),
-					Some(TableError::Conflict { .. })
-				) =>
-			{
-				Err(PostChange::conflict(read.id()))
-			}
-			result => result,
+		let writes = vec![
+			DocWrite::set(
+				path,
+				changed.to_record(meta.as_ref())?,
+				Precondition::Matches(cid),
+			),
+			DocWrite::set(
+				ThreadPaths::post(log.thread(), log.id())?,
+				log.to_record(None)?,
+				Precondition::Absent,
+			),
+		];
+		match self.documents().apply(writes).await {
+			Err(err) if TableError::is_conflict(&err) => Err(conflict()),
+			result => result.map(|_| ()),
 		}
 	}
 }
@@ -611,15 +621,9 @@ mod test {
 		let mut changed = first.clone();
 		changed.set_text("changed");
 		// a log at a key already taken, so its `Absent` fails the batch
-		let mut log = LoadedPost::from_row(
-			&second.key(),
-			LoadedPost::new_log(ANN, first.thread(), &PostDeleted {})
-				.unwrap()
-				.into_row()
-				.unwrap(),
-		)
-		.unwrap();
-		log.set_thread(first.thread());
+		let log = LoadedPost::new_log(ANN, first.thread(), &PostDeleted {})
+			.unwrap()
+			.with_id(second.id());
 		store.change(&first, &[changed, log]).await.unwrap_err();
 		let (_, stored) = stored(&mut app, window).await;
 		stored

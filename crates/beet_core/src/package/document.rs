@@ -370,6 +370,9 @@ impl<T> LoadedDocument<T> {
 	/// The components asked for as it was loaded.
 	pub fn value(&self) -> &T { &self.value }
 
+	/// The components asked for as it was loaded, alone.
+	pub fn into_value(self) -> T { self.value }
+
 	/// Everything it holds, as stored.
 	pub fn record(&self) -> &DocumentRecord { &self.record }
 

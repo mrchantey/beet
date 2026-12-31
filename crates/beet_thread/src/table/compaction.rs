@@ -55,6 +55,7 @@ impl Compaction {
 		post: &LoadedPost,
 		author: &str,
 		everything: bool,
+		documents: &RequestDocuments,
 	) -> Option<String> {
 		let subject =
 			|| post.subject().map(|id| id.to_string()).unwrap_or_default();
@@ -81,9 +82,9 @@ impl Compaction {
 		} else if everything && post.is_deleted() {
 			let mut said = post.clone();
 			said.set_status(PostStatus::Completed);
-			format!("(deleted) {}", Self::post_text(&said))
+			format!("(deleted) {}", Self::post_text(&said, documents))
 		} else {
-			Self::post_text(post)
+			Self::post_text(post, documents)
 		};
 		let replying_to = post
 			.subject()
@@ -102,8 +103,12 @@ impl Compaction {
 
 	/// The text of a post as a compaction thread reads it: what was said, a
 	/// call as what it called, an output with each file's listing, a file
-	/// its listing, so a reader names each by its post.
-	pub fn post_text(post: &LoadedPost) -> String {
+	/// its listing, so a reader names each by its post, a document as
+	/// `documents` reads it.
+	pub fn post_text(
+		post: &LoadedPost,
+		documents: &RequestDocuments,
+	) -> String {
 		match post.as_agent_post() {
 			Some(AgentPost::Deleted(_)) => "(deleted)".to_string(),
 			Some(AgentPost::FunctionCall(call)) => {
@@ -123,7 +128,7 @@ impl Compaction {
 				.map(PostFile::listing)
 				.collect::<Vec<_>>()
 				.join("\n"),
-			_ => post.to_string(),
+			_ => documents.read(post),
 		}
 	}
 }

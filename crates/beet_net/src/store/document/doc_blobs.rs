@@ -7,6 +7,8 @@ use bytes::Bytes;
 /// back only as the bytes that cid names.
 #[derive(Debug, Clone)]
 pub enum DocBlobs {
+	/// Nowhere, so a document too large for its row is refused.
+	None,
 	/// At `blobs/<cid>` in a blob store, where a thread's attachments are
 	/// too.
 	Store(BlobStore),
@@ -28,6 +30,11 @@ impl DocBlobs {
 	pub async fn insert(&self, spilled: SpilledBlob) -> Result {
 		let SpilledBlob { blob, bytes } = spilled;
 		match self {
+			Self::None => bevybail!(
+				"a document is {} bytes too large for its row, and no blob \
+				 store is declared to keep them: declare one beside its tables",
+				bytes.len()
+			),
 			Self::Store(store) => {
 				let path = Self::path(&blob.cid)?;
 				// named by its content, so one already there is the same
@@ -49,6 +56,9 @@ impl DocBlobs {
 	/// Errors naming it where they are gone or are another blob's.
 	pub async fn get(&self, blob: &BlobRef) -> Result<Bytes> {
 		let bytes = match self {
+			Self::None => {
+				bevybail!("no blob store holds the bytes of {}", blob.cid)
+			}
 			Self::Store(store) => store.get(&Self::path(&blob.cid)?).await?,
 			// checked against the cid as it is read
 			Self::Pds(pds) => {

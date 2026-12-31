@@ -138,6 +138,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<PostId>()
 			// ── Table types ───────────────────────────────────────────────
 			.register_type::<Thread>()
+			.register_type::<Participants>()
 			.register_type::<Actor>()
 			.register_type::<ActorKind>()
 			.register_type::<Post>()

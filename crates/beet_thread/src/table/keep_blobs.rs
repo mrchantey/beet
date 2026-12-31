@@ -66,7 +66,7 @@ pub(crate) fn release_bytes(
 			.map(|(.., keep)| keep.map_or(usize::MAX, |keep| keep.count))
 			.max()
 			.unwrap_or(0);
-		let stored = store.is_some_and(|store| store.blobs().is_some());
+		let stored = store.is_some_and(ThreadStore::keeps_blobs);
 		// a post awaiting its flush keeps its bytes until they are written
 		let unwritten = synced
 			.map(|synced| synced.unwritten(&records).collect::<HashSet<_>>());

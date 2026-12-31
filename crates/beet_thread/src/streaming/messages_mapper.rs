@@ -186,6 +186,10 @@ impl<'a> MessagesPrompt<'a> {
 			| AgentPost::ReasoningSummary(view) => {
 				self.push_text(&post, view.text(), response)
 			}
+			AgentPost::Document(_) => {
+				let text = self.blobs.document_text(post.post);
+				self.push_text(&post, &text, response)
+			}
 			AgentPost::Deleted(_) => {
 				bevybail!(
 					"the deleted post {} is no model input",

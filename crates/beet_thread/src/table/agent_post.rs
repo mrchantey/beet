@@ -15,6 +15,10 @@ pub enum AgentPost<'a> {
 	FunctionCallOutput(FunctionCallOutputView<'a>),
 	ReasoningContent(TextView<'a>),
 	ReasoningSummary(TextView<'a>),
+	/// Something said that no closer view reads, ie a whole scene or a
+	/// downstream's own component: a document, read as an agent's
+	/// [`ReadDocuments`](crate::prelude::ReadDocuments) says.
+	Document(DocumentView<'a>),
 	/// A post its author deleted, a tombstone with nothing to read.
 	Deleted(DeletedView<'a>),
 }
@@ -48,7 +52,8 @@ impl<'a> AgentPost<'a> {
 			def if def == &ToolOutput::DEF => {
 				Self::FunctionCallOutput(FunctionCallOutputView { post })
 			}
-			_ => return None,
+			_ if post.is_log() => return None,
+			_ => Self::Document(DocumentView { post }),
 		}
 		.xsome()
 	}
@@ -65,6 +70,7 @@ impl<'a> AgentPost<'a> {
 			Self::Media(view) => view.post,
 			Self::FunctionCall(view) => view.post,
 			Self::FunctionCallOutput(view) => view.post,
+			Self::Document(view) => view.post,
 			Self::Deleted(view) => view.post,
 		}
 	}
@@ -274,6 +280,16 @@ pub struct DeletedView<'a> {
 }
 
 impl<'a> DeletedView<'a> {
+	pub fn post(&self) -> &'a LoadedPost { self.post }
+}
+
+/// A post whose content is a document of its own, read by rendering it.
+#[derive(Deref)]
+pub struct DocumentView<'a> {
+	post: &'a LoadedPost,
+}
+
+impl<'a> DocumentView<'a> {
 	pub fn post(&self) -> &'a LoadedPost { self.post }
 }
 

@@ -87,7 +87,7 @@ impl ModelText {
 	pub fn quote(post: &LoadedPost) -> String {
 		let text = match post.files().first() {
 			Some(file) if post.text().is_none_or(str::is_empty) => file.line(),
-			_ => Compaction::post_text(post),
+			_ => Compaction::post_text(post, &default()),
 		};
 		let line = Self::one_line(&text);
 		match line.char_indices().nth(Self::QUOTED) {

@@ -3,6 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
+use beet_ui::prelude::DocMeta;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -10,18 +11,16 @@ use std::sync::Mutex;
 /// The stored threads of one folder, the truth every window of them is
 /// open onto, in the table store declared at or above the mount.
 ///
-/// A thread is a partition of that store, named by its [`ThreadId`], its own
-/// isolated database holding the `thread`, `actor`, `post` and
-/// `response_meta` tables ([`Thread`], [`Actor`], [`Post`],
-/// [`ResponseMeta`]), each row keyed by its bare id. The root partition holds
-/// the `thread_index`, one row a thread keyed `{folder}//{thread}`, so a
-/// folder's own threads are contiguous apart from a nested folder's and
-/// its newest is one reverse scan of one row. No query or atomic batch spans
-/// two threads.
+/// A thread is a folder of documents named by its [`ThreadId`], its own
+/// partition of that store: `index` its [`Thread`] and [`Participants`],
+/// `actors/<name>` and `posts/<id>`, each a row of components keyed by its
+/// path. The root partition holds a copy of each `index`, so a folder's
+/// threads are found by the folder their [`Thread`] names, the newest with
+/// one read of one row. No query or atomic batch spans two threads.
 ///
-/// Creating a thread writes its actors, seed and thread row in one batch,
-/// then its index row, so a listed thread is whole and a crash between the
-/// two leaves an unlisted orphan, which no read lists. A store without
+/// Creating a thread writes its actors, seed and index in one batch, then
+/// the root's copy of it, so a listed thread is whole and a crash between
+/// the two leaves an unlisted orphan, which no read lists. A store without
 /// atomic batches and indexes is refused ([`Self::new`]).
 ///
 /// A window opens on the newest of a thread's posts and reads older ones as
@@ -46,12 +45,12 @@ use std::sync::Mutex;
 #[derive(Clone, Component)]
 #[require(SyncedRecords)]
 pub struct ThreadStore {
-	/// The root partition of the table store holding every thread.
-	root: TableStore,
-	/// Where the bytes of a post's file are written, `None` to hold them in
-	/// memory.
-	blobs: Option<BlobStore>,
-	/// The mount's filled folder, the prefix of every index key.
+	/// The tables every thread is kept in, and the blobs the bytes of a
+	/// post's file are, with a component too long for its row.
+	tables: TableDocStore,
+	/// The documents they are, each thread a folder.
+	documents: DocStore,
+	/// The mount's filled folder, which each of its threads names.
 	folder: FwdPath,
 	/// How many posts a window without an agent opens on, and how many
 	/// more each read of older posts takes.
@@ -87,25 +86,68 @@ pub enum Reach {
 	},
 }
 
+/// A post read, with what is known of the response it came in.
+type ReadPost = (LoadedPost, Option<ResponseMeta>);
+
 impl ThreadStore {
-	/// The threads kept under `folder` in `root`.
+	/// The threads kept under `folder` in `tables`, each a partition of its
+	/// own.
 	///
 	/// ## Errors
 	///
-	/// Errors when `root` lacks atomic batches or indexes, naming it and the
-	/// fix.
-	pub fn new(root: TableStore, folder: FwdPath) -> Result<Self> {
-		for capability in [Capability::AtomicApply, Capability::Indexes] {
-			if !root.supports(capability) {
-				bevybail!(
-					"a thread's store needs {capability}, which `{}` lacks: declare one that has them, ie `<FsStore path=\"..\" {{JsonTableStore}}/>` or `<SqliteStore path=\"..\"/>`",
-					root.describe()
-				);
-			}
+	/// Errors when `tables` lacks atomic batches, naming it and the fix. One
+	/// without indexes is taken with a warning: finding a thread, a reply or a
+	/// compaction there reads every row.
+	pub fn new(tables: TableStore, folder: FwdPath) -> Result<Self> {
+		TableDocStore::new(tables, DocBlobs::None)
+			.with_partition(DocPartition::Child)
+			.xmap(|tables| Self::over(tables, folder))
+	}
+
+	/// The threads kept under `folder` in the repo `pds` is scoped to, which
+	/// has no partitions: every thread's documents are records of the one
+	/// collection.
+	///
+	/// ## Errors
+	///
+	/// As [`Self::new`].
+	pub fn of_pds(pds: Pds, folder: FwdPath) -> Result<Self> {
+		Self::over(TableDocStore::of_pds(pds), folder)
+	}
+
+	/// The threads in `tables`, indexed by a folder's threads and a thread's
+	/// posts by what they are about, what they are and where they were
+	/// brought from.
+	fn over(tables: TableDocStore, folder: FwdPath) -> Result<Self> {
+		let store = tables.tables();
+		if !store.supports(Capability::AtomicApply) {
+			bevybail!(
+				"a thread's store needs {}, which `{}` lacks: declare one that has them, ie `<FsStore path=\"..\" {{JsonTableStore}}/>` or `<SqliteStore path=\"..\"/>`",
+				Capability::AtomicApply,
+				store.describe()
+			);
 		}
+		if !store.supports(Capability::Indexes) {
+			warn_once!(
+				"the threads of `{}` are found by reading every row: it keeps no indexes",
+				store.describe()
+			);
+		}
+		fn field<T: LexiconDef>(field: &str) -> SmolStr {
+			format!("{}/{field}", T::DEF).into()
+		}
+		let tables = tables.with_indexes([
+			TableIndex::new(Self::BY_FOLDER, [field::<Thread>("folder")]),
+			TableIndex::new(Self::BY_SUBJECT, [field::<Post>("subject")]),
+			TableIndex::new(Self::BY_CONTENT, [
+				field::<Post>("content"),
+				field::<DocMeta>("authors/0"),
+			]),
+			TableIndex::new(Self::BY_ORIGIN, [field::<Post>("origin")]),
+		]);
 		Self {
-			root,
-			blobs: None,
+			documents: DocStore::new(tables.clone()),
+			tables,
 			folder,
 			load: MountThreadStore::DEFAULT_LOAD,
 			queued: default(),
@@ -113,6 +155,11 @@ impl ThreadStore {
 		}
 		.xok()
 	}
+
+	const BY_FOLDER: &str = "by_folder";
+	const BY_SUBJECT: &str = "by_subject";
+	const BY_CONTENT: &str = "by_content";
+	const BY_ORIGIN: &str = "by_origin";
 
 	/// Open windows on the newest `load` posts and read `load` more at a
 	/// time.
@@ -127,62 +174,71 @@ impl ThreadStore {
 
 	/// Write the bytes of posts' files to `blobs`.
 	pub fn with_blobs(mut self, blobs: BlobStore) -> Self {
-		self.blobs = Some(blobs);
+		self.tables = self.tables.with_blobs(DocBlobs::Store(blobs));
+		self.documents = DocStore::new(self.tables.clone());
 		self
+	}
+
+	/// The documents of every thread kept beside this folder's.
+	pub(super) fn documents(&self) -> &DocStore { &self.documents }
+
+	/// Whether a blob store keeps the bytes of posts' files.
+	pub fn keeps_blobs(&self) -> bool {
+		!matches!(self.tables.blobs(), DocBlobs::None)
 	}
 
 	/// The folder this store's threads are listed under.
 	pub fn folder(&self) -> &FwdPath { &self.folder }
 
-	/// The blob store the bytes of posts' files are written to, if any.
-	pub fn blobs(&self) -> Option<&BlobStore> { self.blobs.as_ref() }
-
 	/// Ensure the backing store exists, creating it if needed.
 	pub async fn try_create(&self) -> Result {
-		self.root.store_try_create().await
+		self.tables.tables().store_try_create().await
 	}
 
 	/// Whether the backing store exists, so a read writes nothing to find
 	/// out that it lists no thread.
 	pub async fn exists(&self) -> Result<bool> {
-		self.root.store_exists().await
+		self.tables.tables().store_exists().await
 	}
 
 	/// Which table store this is, for keying what is shared by every handle
 	/// onto it.
-	pub fn describe(&self) -> String { self.root.describe() }
+	pub fn describe(&self) -> String { self.tables.describe() }
 
 	/// Every thread listed in this folder, by id, never one of a nested
 	/// folder.
 	pub async fn threads(&self) -> Result<Vec<Thread>> {
 		let mut threads = Vec::new();
-		for id in self.listed(Scan::default()).await? {
-			if let Some(thread) = self.read_thread(id).await? {
-				threads.push(thread);
+		let mut cursor = None;
+		loop {
+			let page = self
+				.listed(IndexScan::default().with_cursor(cursor))
+				.await?;
+			threads.extend(page.rows);
+			cursor = page.cursor;
+			if cursor.is_none() {
+				return threads.xok();
 			}
 		}
-		threads.xok()
 	}
 
 	/// The newest thread listed in this folder, the one an entry
-	/// continues: one reverse scan of one index row.
+	/// continues: one row of the root partition.
 	pub async fn newest(&self) -> Result<Option<Thread>> {
-		match self
-			.listed(Scan::default().reverse().limit(1))
+		self.listed(IndexScan::default().reverse().limit(1))
 			.await?
-			.first()
-		{
-			Some(id) => self.read_thread(*id).await,
-			None => Ok(None),
-		}
+			.rows
+			.pop()
+			.xok()
 	}
 
 	/// The thread `id`, if this folder lists it.
 	pub async fn thread(&self, id: ThreadId) -> Result<Option<Thread>> {
-		match self.index().exists(self.index_key(id)).await? {
-			true => self.read_thread(id).await,
-			false => Ok(None),
-		}
+		self.read_thread(id)
+			.await?
+			.map(|document| document.thread)
+			.filter(|thread| thread.folder() == &self.folder)
+			.xok()
 	}
 
 	/// Every post of `thread` alone, by [`PostId`], its whole table, for a
@@ -190,20 +246,28 @@ impl ThreadStore {
 	/// included: a window reads only as far as it needs
 	/// ([`Self::open`]), and a branch's inherited posts are its parent's.
 	pub async fn posts(&self, thread: ThreadId) -> Result<Vec<LoadedPost>> {
-		let mut posts = self
-			.partition(thread)?
-			.table::<LoadedPost>()
-			.get_all()
-			.await?;
-		for post in &mut posts {
-			post.set_thread(thread);
-		}
-		posts.xok()
+		let scan = DocScan::beneath(ThreadPaths::posts(thread)?);
+		self.read_posts(scan, None)
+			.await?
+			.into_iter()
+			.map(|(post, _)| post)
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// The actors of `thread` alone.
 	pub async fn actors(&self, thread: ThreadId) -> Result<Vec<Actor>> {
-		self.partition(thread)?.table::<Actor>().get_all().await
+		let participants = self
+			.read_thread(thread)
+			.await?
+			.map(|document| document.participants)
+			.unwrap_or_default();
+		self.documents
+			.list_all(DocScan::beneath(ThreadPaths::actors(thread)?))
+			.await?
+			.iter()
+			.map(|document| Actor::of_document(document, &participants))
+			.collect()
 	}
 
 	/// Whether `post` is in `thread`'s history: its own, or for a branch its
@@ -219,12 +283,9 @@ impl ThreadStore {
 		post: PostId,
 	) -> Result<bool> {
 		for (id, until) in self.lineage(thread).await? {
+			let path = ThreadPaths::post(id, post)?;
 			if until.is_none_or(|until| post <= until)
-				&& self
-					.partition(id)?
-					.table::<LoadedPost>()
-					.exists(post)
-					.await?
+				&& self.documents.get::<()>(&path).await?.is_some()
 			{
 				return Ok(true);
 			}
@@ -247,13 +308,9 @@ impl ThreadStore {
 			if until.is_some_and(|until| id > until) {
 				continue;
 			}
-			if let Some(mut post) = self
-				.partition(partition)?
-				.table::<LoadedPost>()
-				.get(id)
-				.await?
-			{
-				post.set_thread(partition);
+			let path = ThreadPaths::post(partition, id)?;
+			if let Some(document) = self.documents.get(&path).await? {
+				let (post, _) = LoadedPost::of_document(document)?;
 				return post.xsome().xok();
 			}
 		}
@@ -274,29 +331,25 @@ impl ThreadStore {
 		count: usize,
 	) -> Result<ThreadRecords> {
 		let lineage = self.lineage(thread).await?;
-		let mut posts = Vec::new();
+		let mut posts = Vec::<ReadPost>::new();
 		// the root's segment is the oldest, so read from it forward
 		for (partition, until) in lineage.iter().rev() {
 			if posts.len() >= count {
 				break;
 			}
-			let mut scan = Scan::default().from(from);
+			let path = |id| ThreadPaths::post(*partition, id);
+			let mut scan = DocScan::beneath(ThreadPaths::posts(*partition)?)
+				.from(path(from)?);
 			if let Some(until) = until {
-				scan = scan.through(*until);
+				scan = scan.through(path(*until)?);
 			}
 			// a branch's own posts follow the point it left its parent at
-			if let Some(after) = posts.last().map(LoadedPost::id) {
-				scan = scan.after(after);
+			if let Some((after, _)) = posts.last() {
+				scan = scan.after(path(after.id())?);
 			}
-			let mut rows = self
-				.partition(*partition)?
-				.table::<LoadedPost>()
-				.scan_first(scan, count - posts.len())
-				.await?;
-			for post in &mut rows {
-				post.set_thread(*partition);
-			}
-			posts.append(&mut rows);
+			posts.append(
+				&mut self.read_posts(scan, Some(count - posts.len())).await?,
+			);
 		}
 		self.records_of(&lineage, posts, None).await
 	}
@@ -343,18 +396,18 @@ impl ThreadStore {
 		};
 		let mut posts = Vec::new();
 		for (partition, until) in self.lineage(thread).await? {
-			let table = self.partition(partition)?.table::<LoadedPost>();
 			let mut cursor = None;
 			while !enough(&posts) {
-				let page = table
-					.scan_index("by_origin", scan.clone().with_cursor(cursor))
+				let page = self
+					.find_posts(
+						partition,
+						Self::BY_ORIGIN,
+						scan.clone().with_cursor(cursor),
+					)
 					.await?;
-				for mut post in page.rows {
-					if until.is_none_or(|until| post.id() <= until) {
-						post.set_thread(partition);
-						posts.push(post);
-					}
-				}
+				posts.extend(page.rows.into_iter().filter(|post| {
+					until.is_none_or(|until| post.id() <= until)
+				}));
 				cursor = page.cursor;
 				if cursor.is_none() {
 					break;
@@ -383,32 +436,9 @@ impl ThreadStore {
 		for agent in agents {
 			let mut newest = None;
 			for (partition, until) in &lineage {
-				let mut scan = IndexScan::default()
-					.from([
-						Value::from(Compaction::DEF.as_str()),
-						Value::from(agent.as_str()),
-					])
-					.reverse()
-					.limit(1);
-				scan = match until {
-					Some(until) => scan.through([
-						Value::from(Compaction::DEF.as_str()),
-						Value::from(agent.as_str()),
-						Value::from(until.to_string()),
-					]),
-					None => scan.through([
-						Value::from(Compaction::DEF.as_str()),
-						Value::from(agent.as_str()),
-					]),
-				};
-				let page = self
-					.partition(*partition)?
-					.table::<LoadedPost>()
-					.scan_index("by_content", scan)
-					.await?;
-				if let Some(mut post) = page.rows.into_iter().next() {
-					post.set_thread(*partition);
-					newest = Some(post);
+				newest =
+					self.newest_compaction(*partition, *until, agent).await?;
+				if newest.is_some() {
 					break;
 				}
 			}
@@ -423,6 +453,41 @@ impl ThreadStore {
 			}
 		}
 		oldest.xok()
+	}
+
+	/// The newest compaction by `agent` in the thread `partition` alone, up
+	/// to the post `until`.
+	async fn newest_compaction(
+		&self,
+		partition: ThreadId,
+		until: Option<PostId>,
+		agent: &ActorId,
+	) -> Result<Option<LoadedPost>> {
+		let scan = IndexScan::default()
+			.eq([
+				Value::from(Compaction::DEF.as_str()),
+				Value::from(ThreadPaths::author(agent)),
+			])
+			.reverse()
+			.limit(1);
+		let mut cursor = None;
+		loop {
+			let page = self
+				.find_posts(
+					partition,
+					Self::BY_CONTENT,
+					scan.clone().with_cursor(cursor),
+				)
+				.await?;
+			let found = page
+				.rows
+				.into_iter()
+				.find(|post| until.is_none_or(|until| post.id() <= until));
+			cursor = page.cursor;
+			if found.is_some() || cursor.is_none() {
+				return found.xok();
+			}
+		}
 	}
 
 	/// The records a window opens `thread` with, as far back as `reach`:
@@ -467,7 +532,7 @@ impl ThreadStore {
 			true => self.seed_posts(&lineage).await?,
 			false => Vec::new(),
 		};
-		let floor = posts.last().map(LoadedPost::id);
+		let floor = posts.last().map(|(post, _)| post.id());
 		let mut run = Vec::new();
 		let mut more = true;
 		// every post after the compaction's subject
@@ -476,15 +541,15 @@ impl ThreadStore {
 				.posts_back(&lineage, None, floor.max(Some(stop)), None)
 				.await?;
 			run = after;
-			more = !run.iter().any(LoadedPost::is_word);
+			more = !run.iter().any(|(post, _)| post.is_word());
 		}
 		// the newest `count`, then older runs of as many until one is said
 		while more {
-			let before = run.first().map(LoadedPost::id);
+			let before = run.first().map(|(post, _)| post.id());
 			let (mut older, has_more) =
 				self.posts_back(&lineage, before, floor, count).await?;
 			more = has_more;
-			let said = older.iter().any(LoadedPost::is_word);
+			let said = older.iter().any(|(post, _)| post.is_word());
 			older.append(&mut run);
 			run = older;
 			if said {
@@ -493,7 +558,9 @@ impl ThreadStore {
 		}
 		// a compacting run leaves the posts its compaction covers unread
 		let more = more || (stop.is_some() && stop > floor);
-		let run_start = more.then(|| run.first().map(LoadedPost::id)).flatten();
+		let run_start = more
+			.then(|| run.first().map(|(post, _)| post.id()))
+			.flatten();
 		posts.append(&mut run);
 		let mut records = self.records_of(&lineage, posts, run_start).await?;
 		records.set_seed(self.lineage_seed(&lineage).await?);
@@ -532,8 +599,9 @@ impl ThreadStore {
 		let (posts, more) = self
 			.posts_back(&lineage, Some(start), floor, Some(self.load))
 			.await?;
-		let run_start =
-			more.then(|| posts.first().map(LoadedPost::id)).flatten();
+		let run_start = more
+			.then(|| posts.first().map(|(post, _)| post.id()))
+			.flatten();
 		self.records_of(&lineage, posts, run_start).await
 	}
 
@@ -580,7 +648,7 @@ impl ThreadStore {
 		before: Option<PostId>,
 		floor: Option<PostId>,
 		count: Option<usize>,
-	) -> Result<(Vec<LoadedPost>, bool)> {
+	) -> Result<(Vec<ReadPost>, bool)> {
 		// one past the count says whether more are left
 		let wanted = count.map(|count| count + 1);
 		let mut found = Vec::new();
@@ -601,24 +669,17 @@ impl ThreadStore {
 			if floor.zip(end).is_some_and(|(floor, end)| floor >= end) {
 				continue;
 			}
-			let mut scan = Scan::default().reverse();
+			let path = |post| ThreadPaths::post(*id, post);
+			let mut scan = DocScan::beneath(ThreadPaths::posts(*id)?).reverse();
 			scan = match (end, inclusive) {
-				(Some(end), true) => scan.through(end),
-				(Some(end), false) => scan.before(end),
+				(Some(end), true) => scan.through(path(end)?),
+				(Some(end), false) => scan.before(path(end)?),
 				(None, _) => scan,
 			};
 			if let Some(floor) = floor {
-				scan = scan.after(floor);
+				scan = scan.after(path(floor)?);
 			}
-			let table = self.partition(*id)?.table::<LoadedPost>();
-			let mut rows = match remaining {
-				Some(remaining) => table.scan_first(scan, remaining).await?,
-				None => table.scan_all(scan).await?,
-			};
-			for post in &mut rows {
-				post.set_thread(*id);
-			}
-			found.append(&mut rows);
+			found.append(&mut self.read_posts(scan, remaining).await?);
 		}
 		let more = wanted.is_some_and(|wanted| found.len() >= wanted);
 		if let Some(count) = count {
@@ -640,7 +701,7 @@ impl ThreadStore {
 		let seed = self
 			.read_thread(*root)
 			.await?
-			.and_then(|thread| thread.seed());
+			.and_then(|document| document.thread.seed());
 		seed.map(|seed| until.map_or(seed, |until| until.min(seed)))
 			.xok()
 	}
@@ -650,22 +711,16 @@ impl ThreadStore {
 	async fn seed_posts(
 		&self,
 		lineage: &[(ThreadId, Option<PostId>)],
-	) -> Result<Vec<LoadedPost>> {
+	) -> Result<Vec<ReadPost>> {
 		let Some((root, _)) = lineage.last() else {
 			return Ok(Vec::new());
 		};
 		let Some(through) = self.lineage_seed(lineage).await? else {
 			return Ok(Vec::new());
 		};
-		let mut posts = self
-			.partition(*root)?
-			.table::<LoadedPost>()
-			.scan_all(Scan::default().through(through))
-			.await?;
-		for post in &mut posts {
-			post.set_thread(*root);
-		}
-		posts.xok()
+		let scan = DocScan::beneath(ThreadPaths::posts(*root)?)
+			.through(ThreadPaths::post(*root, through)?);
+		self.read_posts(scan, None).await
 	}
 
 	/// Records holding `posts`, read along `lineage`, with the actors that
@@ -675,87 +730,165 @@ impl ThreadStore {
 	async fn records_of(
 		&self,
 		lineage: &[(ThreadId, Option<PostId>)],
-		posts: Vec<LoadedPost>,
+		posts: Vec<ReadPost>,
 		run_start: Option<PostId>,
 	) -> Result<ThreadRecords> {
 		let mut records = ThreadRecords::new();
 		for (id, _) in lineage {
-			let held = posts
+			let authors = posts
 				.iter()
+				.map(|(post, _)| post)
 				.filter(|post| post.thread() == *id)
-				.collect::<Vec<_>>();
-			let (Some(first), Some(last)) = (held.first(), held.last()) else {
+				.map(LoadedPost::author)
+				.filter(|author| records.actor(author).is_err())
+				.collect::<HashSet<_>>();
+			if authors.is_empty() {
 				continue;
-			};
-			let partition = self.partition(*id)?;
-			for post in &held {
-				if records.actor(post.author()).is_err()
-					&& let Some(actor) = partition
-						.table::<Actor>()
-						.get(post.author().clone())
-						.await?
-				{
-					records.insert_actor(actor);
+			}
+			let participants = self
+				.read_thread(*id)
+				.await?
+				.map(|document| document.participants)
+				.unwrap_or_default();
+			let mut actors = Vec::new();
+			for author in authors {
+				let path = ThreadPaths::actor(*id, author)?;
+				if let Some(document) = self.documents.get(&path).await? {
+					actors.push(Actor::of_document(&document, &participants)?);
 				}
 			}
-			let ids = held.iter().map(|post| post.id()).collect::<HashSet<_>>();
-			for meta in partition
-				.table::<ResponseMeta>()
-				.scan_all(Scan::default().from(first.id()).through(last.id()))
-				.await?
-				.into_iter()
-				.filter(|meta| ids.contains(&meta.post_id))
-			{
-				records.set_meta(meta);
+			// in the order they joined, whichever was read first
+			actors.sort_by_key(|actor| participants.position(actor.id()));
+			for actor in actors {
+				records.insert_actor(actor);
 			}
 		}
-		for post in posts {
+		for (post, meta) in posts {
 			records.upsert_post(post);
+			if let Some(meta) = meta {
+				records.set_meta(meta);
+			}
 		}
 		records.set_run_start(run_start);
 		records.xok()
 	}
 
-	/// Create `flush`'s thread: its actors, posts, metadata and thread row
-	/// in its partition, the thread row last, then its index row, so a listed
-	/// thread is whole. A thread id another thread already took is minted
+	/// The posts `scan` holds, `count` of them at most, each with what is
+	/// known of the response it came in.
+	async fn read_posts(
+		&self,
+		mut scan: DocScan,
+		count: Option<usize>,
+	) -> Result<Vec<ReadPost>> {
+		let mut posts = Vec::new();
+		loop {
+			scan.limit = count.map(|count| count - posts.len());
+			if scan.limit == Some(0) {
+				return posts.xok();
+			}
+			let page = self.documents.list(scan.clone()).await?;
+			for document in page.rows {
+				posts.push(LoadedPost::of_document(document)?);
+			}
+			match page.cursor {
+				Some(cursor) => scan.cursor = Some(cursor),
+				None => return posts.xok(),
+			}
+		}
+	}
+
+	/// One page of the posts of the thread `partition` alone that `index`
+	/// holds within `scan`.
+	async fn find_posts(
+		&self,
+		partition: ThreadId,
+		index: &str,
+		scan: IndexScan,
+	) -> Result<TablePage<LoadedPost>> {
+		let find =
+			DocFind::new(ThreadPaths::posts(partition)?, index).with_scan(scan);
+		self.documents.find(find).await?.try_map(|document| {
+			LoadedPost::of_document(document).map(|(post, _)| post)
+		})
+	}
+
+	/// Create `flush`'s thread: its actors, posts and index in its partition,
+	/// the index last, then the root's copy of it, so a listed thread is
+	/// whole. A thread id another thread already took is minted
 	/// again, renaming the thread of `flush`'s posts.
 	#[cfg(any(test, feature = "action"))]
 	pub(crate) async fn create(&self, flush: &mut ThreadFlush) -> Result {
-		while self
-			.partition(flush.thread.id())?
-			.table::<Thread>()
-			.exists(flush.thread.id())
-			.await?
-		{
+		while self.read_thread(flush.thread.id()).await?.is_some() {
 			flush.remint();
 		}
-		let id = flush.thread.id();
-		let partition = self.partition(id)?;
-		let mut writes = flush.writes(&partition)?;
-		writes.push(
-			partition
-				.table::<Thread>()
-				.put_write(flush.thread.clone(), Precondition::Absent)?,
-		);
+		flush.thread.set_folder(self.folder.clone());
+		let mut index = ThreadDocument {
+			thread: flush.thread.clone(),
+			participants: default(),
+		};
+		for actor in &flush.actors {
+			index.participants.insert(actor);
+		}
+		let mut record = DocumentRecord::default();
+		index.write(&mut record)?;
+		let mut writes = flush.writes()?;
+		writes.push(DocWrite::set(
+			ThreadPaths::index(flush.thread.id())?,
+			record,
+			Precondition::Absent,
+		));
 		self.write_blobs(&flush.posts).await?;
-		Self::apply(&partition, writes).await?;
-		self.index()
-			.put(ThreadIndex {
-				key: self.index_key(id),
-				thread: id,
-			})
-			.await?;
-		Ok(())
+		self.apply(flush, writes).await
 	}
 
 	/// Write `flush` into its thread's partition as one atomic batch, its
-	/// bytes first.
+	/// bytes first: its posts, and each actor new or changed, listed among
+	/// the thread's [`Participants`] with them. Metadata landing after its
+	/// post was written is then set on it.
 	async fn write(&self, flush: &ThreadFlush) -> Result {
-		let partition = self.partition(flush.thread.id())?;
-		let writes = flush.writes(&partition)?;
 		self.write_blobs(&flush.posts).await?;
-		Self::apply(&partition, writes).await
+		ConflictRetry::default()
+			.run(|| async {
+				let mut writes = flush.writes()?;
+				if !flush.actors.is_empty() {
+					writes.push(self.list_actors(flush).await?);
+				}
+				self.apply(flush, writes).await
+			})
+			.await?;
+		for meta in flush.late_metas() {
+			self.documents
+				.edit(
+					&ThreadPaths::post(flush.thread.id(), meta.post_id)?,
+					|record| record.insert(meta),
+				)
+				.await?;
+		}
+		OK
+	}
+
+	/// The write listing `flush`'s actors among its thread's participants,
+	/// refused where another writer listed one since.
+	async fn list_actors(&self, flush: &ThreadFlush) -> Result<DocWrite> {
+		let path = ThreadPaths::index(flush.thread.id())?;
+		let document = self
+			.documents
+			.get::<Option<Participants>>(&path)
+			.await?
+			.ok_or_else(|| {
+				bevyhow!("the store holds no thread {}", flush.thread.id())
+			})?;
+		let mut participants = document.value().clone().unwrap_or_default();
+		for actor in &flush.actors {
+			participants.insert(actor);
+		}
+		let cid = document.cid().clone();
+		DocWrite::set(
+			path,
+			document.into_record().with(&participants)?,
+			Precondition::Matches(cid),
+		)
+		.xok()
 	}
 
 	/// Write every queued flush, oldest first, one task at a time, each
@@ -854,41 +987,25 @@ impl ThreadStore {
 		});
 	}
 
-	/// The partition of `thread`.
-	pub(super) fn partition(&self, thread: ThreadId) -> Result<TableStore> {
-		self.root.partition(thread.to_string())
+	/// A page of the threads this folder lists, within `scan`'s paging.
+	async fn listed(&self, scan: IndexScan) -> Result<TablePage<Thread>> {
+		let find = DocFind::new(default(), Self::BY_FOLDER)
+			.with_scan(scan.eq([self.folder.as_str()]));
+		self.documents.find(find).await?.try_map(|document| {
+			ThreadDocument::of(document).map(|document| document.thread)
+		})
 	}
 
-	/// The folder index, in the root partition.
-	fn index(&self) -> Table<ThreadIndex> { self.root.table() }
-
-	/// The key listing `thread` in this folder, `{folder}//{thread}`: a
-	/// folder never holds an empty segment, so no param spells the `//`.
-	fn index_key(&self, thread: ThreadId) -> TableKey {
-		format!("{}//{thread}", self.folder).into()
-	}
-
-	/// The ids this folder lists within `scan`'s paging, its bounds the
-	/// folder's own rows.
-	async fn listed(&self, scan: Scan) -> Result<Vec<ThreadId>> {
-		// `0` is the byte after `/`, so the range holds `{folder}//..` alone
-		let scan = scan
-			.from(format!("{}//", self.folder))
-			.before(format!("{}/0", self.folder));
-		let limited = scan.limit.is_some();
-		let rows = match limited {
-			true => self.index().scan(scan).await?.rows,
-			false => self.index().scan_all(scan).await?,
-		};
-		rows.into_iter()
-			.map(|row| row.thread)
-			.collect::<Vec<_>>()
-			.xok()
-	}
-
-	/// The thread row of `id`'s partition, listed or not.
-	async fn read_thread(&self, id: ThreadId) -> Result<Option<Thread>> {
-		self.partition(id)?.table::<Thread>().get(id).await
+	/// The document of the thread `id`, listed or not.
+	async fn read_thread(
+		&self,
+		id: ThreadId,
+	) -> Result<Option<ThreadDocument>> {
+		self.documents
+			.get(&ThreadPaths::index(id)?)
+			.await?
+			.map(ThreadDocument::of)
+			.transpose()
 	}
 
 	/// Write the bytes of each file a post holds in memory to `blobs/<cid>`,
@@ -896,74 +1013,88 @@ impl ThreadStore {
 	/// blob store the bytes stay in memory on the window. Nothing removes a
 	/// blob: a post edited or deleted keeps its file, as it keeps its row.
 	pub(super) async fn write_blobs(&self, posts: &[LoadedPost]) -> Result {
-		let Some(blobs) = &self.blobs else {
-			return Ok(());
-		};
+		if matches!(self.tables.blobs(), DocBlobs::None) {
+			return OK;
+		}
 		for post in posts {
 			for file in post.files() {
 				let Some(bytes) = post.file_bytes(file.index()) else {
 					continue;
 				};
-				let path = Self::blob_path(file.blob());
-				if !blobs.exists(&path).await? {
-					blobs.insert(&path, bytes.clone()).await?;
-				}
+				self.tables
+					.blobs()
+					.insert(SpilledBlob {
+						blob: file.blob().clone(),
+						bytes: bytes.to_vec(),
+					})
+					.await?;
 			}
 		}
-		Ok(())
+		OK
 	}
 
 	/// Read the bytes of `blob` from the blob store.
 	pub async fn read_blob(&self, blob: &BlobRef) -> Result<Bytes> {
-		match &self.blobs {
-			Some(blobs) => blobs.get(&Self::blob_path(blob)).await,
-			None => bevybail!("no blob store holds the bytes of {}", blob.cid),
-		}
-	}
-
-	/// Where the bytes of `blob` live, as a PDS keeps them.
-	fn blob_path(blob: &BlobRef) -> FwdPath {
-		fwd_path!("blobs").join(&(&blob.cid).into())
+		self.tables.blobs().get(blob).await
 	}
 
 	/// Apply `writes` as one batch, in chunks only past the backend's limit.
-	/// A post already written, its stored cid its own, is a retry of an
+	/// A post of `flush` stored already as it is here is a retry of an
 	/// earlier flush and dropped; any other conflict is raised.
 	async fn apply(
-		partition: &TableStore,
-		mut writes: Vec<TableWrite>,
+		&self,
+		flush: &ThreadFlush,
+		mut writes: Vec<DocWrite>,
 	) -> Result {
 		loop {
-			let Err(err) = partition.apply(writes.clone()).await else {
-				return Ok(());
+			let Err(err) = self.documents.apply(writes.clone()).await else {
+				return OK;
 			};
 			match TableError::of(&err) {
 				Some(TableError::Limit { limit, .. }) if *limit > 0 => {
 					let limit = *limit;
 					for chunk in writes.chunks(limit) {
-						Box::pin(Self::apply(partition, chunk.to_vec()))
-							.await?;
+						Box::pin(self.apply(flush, chunk.to_vec())).await?;
 					}
-					return Ok(());
+					return OK;
 				}
-				Some(TableError::Conflict {
-					key,
-					found: Some(found),
-					..
-				}) => {
-					let written = writes.iter().position(|write| {
-						matches!(write, TableWrite::Put { row, .. }
-							if row.key() == key && row.cid() == found)
-					});
-					match written {
-						Some(index) => {
-							writes.remove(index);
-						}
-						None => return Err(err),
-					}
+				Some(TableError::Conflict { key, .. }) => {
+					let Some(index) = writes.iter().position(|write| {
+						write.path().as_str() == key.as_str()
+					}) else {
+						return Err(err);
+					};
+					match self.is_written(flush, writes[index].path()).await? {
+						true => writes.remove(index),
+						false => return Err(err),
+					};
 				}
 				_ => return Err(err),
 			}
+		}
+	}
+
+	/// Whether the document at `path` is a post of `flush` stored as it is
+	/// there, whatever of its response was learned since.
+	async fn is_written(
+		&self,
+		flush: &ThreadFlush,
+		path: &FwdPath,
+	) -> Result<bool> {
+		if !flush
+			.posts
+			.iter()
+			.any(|post| path.as_str().ends_with(&format!("/{}", post.id())))
+		{
+			return false.xok();
+		}
+		let Some(document) = self.documents.get(path).await? else {
+			return false.xok();
+		};
+		let (stored, _) = LoadedPost::of_document(document)?;
+		match flush.posts.iter().find(|post| post.id() == stored.id()) {
+			Some(post) => stored.is_stored_as(post),
+			None => false.xok(),
 		}
 	}
 
@@ -979,13 +1110,16 @@ impl ThreadStore {
 			if lineage.iter().any(|(id, _)| *id == point.thread()) {
 				bevybail!("thread {} branches in a cycle", thread.id());
 			}
-			let parent =
-				self.read_thread(point.thread()).await?.ok_or_else(|| {
+			let parent = self
+				.read_thread(point.thread())
+				.await?
+				.ok_or_else(|| {
 					bevyhow!(
 						"thread {} branches from {point}, whose thread the store lacks",
 						thread.id(),
 					)
-				})?;
+				})?
+				.thread;
 			lineage.push((parent.id(), Some(point.post())));
 			branch = parent.branch_of().cloned();
 		}
@@ -1028,29 +1162,6 @@ impl ThreadStore {
 			&mut SyncedRecords::default(),
 		))
 		.await
-	}
-}
-
-/// A row of the folder index: the thread `{folder}//{thread}` lists.
-#[derive(Clone, Serialize, Deserialize, TypePath)]
-struct ThreadIndex {
-	#[serde(skip, default = "ThreadIndex::unkeyed")]
-	key: TableKey,
-	thread: ThreadId,
-}
-
-impl ThreadIndex {
-	/// The key before [`TableStoreRow::from_row`] sets it.
-	fn unkeyed() -> TableKey { TableKey::from("") }
-}
-
-impl TableStoreRow for ThreadIndex {
-	fn table_name() -> SmolStr { "thread_index".into() }
-	fn key(&self) -> TableKey { self.key.clone() }
-	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
-		let mut index = row.into_serde::<Self>()?;
-		index.key = key.clone();
-		index.xok()
 	}
 }
 
@@ -1216,7 +1327,7 @@ impl ThreadFlush {
 		})
 	}
 
-	/// Leave out each actor and meta `newer` writes, a row written over
+	/// Leave out each actor and meta `newer` writes, each written over
 	/// rather than once.
 	fn leave_out(&mut self, newer: &Self) {
 		self.actors.retain(|actor| {
@@ -1243,23 +1354,34 @@ impl ThreadFlush {
 		}
 	}
 
-	/// The writes into `partition`: each actor put, each post absent, each
-	/// meta put, since a response's usage may land after its post.
-	fn writes(&self, partition: &TableStore) -> Result<Vec<TableWrite>> {
-		let actors = partition.table::<Actor>();
-		let posts = partition.table::<LoadedPost>();
-		let metas = partition.table::<ResponseMeta>();
+	/// The writes of its actors, each over any there, and of its posts,
+	/// each the first, with what is known of the response it came in.
+	fn writes(&self) -> Result<Vec<DocWrite>> {
+		let thread = self.thread.id();
 		let mut writes = Vec::new();
 		for actor in &self.actors {
-			writes.push(actors.put_write(actor.clone(), Precondition::Any)?);
+			writes.push(DocWrite::set(
+				ThreadPaths::actor(thread, actor.id())?,
+				actor.to_record()?,
+				Precondition::Any,
+			));
 		}
 		for post in &self.posts {
-			writes.push(posts.put_write(post.clone(), Precondition::Absent)?);
-		}
-		for meta in &self.metas {
-			writes.push(metas.put_write(meta.clone(), Precondition::Any)?);
+			let meta = self.metas.iter().find(|meta| meta.post_id == post.id());
+			writes.push(DocWrite::set(
+				ThreadPaths::post(thread, post.id())?,
+				post.to_record(meta)?,
+				Precondition::Absent,
+			));
 		}
 		writes.xok()
+	}
+
+	/// The metadata of posts an earlier flush wrote.
+	fn late_metas(&self) -> impl Iterator<Item = &ResponseMeta> {
+		self.metas.iter().filter(|meta| {
+			!self.posts.iter().any(|post| post.id() == meta.post_id)
+		})
 	}
 }
 
@@ -1328,12 +1450,17 @@ pub(crate) mod thread_store_test {
 		store.append(thread, &records).await.unwrap();
 	}
 
-	/// Exercises a [`ThreadStore`] over `table`: folders, ordering,
-	/// actors and metadata per thread, branches, two writers on one thread,
-	/// a retried flush and an orphan.
+	/// [`run_over`] each folder of `table`.
 	pub async fn run(table: TableStore) {
-		let store =
-			ThreadStore::new(table.clone(), fwd_path!("threads/a")).unwrap();
+		run_over(|folder| ThreadStore::new(table.clone(), folder).unwrap())
+			.await;
+	}
+
+	/// Exercises the [`ThreadStore`] of each folder `open` answers over one
+	/// backend: folders, ordering, actors and metadata per thread, branches,
+	/// two writers on one thread, a retried flush and an orphan.
+	async fn run_over(open: impl Fn(FwdPath) -> ThreadStore) {
+		let store = open(fwd_path!("threads/a"));
 		store.try_create().await.unwrap();
 		let actor = Actor::user();
 		let actor_id = actor.id().clone();
@@ -1357,13 +1484,9 @@ pub(crate) mod thread_store_test {
 		// folder's, though they share its name as a prefix
 		for folder in ["threads/a/nested", "threads/ab"] {
 			let other = Thread::new(folder);
-			create(
-				&ThreadStore::new(table.clone(), FwdPath::new(folder).unwrap())
-					.unwrap(),
-				&other,
-				&actor,
-				vec![post(&actor_id, other.id(), folder)],
-			)
+			create(&open(FwdPath::new(folder).unwrap()), &other, &actor, vec![
+				post(&actor_id, other.id(), folder),
+			])
 			.await;
 		}
 		store
@@ -1387,13 +1510,7 @@ pub(crate) mod thread_store_test {
 		)])
 		.await;
 		let nested = Thread::new("Nested and newest");
-		create(
-			&ThreadStore::new(table.clone(), fwd_path!("threads/a/z")).unwrap(),
-			&nested,
-			&actor,
-			vec![],
-		)
-		.await;
+		create(&open(fwd_path!("threads/a/z")), &nested, &actor, vec![]).await;
 		store
 			.newest()
 			.await
@@ -1427,6 +1544,19 @@ pub(crate) mod thread_store_test {
 			.meta(posts[2].id())
 			.xpect_eq(Some(&meta));
 
+		// and rides on it, so a post read alone answers its own
+		store
+			.documents()
+			.get::<ResponseMeta>(
+				&ThreadPaths::post(thread.id(), posts[2].id()).unwrap(),
+			)
+			.await
+			.unwrap()
+			.unwrap()
+			.response_id
+			.clone()
+			.xpect_eq("resp_1");
+
 		// a branch of the second post holds the parent's history up to it,
 		// then its own, and a sibling branch of that post is independent
 		let point = PostRef::new(thread.id(), posts[1].id());
@@ -1447,8 +1577,7 @@ pub(crate) mod thread_store_test {
 
 		// two stores on one folder, as two runtimes, each write rows of
 		// their own and never erase the other's
-		let other =
-			ThreadStore::new(table.clone(), fwd_path!("threads/a")).unwrap();
+		let other = open(fwd_path!("threads/a"));
 		let (mine, theirs) = (
 			post(&actor_id, thread.id(), "mine"),
 			post(&actor_id, thread.id(), "theirs"),
@@ -1458,14 +1587,44 @@ pub(crate) mod thread_store_test {
 		texts(&store.posts(thread.id()).await.unwrap())
 			.xpect_eq(vec!["post 0", "post 1", "post 2", "mine", "theirs"]);
 
+		// whoever first speaks is listed among the participants with it
+		let guest = Actor::new("Guest", ActorKind::Agent).unwrap();
+		let mut records = ThreadRecords::new();
+		records.insert_actor(guest.clone());
+		let said = post(guest.id(), thread.id(), "hello");
+		records.upsert_post(said.clone());
+		store.append(&thread, &records).await.unwrap();
+		store
+			.actors(thread.id())
+			.await
+			.unwrap()
+			.iter()
+			.map(|actor| (actor.id().clone(), actor.kind()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				(guest.id().clone(), ActorKind::Agent),
+				(actor_id.clone(), ActorKind::User),
+			]);
+		// and the document they are listed in keeps its name
+		store
+			.thread(thread.id())
+			.await
+			.unwrap()
+			.unwrap()
+			.name()
+			.xpect_eq("Conformance");
+		store
+			.documents()
+			.remove(&ThreadPaths::post(thread.id(), said.id()).unwrap())
+			.await
+			.unwrap();
+
 		// a flush retried after it landed writes nothing twice
 		append(&store, &thread, vec![mine.clone()]).await;
 		store.posts(thread.id()).await.unwrap().len().xpect_eq(5);
 		// another post at that id is a conflict, raised
 		let mut forged = post(&actor_id, thread.id(), "forged");
-		forged = LoadedPost::from_row(&mine.key(), forged.into_row().unwrap())
-			.unwrap();
-		forged.set_thread(thread.id());
+		forged = forged.with_id(mine.id());
 		let mut records = ThreadRecords::new();
 		records.upsert_post(forged);
 		store
@@ -1521,15 +1680,19 @@ pub(crate) mod thread_store_test {
 		]);
 		posts.len().xpect_eq(6);
 
-		// a partition whose index row never landed is an orphan no read lists
+		// a thread the root never listed is an orphan no listing holds
 		let orphan = Thread::new("Orphan");
-		let partition = table.partition(orphan.id().to_string()).unwrap();
-		partition
-			.table::<Thread>()
-			.put(orphan.clone())
+		create(&store, &orphan, &actor, Vec::new()).await;
+		store
+			.tables
+			.tables()
+			.remove(
+				DocumentRecord::COLLECTION.as_str(),
+				format!("{}:index", orphan.id()),
+				Precondition::Any,
+			)
 			.await
 			.unwrap();
-		store.thread(orphan.id()).await.unwrap().xpect_none();
 		store
 			.threads()
 			.await
@@ -1537,6 +1700,14 @@ pub(crate) mod thread_store_test {
 			.iter()
 			.any(|thread| thread.id() == orphan.id())
 			.xpect_false();
+	}
+
+	/// A repo keeps no indexes and no partitions, and passes all the same.
+	#[beet_core::test]
+	async fn pds() {
+		let pds = Pds::temp();
+		run_over(|folder| ThreadStore::of_pds(pds.clone(), folder).unwrap())
+			.await;
 	}
 
 	#[beet_core::test]
@@ -1629,6 +1800,70 @@ pub(crate) mod thread_store_test {
 				.to_vec()
 				.xpect_eq(vec![1, 2, 3]);
 		}
+	}
+
+	/// A post too long for its row reads back whole from its blob, whatever
+	/// its type, and one with nowhere to put it is refused, saying so.
+	#[beet_core::test]
+	async fn a_long_post_spills() {
+		let blobs = BlobStore::temp();
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let thread = Thread::new("Long");
+		let long = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
+		let posts = || vec![post(&ActorId::USER, thread.id(), &long)];
+		store
+			.store_thread(&thread, vec![Actor::user()], posts())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no blob store is declared");
+		let store = store.with_blobs(blobs.clone());
+		store
+			.store_thread(&thread, vec![Actor::user()], posts())
+			.await
+			.unwrap();
+		blobs.get_all().await.unwrap().len().xpect_eq(1);
+		texts(&store.posts(thread.id()).await.unwrap()).xpect_eq(vec![long]);
+	}
+
+	/// Listing a folder's threads and a thread's actors reads no blob, and
+	/// opening one reads its long posts' and no attachment's.
+	#[beet_core::test]
+	async fn a_listing_reads_no_blob() {
+		let counted = CountingBlobStore::new(InMemoryBlobStore::new());
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap()
+		.with_blobs(BlobStore::new(counted.clone()));
+		let thread = Thread::new("Photos");
+		let long = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
+		let photo = AgentPost::new_media(
+			ActorId::USER,
+			thread.id(),
+			MediaType::Png,
+			vec![1, 2, 3],
+			None,
+			PostStatus::Completed,
+		);
+		let posts = vec![post(&ActorId::USER, thread.id(), &long), photo];
+		store
+			.store_thread(&thread, vec![Actor::user()], posts)
+			.await
+			.unwrap();
+		let reads = || counted.calls(BlobOp::Get);
+		let before = reads();
+		store.threads().await.unwrap().len().xpect_eq(1);
+		store.newest().await.unwrap().xpect_some();
+		store.actors(thread.id()).await.unwrap();
+		let newest = |count| Reach::Newest { count, seed: false };
+		store.open(&thread, newest(1)).await.unwrap();
+		(reads() - before).xpect_eq(1);
 	}
 
 	/// A store of `load` over memory, and `count` text posts by the user.
@@ -1854,7 +2089,13 @@ pub(crate) mod thread_store_test {
 				.await
 		}
 
-		faulty.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
+		// a post alone is one put, and one with its author a batch
+		let set_fault = |fault: Option<TableFault>| {
+			for op in [TableOp::Put, TableOp::Apply] {
+				faulty.set_fault(op, fault);
+			}
+		};
+		set_fault(Some(TableFault::Unavailable));
 		say(&mut app, "one");
 		// written on a worker thread, whose turn a busy machine may hold back
 		let started = Instant::now();
@@ -1869,7 +2110,7 @@ pub(crate) mod thread_store_test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("unavailable");
-		faulty.set_fault(TableOp::Apply, None);
+		set_fault(None);
 		say(&mut app, "two");
 		flush(&mut app, window).await.unwrap();
 		let store = app.world().get::<ThreadStore>(window).unwrap().clone();

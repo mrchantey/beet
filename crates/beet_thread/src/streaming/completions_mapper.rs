@@ -161,6 +161,12 @@ pub fn post_to_completions_message(
 		| AgentPost::ReasoningSummary(view) => {
 			build_text_message(&post, view.text(), kind, is_self)
 		}
+		AgentPost::Document(_) => build_text_message(
+			&post,
+			&blobs.document_text(post.post),
+			kind,
+			is_self,
+		),
 		AgentPost::Deleted(_) => {
 			bevybail!("the deleted post {} is no model input", post.post.id())
 		}
