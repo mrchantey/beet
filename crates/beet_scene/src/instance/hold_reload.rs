@@ -29,18 +29,6 @@ pub struct HoldReload;
 pub(crate) struct HeldReload(Arc<InstancePrefab>);
 
 impl HoldReload {
-	/// Whether the instance at `site` is at or beneath a hold.
-	fn holds(world: &World, site: Entity) -> bool {
-		let mut next = Some(site);
-		while let Some(entity) = next {
-			if world.get::<Self>(entity).is_some() {
-				return true;
-			}
-			next = world.get::<ChildOf>(entity).map(ChildOf::parent);
-		}
-		false
-	}
-
 	/// Keep `prefab` for the instance at `site` until its hold is removed,
 	/// answering whether there is one, else the caller reloads it now.
 	pub(crate) fn defer(
@@ -48,7 +36,7 @@ impl HoldReload {
 		site: Entity,
 		prefab: &Arc<InstancePrefab>,
 	) -> bool {
-		let held = Self::holds(world, site);
+		let held = hierarchy_ext::is_beneath::<Self>(world, site);
 		if held && let Ok(mut site) = world.get_entity_mut(site) {
 			site.insert(HeldReload(prefab.clone()));
 		}
@@ -89,7 +77,7 @@ pub(crate) fn release_held_reloads(
 		};
 		for site in entity.iter_descendants_inclusive() {
 			if world.get::<HeldReload>(site).is_none()
-				|| HoldReload::holds(world, site)
+				|| hierarchy_ext::is_beneath::<HoldReload>(world, site)
 			{
 				continue;
 			}
