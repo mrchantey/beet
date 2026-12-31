@@ -57,8 +57,20 @@ impl RouteTree {
 	/// route it means rather than not found: the one taking the rest of it
 	/// after a `--` ([`before_tail`](Self::before_tail)), else the one it most
 	/// plausibly misspells ([`closest`](Self::closest)), so `serv` answers `did
-	/// you mean serve?`.
-	pub(crate) fn unreachable(&self, path: &[SmolStr]) -> Option<HttpError> {
+	/// you mean serve?`. One that [`asks_help`](RouteTree::serves_help) of a
+	/// tree serving none is told so, whatever its path.
+	pub(crate) fn unreachable(
+		&self,
+		path: &[SmolStr],
+		asks_help: bool,
+	) -> Option<HttpError> {
+		if asks_help && !self.serves_help() {
+			return HttpError::bad_request(format!(
+				"unknown param `--help`\n{}\n",
+				ActionNode::NO_HELP
+			))
+			.xsome();
+		}
 		if let Some(node) = self.before_tail(path) {
 			let route = node.path.annotated_path();
 			return HttpError::bad_request(format!(
@@ -276,10 +288,10 @@ mod test {
 	async fn names_the_tail_a_positional_belongs_in() {
 		let mut world = router_world();
 		let root = world
-			.spawn((CliServer::default(), children![(Router, children![(
-				PathPartial::new("exec"),
-				Exec,
-			)])]))
+			.spawn((CliServer::default(), children![(
+				(Router, HelpHandler::default()),
+				children![(PathPartial::new("exec"), Exec)]
+			)]))
 			.flush();
 		let response = send(&mut world, root, "exec ./app.wasm").await;
 		response.status().xpect_eq(StatusCode::BAD_REQUEST);
