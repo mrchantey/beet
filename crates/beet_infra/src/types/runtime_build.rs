@@ -188,10 +188,18 @@ impl RuntimeBuild {
 					let cargo = self.native(platform, &runtime.features);
 					cargo.run().await?;
 					fs_ext::create_dir_all(&dir)?;
-					let main = dir.join(platform.files()[0]);
+					let main = dir.join(Platform::MAIN);
 					fs_ext::copy(cargo.exe_path(), &main)?;
-					runtime.check_budget(fs_ext::read(&main)?.len())?;
-					built.push(format!("{}: {main}", runtime.folder()));
+					let binary = fs_ext::read(&main)?;
+					runtime.check_budget(binary.len())?;
+					let archive = self.archive(&binary)?;
+					built.push(format!(
+						"{}: {main}, {} MiB, {} MiB to download",
+						runtime.folder(),
+						binary.len() / (1024 * 1024),
+						archive.len() / (1024 * 1024)
+					));
+					fs_ext::write(dir.join(Platform::ARCHIVE), archive)?;
 				}
 				platform => bevybail!(
 					"the runtime `{}` runs on `{platform}`, which nothing here \
@@ -202,6 +210,24 @@ impl RuntimeBuild {
 			}
 		}
 		built.join("\n").xok()
+	}
+
+	/// `binary` as a gzipped tarball holding it alone, executable and named
+	/// [`bin`](Self::bin). It names no time or user, so one binary is always
+	/// the same archive, which a push then skips.
+	fn archive(&self, binary: &[u8]) -> Result<Vec<u8>> {
+		let mut header = tar::Header::new_gnu();
+		header.set_size(binary.len() as u64);
+		header.set_mode(0o755);
+		header.set_mtime(0);
+		header.set_uid(0);
+		header.set_gid(0);
+		let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+			Vec::new(),
+			flate2::Compression::default(),
+		));
+		archive.append_data(&mut header, self.bin.as_str(), binary)?;
+		archive.into_inner()?.finish()?.xok()
 	}
 
 	/// The cargo build of a native runtime for `platform`: this machine's own
@@ -254,6 +280,34 @@ mod test {
 			.exe_path()
 			.ends_with("x86_64-unknown-linux-gnu/release/beet")
 			.xpect_true();
+	}
+
+	/// A native runtime's archive unpacks to its binary, executable and by the
+	/// name it is run by, and is the same archive whenever it is made.
+	#[beet_core::test]
+	fn an_archive_unpacks_to_the_binary() {
+		let build = RuntimeBuild::default();
+		let archive = build.archive(b"binary").unwrap();
+		archive.xpect_eq(build.archive(b"binary").unwrap());
+		let dir = TempDir::new().unwrap();
+		tar::Archive::new(flate2::read::GzDecoder::new(
+			build.archive(b"binary").unwrap().as_slice(),
+		))
+		.entries()
+		.unwrap()
+		.map(|entry| {
+			let mut entry = entry.unwrap();
+			entry.unpack_in(dir.path()).unwrap();
+			(
+				entry.path().unwrap().to_string_lossy().to_string(),
+				entry.header().mode().unwrap(),
+			)
+		})
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![("beet".to_string(), 0o755)]);
+		fs_ext::read_to_string(dir.join("beet"))
+			.unwrap()
+			.xpect_eq("binary");
 	}
 
 	/// A thin web runtime is one script written into the package, built by no

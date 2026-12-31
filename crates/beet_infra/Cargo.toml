@@ -37,7 +37,7 @@ vault = ["beet_net/vault", "beet_router?/vault"]
 # enables `beet_router`, unlocking the route actions (eg `build-wasm`) that need
 # it for dispatch. `brotli` and `blocking` serve the `build-wasm` report: the
 # artifact is compressed off the executor to size what the wire carries.
-beet_router = ["dep:beet_router", "dep:beet_ui", "beet_ui/thin", "dep:brotli", "dep:blocking"]
+beet_router = ["dep:beet_router", "dep:beet_ui", "beet_ui/thin", "dep:brotli", "dep:blocking", "dep:flate2", "dep:tar"]
 lambda_block = ["bindings_aws_common","bindings_aws_lambda","bindings_aws_acm","bindings_aws_dns"]
 # The recurring timer's EventBridge lowering (`ScheduledJobBlock` targeting a
 # `LambdaBlock`): the schedule names its target through a relation to the
@@ -180,6 +180,9 @@ blocking = { workspace = true, optional = true }
 # reports the size the wire carries. Pure rust; default-features off drops the
 # C FFI exports, `std` is the `Write`-based encoder.
 brotli = { workspace = true, optional = true }
+# a native runtime packed to download
+flate2 = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 
 [dev-dependencies]
 beet_scene = { workspace = true, features = ["std", "bsx"] }
