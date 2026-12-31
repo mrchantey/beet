@@ -45,7 +45,7 @@ fn assert_and_exit(
 		.records(input.id())?
 		.authored_posts()
 		.find(|view| {
-			matches!(view.kind(), PostKind::Text | PostKind::Refusal)
+			(view.is::<Text>() || view.is::<Refusal>())
 				&& view.actor.kind() == ActorKind::Agent
 		})
 		.unwrap()

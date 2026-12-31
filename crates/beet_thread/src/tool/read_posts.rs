@@ -120,10 +120,7 @@ pub async fn ReadPostsCall(
 	// each file of what was read, its bytes held or read from the store
 	let mut multipart =
 		Multipart::default().with_part(MediaBytes::new_text(&listing).into());
-	for post in posts
-		.iter()
-		.filter(|post| post.kind() != &PostKind::Compaction)
-	{
+	for post in posts.iter().filter(|post| !post.is::<Compaction>()) {
 		for file in post.files() {
 			let bytes = match post.file_bytes(file.index()) {
 				Some(bytes) => Some(bytes.clone()),
@@ -168,7 +165,7 @@ impl ThreadRecords {
 			if let Some(meta) = self.meta(post.id()) {
 				run.set_meta(meta.clone());
 			}
-			run.upsert_post(Post::clone(post));
+			run.upsert_post(LoadedPost::clone(post));
 		}
 		run
 	}
@@ -301,7 +298,7 @@ mod test {
 				.records()
 				.posts()
 				.iter()
-				.find(|post| post.kind() == &PostKind::ToolOutput)
+				.find(|post| post.is::<ToolOutput>())
 				.unwrap()
 				.clone();
 			output.files().len().xpect_eq(2);

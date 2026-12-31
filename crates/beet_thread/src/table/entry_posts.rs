@@ -185,7 +185,7 @@ impl EntryPosts {
 				.posts_of_origin(thread, origin)
 				.await?
 				.first()
-				.map(Post::id);
+				.map(LoadedPost::id);
 		}
 		found.xok()
 	}
@@ -245,7 +245,7 @@ impl EntryPosts {
 			.reply_to
 			.as_ref()
 			.and_then(|origin| records.first_of_origin(origin))
-			.map(Post::id)
+			.map(LoadedPost::id)
 			.or(found.reply_to);
 		self.posts
 			.into_iter()
@@ -272,7 +272,7 @@ impl EntryPosts {
 
 impl ThreadRecords {
 	/// The first post brought from `origin` ([`Post::origin`]).
-	pub fn first_of_origin(&self, origin: &str) -> Option<&Post> {
+	pub fn first_of_origin(&self, origin: &str) -> Option<&LoadedPost> {
 		self.posts()
 			.iter()
 			.find(|post| {

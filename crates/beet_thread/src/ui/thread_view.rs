@@ -216,7 +216,7 @@ fn row_document(
 	))
 }
 
-/// How a row is laid out, its post's kind's, which a post never changes.
+/// How a row is laid out, its post's content's, which a post never changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowShape {
 	/// A log, as a divider.
@@ -230,11 +230,11 @@ enum RowShape {
 }
 
 impl RowShape {
-	fn of(post: &Post) -> Self {
-		match post.kind() {
-			kind if kind.is_log() => Self::Divider,
-			PostKind::Text => Self::Prose,
-			PostKind::ToolCall | PostKind::ToolOutput => Self::Fold,
+	fn of(post: &LoadedPost) -> Self {
+		match post.as_agent_post() {
+			_ if post.is::<Text>() => Self::Prose,
+			_ if post.is::<ToolCall>() || post.is::<ToolOutput>() => Self::Fold,
+			None => Self::Divider,
 			_ => Self::Plain,
 		}
 	}
@@ -242,19 +242,19 @@ impl RowShape {
 
 /// The line a tool row folds to: a call its tool's name, an output its
 /// call's, where the records hold it.
-fn fold_label(records: &ThreadRecords, post: &Post) -> String {
-	let name = |post: &Post| match post.as_agent_post() {
+fn fold_label(records: &ThreadRecords, post: &LoadedPost) -> String {
+	let name = |post: &LoadedPost| match post.as_agent_post() {
 		Some(AgentPost::FunctionCall(call)) => Some(call.name().to_string()),
 		_ => None,
 	};
-	match post.kind() {
-		PostKind::ToolOutput => post
+	match post.is::<ToolOutput>() {
+		true => post
 			.subject()
 			.and_then(|call| records.post(call))
 			.and_then(name)
 			.map(|name| format!("{name} output"))
 			.unwrap_or_else(|| "tool output".into()),
-		_ => name(post).unwrap_or_else(|| "tool call".into()),
+		false => name(post).unwrap_or_else(|| "tool call".into()),
 	}
 }
 
@@ -491,7 +491,7 @@ impl ThreadRowsDraw<'_, '_> {
 	/// Draw what changed in the window of `view`, if it is a view, since it
 	/// last looked: a changed post's row has its [`Record`] written from
 	/// the post as shown, a new post gets a row in [`PostId`] order, and
-	/// nothing else is touched; an `edited` or `deleted` log gets none, the
+	/// nothing else is touched; a [`PostEdited`] or [`PostDeleted`] gets none, the
 	/// post it names showing the change, nor does reasoning its provider
 	/// kept the words of. A row the view's composer may
 	/// change carries its controls while it may. A view bound to another
@@ -538,8 +538,8 @@ impl ThreadRowsDraw<'_, '_> {
 			.flat_map(|(id, _)| {
 				let choice = records
 					.post(id)
-					.filter(|post| post.kind() == &PostKind::Chosen)
-					.and_then(Post::subject);
+					.filter(|post| post.is::<Chosen>())
+					.and_then(LoadedPost::subject);
 				[Some(id), choice].into_iter().flatten()
 			})
 			.collect::<std::collections::BTreeSet<_>>();
@@ -547,7 +547,7 @@ impl ThreadRowsDraw<'_, '_> {
 			let Some(post) = records.authored(id) else {
 				continue;
 			};
-			if matches!(post.kind(), PostKind::Edited | PostKind::Deleted)
+			if (post.is::<PostEdited>() || post.is::<PostDeleted>())
 				|| post.is_untold()
 			{
 				continue;
@@ -555,7 +555,7 @@ impl ThreadRowsDraw<'_, '_> {
 			let shown = records.shown(id..=id);
 			let shown = AuthoredPost::new(&shown[0], post.actor);
 			let controls = editor.as_ref().and_then(|editor| {
-				match post.post.log::<Choice>() {
+				match post.post.content::<Choice>() {
 					Some(choice) => records
 						.chosen(id)
 						.is_none()
@@ -564,7 +564,7 @@ impl ThreadRowsDraw<'_, '_> {
 						.check_change(editor, thread.id())
 						.is_ok()
 						.then_some(RowControls::Change {
-							edit: post.kind() == &PostKind::Text,
+							edit: post.is::<Text>(),
 						}),
 				}
 			});
@@ -968,62 +968,49 @@ fn row_text(view: &AuthoredPost, offered: bool) -> String {
 	if SessionOpened::opens(view.post) {
 		return format!("── {} joined ──", view.actor.name());
 	}
-	match view.post.kind() {
-		PostKind::VoiceOpened => {
-			return format!("── {} turned voice on ──", view.actor.name());
-		}
-		PostKind::VoiceClosed => {
-			return format!("── {} turned voice off ──", view.actor.name());
-		}
-		PostKind::VoiceReconnecting => {
-			return format!(
-				"── {} is catching up, reconnecting ──",
-				view.actor.name()
-			);
-		}
-		PostKind::ModelChanged => {
-			if let Some(change) = view.post.log::<ModelChanged>() {
-				return format!(
-					"── {} declined, {} answers instead ──",
-					change.from, change.to
-				);
-			}
-		}
-		PostKind::Choice => {
-			if let Some(choice) = view.post.log::<Choice>() {
-				let options = choice
-					.options
-					.iter()
-					.map(|option| option.label.as_str())
-					.collect::<Vec<_>>()
-					.join(" | ");
-				let details = choice
-					.details
-					.map(|details| format!("\n{details}"))
-					.unwrap_or_default();
-				let options = match offered {
-					true => String::new(),
-					false => format!(" [{options}]"),
-				};
-				return format!(
-					"── {} asks: {}{options} ──{details}",
-					view.actor.name(),
-					choice.question
-				);
-			}
-		}
-		PostKind::Chosen => {
-			if let Some(chosen) = view.post.log::<Chosen>() {
-				return format!(
-					"── {} chose {} ──",
-					view.actor.name(),
-					chosen.option
-				);
-			}
-		}
-		_ => {}
+	if view.post.is::<VoiceOpened>() {
+		return format!("── {} turned voice on ──", view.actor.name());
 	}
-	if view.post.kind() == &PostKind::Compaction {
+	if view.post.is::<VoiceClosed>() {
+		return format!("── {} turned voice off ──", view.actor.name());
+	}
+	if view.post.is::<VoiceReconnecting>() {
+		return format!(
+			"── {} is catching up, reconnecting ──",
+			view.actor.name()
+		);
+	}
+	if let Some(change) = view.post.content::<ModelChanged>() {
+		return format!(
+			"── {} declined, {} answers instead ──",
+			change.from, change.to
+		);
+	}
+	if let Some(choice) = view.post.content::<Choice>() {
+		let options = choice
+			.options
+			.iter()
+			.map(|option| option.label.as_str())
+			.collect::<Vec<_>>()
+			.join(" | ");
+		let details = choice
+			.details
+			.map(|details| format!("\n{details}"))
+			.unwrap_or_default();
+		let options = match offered {
+			true => String::new(),
+			false => format!(" [{options}]"),
+		};
+		return format!(
+			"── {} asks: {}{options} ──{details}",
+			view.actor.name(),
+			choice.question
+		);
+	}
+	if let Some(chosen) = view.post.content::<Chosen>() {
+		return format!("── {} chose {} ──", view.actor.name(), chosen.option);
+	}
+	if view.post.is::<Compaction>() {
 		let through = view
 			.post
 			.subject()
@@ -1037,7 +1024,7 @@ fn row_text(view: &AuthoredPost, offered: bool) -> String {
 		);
 	}
 	if view.post.is_log() {
-		return format!("── {} ──", view.post.kind());
+		return format!("── {} ──", view.post.content_label());
 	}
 	view.post.to_string()
 }
@@ -1049,10 +1036,11 @@ const LOG_ROW: &str = "log";
 /// renders as [`LOG_ROW`], an error post as `error`, otherwise it follows the
 /// authoring actor's kind.
 fn row_kind(view: &AuthoredPost) -> &'static str {
-	match view.post.kind() {
-		kind if kind.is_log() => return LOG_ROW,
-		PostKind::Error => return "error",
-		_ => {}
+	if view.post.is_log() {
+		return LOG_ROW;
+	}
+	if view.post.is::<ResponseError>() {
+		return "error";
 	}
 	match view.actor.kind() {
 		ActorKind::System => "system",
@@ -1089,7 +1077,7 @@ mod test {
 		let hello = records.posts()[0].id();
 		records.insert_actor(Actor::agent());
 		records.upsert_post(
-			Post::new_log(ActorId::AGENT, thread, &Compaction {
+			LoadedPost::new_log(ActorId::AGENT, thread, &Compaction {
 				text: "SUMMARY-TEXT".into(),
 				..default()
 			})
@@ -1097,17 +1085,19 @@ mod test {
 			.with_subject(hello),
 		);
 		records.upsert_post(
-			Post::new_log(ActorId::USER, thread, &VoiceOpened {}).unwrap(),
-		);
-		records.upsert_post(
-			Post::new_log(ActorId::AGENT, thread, &VoiceReconnecting {})
+			LoadedPost::new_log(ActorId::USER, thread, &VoiceOpened {})
 				.unwrap(),
 		);
 		records.upsert_post(
-			Post::new_log(ActorId::USER, thread, &VoiceClosed {}).unwrap(),
+			LoadedPost::new_log(ActorId::AGENT, thread, &VoiceReconnecting {})
+				.unwrap(),
 		);
 		records.upsert_post(
-			Post::new_log(ActorId::AGENT, thread, &ModelChanged {
+			LoadedPost::new_log(ActorId::USER, thread, &VoiceClosed {})
+				.unwrap(),
+		);
+		records.upsert_post(
+			LoadedPost::new_log(ActorId::AGENT, thread, &ModelChanged {
 				from: "large".into(),
 				to: "small".into(),
 				replay: None,
@@ -1168,14 +1158,14 @@ mod test {
 			.get_mut::<ThreadRecords>(thread)
 			.unwrap()
 			.insert_actor(Actor::agent());
-		let mut reasoning = Post::new(
+		let mut reasoning = LoadedPost::new(
 			agent,
 			thread_id,
-			PostKind::Reasoning,
+			&Reasoning::default(),
 			PostStatus::InProgress,
-			default(),
-		);
-		let upsert = |app: &mut App, reasoning: &Post| {
+		)
+		.unwrap();
+		let upsert = |app: &mut App, reasoning: &LoadedPost| {
 			app.world_mut()
 				.get_mut::<ThreadRecords>(thread)
 				.unwrap()
@@ -1407,7 +1397,7 @@ mod test {
 			"hel",
 			PostStatus::InProgress,
 		);
-		let upsert = |app: &mut App, post: &Post| {
+		let upsert = |app: &mut App, post: &LoadedPost| {
 			app.world_mut()
 				.get_mut::<ThreadRecords>(thread)
 				.unwrap()

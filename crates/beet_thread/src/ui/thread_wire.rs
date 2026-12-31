@@ -77,7 +77,7 @@ struct WireActor {
 struct WirePost {
 	id: PostId,
 	thread: ThreadId,
-	post: Post,
+	post: LoadedPost,
 }
 
 impl ThreadPosts {
@@ -129,7 +129,7 @@ impl ThreadPosts {
 	/// theirs, so what lies between is read as older posts are.
 	pub(super) fn apply(self, records: &mut ThreadRecords) {
 		let held = records.posts().first().map(|post| post.id());
-		let newest = records.last_post().map(Post::id);
+		let newest = records.last_post().map(LoadedPost::id);
 		let start = match (self.run_start, held) {
 			(Some(start), Some(held))
 				if held < start && newest >= Some(start) =>

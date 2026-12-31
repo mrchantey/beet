@@ -531,16 +531,13 @@ mod test {
 			.posts()
 			.iter()
 			.filter(|post| {
-				matches!(
-					post.kind(),
-					PostKind::VoiceOpened | PostKind::VoiceClosed
-				)
+				(post.is::<VoiceOpened>() || post.is::<VoiceClosed>())
 			})
-			.map(|post| post.kind().to_string())
+			.map(|post| post.content_label().to_string())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				"voice_opened".to_string(),
-				"voice_closed".to_string(),
+				"VoiceOpened".to_string(),
+				"VoiceClosed".to_string(),
 			]);
 	}
 

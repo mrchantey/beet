@@ -124,7 +124,7 @@ mod test {
 		scheme_class(&mut app, &classes::DARK_SCHEME).xpect_false();
 	}
 
-	/// Push an error post (of kind `error`) authored by the thread's agent into its
+	/// Push a [`ResponseError`] post authored by the thread's agent into its
 	/// records, so the transcript snapshot exercises the `error` role styling
 	/// without a failing network call.
 	fn push_error_post(app: &mut App, thread: Entity) {
@@ -658,7 +658,7 @@ mod test {
 		.await;
 		drive_until(&mut app, surface, "Send");
 		let id = app.world().get::<Thread>(thread).unwrap().id();
-		let upsert = |app: &mut App, post: Post| {
+		let upsert = |app: &mut App, post: LoadedPost| {
 			app.world_mut()
 				.get_mut::<ThreadRecords>(thread)
 				.unwrap()

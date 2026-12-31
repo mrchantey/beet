@@ -1,5 +1,4 @@
 use crate::o11s::ReasoningEffort;
-use crate::o11s::ReasoningSummary;
 use crate::o11s::request::ReasoningParam;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -22,7 +21,6 @@ impl Plugin for ThreadPlugin {
 		ThreadId::register_literal();
 		ActorId::register_literal();
 		PostId::register_literal();
-		PostKind::register_literal();
 
 		#[cfg(feature = "action")]
 		app.install_types::<ActionPlugin>()
@@ -143,7 +141,29 @@ impl Plugin for ThreadPlugin {
 			.register_type::<Actor>()
 			.register_type::<ActorKind>()
 			.register_type::<Post>()
-			.register_type::<PostKind>()
+			.install_types::<(
+				ContentType<Text>,
+				ContentType<Link>,
+				ContentType<Attachments>,
+				ContentType<Refusal>,
+				ContentType<ResponseError>,
+				ContentType<Reasoning>,
+				ContentType<ReasoningSummary>,
+				ContentType<ToolCall>,
+				ContentType<ToolOutput>,
+			)>()
+			.install_types::<(
+				ContentType<SessionOpened>,
+				ContentType<PostEdited>,
+				ContentType<PostDeleted>,
+				ContentType<Compaction>,
+				ContentType<VoiceOpened>,
+				ContentType<VoiceClosed>,
+				ContentType<VoiceReconnecting>,
+				ContentType<ModelChanged>,
+				ContentType<Choice>,
+				ContentType<Chosen>,
+			)>()
 			.register_type::<PostStatus>()
 			.register_type::<Timestamp>()
 			.register_type::<ResponseMeta>()
@@ -155,7 +175,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<ModelDef>()
 			// ── Reasoning sub-types ───────────────────────────────────────
 			.register_type::<ReasoningEffort>()
-			.register_type::<ReasoningSummary>()
+			.register_type::<o11s::ReasoningSummary>()
 			.register_type::<ReasoningParam>()
 			// ── Tool definition types ─────────────────────────────────────
 			.register_type::<ToolDefinition>()

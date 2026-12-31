@@ -189,9 +189,12 @@ impl ThreadStore {
 	/// program reading everything, what was edited away and deleted
 	/// included: a window reads only as far as it needs
 	/// ([`Self::open`]), and a branch's inherited posts are its parent's.
-	pub async fn posts(&self, thread: ThreadId) -> Result<Vec<Post>> {
-		let mut posts =
-			self.partition(thread)?.table::<Post>().get_all().await?;
+	pub async fn posts(&self, thread: ThreadId) -> Result<Vec<LoadedPost>> {
+		let mut posts = self
+			.partition(thread)?
+			.table::<LoadedPost>()
+			.get_all()
+			.await?;
 		for post in &mut posts {
 			post.set_thread(thread);
 		}
@@ -217,7 +220,11 @@ impl ThreadStore {
 	) -> Result<bool> {
 		for (id, until) in self.lineage(thread).await? {
 			if until.is_none_or(|until| post <= until)
-				&& self.partition(id)?.table::<Post>().exists(post).await?
+				&& self
+					.partition(id)?
+					.table::<LoadedPost>()
+					.exists(post)
+					.await?
 			{
 				return Ok(true);
 			}
@@ -235,13 +242,16 @@ impl ThreadStore {
 		&self,
 		thread: &Thread,
 		id: PostId,
-	) -> Result<Option<Post>> {
+	) -> Result<Option<LoadedPost>> {
 		for (partition, until) in self.lineage(thread).await? {
 			if until.is_some_and(|until| id > until) {
 				continue;
 			}
-			if let Some(mut post) =
-				self.partition(partition)?.table::<Post>().get(id).await?
+			if let Some(mut post) = self
+				.partition(partition)?
+				.table::<LoadedPost>()
+				.get(id)
+				.await?
 			{
 				post.set_thread(partition);
 				return post.xsome().xok();
@@ -275,12 +285,12 @@ impl ThreadStore {
 				scan = scan.through(*until);
 			}
 			// a branch's own posts follow the point it left its parent at
-			if let Some(after) = posts.last().map(Post::id) {
+			if let Some(after) = posts.last().map(LoadedPost::id) {
 				scan = scan.after(after);
 			}
 			let mut rows = self
 				.partition(*partition)?
-				.table::<Post>()
+				.table::<LoadedPost>()
 				.scan_first(scan, count - posts.len())
 				.await?;
 			for post in &mut rows {
@@ -301,7 +311,7 @@ impl ThreadStore {
 		&self,
 		thread: &Thread,
 		origin: &str,
-	) -> Result<Vec<Post>> {
+	) -> Result<Vec<LoadedPost>> {
 		self.scan_origins(thread, IndexScan::default().eq([origin]), None)
 			.await
 	}
@@ -326,13 +336,14 @@ impl ThreadStore {
 		thread: &Thread,
 		mut scan: IndexScan,
 		count: Option<usize>,
-	) -> Result<Vec<Post>> {
+	) -> Result<Vec<LoadedPost>> {
 		scan.limit = count;
-		let enough =
-			|posts: &Vec<Post>| count.is_some_and(|count| posts.len() >= count);
+		let enough = |posts: &Vec<LoadedPost>| {
+			count.is_some_and(|count| posts.len() >= count)
+		};
 		let mut posts = Vec::new();
 		for (partition, until) in self.lineage(thread).await? {
-			let table = self.partition(partition)?.table::<Post>();
+			let table = self.partition(partition)?.table::<LoadedPost>();
 			let mut cursor = None;
 			while !enough(&posts) {
 				let page = table
@@ -350,12 +361,12 @@ impl ThreadStore {
 				}
 			}
 		}
-		posts.sort_by_key(Post::id);
+		posts.sort_by_key(LoadedPost::id);
 		posts.xok()
 	}
 
 	/// The oldest of each of `agents`' newest compaction across `thread`'s
-	/// lineage, found by the `by_kind` index, `None` when any of them has
+	/// lineage, found by the `by_content` index, `None` when any of them has
 	/// none. On a backend whose index lags, ie Dynamo, an older compaction
 	/// may be found, which reads more posts, never fewer.
 	///
@@ -366,34 +377,34 @@ impl ThreadStore {
 		&self,
 		thread: &Thread,
 		agents: &[ActorId],
-	) -> Result<Option<Post>> {
+	) -> Result<Option<LoadedPost>> {
 		let lineage = self.lineage(thread).await?;
-		let mut oldest: Option<Post> = None;
+		let mut oldest: Option<LoadedPost> = None;
 		for agent in agents {
 			let mut newest = None;
 			for (partition, until) in &lineage {
 				let mut scan = IndexScan::default()
 					.from([
-						Value::from(PostKind::Compaction.as_str()),
+						Value::from(Compaction::DEF.as_str()),
 						Value::from(agent.as_str()),
 					])
 					.reverse()
 					.limit(1);
 				scan = match until {
 					Some(until) => scan.through([
-						Value::from(PostKind::Compaction.as_str()),
+						Value::from(Compaction::DEF.as_str()),
 						Value::from(agent.as_str()),
 						Value::from(until.to_string()),
 					]),
 					None => scan.through([
-						Value::from(PostKind::Compaction.as_str()),
+						Value::from(Compaction::DEF.as_str()),
 						Value::from(agent.as_str()),
 					]),
 				};
 				let page = self
 					.partition(*partition)?
-					.table::<Post>()
-					.scan_index("by_kind", scan)
+					.table::<LoadedPost>()
+					.scan_index("by_content", scan)
 					.await?;
 				if let Some(mut post) = page.rows.into_iter().next() {
 					post.set_thread(*partition);
@@ -456,7 +467,7 @@ impl ThreadStore {
 			true => self.seed_posts(&lineage).await?,
 			false => Vec::new(),
 		};
-		let floor = posts.last().map(Post::id);
+		let floor = posts.last().map(LoadedPost::id);
 		let mut run = Vec::new();
 		let mut more = true;
 		// every post after the compaction's subject
@@ -465,15 +476,15 @@ impl ThreadStore {
 				.posts_back(&lineage, None, floor.max(Some(stop)), None)
 				.await?;
 			run = after;
-			more = !run.iter().any(Post::is_word);
+			more = !run.iter().any(LoadedPost::is_word);
 		}
 		// the newest `count`, then older runs of as many until one is said
 		while more {
-			let before = run.first().map(Post::id);
+			let before = run.first().map(LoadedPost::id);
 			let (mut older, has_more) =
 				self.posts_back(&lineage, before, floor, count).await?;
 			more = has_more;
-			let said = older.iter().any(Post::is_word);
+			let said = older.iter().any(LoadedPost::is_word);
 			older.append(&mut run);
 			run = older;
 			if said {
@@ -482,7 +493,7 @@ impl ThreadStore {
 		}
 		// a compacting run leaves the posts its compaction covers unread
 		let more = more || (stop.is_some() && stop > floor);
-		let run_start = more.then(|| run.first().map(Post::id)).flatten();
+		let run_start = more.then(|| run.first().map(LoadedPost::id)).flatten();
 		posts.append(&mut run);
 		let mut records = self.records_of(&lineage, posts, run_start).await?;
 		records.set_seed(self.lineage_seed(&lineage).await?);
@@ -521,7 +532,8 @@ impl ThreadStore {
 		let (posts, more) = self
 			.posts_back(&lineage, Some(start), floor, Some(self.load))
 			.await?;
-		let run_start = more.then(|| posts.first().map(Post::id)).flatten();
+		let run_start =
+			more.then(|| posts.first().map(LoadedPost::id)).flatten();
 		self.records_of(&lineage, posts, run_start).await
 	}
 
@@ -568,7 +580,7 @@ impl ThreadStore {
 		before: Option<PostId>,
 		floor: Option<PostId>,
 		count: Option<usize>,
-	) -> Result<(Vec<Post>, bool)> {
+	) -> Result<(Vec<LoadedPost>, bool)> {
 		// one past the count says whether more are left
 		let wanted = count.map(|count| count + 1);
 		let mut found = Vec::new();
@@ -598,7 +610,7 @@ impl ThreadStore {
 			if let Some(floor) = floor {
 				scan = scan.after(floor);
 			}
-			let table = self.partition(*id)?.table::<Post>();
+			let table = self.partition(*id)?.table::<LoadedPost>();
 			let mut rows = match remaining {
 				Some(remaining) => table.scan_first(scan, remaining).await?,
 				None => table.scan_all(scan).await?,
@@ -638,7 +650,7 @@ impl ThreadStore {
 	async fn seed_posts(
 		&self,
 		lineage: &[(ThreadId, Option<PostId>)],
-	) -> Result<Vec<Post>> {
+	) -> Result<Vec<LoadedPost>> {
 		let Some((root, _)) = lineage.last() else {
 			return Ok(Vec::new());
 		};
@@ -647,7 +659,7 @@ impl ThreadStore {
 		};
 		let mut posts = self
 			.partition(*root)?
-			.table::<Post>()
+			.table::<LoadedPost>()
 			.scan_all(Scan::default().through(through))
 			.await?;
 		for post in &mut posts {
@@ -663,7 +675,7 @@ impl ThreadStore {
 	async fn records_of(
 		&self,
 		lineage: &[(ThreadId, Option<PostId>)],
-		posts: Vec<Post>,
+		posts: Vec<LoadedPost>,
 		run_start: Option<PostId>,
 	) -> Result<ThreadRecords> {
 		let mut records = ThreadRecords::new();
@@ -883,7 +895,7 @@ impl ThreadStore {
 	/// addressed by content so the same bytes twice are one blob. Without a
 	/// blob store the bytes stay in memory on the window. Nothing removes a
 	/// blob: a post edited or deleted keeps its file, as it keeps its row.
-	pub(super) async fn write_blobs(&self, posts: &[Post]) -> Result {
+	pub(super) async fn write_blobs(&self, posts: &[LoadedPost]) -> Result {
 		let Some(blobs) = &self.blobs else {
 			return Ok(());
 		};
@@ -989,7 +1001,7 @@ impl ThreadStore {
 		&self,
 		thread: &Thread,
 		actors: Vec<Actor>,
-		posts: Vec<Post>,
+		posts: Vec<LoadedPost>,
 	) -> Result {
 		let mut records = ThreadRecords::new();
 		for actor in actors {
@@ -1121,7 +1133,7 @@ impl SyncedRecords {
 pub(crate) struct ThreadFlush {
 	thread: Thread,
 	actors: Vec<Actor>,
-	posts: Vec<Post>,
+	posts: Vec<LoadedPost>,
 	metas: Vec<ResponseMeta>,
 }
 
@@ -1235,7 +1247,7 @@ impl ThreadFlush {
 	/// meta put, since a response's usage may land after its post.
 	fn writes(&self, partition: &TableStore) -> Result<Vec<TableWrite>> {
 		let actors = partition.table::<Actor>();
-		let posts = partition.table::<Post>();
+		let posts = partition.table::<LoadedPost>();
 		let metas = partition.table::<ResponseMeta>();
 		let mut writes = Vec::new();
 		for actor in &self.actors {
@@ -1281,12 +1293,12 @@ pub(crate) mod thread_store_test {
 	use beet_net::prelude::*;
 
 	/// A completed text post by `author` in `thread`.
-	fn post(author: &ActorId, thread: ThreadId, text: &str) -> Post {
+	fn post(author: &ActorId, thread: ThreadId, text: &str) -> LoadedPost {
 		AgentPost::new_text(author.clone(), thread, text, PostStatus::Completed)
 	}
 
 	/// The text of each of `posts`.
-	fn texts(posts: &[impl core::borrow::Borrow<Post>]) -> Vec<String> {
+	fn texts(posts: &[impl core::borrow::Borrow<LoadedPost>]) -> Vec<String> {
 		posts.iter().map(|post| post.borrow().to_string()).collect()
 	}
 
@@ -1295,7 +1307,7 @@ pub(crate) mod thread_store_test {
 		store: &ThreadStore,
 		thread: &Thread,
 		actor: &Actor,
-		posts: Vec<Post>,
+		posts: Vec<LoadedPost>,
 	) {
 		store
 			.store_thread(thread, vec![actor.clone()], posts)
@@ -1304,7 +1316,11 @@ pub(crate) mod thread_store_test {
 	}
 
 	/// Append `posts` to the stored `thread`, as a window's flush.
-	async fn append(store: &ThreadStore, thread: &Thread, posts: Vec<Post>) {
+	async fn append(
+		store: &ThreadStore,
+		thread: &Thread,
+		posts: Vec<LoadedPost>,
+	) {
 		let mut records = ThreadRecords::new();
 		for post in posts {
 			records.upsert_post(post);
@@ -1447,8 +1463,8 @@ pub(crate) mod thread_store_test {
 		store.posts(thread.id()).await.unwrap().len().xpect_eq(5);
 		// another post at that id is a conflict, raised
 		let mut forged = post(&actor_id, thread.id(), "forged");
-		forged =
-			Post::from_row(&mine.key(), forged.into_row().unwrap()).unwrap();
+		forged = LoadedPost::from_row(&mine.key(), forged.into_row().unwrap())
+			.unwrap();
 		forged.set_thread(thread.id());
 		let mut records = ThreadRecords::new();
 		records.upsert_post(forged);
@@ -1476,12 +1492,15 @@ pub(crate) mod thread_store_test {
 		let change = |text: &str| {
 			let mut changed = stored_mine.clone();
 			changed.set_text(text);
-			let log =
-				Post::new_log(actor_id.clone(), thread.id(), &PostEdited {
+			let log = LoadedPost::new_log(
+				actor_id.clone(),
+				thread.id(),
+				&PostEdited {
 					was: stored_mine.body().clone(),
-				})
-				.unwrap()
-				.with_subject(mine.id());
+				},
+			)
+			.unwrap()
+			.with_subject(mine.id());
 			[changed, log]
 		};
 		store.change(&stored_mine, &change("edited")).await.unwrap();
@@ -1493,7 +1512,12 @@ pub(crate) mod thread_store_test {
 			.xpect_contains("changed since it was read");
 		let posts = store.posts(thread.id()).await.unwrap();
 		texts(&posts[..6]).xpect_eq(vec![
-			"post 0", "post 1", "post 2", "edited", "theirs", "[edited]",
+			"post 0",
+			"post 1",
+			"post 2",
+			"edited",
+			"theirs",
+			"[PostEdited]",
 		]);
 		posts.len().xpect_eq(6);
 
@@ -1619,7 +1643,11 @@ pub(crate) mod thread_store_test {
 	}
 
 	/// `count` text posts by `actor` in `thread`, `post 0` first.
-	fn numbered(actor: &Actor, thread: ThreadId, count: usize) -> Vec<Post> {
+	fn numbered(
+		actor: &Actor,
+		thread: ThreadId,
+		count: usize,
+	) -> Vec<LoadedPost> {
 		(0..count)
 			.map(|i| post(actor.id(), thread, &format!("post {i}")))
 			.collect()
@@ -1669,7 +1697,7 @@ pub(crate) mod thread_store_test {
 		records.has_older().xpect_true();
 		records.actor(actor.id()).unwrap();
 		let read = read_back(&store, &thread, &mut records).await;
-		let ids = posts.iter().map(Post::id).collect::<Vec<_>>();
+		let ids = posts.iter().map(LoadedPost::id).collect::<Vec<_>>();
 		records
 			.posts()
 			.iter()
@@ -1763,7 +1791,7 @@ pub(crate) mod thread_store_test {
 		let mut posts = vec![post(actor.id(), thread.id(), "said")];
 		for _ in 0..8 {
 			posts.push(
-				Post::new_log(
+				LoadedPost::new_log(
 					actor.id().clone(),
 					thread.id(),
 					&SessionOpened::default(),

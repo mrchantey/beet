@@ -25,8 +25,6 @@ pub struct SeedSource {
 	/// Reads the seed's text for the entry creating the thread, called on
 	/// the source's entity.
 	pub action: Action<ThreadEntry, String>,
-	/// The seed post's kind, one whose body is `{text}`.
-	pub kind: PostKind,
 	/// The seed post's status.
 	pub status: PostStatus,
 }
@@ -40,7 +38,6 @@ impl SeedSource {
 		Self {
 			label: label.into(),
 			action,
-			kind: PostKind::Text,
 			status: PostStatus::Completed,
 		}
 	}
@@ -109,11 +106,9 @@ impl SeedSource {
 			})?;
 		entity
 			.with(move |mut entity: EntityWorldMut| {
-				entity.remove::<SeedSource>().insert(Post::spawn_with(
-					text,
-					source.kind,
-					source.status,
-				));
+				entity
+					.remove::<SeedSource>()
+					.insert(Post::spawn_with(text, source.status));
 			})
 			.await?;
 		Ok(())

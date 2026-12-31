@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 
-/// A file a post holds by reference: a `media` post's one file, or one of
+/// A file a post holds by reference, one of its [`Attachments`], ie one of
 /// the files a tool answered ([`AgentPost::new_function_call_output_files`]),
 /// named by its post and its index there. Its bytes live at `blobs/<cid>` in
 /// the nearest blob store, or in memory on the post until they are written
@@ -24,35 +24,23 @@ pub struct PostFile {
 pub type FileKey = (PostId, usize);
 
 impl PostFile {
-	/// The files `post` holds, in order: a `media` post's `blob`, else each
-	/// of its `files`.
-	pub fn of(post: &Post) -> Vec<Self> {
-		let file = |index: usize, body: &Map| -> Option<Self> {
-			Self {
+	/// The files `post` holds, in order: those of its [`Attachments`].
+	pub fn of(post: &LoadedPost) -> Vec<Self> {
+		post.body()
+			.get(Attachments::DEF.as_str())
+			.ok()
+			.and_then(|files| files.clone().into_serde::<Attachments>().ok())
+			.unwrap_or_default()
+			.files
+			.into_iter()
+			.enumerate()
+			.map(|(index, Attachment { blob, file_stem })| Self {
 				post: post.id(),
 				index,
-				blob: body.get("blob").ok()?.clone().into_serde().ok()?,
-				file_stem: body
-					.get("file_stem")
-					.ok()
-					.and_then(|stem| stem.as_str().ok())
-					.map(SmolStr::from),
-			}
-			.xsome()
-		};
-		match post
-			.body()
-			.get("files")
-			.ok()
-			.and_then(|files| files.as_list().ok())
-		{
-			Some(files) => files
-				.iter()
-				.enumerate()
-				.filter_map(|(index, entry)| file(index, entry.as_map().ok()?))
-				.collect(),
-			None => file(0, post.body()).into_iter().collect(),
-		}
+				blob,
+				file_stem,
+			})
+			.collect()
 	}
 
 	/// The newest `keep` of `files`, given oldest first: the ones a context
@@ -123,62 +111,35 @@ impl PostFile {
 	}
 }
 
-impl Post {
+impl LoadedPost {
 	/// The files this post holds by reference, in order ([`PostFile`]).
 	pub fn files(&self) -> Vec<PostFile> { PostFile::of(self) }
 
-	/// This `media` post holding `bytes` as its one file: its body the
-	/// [`BlobRef`] and stem, the bytes held in memory until they are written
-	/// to the blob store.
-	pub(crate) fn with_file(
-		mut self,
-		media_type: MediaType,
-		bytes: Bytes,
-		file_stem: Option<String>,
-	) -> Self {
-		let entry = Self::file_entry(&media_type, &bytes, file_stem);
-		self.body_mut().extend(entry);
-		self.set_bytes(vec![bytes]);
-		self
-	}
-
 	/// This post holding `files`, each a [`MediaBytes`] and its stem, as its
-	/// body's `files`, the bytes held in memory until they are written.
+	/// [`Attachments`], the bytes held in memory until they are written to
+	/// the blob store. None leaves it as it was.
 	pub(crate) fn with_files(
 		mut self,
 		files: impl IntoIterator<Item = (MediaBytes, Option<String>)>,
 	) -> Self {
-		let (entries, bytes): (Vec<Value>, Vec<Bytes>) = files
+		let (files, bytes): (Vec<Attachment>, Vec<Bytes>) = files
 			.into_iter()
 			.map(|(media, file_stem)| {
 				let (media_type, bytes) = media.take();
-				let entry = Self::file_entry(&media_type, &bytes, file_stem);
-				(Value::Map(entry), bytes)
+				let attachment = Attachment {
+					blob: BlobRef::of(&bytes, media_type),
+					file_stem: file_stem.map(SmolStr::from),
+				};
+				(attachment, bytes)
 			})
 			.unzip();
-		if !entries.is_empty() {
-			self.body_mut().insert("files", Value::List(entries));
+		// references to blobs always serialize
+		if !files.is_empty()
+			&& let Ok(files) = Value::from_serde(&Attachments { files })
+		{
+			self.body_mut().insert(Attachments::DEF.as_str(), files);
 			self.set_bytes(bytes);
 		}
 		self
-	}
-
-	/// The body entry of one file, `{blob, file_stem?}`.
-	fn file_entry(
-		media_type: &MediaType,
-		bytes: &Bytes,
-		file_stem: Option<String>,
-	) -> Map {
-		let mut entry = Map::default();
-		// a blob reference always serializes
-		if let Ok(blob) =
-			Value::from_serde(&BlobRef::of(bytes, media_type.clone()))
-		{
-			entry.insert("blob", blob);
-		}
-		if let Some(stem) = file_stem {
-			entry.insert("file_stem", stem);
-		}
-		entry
 	}
 }

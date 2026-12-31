@@ -781,7 +781,9 @@ pub(crate) mod held_test {
 
 	/// Each post of `posts` that is not a log, as `text`, or `text (status)`
 	/// when not completed.
-	pub fn texts<'a>(posts: impl IntoIterator<Item = &'a Post>) -> Vec<String> {
+	pub fn texts<'a>(
+		posts: impl IntoIterator<Item = &'a LoadedPost>,
+	) -> Vec<String> {
 		posts
 			.into_iter()
 			.filter(|post| !post.is_log())
@@ -806,7 +808,7 @@ pub(crate) mod held_test {
 
 	/// How many joins `actor` posted in `posts`.
 	pub fn joins<'a>(
-		posts: impl IntoIterator<Item = &'a Post>,
+		posts: impl IntoIterator<Item = &'a LoadedPost>,
 		actor: &str,
 	) -> usize {
 		posts
@@ -874,7 +876,7 @@ pub(crate) mod held_test {
 	pub async fn stored(
 		store: &BlobStore,
 		path: &str,
-	) -> Vec<(Thread, Vec<Post>)> {
+	) -> Vec<(Thread, Vec<LoadedPost>)> {
 		let threads = thread_store(store, path);
 		let mut stored = Vec::new();
 		for thread in threads.threads().await.unwrap() {

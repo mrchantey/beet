@@ -39,7 +39,7 @@ use std::sync::Arc;
 ///   The boundary never falls between a call and its output or on a post in
 ///   progress. Past `threshold` while stale, the first call does both.
 ///
-/// Each answer is a `compaction` post ([`Compaction`]) authored by the
+/// Each answer is a [`Compaction`] post authored by the
 /// agent, its subject the last post it covers, its [`ResponseMeta`] the
 /// compacting model's, its usage the sum of that thread's responses and its
 /// `read` the newest post of the conversation its message was built at. A
@@ -197,10 +197,10 @@ struct CompactPlan {
 	/// The posts changed under the newest compaction since: each post, the
 	/// first log changing it since, and the post as it stands, `None` until
 	/// read from the store.
-	changes: Vec<(PostId, Post, Option<Post>)>,
+	changes: Vec<(PostId, LoadedPost, Option<LoadedPost>)>,
 	/// Each run of posts given to one compaction, in order, empty for a
 	/// refresh.
-	chunks: Vec<Vec<Arc<Post>>>,
+	chunks: Vec<Vec<Arc<LoadedPost>>>,
 	/// The method, whether the seed is inside, and whether the conversation's
 	/// agent can read a post by id.
 	method: CompactMethod,
@@ -226,8 +226,9 @@ impl CompactPlan {
 	) -> Option<Self> {
 		let shown = records.shown(..);
 		let newest = records.newest_compaction(reader);
-		let previous = newest
-			.and_then(|post| (post.id(), post.log::<Compaction>()?).xsome());
+		let previous = newest.and_then(|post| {
+			(post.id(), post.content::<Compaction>()?).xsome()
+		});
 		let changes = newest
 			.map(|post| records.changes_under(post))
 			.unwrap_or_default()
@@ -238,7 +239,7 @@ impl CompactPlan {
 			})
 			.collect::<Vec<_>>();
 		let stale = !changes.is_empty();
-		let subject = newest.and_then(Post::subject);
+		let subject = newest.and_then(LoadedPost::subject);
 		let seed = previous
 			.as_ref()
 			.map_or(compact.seed == CompactSeed::Compact, |(_, body)| {
@@ -251,8 +252,8 @@ impl CompactPlan {
 			reader,
 			newest.map(|post| (seed_floor, post)),
 		);
-		let readable = |post: &&Arc<Post>| {
-			post.kind() != &PostKind::Compaction
+		let readable = |post: &&Arc<LoadedPost>| {
+			!post.is::<Compaction>()
 				&& seed_floor.is_none_or(|seed| post.id() > seed)
 		};
 		let mut plan = Self {
@@ -341,13 +342,13 @@ impl CompactPlan {
 		if self.method == CompactMethod::Full
 			&& let Some((id, body)) = &self.previous
 		{
-			let subject = records.post(*id).and_then(Post::subject);
+			let subject = records.post(*id).and_then(LoadedPost::subject);
 			let shown = records.shown(..);
 			let seed_floor = (!self.seed).then(|| records.seed()).flatten();
 			self.chunks = vec![
 				shown
 					.iter()
-					.filter(|post| post.kind() != &PostKind::Compaction)
+					.filter(|post| !post.is::<Compaction>())
 					.filter(|post| {
 						seed_floor.is_none_or(|seed| post.id() > seed)
 					})
@@ -366,14 +367,17 @@ impl CompactPlan {
 	/// The last index of `posts` at or before `end` a compaction may stop
 	/// at: never on a post in progress, nor between a call and its output,
 	/// a call not yet answered being open.
-	fn boundary(posts: &[Arc<Post>], end: Option<usize>) -> Option<usize> {
+	fn boundary(
+		posts: &[Arc<LoadedPost>],
+		end: Option<usize>,
+	) -> Option<usize> {
 		let mut end = end?;
 		loop {
 			let held = &posts[..=end];
 			let cut = held.iter().enumerate().find_map(|(threshold, post)| {
-				let open_call = post.kind() == &PostKind::ToolCall
+				let open_call = post.is::<ToolCall>()
 					&& !held.iter().any(|output| {
-						output.kind() == &PostKind::ToolOutput
+						output.is::<ToolOutput>()
 							&& output.subject() == Some(post.id())
 					});
 				(post.in_progress() || open_call).then_some(threshold)
@@ -388,7 +392,10 @@ impl CompactPlan {
 
 	/// `fold` in runs of at most `step` tokens, at least one post each,
 	/// each ending where a compaction may stop.
-	fn chunks(fold: Vec<Arc<Post>>, step: u64) -> Vec<Vec<Arc<Post>>> {
+	fn chunks(
+		fold: Vec<Arc<LoadedPost>>,
+		step: u64,
+	) -> Vec<Vec<Arc<LoadedPost>>> {
 		let mut chunks = Vec::new();
 		let mut rest = fold;
 		while !rest.is_empty() {
@@ -454,7 +461,7 @@ impl CompactPlan {
 						.records(entity)
 						.ok()
 						.and_then(|records| records.post(id))
-						.and_then(Post::subject)
+						.and_then(LoadedPost::subject)
 				})
 				.await?;
 			let Some(subject) = subject else {
@@ -506,7 +513,7 @@ impl CompactPlan {
 	/// The message a compaction thread is entered with, each part only when
 	/// it holds something: the newest summary, what changed under it since,
 	/// and `posts` to fold in, each with its id.
-	fn message(&self, posts: &[Arc<Post>]) -> String {
+	fn message(&self, posts: &[Arc<LoadedPost>]) -> String {
 		let mut parts = Vec::new();
 		if self.method == CompactMethod::Rolling
 			&& let Some((_, body)) = &self.previous
@@ -525,7 +532,7 @@ impl CompactPlan {
 						.map(|post| {
 							let mut was = post.clone();
 							was.set_status(PostStatus::Completed);
-							if let Some(edited) = log.log::<PostEdited>() {
+							if let Some(edited) = log.content::<PostEdited>() {
 								was.set_body(edited.was);
 							}
 							Self::changed_text(&was)
@@ -566,14 +573,14 @@ impl CompactPlan {
 	}
 
 	/// The text of a changed post, closing none of the tags around it.
-	fn changed_text(post: &Post) -> String {
+	fn changed_text(post: &LoadedPost) -> String {
 		ModelText::escape_tags(&Compaction::post_text(post), &[
 			"was", "now", "change", "changes", "posts",
 		])
 	}
 
 	/// One post of the message, as shown ([`Compaction::post_line`]).
-	fn post_line(&self, post: &Post) -> Option<String> {
+	fn post_line(&self, post: &LoadedPost) -> Option<String> {
 		let author = self
 			.actors
 			.iter()
@@ -662,7 +669,7 @@ impl CompactPlan {
 				move |entity, mut query| -> Result<PostId> {
 					let actor = query.actor_id(entity)?;
 					let thread = query.thread_id(entity)?;
-					let post = Post::new_log(actor, thread, &body)?
+					let post = LoadedPost::new_log(actor, thread, &body)?
 						.with_subject(subject);
 					let id = post.id();
 					let mut records = query.records_mut(entity)?;
@@ -942,7 +949,7 @@ pub(crate) mod test {
 		}
 
 		/// `author` says `text`, answering the post.
-		pub fn say(&mut self, author: &ActorId, text: &str) -> Post {
+		pub fn say(&mut self, author: &ActorId, text: &str) -> LoadedPost {
 			let mut window = self.app.world_mut().entity_mut(self.window);
 			let thread = window.get::<Thread>().unwrap().id();
 			let post = AgentPost::new_text(
@@ -980,16 +987,21 @@ pub(crate) mod test {
 		}
 
 		/// The compactions `author` wrote, oldest first.
-		pub fn compactions(&self, author: &ActorId) -> Vec<(Post, Compaction)> {
+		pub fn compactions(
+			&self,
+			author: &ActorId,
+		) -> Vec<(LoadedPost, Compaction)> {
 			self.records()
 				.posts()
 				.iter()
 				.filter(|post| {
-					post.kind() == &PostKind::Compaction
-						&& post.author() == author
+					post.is::<Compaction>() && post.author() == author
 				})
 				.map(|post| {
-					(Post::clone(post), post.log::<Compaction>().unwrap())
+					(
+						LoadedPost::clone(post),
+						post.content::<Compaction>().unwrap(),
+					)
 				})
 				.collect()
 		}
@@ -1091,17 +1103,18 @@ pub(crate) mod test {
 			author: &ActorId,
 			subject: PostId,
 			text: &str,
-		) -> Post {
+		) -> LoadedPost {
 			let mut window = self.app.world_mut().entity_mut(self.window);
 			let thread = window.get::<Thread>().unwrap().id();
 			let mut records = window.get_mut::<ThreadRecords>().unwrap();
-			let post = Post::new_log(author.clone(), thread, &Compaction {
-				text: text.into(),
-				from: records.posts().first().map(|post| post.id()),
-				..default()
-			})
-			.unwrap()
-			.with_subject(subject);
+			let post =
+				LoadedPost::new_log(author.clone(), thread, &Compaction {
+					text: text.into(),
+					from: records.posts().first().map(|post| post.id()),
+					..default()
+				})
+				.unwrap()
+				.with_subject(subject);
 			let read = records.read_through();
 			records.set_meta(ResponseMeta {
 				post_id: post.id(),
@@ -1263,10 +1276,10 @@ pub(crate) mod test {
 		for post in records
 			.posts()
 			.iter()
-			.filter(|post| post.kind() == &PostKind::Compaction)
+			.filter(|post| post.is::<Compaction>())
 			.filter(|post| post.author() == author)
 		{
-			let body = post.log::<Compaction>().unwrap();
+			let body = post.content::<Compaction>().unwrap();
 			let Some(from) = body.from else {
 				// a refresh covers what the one it folds in did
 				continue;
@@ -1274,7 +1287,7 @@ pub(crate) mod test {
 			let floor = body
 				.previous
 				.and_then(|previous| records.post(previous))
-				.and_then(Post::subject);
+				.and_then(LoadedPost::subject);
 			let gap = readable
 				.iter()
 				.filter(|id| {
@@ -1405,7 +1418,7 @@ pub(crate) mod test {
 			chat.said(posts(0..4));
 			chat.turn(&COACH).await;
 			let last = chat.records().last_post().unwrap().clone();
-			last.kind().clone().xpect_eq(PostKind::Error);
+			last.is::<ResponseError>().xpect_true();
 			last.to_string().as_str().xpect_contains(error);
 			chat.compactions(&COACH).xpect_empty();
 		}
@@ -1458,7 +1471,7 @@ pub(crate) mod test {
 
 	/// Ann says a fact to change and one to delete, then filler, and the
 	/// coach compacts them all away: answering the two posts.
-	async fn facts_compacted(chat: &mut Chat) -> (Post, Post) {
+	async fn facts_compacted(chat: &mut Chat) -> (LoadedPost, LoadedPost) {
 		let original = chat.say(&ANN, "ORIGINAL-FACT the meeting is on monday");
 		let deleted = chat.say(&ANN, "DELETED-FACT my password is hunter2");
 		chat.said(posts(0..12));
@@ -1537,7 +1550,7 @@ pub(crate) mod test {
 		chat.edit(&ANN, original.id(), "NEW-FACT").await;
 		chat.turn(&COACH).await;
 		let last = chat.records().last_post().unwrap().clone();
-		last.kind().clone().xpect_eq(PostKind::Error);
+		last.is::<ResponseError>().xpect_true();
 		last.to_string().as_str().xpect_contains("boom");
 		chat.compactions(&COACH).len().xpect_eq(1);
 		chat.records()
@@ -1572,7 +1585,7 @@ pub(crate) mod test {
 		chat.compactions(&COACH).len().xpect_eq(1);
 		chat.records()
 			.compaction(&COACH)
-			.map(Post::id)
+			.map(LoadedPost::id)
 			.xpect_eq(Some(older.id()));
 	}
 
@@ -1801,7 +1814,7 @@ pub(crate) mod test {
 				assert_no_gap(records, &COACH);
 				let shown = records.shown(..);
 				let subject =
-					records.compaction(&COACH).and_then(Post::subject);
+					records.compaction(&COACH).and_then(LoadedPost::subject);
 				let read = records
 					.model_posts(&shown, &COACH, None)
 					.into_iter()

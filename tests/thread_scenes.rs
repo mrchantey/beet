@@ -525,7 +525,7 @@ async fn long_chat_compacts_on_the_mock() {
 	let records = app.world().get::<ThreadRecords>(window).unwrap();
 	let compaction = records.compaction(&actor_id!("agent")).unwrap().clone();
 	compaction
-		.log::<Compaction>()
+		.content::<Compaction>()
 		.unwrap()
 		.text
 		.xpect_eq("THE-SUMMARY");

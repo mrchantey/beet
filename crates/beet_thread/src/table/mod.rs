@@ -20,7 +20,7 @@
 //!   as behavior, the action that takes its turn.
 //! - **Post.** One event of a thread, authored by one actor ([`Post`]): a
 //!   message, a reasoning step, a tool call, its output, or a log of
-//!   something that happened, which is its kind (Posts, below).
+//!   something that happened, which is its content (Posts, below).
 //! - **Seed.** The posts a template opens a new thread with, authored as
 //!   [`<CreatePost>`](CreatePost) children of its actors. It is written once,
 //!   by the entry creating the thread, as the thread's first posts, and the
@@ -61,7 +61,7 @@
 //! | root | `thread_index` | `{folder}//{thread}` | the thread is listed in the folder |
 //! | thread | `thread` | thread id | the [`Thread`] row |
 //! | thread | `actor` | actor id | an [`Actor`] |
-//! | thread | `post` | post id | a [`Post`] |
+//! | thread | `post` | post id | a [`LoadedPost`]: a [`Post`] and its components |
 //! | thread | `response_meta` | post id | a [`ResponseMeta`] |
 //!
 //! A folder never holds an empty segment, so no param can spell the `//`,
@@ -84,52 +84,57 @@
 //!
 //! # Posts
 //!
-//! A post's row is a small envelope every kind shares and one body per kind.
-//! Its id carries its time and its partition is its thread, so it stores
-//! neither:
+//! A post is a document: its [`Post`], which only a post has, beside the
+//! components any document may carry, each its own type by its def id. One of
+//! them is its content, named by [`Post::content`], and any other is
+//! metadata. Its id carries its time and its partition is its thread, so it
+//! stores neither:
 //!
 //! ```json
-//! {"author":"ann",  "kind":"text",        "status":"completed", "body":{"text":"hi"}}
-//! {"author":"coach","kind":"tool_output", "status":"completed", "subject":"3mw..", "body":{"call_id":"c1","text":".."}}
+//! {"author":"ann", "status":"completed",
+//!  "content":"org.beet.thread#text",
+//!  "body":{"org.beet.thread#text":{"text":"hi"}}}
 //! ```
 //!
 //! - **Status.** `in_progress` while it streams, then `completed`,
 //!   `interrupted` where an interrupt closed it, or `deleted`.
 //! - **Subject.** The post this one is about: the call an output answers, the
 //!   post edited or deleted, the last post a compaction covers, the post a
-//!   `text`, `url` or `media` post replies to.
+//!   [`Text`], [`Link`] or [`Attachments`] replies to.
 //! - **Origin.** What a post said elsewhere was brought from, ie a chat
 //!   product's message, unique to it and shared by the posts it became
 //!   ([`Post::origin`]), or the call whose tool answers with words from outside
 //!   ([`AnswersFromElsewhere`](crate::prelude::AnswersFromElsewhere)). A post
 //!   said here has none, and its row no field.
 //! - **Index.** Three serve the reads: `by_subject` over `subject`,
-//!   `by_kind` over `kind` then `author`, and `by_origin` over `origin`.
-//! - **Kind.** What the post is, from the closed list below. A post of any
-//!   other kind is a log, a downstream's kind prefixing its crate, ie
-//!   `beet_eval/decision`, its body that kind's fields ([`LogKind`]).
+//!   `by_content` over `content` then `author`, and `by_origin` over `origin`.
+//! - **Content.** What the post is, a component of any crate's implementing
+//!   [`PostContent`], whose [`ContentTraits`] say what a reader must know of
+//!   it: whether it is a log, whether a model reads it as a note, which
+//!   field its words stream into. A type this runtime never heard of reads as
+//!   a log. A post naming a content it does not hold is refused.
 //!
-//! | kind | body | a model reads | a view shows |
+//! | content | its fields | a model reads | a view shows |
 //! | --- | --- | --- | --- |
-//! | `text` | `text` | its text, in its author's role; interrupted, its whole text then a note saying so, empty, the note alone | its text, empty and interrupted `(interrupted)` |
-//! | `url` | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text, on messages a pdf as a document and any other as its url in text | its url |
-//! | `media` | `blob`, `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it, on messages a png, jpeg, gif or webp image of 10 MB at most once encoded as an image, a pdf as a document, a text file as its text and any other as a line naming it | its media type and size |
-//! | `refusal` | `text` | its text, in its author's role | its text |
-//! | `error` | `text` | its text, in its author's role | its text, as an error |
-//! | `reasoning` | `text`, `replay`? | on messages the model it was asked of, unless what that model had read has changed since, as its provider wrote it (Reasoning, below); anyone else nothing | its text, empty no row |
-//! | `reasoning_summary` | `text` | nothing, whoever wrote it | its text, empty no row |
-//! | `tool_call` | `name`, `call_id`, `arguments` | the reading agent's own as a call; another's with its output as one message in the author's role | its arguments |
-//! | `tool_output` | `call_id`, `text`, `failed`?, `files`?, each `blob` and `file_stem`?; `subject` its call | for the reading agent's own call, its output at once after the call, its files as content parts on open responses and on completions as the output's text then one user message holding them all, on messages within one user message holding the outputs of every call the response made, its files inside its result, a failed or interrupted one marked an error and its files left out; for another's, part of the call's message | its text, then each file's line |
-//! | `session_opened` | `spawned_by`? | a join's note (Sessions) | `── Coach joined ──` |
-//! | `edited` | `was`, the original body; `subject` the post | a note where the change was made, `<system>Ann edited a post from 2026-11-20T09:10Z.</system>`, the time the post's own | no row: the post shows its new body and that it was edited |
-//! | `deleted` | none; `subject` the post | a note as an edit's | no row: the post shows that it was deleted, with no body |
-//! | `compaction` | `text`, `from`, `previous`, `seed`; `subject` the last post it covers | its author's newest, unless stale, as a note opening its context (Contexts and compaction); no other | a divider saying how far it covers |
-//! | `voice_opened`, `voice_closed` | none | nothing | `── Ann turned voice on ──`, `── Ann turned voice off ──` ([`realtime`](crate::realtime), "Voice on and off") |
-//! | `voice_reconnecting` | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction" and "Reconnects") |
-//! | `model_changed` | `from`, `to`, the models, `replay`? | on messages the model first asked, as its provider wrote it; anyone else nothing | `── large declined, small answers instead ──` |
-//! | `choice` | `question`, `details`?, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options, its details beneath (Choices, below) |
-//! | `chosen` | `option`; `subject` the choice | nothing | the option chosen |
-//! | any other log | that kind's fields | nothing | a divider naming its kind |
+//! | [`Text`] | `text` | its text, in its author's role; interrupted, its whole text then a note saying so, empty, the note alone | its text, empty and interrupted `(interrupted)` |
+//! | [`Link`] | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text, on messages a pdf as a document and any other as its url in text | its url |
+//! | [`Attachments`] | `files`, each `blob` and `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it, on messages a png, jpeg, gif or webp image of 10 MB at most once encoded as an image, a pdf as a document, a text file as its text and any other as a line naming it | its media type and size |
+//! | [`Refusal`] | `text` | its text, in its author's role | its text |
+//! | [`ResponseError`] | `text` | its text, in its author's role | its text, as an error |
+//! | [`Reasoning`] | `text`, `replay`? | on messages the model it was asked of, unless what that model had read has changed since, as its provider wrote it (Reasoning, below); anyone else nothing | its text, empty no row |
+//! | [`ReasoningSummary`] | `text` | nothing, whoever wrote it | its text, empty no row |
+//! | [`ToolCall`] | `name`, `call_id`, `arguments` | the reading agent's own as a call; another's with its output as one message in the author's role | its arguments |
+//! | [`ToolOutput`] | `call_id`, `text`, `failed`?; its files an [`Attachments`] beside it; `subject` its call | for the reading agent's own call, its output at once after the call, its files as content parts on open responses and on completions as the output's text then one user message holding them all, on messages within one user message holding the outputs of every call the response made, its files inside its result, a failed or interrupted one marked an error and its files left out; for another's, part of the call's message | its text, then each file's line |
+//! | [`SessionOpened`] | `spawned_by`? | a join's note (Sessions) | `── Coach joined ──` |
+//! | [`PostEdited`] | `was`, the components as they were; `subject` the post | a note where the change was made, `<system>Ann edited a post from 2026-11-20T09:10Z.</system>`, the time the post's own | no row: the post shows its new body and that it was edited |
+//! | [`PostDeleted`] | none; `subject` the post | a note as an edit's | no row: the post shows that it was deleted, with no body |
+//! | [`Compaction`] | `text`, `from`, `previous`, `seed`; `subject` the last post it covers | its author's newest, unless stale, as a note opening its context (Contexts and compaction); no other | a divider saying how far it covers |
+//! | [`VoiceOpened`], [`VoiceClosed`] | none | nothing | `── Ann turned voice on ──`, `── Ann turned voice off ──` ([`realtime`](crate::realtime), "Voice on and off") |
+//! | [`VoiceReconnecting`] | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction" and "Reconnects") |
+//! | [`ModelChanged`] | `from`, `to`, the models, `replay`? | on messages the model first asked, as its provider wrote it; anyone else nothing | `── large declined, small answers instead ──` |
+//! | [`Choice`] | `question`, `details`?, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options, its details beneath (Choices, below) |
+//! | [`Chosen`] | `option`; `subject` the choice | nothing | the option chosen |
+//! | any other | its type's fields | nothing | a divider naming its type |
 //!
 //! A post's **role** is relative to the agent reading it, the same on every
 //! protocol: a System actor's is a system message and a Developer's a
@@ -155,7 +160,7 @@
 //!
 //! # Reasoning
 //!
-//! What a model thought before it answered is a `reasoning` post, its `text`
+//! What a model thought before it answered is a [`Reasoning`] post, its `text`
 //! the words the provider tells of it, none where it tells none. A provider
 //! whose models read their own thinking again gives it with a block only it
 //! can read, the post's `replay` ([`PostReplay`]), opaque to everything
@@ -167,8 +172,8 @@
 //!
 //! # Bytes
 //!
-//! Bytes are never in a row. A `media` post holds a `BlobRef` ([`PostFile`]),
-//! its bytes at `blobs/<cid>` in the nearest `BlobStore` at or above the
+//! Bytes are never in a row. A post's [`Attachments`] hold a `BlobRef` each
+//! ([`PostFile`]), the bytes at `blobs/<cid>` in the nearest `BlobStore` at or above the
 //! thread, as a PDS holds them. They are written before the post, so a stored reference always
 //! resolves, and addressed by content, so the same bytes twice are one blob.
 //! Where that blob store is the repo store, the thread is as public as the
@@ -183,7 +188,7 @@
 //! `count` blobs in its context and lists each older one as a line naming its
 //! post, media type, name and size; without it every blob is carried. Records
 //! are never rewritten to shrink a request. A tool may answer with bytes,
-//! kept as its output's `files`, so any route answering media is a tool an
+//! kept as its output's [`Attachments`], so any route answering media is a tool an
 //! agent can look through; an answer of several files is one
 //! `multipart/mixed` body (RFC 2046, [`Multipart`](beet_net::prelude::Multipart)),
 //! split into the output's text and each file. [`KeepBlobs`] counts files,
@@ -393,7 +398,7 @@
 //! moment it is submitted.
 //!
 //! - **Last word.** The newest post that is neither a log nor a
-//!   `tool_output` closing an interrupted call, which nobody said
+//!   [`ToolOutput`] closing an interrupted call, which nobody said
 //!   ([`ThreadRecords::last_word`]). A tree tests it with
 //!   [`<LastWord/>`](crate::prelude::LastWord).
 //! - **Turn.** An action. A thread's behavior decides when each actor's
@@ -427,7 +432,7 @@
 //!   interrupts it, so a join interrupts nobody.
 //!
 //! A model reads its context in model order ([`ThreadRecords::model_posts`]):
-//! a `tool_call` is followed at once by the `tool_output` whose subject it is,
+//! a [`ToolCall`] is followed at once by the [`ToolOutput`] whose subject it is,
 //! and a post landing between them is read after the output, so a post made
 //! mid tool call never breaks a provider's pairing of the two.
 //!
@@ -450,12 +455,12 @@
 //!
 //! # Editing and deleting
 //!
-//! Only its author may edit or delete a post, and only a completed `text` or
-//! `media` post of the thread itself, never one a branch inherits
+//! Only its author may edit or delete a post, and only a completed post of text
+//! or attachments of the thread itself, never one a branch inherits
 //! ([`Post::check_change`]). An edit ([`EditPost`]) replaces the row's body
-//! and appends an `edited` log holding the original ([`PostEdited`]). A
+//! and appends a [`PostEdited`] holding the original. A
 //! deletion ([`DeletePost`]) is a tombstone: the row's status becomes
-//! `deleted` and its body stays, with a `deleted` log saying when
+//! `deleted` and its body stays, with a [`PostDeleted`] saying when
 //! ([`PostDeleted`]). Each is one atomic batch, the row replaced under the
 //! cid its window read it at, so a conflicting change is refused to whoever
 //! made it, never retried over another's. Window sync carries the change to
@@ -504,7 +509,7 @@
 //!   newest that does not, else sending everything; a compaction starts a
 //!   new chain, so no response older than the agent's newest is chained to.
 //! - **Compaction.** A stored summary of everything up to one post, a
-//!   `compaction` post authored by the agent whose context it is
+//!   [`Compaction`] post authored by the agent whose context it is
 //!   ([`Compaction`]: its text, the first post it was given verbatim, the
 //!   compaction it folds in and whether the seed is inside). It is opt in,
 //!   on the agent ([`Compact`](crate::prelude::Compact)`{template, at, keep, step, method, seed, backfill}`),
@@ -629,6 +634,8 @@ pub(crate) use thread_store::sync_records_to_store;
 mod agent_post;
 pub use agent_post::*;
 mod post;
+mod post_content;
+pub use post_content::*;
 mod post_file;
 pub use post_file::*;
 mod choice;

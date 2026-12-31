@@ -204,7 +204,7 @@ impl Client {
 		self.records(world)
 			.posts()
 			.iter()
-			.find(|post| post.log::<Choice>().is_some())
+			.find(|post| post.content::<Choice>().is_some())
 			.map(|post| post.id())
 	}
 
@@ -308,14 +308,14 @@ async fn a_permission_is_a_choice_in_the_thread() {
 			.records(world)
 			.posts()
 			.iter()
-			.any(|post| post.log::<Choice>().is_some())
+			.any(|post| post.content::<Choice>().is_some())
 	});
 	let (choice, option) = client
 		.records(app.world())
 		.posts()
 		.iter()
 		.find_map(|post| {
-			let put = post.log::<Choice>()?;
+			let put = post.content::<Choice>()?;
 			let allow = put
 				.options
 				.iter()

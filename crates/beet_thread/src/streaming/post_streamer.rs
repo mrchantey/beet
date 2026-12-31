@@ -142,7 +142,7 @@ pub trait PostStreamer {
 	///
 	/// On any streaming failure (missing/invalid key, network error, or a
 	/// mid-stream error event) the message is appended to the records as an
-	/// `error` post, so it renders in the thread view as an `Error` node (TUI
+	/// [`ResponseError`] post, so it renders in the thread view as an `Error` node (TUI
 	/// mode hides stderr), and the turn [`Pass`]es so a finite program still
 	/// completes instead of hanging.
 	///
@@ -176,7 +176,7 @@ pub struct PostStream {
 	thread: ThreadId,
 	// store partial posts as they are built,
 	// cloning and returning on each stream part
-	posts: HashMap<PostId, Post>,
+	posts: HashMap<PostId, LoadedPost>,
 	post_partial_map: PostPartialMap,
 	provider_slug: SmolStr,
 	model_slug: SmolStr,
@@ -215,7 +215,7 @@ impl PostStream {
 	}
 
 	/// Returns an iterator over the collected posts.
-	pub fn posts(&self) -> &HashMap<PostId, Post> { &self.posts }
+	pub fn posts(&self) -> &HashMap<PostId, LoadedPost> { &self.posts }
 
 	/// The final response's token usage, once the stream has finished. Useful to
 	/// log prompt-cache hit rate (`cached_input_tokens / input_tokens`).
@@ -270,8 +270,8 @@ impl MetaBuilder {
 
 #[derive(Debug, Default)]
 pub struct PostChanges {
-	pub created: Vec<Post>,
-	pub modified: Vec<Post>,
+	pub created: Vec<LoadedPost>,
+	pub modified: Vec<LoadedPost>,
 }
 
 impl PostChanges {
@@ -279,7 +279,7 @@ impl PostChanges {
 		self.created.is_empty() && self.modified.is_empty()
 	}
 
-	pub fn iter_all(&self) -> impl Iterator<Item = &Post> {
+	pub fn iter_all(&self) -> impl Iterator<Item = &LoadedPost> {
 		self.created.iter().chain(self.modified.iter())
 	}
 }

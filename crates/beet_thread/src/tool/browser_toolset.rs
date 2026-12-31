@@ -886,7 +886,7 @@ mod test {
 			.posts()
 			.iter()
 			.filter(|post| records.chosen(post.id()).is_none())
-			.find_map(|post| (post.id(), post.log::<Choice>()?).xsome())
+			.find_map(|post| (post.id(), post.content::<Choice>()?).xsome())
 	}
 
 	const OPEN: &str = r#"tool:"browser/open", arguments:{url:"https://guests.example.org/book"}"#;

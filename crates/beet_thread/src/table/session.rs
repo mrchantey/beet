@@ -13,7 +13,19 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The log of an actor joining its thread, authored by the actor.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct SessionOpened {
 	/// The post whose action asked for the entry, ie the loop decision
 	/// requesting the unit. A thread keeps its creator in
@@ -22,15 +34,13 @@ pub struct SessionOpened {
 	pub spawned_by: Option<PostRef>,
 }
 
-impl LogKind for SessionOpened {
-	const KIND: &'static str = "session_opened";
+impl PostContent for SessionOpened {
+	const TYPE: ContentTraits = ContentTraits::NOTED;
 }
 
 impl SessionOpened {
 	/// Whether `post` is a join.
-	pub fn opens(post: &Post) -> bool {
-		post.kind() == &PostKind::SessionOpened
-	}
+	pub fn opens(post: &LoadedPost) -> bool { post.is::<SessionOpened>() }
 }
 
 impl ThreadRecords {
@@ -50,7 +60,7 @@ impl ThreadRecords {
 			if self.actor(&actor)?.kind() == ActorKind::System {
 				continue;
 			}
-			self.upsert_post(Post::new_log(actor, thread, opened)?);
+			self.upsert_post(LoadedPost::new_log(actor, thread, opened)?);
 		}
 		Ok(())
 	}
@@ -79,9 +89,9 @@ impl ThreadRecords {
 		});
 		let lines = run
 			.iter()
-			.map(|view| match view.post.kind() {
-				PostKind::SessionOpened => SessionOpened::line(view, last_said),
-				_ => PostEdited::line(view),
+			.map(|view| match SessionOpened::opens(view.post) {
+				true => SessionOpened::line(view, last_said),
+				false => PostEdited::line(view),
 			})
 			.collect::<Vec<_>>()
 			.join("\n");
@@ -171,13 +181,13 @@ mod test {
 
 	/// `post`, created `millis` earlier: its id, which carries its time,
 	/// minted that long ago.
-	fn aged(post: Post, millis: i64) -> Post {
+	fn aged(post: LoadedPost, millis: i64) -> LoadedPost {
 		let id = PostId::from(Tid::from_parts(
 			post.id().tid().micros() - millis as u64 * 1000,
 			0,
 		));
 		let mut aged =
-			Post::from_row(&id.into(), post.clone().into_row().unwrap())
+			LoadedPost::from_row(&id.into(), post.clone().into_row().unwrap())
 				.unwrap();
 		aged.set_thread(post.thread());
 		aged
@@ -203,7 +213,7 @@ mod test {
 		let mut posts = actors
 			.iter()
 			.map(|actor| {
-				Post::new_log(
+				LoadedPost::new_log(
 					actor.id().clone(),
 					thread.id(),
 					&SessionOpened::default(),
@@ -286,7 +296,7 @@ mod test {
 	/// The meta of `post`, of the stored `response` whose request read
 	/// through `read`.
 	fn stored_meta(
-		post: &Post,
+		post: &LoadedPost,
 		response: &str,
 		read: Option<PostId>,
 	) -> ResponseMeta {

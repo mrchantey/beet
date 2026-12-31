@@ -3,22 +3,81 @@ use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
 
-/// A post by an actor on a thread: one row of its thread's `post` table, a
-/// small envelope every kind shares and one body per kind (the model page,
-/// [`crate::table`], "Posts").
+/// What only a post has, beside the components any document may carry: which
+/// of them is its content, its status, its subject and where it was brought
+/// from (the model page, [`crate::table`], "Posts").
 ///
-/// Its id carries its time and its partition is its thread, so the row
-/// stores neither: [`Self::thread`] is set by whatever loaded it, since a
-/// branch's records hold several threads' posts. The bytes of the files a
-/// post holds ([`Self::files`]) are never in its row: they ride on the post in
-/// memory ([`Self::file_bytes`]) until a flush writes them to the blob store,
-/// and are read back for a request.
-///
-/// Read a post's content through its typed view ([`AgentPost`]), a log's
-/// through its kind ([`Self::log`]). Posts order by id.
-#[derive(Clone, PartialEq, Serialize, Deserialize, Reflect, Component)]
-#[reflect(Serialize, Deserialize, Component)]
+/// ```json
+/// {"content":"org.beet.thread#toolOutput", "status":"completed", "subject":"3mw.."}
+/// ```
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
+	LexiconDef,
+)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
 pub struct Post {
+	/// The component that is its content ([`PostContent`]), text where a post
+	/// names none.
+	#[serde(default = "Post::default_content")]
+	pub content: DefId,
+	#[serde(default)]
+	pub status: PostStatus,
+	/// The post this one is about: the call an output answers, the post a
+	/// log edits or deletes, the post a person replies to.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub subject: Option<PostId>,
+	/// The id of what the post was brought from, ie a message of a chat
+	/// elsewhere, unique to it wherever it came from, ie
+	/// `whatsapp/447700900123/wamid.HBg`: `None` for a post made here.
+	/// Several posts of one message share it ([`EntryPosts`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub origin: Option<SmolStr>,
+}
+
+impl Default for Post {
+	fn default() -> Self { Self::new(Self::default_content()) }
+}
+
+impl Post {
+	/// A completed post whose content is `content`.
+	pub fn new(content: DefId) -> Self {
+		Self {
+			content,
+			status: PostStatus::Completed,
+			subject: None,
+			origin: None,
+		}
+	}
+
+	fn default_content() -> DefId { Text::DEF }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// LoadedPost
+// ═══════════════════════════════════════════════════════════════════════
+
+/// A post as loaded, what every reader passes around: its [`Post`], every
+/// component of its document as data, and the author, thread and id its
+/// document and its place give it.
+///
+/// Its id carries its time and its partition is its thread, so its row stores
+/// neither: [`Self::thread`] is set by whatever loaded it, since a branch's
+/// records hold several threads' posts. The bytes of the files a post holds
+/// ([`Self::files`]) are never in its row: they ride on it in memory
+/// ([`Self::file_bytes`]) until a flush writes them to the blob store, and are
+/// read back for a request.
+///
+/// Read what it says through its typed view ([`AgentPost`]) or as its own type
+/// ([`Self::content`]). Posts order by id.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct LoadedPost {
 	/// The row's key, never in its body.
 	#[serde(skip)]
 	id: PostId,
@@ -27,37 +86,24 @@ pub struct Post {
 	thread: ThreadId,
 	/// The actor that authored this post.
 	author: ActorId,
-	/// What the post is.
-	kind: PostKind,
+	#[serde(flatten)]
+	post: Post,
+	/// Every other component of the post's document, by def id.
 	#[serde(default)]
-	status: PostStatus,
-	/// The post this one is about: the call an output answers, the post a
-	/// log edits or deletes, the post a person replies to.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	subject: Option<PostId>,
-	/// The id of what the post was brought from, ie a message of a chat
-	/// elsewhere.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	origin: Option<SmolStr>,
-	/// The kind's own fields.
-	#[serde(default)]
-	body: Map,
+	body: EntityBody,
 	/// The bytes of each file the post holds, in [`Self::files`] order, in
 	/// memory and never serialized: empty once released.
 	#[serde(skip)]
-	#[reflect(ignore)]
 	bytes: Vec<Bytes>,
 }
 
-impl std::fmt::Debug for Post {
+impl std::fmt::Debug for LoadedPost {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("Post")
+		f.debug_struct("LoadedPost")
 			.field("id", &self.id)
 			.field("thread", &self.thread)
 			.field("author", &self.author)
-			.field("kind", &self.kind)
-			.field("status", &self.status)
-			.field("subject", &self.subject)
+			.field("post", &self.post)
 			.field("body", &self.body)
 			.field(
 				"bytes",
@@ -71,224 +117,36 @@ impl std::fmt::Debug for Post {
 	}
 }
 
-impl PartialOrd for Post {
+impl PartialOrd for LoadedPost {
 	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
 		Some(self.id.cmp(&other.id))
 	}
 }
 
-impl TableStoreRow for Post {
+impl TableStoreRow for LoadedPost {
 	fn table_name() -> SmolStr { "post".into() }
 	fn key(&self) -> TableKey { self.id.into() }
 	fn indexes() -> Vec<TableIndex> {
 		vec![
 			TableIndex::new("by_subject", ["subject"]),
-			TableIndex::new("by_kind", ["kind", "author"]),
+			TableIndex::new("by_content", ["content", "author"]),
 			TableIndex::new("by_origin", ["origin"]),
 		]
 	}
+	/// ## Errors
+	///
+	/// Errors on a post naming as its content a component it lacks.
 	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
 		let mut post = row.into_serde::<Self>()?;
 		post.id = PostId::parse(key)?;
+		if !post.body.contains(post.post.content.as_str()) {
+			bevybail!(
+				"the post {} names `{}` as its content and holds none",
+				post.id,
+				post.post.content
+			);
+		}
 		post.xok()
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-// PostKind
-// ═══════════════════════════════════════════════════════════════════════
-
-/// What a post is: the closed list of kinds beet defines, and any other a
-/// log of another crate, its name prefixing that crate ([`LogKind`]).
-///
-/// Written as its snake case name, ie `tool_output`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Reflect)]
-#[reflect(opaque)]
-#[reflect(Debug, Default, PartialEq, Hash, Serialize, Deserialize)]
-pub enum PostKind {
-	/// `{text}`: something said.
-	#[default]
-	Text,
-	/// `{url, media_type, file_stem?}`: a link to a file elsewhere.
-	Url,
-	/// `{blob, file_stem?}`: a file, its bytes by reference.
-	Media,
-	/// `{text}`: a model refused.
-	Refusal,
-	/// `{text}`: a response failed.
-	Error,
-	/// `{text, replay?}`: a model's reasoning ([`PostReplay`]).
-	Reasoning,
-	/// `{text}`: a summary of a model's reasoning.
-	ReasoningSummary,
-	/// `{name, call_id, arguments}`: a tool called.
-	ToolCall,
-	/// `{call_id, text, failed?, files?}`, its subject the call: what a tool
-	/// answered, `failed` where it is why it could not, each file of `files` `{blob, file_stem?}`, its bytes by
-	/// reference.
-	ToolOutput,
-	/// A log: an actor joined ([`SessionOpened`]).
-	SessionOpened,
-	/// A log: a post was edited, its subject the post ([`PostEdited`]).
-	Edited,
-	/// A log: a post was deleted, its subject the post ([`PostDeleted`]).
-	Deleted,
-	/// A log: a summary of everything up to its subject.
-	Compaction,
-	/// A log: a person turned voice on ([`VoiceOpened`]).
-	VoiceOpened,
-	/// A log: a person turned voice off ([`VoiceClosed`]).
-	VoiceClosed,
-	/// A log: an agent's voice connection reopening on a compacted context
-	/// ([`VoiceReconnecting`]).
-	VoiceReconnecting,
-	/// A log: a model refused and another answers in its place
-	/// ([`ModelChanged`]).
-	ModelChanged,
-	/// A log: a choice put to the people of the thread, its subject what it
-	/// is about ([`Choice`]).
-	Choice,
-	/// A log: an option chosen, its subject the choice ([`Chosen`]).
-	Chosen,
-	/// A log of another crate, ie `beet_eval/decision`.
-	Other(SmolStr),
-}
-
-impl PostKind {
-	/// The kind's written name.
-	pub fn as_str(&self) -> &str {
-		match self {
-			Self::Text => "text",
-			Self::Url => "url",
-			Self::Media => "media",
-			Self::Refusal => "refusal",
-			Self::Error => "error",
-			Self::Reasoning => "reasoning",
-			Self::ReasoningSummary => "reasoning_summary",
-			Self::ToolCall => "tool_call",
-			Self::ToolOutput => "tool_output",
-			Self::SessionOpened => "session_opened",
-			Self::Edited => "edited",
-			Self::Deleted => "deleted",
-			Self::Compaction => "compaction",
-			Self::VoiceOpened => "voice_opened",
-			Self::VoiceClosed => "voice_closed",
-			Self::VoiceReconnecting => "voice_reconnecting",
-			Self::ModelChanged => "model_changed",
-			Self::Choice => "choice",
-			Self::Chosen => "chosen",
-			Self::Other(name) => name,
-		}
-	}
-
-	/// The kind a name writes, any name beet does not define being a log of
-	/// another crate.
-	pub fn parse(name: &str) -> Self {
-		match name {
-			"text" => Self::Text,
-			"url" => Self::Url,
-			"media" => Self::Media,
-			"refusal" => Self::Refusal,
-			"error" => Self::Error,
-			"reasoning" => Self::Reasoning,
-			"reasoning_summary" => Self::ReasoningSummary,
-			"tool_call" => Self::ToolCall,
-			"tool_output" => Self::ToolOutput,
-			"session_opened" => Self::SessionOpened,
-			"edited" => Self::Edited,
-			"deleted" => Self::Deleted,
-			"compaction" => Self::Compaction,
-			"voice_opened" => Self::VoiceOpened,
-			"voice_closed" => Self::VoiceClosed,
-			"voice_reconnecting" => Self::VoiceReconnecting,
-			"model_changed" => Self::ModelChanged,
-			"choice" => Self::Choice,
-			"chosen" => Self::Chosen,
-			other => Self::Other(other.into()),
-		}
-	}
-
-	/// Whether a post of this kind is a log, what happened to the thread
-	/// rather than what was said in it.
-	pub fn is_log(&self) -> bool {
-		matches!(
-			self,
-			Self::SessionOpened
-				| Self::Edited
-				| Self::Deleted
-				| Self::Compaction
-				| Self::VoiceOpened
-				| Self::VoiceClosed
-				| Self::VoiceReconnecting
-				| Self::ModelChanged
-				| Self::Choice
-				| Self::Chosen
-				| Self::Other(_)
-		)
-	}
-
-	/// Whether a model reads a post of this kind as a note: a join, an edit
-	/// or a deletion ([`ThreadRecords::note`]).
-	pub fn is_noted(&self) -> bool {
-		matches!(self, Self::SessionOpened | Self::Edited | Self::Deleted)
-	}
-
-	/// Whether a post of this kind replies to its subject: something said, ie
-	/// text or a file, rather than a call, its output or a log, whose subject
-	/// is what they are about.
-	pub fn replies(&self) -> bool {
-		matches!(self, Self::Text | Self::Url | Self::Media)
-	}
-
-	/// The body field a post of this kind streams into, `None` for a kind
-	/// that never streams.
-	pub fn text_field(&self) -> Option<&'static str> {
-		match self {
-			Self::Text
-			| Self::Refusal
-			| Self::Error
-			| Self::Reasoning
-			| Self::ReasoningSummary
-			| Self::ToolOutput
-			| Self::Compaction => Some("text"),
-			Self::ToolCall => Some("arguments"),
-			Self::Url => Some("url"),
-			_ => None,
-		}
-	}
-
-	/// Teach every authoring seam to read a kind from its name, ie
-	/// `<CreatePost kind="refusal"/>`.
-	pub(crate) fn register_literal() {
-		LiteralParser::register::<Self>(LiteralParser::new(|value: &Value| {
-			match value {
-				Value::Str(text) => Self::parse(text).xsome().xok(),
-				_ => Ok(None),
-			}
-		}));
-	}
-}
-
-impl std::fmt::Display for PostKind {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str(self.as_str())
-	}
-}
-
-impl Serialize for PostKind {
-	fn serialize<S: serde::Serializer>(
-		&self,
-		serializer: S,
-	) -> Result<S::Ok, S::Error> {
-		serializer.serialize_str(self.as_str())
-	}
-}
-
-impl<'de> Deserialize<'de> for PostKind {
-	fn deserialize<D: serde::Deserializer<'de>>(
-		deserializer: D,
-	) -> Result<Self, D::Error> {
-		SmolStr::deserialize(deserializer).map(|name| Self::parse(&name))
 	}
 }
 
@@ -339,26 +197,61 @@ impl PostStatus {
 // Accessors
 // ═══════════════════════════════════════════════════════════════════════
 
-impl Post {
-	/// A post of `kind` by `author` on `thread`, its fields `body`, minted
-	/// now. Prefer the [`AgentPost`] constructors, ie
-	/// [`AgentPost::new_text`].
-	pub fn new(
+impl LoadedPost {
+	/// A post holding `content`, by `author` on `thread`, minted now. Prefer
+	/// the [`AgentPost`] constructors, ie [`AgentPost::new_text`].
+	///
+	/// ## Errors
+	///
+	/// Errors unless `content` serializes.
+	pub fn new<T: PostContent>(
 		author: ActorId,
 		thread: ThreadId,
-		kind: PostKind,
+		content: &T,
 		status: PostStatus,
-		body: Map,
+	) -> Result<Self> {
+		Self::from_value(
+			author,
+			thread,
+			T::DEF,
+			Value::from_serde(content)?,
+			status,
+		)
+		.xok()
+	}
+
+	/// A completed log post of `log`, by `author` on `thread`.
+	///
+	/// ## Errors
+	///
+	/// Errors unless `log` serializes.
+	pub fn new_log<T: PostContent>(
+		author: ActorId,
+		thread: ThreadId,
+		log: &T,
+	) -> Result<Self> {
+		Self::new(author, thread, log, PostStatus::Completed)
+	}
+
+	/// A post whose content is the component `content`, its value `value`.
+	pub(crate) fn from_value(
+		author: ActorId,
+		thread: ThreadId,
+		content: DefId,
+		value: impl Into<Value>,
+		status: PostStatus,
 	) -> Self {
+		let mut body = Map::default();
+		body.insert(content.as_str(), value.into());
 		Self {
 			id: PostId::now(),
 			thread,
 			author,
-			kind,
-			status,
-			subject: None,
-			origin: None,
-			body,
+			post: Post {
+				status,
+				..Post::new(content)
+			},
+			body: body.into(),
 			bytes: Vec::new(),
 		}
 	}
@@ -372,28 +265,51 @@ impl Post {
 	}
 	pub fn author(&self) -> &ActorId { &self.author }
 	pub fn thread(&self) -> ThreadId { self.thread }
-	pub fn kind(&self) -> &PostKind { &self.kind }
-	pub fn status(&self) -> PostStatus { self.status }
-	pub fn subject(&self) -> Option<PostId> { self.subject }
-	/// The id of what this post was brought from, unique to it wherever it
-	/// came from, ie `whatsapp/447700900123/wamid.HBg`: `None` for a post
-	/// made here. Several posts of one message share it ([`EntryPosts`]).
-	///
-	/// [`EntryPosts`]: crate::prelude::EntryPosts
-	pub fn origin(&self) -> Option<&SmolStr> { self.origin.as_ref() }
-	pub fn body(&self) -> &Map { &self.body }
+	/// What only a post has.
+	pub fn post(&self) -> &Post { &self.post }
+	pub fn status(&self) -> PostStatus { self.post.status }
+	pub fn subject(&self) -> Option<PostId> { self.post.subject }
+	/// The id of what this post was brought from ([`Post::origin`]).
+	pub fn origin(&self) -> Option<&SmolStr> { self.post.origin.as_ref() }
+	/// Every component of the post's document but its [`Post`], by def id.
+	pub fn body(&self) -> &EntityBody { &self.body }
 	/// The instant the post was created, its id's.
 	pub fn created(&self) -> Timestamp { self.id.created() }
 
-	/// Whether this post is a log ([`PostKind::is_log`]).
-	pub fn is_log(&self) -> bool { self.kind.is_log() }
+	/// The def id of the component that is its content.
+	pub fn content_def(&self) -> &DefId { &self.post.content }
+
+	/// What its content reads as to a person, ie `ToolCall`.
+	pub fn content_label(&self) -> SmolStr {
+		EntityBody::type_label(self.post.content.as_str())
+	}
+
+	/// Whether its content is a `T`.
+	pub fn is<T: PostContent>(&self) -> bool { self.post.content == T::DEF }
+
+	/// Its content as a `T`, `None` where it is of another type or was
+	/// emptied.
+	pub fn content<T: PostContent>(&self) -> Option<T> {
+		self.is::<T>()
+			.then(|| self.body.get(T::DEF.as_str()).ok())
+			.flatten()
+			.and_then(|value| value.clone().into_serde().ok())
+	}
+
+	/// What a reader must know of its content ([`PostContent::TYPE`]).
+	pub fn content_traits(&self) -> ContentTraits {
+		ContentTraits::of(&self.post.content)
+	}
+
+	/// Whether this post is a log ([`ContentTraits::is_log`]).
+	pub fn is_log(&self) -> bool { self.content_traits().is_log }
 
 	/// Whether this post is something someone said, a candidate for the last
 	/// word ([`ThreadRecords::last_word`]): neither a log nor a
-	/// `tool_output` closing an interrupted call, which nobody said.
+	/// [`ToolOutput`] closing an interrupted call, which nobody said.
 	pub fn is_word(&self) -> bool {
-		let closed_call = self.status == PostStatus::Interrupted
-			&& self.kind == PostKind::ToolOutput;
+		let closed_call =
+			self.status() == PostStatus::Interrupted && self.is::<ToolOutput>();
 		!self.is_log() && !closed_call
 	}
 
@@ -401,25 +317,33 @@ impl Post {
 	/// empty interrupted text, read by a model as its note alone
 	/// ([`ThreadRecords::interruption_note`]).
 	pub fn is_unsaid(&self) -> bool {
-		self.status == PostStatus::Interrupted
-			&& self.kind == PostKind::Text
+		self.status() == PostStatus::Interrupted
+			&& self.is::<Text>()
 			&& self.text().is_none_or(str::is_empty)
 	}
 
 	/// Whether the post is reasoning with no words of it told, ie kept for its
 	/// provider alone ([`PostReplay`]), so a view has nothing to show.
 	pub fn is_untold(&self) -> bool {
-		matches!(self.kind, PostKind::Reasoning | PostKind::ReasoningSummary)
-			&& self.text().is_none_or(str::is_empty)
+		self.is_reasoning() && self.text().is_none_or(str::is_empty)
+	}
+
+	/// Whether the post is a model's reasoning or a summary of it.
+	pub fn is_reasoning(&self) -> bool {
+		self.is::<Reasoning>() || self.is::<ReasoningSummary>()
 	}
 
 	/// Whether the post is still streaming.
-	pub fn in_progress(&self) -> bool { self.status == PostStatus::InProgress }
+	pub fn in_progress(&self) -> bool {
+		self.status() == PostStatus::InProgress
+	}
 
 	/// Whether the post's author deleted it.
-	pub fn is_deleted(&self) -> bool { self.status == PostStatus::Deleted }
+	pub fn is_deleted(&self) -> bool { self.status() == PostStatus::Deleted }
 
-	pub fn set_status(&mut self, status: PostStatus) { self.status = status; }
+	pub fn set_status(&mut self, status: PostStatus) {
+		self.post.status = status;
+	}
 
 	/// Name the thread whose partition holds this post, as it loads.
 	pub(crate) fn set_thread(&mut self, thread: ThreadId) {
@@ -428,61 +352,96 @@ impl Post {
 
 	/// This post about `subject`.
 	pub fn with_subject(mut self, subject: PostId) -> Self {
-		self.subject = Some(subject);
+		self.post.subject = Some(subject);
 		self
 	}
 
-	/// This post brought from `origin` ([`Self::origin`]).
+	/// This post brought from `origin` ([`Post::origin`]).
 	pub fn with_origin(mut self, origin: impl Into<SmolStr>) -> Self {
-		self.origin = Some(origin.into());
+		self.post.origin = Some(origin.into());
 		self
 	}
 
-	/// This tool output of a call that failed
-	/// ([`FunctionCallOutputView::failed`]).
+	/// This tool output of a call that failed ([`ToolOutput::failed`]).
 	pub fn with_failed(mut self) -> Self {
-		self.body.insert("failed", true);
+		self.set_field("failed", true);
 		self
 	}
 
-	/// The string field `name` of the body.
-	pub fn field(&self, name: &str) -> Option<&str> {
-		self.body.get(name).ok()?.as_str().ok()
+	/// This post carrying `component` beside its content, replacing any of
+	/// its type.
+	///
+	/// ## Errors
+	///
+	/// Errors unless `component` serializes.
+	pub fn with_component<T: TypePath + Serialize>(
+		mut self,
+		component: &T,
+	) -> Result<Self> {
+		self.body.insert_typed(component)?;
+		self.xok()
 	}
 
-	/// The text the post's kind streams into ([`PostKind::text_field`]).
-	pub fn text(&self) -> Option<&str> { self.field(self.kind.text_field()?) }
+	/// The fields of its content, `None` where it was emptied.
+	fn content_map(&self) -> Option<&Map> {
+		self.body
+			.get(self.post.content.as_str())
+			.ok()?
+			.as_map()
+			.ok()
+	}
 
-	/// Append to the text the post's kind streams into.
+	/// The string field `name` of its content, borrowed, so reading a long
+	/// text copies nothing.
+	pub fn field(&self, name: &str) -> Option<&str> {
+		self.content_map()?.get(name).ok()?.as_str().ok()
+	}
+
+	/// Whether the field `name` of its content is `true`.
+	pub(crate) fn flag(&self, name: &str) -> bool {
+		self.content_map()
+			.and_then(|content| content.get(name).ok())
+			.is_some_and(|flag| flag == &Value::Bool(true))
+	}
+
+	/// The text its content streams into ([`ContentTraits::text_field`]).
+	pub fn text(&self) -> Option<&str> {
+		self.field(self.content_traits().text_field?)
+	}
+
+	/// Append to the text its content streams into.
 	pub fn push_str(&mut self, text: &str) {
 		let mut joined = self.text().unwrap_or_default().to_string();
 		joined.push_str(text);
 		self.set_text(joined);
 	}
 
-	/// Replace the text the post's kind streams into.
+	/// Replace the text its content streams into.
 	pub fn set_text(&mut self, text: impl Into<String>) {
-		if let Some(field) = self.kind.text_field() {
-			self.body.insert(field, text.into());
+		if let Some(field) = self.content_traits().text_field {
+			self.set_field(field, text.into());
 		}
 	}
 
-	/// Set the string field `name` of the body.
-	pub(crate) fn set_field(&mut self, name: &str, value: impl Into<String>) {
-		self.body.insert(name, value.into());
+	/// Set the field `name` of its content.
+	pub(crate) fn set_field(&mut self, name: &str, value: impl Into<Value>) {
+		let content = self.post.content.as_str();
+		if let Some(Value::Map(fields)) = self.body.get_mut(content) {
+			fields.insert(name, value.into());
+		}
 	}
 
-	/// The body, mutably.
-	pub(crate) fn body_mut(&mut self) -> &mut Map { &mut self.body }
+	/// The components of its document, mutably.
+	pub(crate) fn body_mut(&mut self) -> &mut EntityBody { &mut self.body }
 
-	/// Replace the body, as an edit does.
-	pub(crate) fn set_body(&mut self, body: Map) { self.body = body; }
+	/// Replace its components, as an edit does.
+	pub(crate) fn set_body(&mut self, body: EntityBody) { self.body = body; }
 
-	/// A copy with its body and bytes emptied, as shown in place of what was
-	/// taken back ([`ShownPosts`]).
+	/// A copy with its components and bytes emptied, as shown in place of
+	/// what was taken back ([`ShownPosts`]).
 	pub(crate) fn emptied(&self) -> Self {
 		Self {
-			body: Map::default(),
+			body: EntityBody::default(),
 			bytes: Vec::new(),
 			..self.clone()
 		}
@@ -506,7 +465,7 @@ impl Post {
 	pub(crate) fn release_bytes(&mut self) { self.bytes.clear(); }
 }
 
-impl std::fmt::Display for Post {
+impl std::fmt::Display for LoadedPost {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		if let Some(text) = self.text() {
 			return f.write_str(text);
@@ -515,7 +474,7 @@ impl std::fmt::Display for Post {
 			Some(file) => {
 				write!(f, "[{}, {} bytes]", file.media_type(), file.size())
 			}
-			None => write!(f, "[{}]", self.kind),
+			None => write!(f, "[{}]", self.content_label()),
 		}
 	}
 }
@@ -531,32 +490,28 @@ impl Post {
 	/// thread, hoists it into the [`ThreadRecords`] and despawns the entity,
 	/// leaving only the record. An entry continuing a thread discards it unread.
 	///
-	/// Its kind follows the content; see [`Self::spawn_with`] /
-	/// `<CreatePost>` to author refusals, reasoning, or in-progress posts.
+	/// See [`Self::spawn_with`] / `<CreatePost>` to author an in-progress
+	/// post.
 	pub fn spawn(content: impl Into<IntoPost>) -> SeedPost {
 		SeedPost {
 			content: content.into(),
-			kind: None,
 			status: PostStatus::Completed,
 		}
 	}
 
-	/// As [`Self::spawn`], text of `kind` with `status`. This is the
-	/// resolver `<CreatePost>` wraps.
+	/// As [`Self::spawn`], with `status`. This is the resolver `<CreatePost>` wraps.
 	pub fn spawn_with(
 		content: impl Into<IntoPost>,
-		kind: PostKind,
 		status: PostStatus,
 	) -> SeedPost {
 		SeedPost {
 			content: content.into(),
-			kind: Some(kind),
 			status,
 		}
 	}
 }
 
-/// Content for constructing a new [`Post`].
+/// Content for constructing a new [`LoadedPost`].
 ///
 /// Used by spawners like [`Post::spawn`] (via [`SeedPost`]).
 /// Prefer [`AgentPost`] constructors for full control over kind and status.
@@ -586,13 +541,13 @@ pub enum IntoPost {
 }
 
 impl IntoPost {
-	/// Converts into a [`Post`] with the given author, thread and status.
+	/// Converts into a [`LoadedPost`] with the given author, thread and status.
 	pub fn into_post(
 		self,
 		author: ActorId,
 		thread: ThreadId,
 		status: PostStatus,
-	) -> Post {
+	) -> LoadedPost {
 		match self {
 			IntoPost::Text(text) => {
 				AgentPost::new_text(author, thread, text, status)
@@ -712,8 +667,12 @@ mod test {
 				"found",
 				PostStatus::Completed,
 			),
-			Post::new_log(ActorId::USER, thread, &SessionOpened::default())
-				.unwrap(),
+			LoadedPost::new_log(
+				ActorId::USER,
+				thread,
+				&SessionOpened::default(),
+			)
+			.unwrap(),
 		]
 		.into_iter()
 		.map(|post| {
@@ -739,7 +698,7 @@ mod test {
 			PostStatus::Completed,
 		);
 		let mut read =
-			Post::from_row(&post.key(), post.clone().into_row().unwrap())
+			LoadedPost::from_row(&post.key(), post.clone().into_row().unwrap())
 				.unwrap();
 		read.set_thread(post.thread());
 		read.xpect_eq(post);
@@ -757,14 +716,14 @@ mod test {
 		);
 		let row = post.clone().into_row().unwrap();
 		row.contains_key("origin").xpect_false();
-		Post::from_row(&post.key(), row)
+		LoadedPost::from_row(&post.key(), row)
 			.unwrap()
 			.origin()
 			.xpect_none();
 		let brought = post.with_origin("shop:1042");
 		let row = brought.clone().into_row().unwrap();
 		row.contains_key("origin").xpect_true();
-		Post::from_row(&brought.key(), row)
+		LoadedPost::from_row(&brought.key(), row)
 			.unwrap()
 			.origin()
 			.map(SmolStr::as_str)

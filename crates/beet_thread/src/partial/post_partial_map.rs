@@ -32,7 +32,7 @@ impl PostPartialMap {
 	/// change it.
 	pub fn apply_posts(
 		&mut self,
-		posts: &mut HashMap<PostId, Post>,
+		posts: &mut HashMap<PostId, LoadedPost>,
 		author: &ActorId,
 		thread: ThreadId,
 		partial_items: impl IntoIterator<Item = PostPartial>,
@@ -127,13 +127,13 @@ impl PostPartialMap {
 	/// like [`PartialContent::Delta`].
 	fn partial_content_into_post(
 		&self,
-		posts: &mut HashMap<PostId, Post>,
+		posts: &mut HashMap<PostId, LoadedPost>,
 		key: &PostPartialKey,
 		partial: PartialContent,
 		author: ActorId,
 		thread: ThreadId,
 		status: PostStatus,
-	) -> Result<Post> {
+	) -> Result<LoadedPost> {
 		match partial {
 			PartialContent::OutputContent(OutputContent::OutputText(t)) => {
 				let text = if t.annotations.is_empty() {
@@ -240,10 +240,10 @@ impl PostPartialMap {
 				let call = posts
 					.values()
 					.find(|post| {
-						post.kind() == &PostKind::ToolCall
+						post.is::<ToolCall>()
 							&& post.field("call_id") == Some(call_id.as_str())
 					})
-					.map(Post::id)
+					.map(LoadedPost::id)
 					.ok_or_else(|| {
 						bevyhow!(
 							"an output for the call `{call_id}`, which this response did not make"
@@ -262,7 +262,7 @@ impl PostPartialMap {
 				}
 			}
 			PartialContent::ModelChanged(change) => {
-				Post::new_log(author, thread, &change)?
+				LoadedPost::new_log(author, thread, &change)?
 			}
 			PartialContent::ReasoningSummary(text) => {
 				AgentPost::new_reasoning_summary(author, thread, text, status)
@@ -335,7 +335,7 @@ impl PostPartialMap {
 		&mut self,
 		key: &PostPartialKey,
 		partial: PartialContent,
-		post: &mut Post,
+		post: &mut LoadedPost,
 	) -> Result {
 		match partial {
 			// ── OutputContent replaces matching post wholesale ───────
@@ -464,7 +464,7 @@ mod test {
 	/// The changes `partials`, each a status and a text, make to one post.
 	fn apply(
 		map: &mut PostPartialMap,
-		posts: &mut HashMap<PostId, Post>,
+		posts: &mut HashMap<PostId, LoadedPost>,
 		thread: ThreadId,
 		partials: &[(PostStatus, &str)],
 	) -> PostChanges {

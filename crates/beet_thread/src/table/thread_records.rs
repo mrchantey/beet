@@ -34,7 +34,7 @@ pub struct ThreadRecords {
 	actors: Vec<Actor>,
 	/// Every post, in [`PostId`] order, each shared with any [`ShownPosts`]
 	/// or [`ThreadChanges`] holding it unchanged.
-	posts: Vec<Arc<Post>>,
+	posts: Vec<Arc<LoadedPost>>,
 	/// Per-post response metadata, used for `previous_response_id` chaining.
 	metas: HashMap<PostId, ResponseMeta>,
 	/// How each post last changed, for the readers asking since when.
@@ -119,16 +119,16 @@ impl ThreadRecords {
 
 	/// Every post, everything included: a deleted post's body and an edit's
 	/// original are here, so an actor reads [`Self::shown`].
-	pub fn posts(&self) -> &[Arc<Post>] { &self.posts }
+	pub fn posts(&self) -> &[Arc<LoadedPost>] { &self.posts }
 	pub fn is_empty(&self) -> bool { self.posts.is_empty() }
-	pub fn last_post(&self) -> Option<&Post> {
+	pub fn last_post(&self) -> Option<&LoadedPost> {
 		self.posts.last().map(|post| &**post)
 	}
 
 	/// Append a post, or replace the existing post with the same id, for window
 	/// sync to apply to the thread's other windows. New posts keep insertion
 	/// (ie [`PostId`]) order; modified posts update in place.
-	pub fn upsert_post(&mut self, post: Post) {
+	pub fn upsert_post(&mut self, post: LoadedPost) {
 		self.log.local(post.id());
 		self.upsert_quiet(Arc::new(post));
 	}
@@ -179,7 +179,7 @@ impl ThreadRecords {
 		}
 		let offered = self
 			.post(choice)
-			.and_then(|post| post.log::<Choice>())
+			.and_then(|post| post.content::<Choice>())
 			.ok_or_else(|| bevyhow!("{choice} is no choice here"))?;
 		if offered.option(&option).is_none() {
 			bevybail!("`{option}` is no option of `{}`", offered.question);
@@ -191,27 +191,27 @@ impl ThreadRecords {
 
 	/// Upsert `post`, a change this window wrote to the store itself, ie an
 	/// edit: window sync carries it and the flush never writes it again.
-	pub(crate) fn upsert_stored(&mut self, post: Post) {
+	pub(crate) fn upsert_stored(&mut self, post: LoadedPost) {
 		self.log.stored(post.id());
 		self.upsert_quiet(Arc::new(post));
 	}
 
 	/// Upsert `post` loaded from the store or received from another window,
 	/// found by its id and kept in id order.
-	fn upsert_received(&mut self, post: Arc<Post>) {
+	fn upsert_received(&mut self, post: Arc<LoadedPost>) {
 		self.log.received(post.id());
 		self.upsert_quiet(post);
 	}
 
 	/// Upsert `post` without recording a change.
-	fn upsert_quiet(&mut self, post: Arc<Post>) {
+	fn upsert_quiet(&mut self, post: Arc<LoadedPost>) {
 		let id = post.id();
 		if let Some(subject) = post.subject()
-			&& matches!(post.kind(), PostKind::Edited | PostKind::Deleted)
+			&& (post.is::<PostEdited>() || post.is::<PostDeleted>())
 		{
 			self.changes.insert(id, subject);
 		}
-		if post.kind() == &PostKind::Compaction {
+		if post.is::<Compaction>() {
 			self.compactions.insert(id, post.author().clone());
 		}
 		match post.holds_bytes() {
@@ -295,7 +295,7 @@ impl ThreadRecords {
 
 	/// Whether a change to `post` reaches these records: a post they lack
 	/// older than the run is one the window has not loaded, so it is dropped.
-	fn reaches(&self, post: &Post) -> bool {
+	fn reaches(&self, post: &LoadedPost) -> bool {
 		self.run_start.is_none_or(|start| post.id() >= start)
 			|| self.post(post.id()).is_some()
 	}
@@ -312,7 +312,7 @@ impl ThreadRecords {
 	}
 
 	/// The posts after `since`, in [`PostId`] order, every post for `None`.
-	pub fn posts_since(&self, since: Option<PostId>) -> &[Arc<Post>] {
+	pub fn posts_since(&self, since: Option<PostId>) -> &[Arc<LoadedPost>] {
 		let start = since.map_or(0, |since| {
 			self.posts.partition_point(|post| post.id() <= since)
 		});
@@ -320,7 +320,7 @@ impl ThreadRecords {
 	}
 
 	/// The posts still in progress, oldest first.
-	pub fn in_progress(&self) -> impl Iterator<Item = &Post> {
+	pub fn in_progress(&self) -> impl Iterator<Item = &LoadedPost> {
 		self.in_progress.iter().filter_map(|id| self.post(*id))
 	}
 
@@ -338,7 +338,7 @@ impl ThreadRecords {
 	}
 
 	/// The newest post that is not a log.
-	pub fn last_content_post(&self) -> Option<&Post> {
+	pub fn last_content_post(&self) -> Option<&LoadedPost> {
 		self.posts
 			.iter()
 			.rev()
@@ -350,7 +350,7 @@ impl ThreadRecords {
 	/// `tool_output` closing an interrupted call, which nobody said. A note
 	/// that cut a tool call is the last word, though the output closing that
 	/// call was written after it.
-	pub fn last_word(&self) -> Option<&Post> {
+	pub fn last_word(&self) -> Option<&LoadedPost> {
 		self.posts
 			.iter()
 			.rev()
@@ -408,7 +408,7 @@ impl ThreadRecords {
 		let outputs = ordered
 			.iter()
 			.filter_map(|view| Some((view.post.subject()?, *view)))
-			.filter(|(_, view)| view.post.kind() == &PostKind::ToolOutput)
+			.filter(|(_, view)| view.post.is::<ToolOutput>())
 			.collect::<HashMap<_, _>>();
 		// the seed read apart, the compaction's note, then the rest
 		let seed = bounds.and_then(|(seed, _)| seed);
@@ -444,7 +444,7 @@ impl ThreadRecords {
 					continue;
 				}
 			};
-			if view.post.kind().is_noted() {
+			if view.post.content_traits().is_noted {
 				noted.push(view);
 				continue;
 			}
@@ -493,9 +493,9 @@ impl ThreadRecords {
 	fn replied_to<'a>(
 		&'a self,
 		shown: &'a ShownPosts,
-		post: &Post,
+		post: &LoadedPost,
 	) -> Option<RepliedTo<'a>> {
-		if !post.kind().replies() {
+		if !post.content_traits().replies {
 			return None;
 		}
 		let subject = post.subject()?;
@@ -552,12 +552,12 @@ impl ThreadRecords {
 	}
 
 	/// The post `id`, if the records hold it.
-	pub fn post(&self, id: PostId) -> Option<&Post> {
+	pub fn post(&self, id: PostId) -> Option<&LoadedPost> {
 		self.shared(id).map(|post| &**post)
 	}
 
 	/// The post `id` as the records share it.
-	fn shared(&self, id: PostId) -> Option<&Arc<Post>> {
+	fn shared(&self, id: PostId) -> Option<&Arc<LoadedPost>> {
 		self.index_of(id).ok().map(|index| &self.posts[index])
 	}
 
@@ -565,9 +565,7 @@ impl ThreadRecords {
 	pub fn was_edited(&self, id: PostId) -> bool {
 		self.changes.range(id..).any(|(log, subject)| {
 			*subject == id
-				&& self
-					.post(*log)
-					.is_some_and(|log| log.kind() == &PostKind::Edited)
+				&& self.post(*log).is_some_and(|log| log.is::<PostEdited>())
 		})
 	}
 
@@ -590,7 +588,7 @@ impl ThreadRecords {
 		shown: &'a ShownPosts,
 		whole: Option<&ActorId>,
 	) -> Vec<AuthoredPost<'a>> {
-		let response_of = |post: &Post| {
+		let response_of = |post: &LoadedPost| {
 			(Some(post.author()) == whole)
 				.then(|| self.response_of(post.id()))
 				.flatten()
@@ -602,7 +600,7 @@ impl ThreadRecords {
 			.collect::<HashMap<_, _>>();
 		let answered = shown
 			.iter()
-			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.filter(|post| post.is::<ToolOutput>())
 			.filter_map(|post| post.subject())
 			.collect::<HashSet<_>>();
 		let mut unread = shown
@@ -620,29 +618,26 @@ impl ThreadRecords {
 		let mut open = None::<&str>;
 		while let Some(view) = unread.pop_front() {
 			let response = response_of(view.post);
-			let is_held = match view.post.kind() {
+			let is_held = if view.post.is::<ToolOutput>() {
 				// with its call
-				PostKind::ToolOutput => {
-					view.post.subject().is_some_and(|call| {
-						held.iter().any(|view| view.post.id() == call)
-					})
-				}
-				_ if open.is_some() => response != open,
-				PostKind::ToolCall => false,
-				_ => !pending.is_empty(),
+				view.post.subject().is_some_and(|call| {
+					held.iter().any(|view| view.post.id() == call)
+				})
+			} else if open.is_some() {
+				response != open
+			} else {
+				!view.post.is::<ToolCall>() && !pending.is_empty()
 			};
 			if is_held {
 				held.push(view);
 				continue;
 			}
-			match view.post.kind() {
-				PostKind::ToolOutput => {
-					view.post.subject().map(|call| pending.remove(&call));
-				}
-				PostKind::ToolCall if answered.contains(&view.post.id()) => {
-					pending.insert(view.post.id());
-				}
-				_ => {}
+			if view.post.is::<ToolOutput>() {
+				view.post.subject().map(|call| pending.remove(&call));
+			} else if view.post.is::<ToolCall>()
+				&& answered.contains(&view.post.id())
+			{
+				pending.insert(view.post.id());
 			}
 			ordered.push(view);
 			if let Some(response) = response {
@@ -680,18 +675,18 @@ impl ThreadRecords {
 	/// ```
 	pub fn interruption_note(view: &AuthoredPost) -> Option<String> {
 		(view.post.status() == PostStatus::Interrupted
-			&& view.post.kind() == &PostKind::Text)
-			.then(|| {
-				let name = ModelText::name(view.actor.name());
-				match view.post.is_unsaid() {
-					true => format!(
-						"<system>{name} was interrupted before saying anything.</system>"
-					),
-					false => format!(
-						"<system>{name} was interrupted partway through that post.</system>"
-					),
-				}
-			})
+			&& view.post.is::<Text>())
+		.then(|| {
+			let name = ModelText::name(view.actor.name());
+			match view.post.is_unsaid() {
+				true => format!(
+					"<system>{name} was interrupted before saying anything.</system>"
+				),
+				false => format!(
+					"<system>{name} was interrupted partway through that post.</system>"
+				),
+			}
+		})
 	}
 
 	/// Push the note of the run `noted` onto `items`, if any, leaving none.
@@ -886,7 +881,7 @@ impl ThreadRecords {
 		provider_slug: &str,
 		model_slug: &str,
 	) -> Option<(PostId, &ResponseMeta)> {
-		let floor = self.newest_compaction(agent_id).map(Post::id);
+		let floor = self.newest_compaction(agent_id).map(LoadedPost::id);
 		self.posts
 			.iter()
 			.rev()
@@ -954,7 +949,7 @@ pub struct ThreadChanges {
 	/// The authors of [`Self::posts`].
 	pub actors: Vec<Actor>,
 	/// Each post as it stands, a post in progress included.
-	pub posts: Vec<Arc<Post>>,
+	pub posts: Vec<Arc<LoadedPost>>,
 	/// The metadata of [`Self::posts`].
 	pub metas: Vec<ResponseMeta>,
 }
@@ -970,7 +965,7 @@ impl ThreadChanges {
 /// A post joined with its authoring [`Actor`], sourced from a [`ThreadRecords`].
 #[derive(Debug, Clone, Copy)]
 pub struct AuthoredPost<'a> {
-	pub post: &'a Post,
+	pub post: &'a LoadedPost,
 	pub actor: &'a Actor,
 	/// The post this one replies to, resolved for a model reading it
 	/// ([`ThreadRecords::model_posts`]) and `None` anywhere else.
@@ -981,7 +976,10 @@ pub struct AuthoredPost<'a> {
 #[derive(Debug, Clone, Copy)]
 pub enum RepliedTo<'a> {
 	/// A post the reader may read, and its author.
-	Post { post: &'a Post, actor: &'a Actor },
+	Post {
+		post: &'a LoadedPost,
+		actor: &'a Actor,
+	},
 	/// A post its author deleted.
 	Deleted,
 	/// A post the window has not loaded, or one no model reads.
@@ -1003,13 +1001,13 @@ impl RepliedTo<'_> {
 }
 
 impl std::ops::Deref for AuthoredPost<'_> {
-	type Target = Post;
+	type Target = LoadedPost;
 	fn deref(&self) -> &Self::Target { self.post }
 }
 
 impl<'a> AuthoredPost<'a> {
 	/// `post` by `actor`.
-	pub fn new(post: &'a Post, actor: &'a Actor) -> Self {
+	pub fn new(post: &'a LoadedPost, actor: &'a Actor) -> Self {
 		Self {
 			post,
 			actor,
@@ -1143,26 +1141,13 @@ pub struct ActorRef(pub ActorId);
 #[derive(Debug, Clone, Component)]
 pub struct SeedPost {
 	pub content: IntoPost,
-	/// The kind of a text seed, ie a refusal, its content's own by default.
-	pub kind: Option<PostKind>,
 	pub status: PostStatus,
 }
 
 impl SeedPost {
 	/// Resolve into a [`Post`] for the given author and thread.
-	pub fn into_post(self, author: ActorId, thread: ThreadId) -> Post {
-		match (self.kind, self.content) {
-			(Some(kind), IntoPost::Text(text)) => Post::new(
-				author,
-				thread,
-				kind,
-				self.status,
-				[(SmolStr::from("text"), Value::from(text))]
-					.into_iter()
-					.collect(),
-			),
-			(_, content) => content.into_post(author, thread, self.status),
-		}
+	pub fn into_post(self, author: ActorId, thread: ThreadId) -> LoadedPost {
+		self.content.into_post(author, thread, self.status)
 	}
 }
 
@@ -1405,7 +1390,7 @@ impl Reduction<'_, '_> {
 
 		// a kept seed is every post the records hold before anyone joins
 		if keep_seeds {
-			records.set_seed(records.last_post().map(Post::id));
+			records.set_seed(records.last_post().map(LoadedPost::id));
 		}
 		records.xok()
 	}
@@ -1474,7 +1459,7 @@ impl ThreadRecordsQuery<'_, '_> {
 	}
 
 	/// Append a post to the window's records.
-	pub fn push_post(&mut self, entity: Entity, post: Post) -> Result {
+	pub fn push_post(&mut self, entity: Entity, post: LoadedPost) -> Result {
 		self.records_mut(entity)?.upsert_post(post);
 		Ok(())
 	}
@@ -1626,7 +1611,7 @@ mod test {
 				PostStatus::Completed,
 			)
 		};
-		let output = |call: &Post| {
+		let output = |call: &LoadedPost| {
 			AgentPost::new_function_call_output(
 				call.author().clone(),
 				thread,
@@ -1680,13 +1665,13 @@ mod test {
 				&others_call,
 				&others_output,
 			]
-			.map(Post::id)
+			.map(LoadedPost::id)
 			.to_vec(),
 		);
 		// to anyone else only a call and its output stand together
 		ids(None)[..3]
 			.to_vec()
-			.xpect_eq([&go, &opening, &note].map(Post::id).to_vec());
+			.xpect_eq([&go, &opening, &note].map(LoadedPost::id).to_vec());
 	}
 
 	/// A function call is followed at once by its output in what a model
@@ -1727,7 +1712,7 @@ mod test {
 				PostStatus::Completed,
 			)
 		};
-		let output = |call: &Post| {
+		let output = |call: &LoadedPost| {
 			AgentPost::new_function_call_output(
 				agent.clone(),
 				thread,
@@ -1745,8 +1730,12 @@ mod test {
 			go,
 			first_call.clone(),
 			text(&person, "by the way"),
-			Post::new_log(person.clone(), thread, &SessionOpened::default())
-				.unwrap(),
+			LoadedPost::new_log(
+				person.clone(),
+				thread,
+				&SessionOpened::default(),
+			)
+			.unwrap(),
 			output(&first_call),
 			call("unanswered"),
 			text(&person, "still there?"),

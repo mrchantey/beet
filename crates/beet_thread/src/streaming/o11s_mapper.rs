@@ -163,7 +163,7 @@ pub fn post_to_o11s_input(
 
 /// The content parts carrying each file of `post` that `blobs` carries, as
 /// one call's several parts.
-fn carried_parts(blobs: &RequestBlobs, post: &Post) -> Vec<ContentPart> {
+fn carried_parts(blobs: &RequestBlobs, post: &LoadedPost) -> Vec<ContentPart> {
 	blobs
 		.files(post)
 		.iter()
