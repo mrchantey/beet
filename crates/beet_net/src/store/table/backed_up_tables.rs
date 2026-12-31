@@ -67,10 +67,7 @@ impl BackedUpTables {
 
 	/// The latest backup of `folder` in the repo `pds` is scoped to, `None`
 	/// where it was never backed up there.
-	pub async fn open(
-		pds: &Pds,
-		folder: &BackupFolder,
-	) -> Result<Option<Self>> {
+	pub async fn open(pds: &Pds, folder: &BackupOf) -> Result<Option<Self>> {
 		let folders = FolderStore::new(pds.clone());
 		let Some(found) = Self::read(&folders, folder).await? else {
 			return Ok(None);
@@ -99,13 +96,13 @@ impl BackedUpTables {
 	/// The record of `folder`'s backup and its tree.
 	pub(super) async fn read(
 		folders: &FolderStore,
-		folder: &BackupFolder,
+		folder: &BackupOf,
 	) -> Result<Option<TreeRecord>> {
 		let found = folders
 			.read(&BackupRecord::COLLECTION, &folder.rkey())
 			.await?;
 		if let Some(found) = &found {
-			let held = found.body.get::<BackupFolder>()?;
+			let held = found.body.get::<BackupOf>()?;
 			if &held != folder {
 				bevybail!(
 					"`{}` is the backup of `{}` of {}, and not of `{}` of {}",
@@ -242,13 +239,8 @@ impl BackedUpTables {
 		blobs: &BlobStore,
 	) -> Result<BlobCopy> {
 		let path = FwdPath::from(&blob.cid);
-		match BlobSource::open_sized(blobs, &path).await {
-			Ok(held) if held.size() == blob.size => {
-				return BlobCopy::Held.xok();
-			}
-			Ok(_) => {}
-			Err(err) if BlobStore::is_not_found(&err) => {}
-			Err(err) => return Err(err),
+		if blobs.holds_blob(&path, blob).await? {
+			return BlobCopy::Held.xok();
 		}
 		match self.pds.fetch_blob(&blob.cid, blobs, &path).await? {
 			true => BlobCopy::Written,

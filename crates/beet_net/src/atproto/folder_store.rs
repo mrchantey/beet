@@ -1493,7 +1493,7 @@ mod test {
 		let space = about_to_retire().await;
 		let folders = FolderStore::new(space.clone());
 		let edit = folders.edit(None, [file("note.md", "kept")]).await.unwrap();
-		let folder = BackupFolder::new(
+		let folder = BackupOf::new(
 			PackageName::parse("todos").unwrap(),
 			fwd_path!("threads"),
 		);

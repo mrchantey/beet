@@ -93,10 +93,12 @@ impl DocSeed {
 		let Some(record) = self.package.get_whole(path).await? else {
 			return false.xok();
 		};
-		let within = path.strip_prefix(&self.folder).ok_or_else(|| {
-			bevyhow!("`{path}` is not beneath the folder `{}`", self.folder)
-		})?;
-		match self.documents.create(&within, record).await {
+		// by its path in the package, which is what is asked of it
+		let tree = self
+			.package
+			.clone()
+			.with_folder(self.folder.clone(), self.documents.clone());
+		match tree.create(path, record).await {
 			Ok(_) => true.xok(),
 			Err(err) if TableError::is_conflict(&err) => false.xok(),
 			Err(err) => Err(err),
@@ -108,15 +110,10 @@ impl DocSeed {
 mod test {
 	use crate::prelude::*;
 	use crate::store::document::doc_test::Words;
+	use crate::store::document::doc_test::words;
 	use beet_core::prelude::*;
 
 	const LONG: usize = 40_000;
-
-	fn words(words: impl Into<String>) -> DocumentRecord {
-		DocumentRecord::default()
-			.with(&Words(words.into()))
-			.unwrap()
-	}
 
 	async fn package() -> DocStore {
 		let package = DocStore::new(TableDocStore::temp());

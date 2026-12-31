@@ -136,8 +136,9 @@ pub struct DocMeta {
 	)]
 	pub labels: Vec<SmolStr>,
 	/// Whether the document is unfinished. A production process hides it
-	/// wherever documents are served or listed, unless its package asks for
-	/// drafts, and no syndicated listing names it anywhere.
+	/// wherever a router serves or lists pages, unless its package asks for
+	/// drafts, and no syndicated listing names it anywhere. A `DocStore`
+	/// answers it as any other.
 	#[cfg_attr(
 		feature = "serde",
 		serde(default, skip_serializing_if = "core::ops::Not::not")

@@ -38,7 +38,7 @@ use serde::Serialize;
 /// # async_ext::block_on(async {
 /// let pds = Pds::temp().package_space("todos")?;
 /// pds.create_space().await?;
-/// let folder = BackupFolder::new(PackageName::parse("todos")?, fwd_path!("threads"));
+/// let folder = BackupOf::new(PackageName::parse("todos")?, fwd_path!("threads"));
 /// let tables = TableStore::new(InMemoryTableStore::new());
 /// let lobby = PartitionId::parse("lobby")?;
 /// tables.partition(&lobby)?.table::<TableItem<u32>>().push(TableItem::new(7)).await?;
@@ -66,7 +66,7 @@ pub struct TableBackup {
 	pds: Pds,
 	/// The folder backed up.
 	#[set_with(skip)]
-	folder: BackupFolder,
+	folder: BackupOf,
 	/// Every partition of the tables beside the declaration's own, since no
 	/// store lists them. One left out is not in the backup.
 	partitions: Vec<PartitionId>,
@@ -77,6 +77,9 @@ pub struct TableBackup {
 	/// The store holding the blobs the rows name, each at its cid.
 	#[set_with(unwrap_option)]
 	blobs: Option<BlobStore>,
+	/// The tables whose secondary indexes a [`restore`](Self::restore) keeps,
+	/// see [`BackedUpTables::indexed`].
+	indexed: Vec<TableSpec>,
 }
 
 /// What a [`TableBackup`] did.
@@ -123,6 +126,14 @@ struct BackupMark {
 	/// The roots its record may name for being this store's: the one it last
 	/// named, and one being written.
 	roots: Vec<Cid>,
+	/// Whether the store is being restored from it, so holds a part of it
+	/// where nothing is restoring it now.
+	#[serde(default)]
+	is_restoring: bool,
+	/// The blobs its rows name that neither the store nor the repo held when
+	/// it was last written or restored, which naming them does not bring back.
+	#[serde(default)]
+	missing: Vec<Cid>,
 }
 
 impl TableStoreRow for BackupMark {
@@ -143,7 +154,7 @@ impl TableBackup {
 
 	/// The backup of `folder`, whose rows are `tables`, in the repo `pds` is
 	/// scoped to: its package's space.
-	pub fn new(tables: TableStore, pds: Pds, folder: BackupFolder) -> Self {
+	pub fn new(tables: TableStore, pds: Pds, folder: BackupOf) -> Self {
 		Self {
 			tables,
 			pds,
@@ -151,6 +162,7 @@ impl TableBackup {
 			partitions: Vec::new(),
 			partition_table: None,
 			blobs: None,
+			indexed: Vec::new(),
 		}
 	}
 
@@ -160,10 +172,11 @@ impl TableBackup {
 	pub fn of_documents(
 		documents: &TableDocStore,
 		pds: Pds,
-		folder: BackupFolder,
+		folder: BackupOf,
 	) -> Self {
 		let backup = Self::new(documents.tables().clone(), pds, folder)
-			.with_partition_table(TableDocStore::PARTITIONS);
+			.with_partition_table(TableDocStore::PARTITIONS)
+			.with_indexed(vec![documents.spec()]);
 		match documents.blobs() {
 			DocBlobs::Store(blobs) => {
 				backup.with_blobs(blobs.with_subfolder(DocBlobs::FOLDER))
@@ -208,8 +221,9 @@ impl TableBackup {
 			.as_ref()
 			.map(|found| found.tree.clone())
 			.unwrap_or_default();
+		let known = self.marked().await?;
 		if let Some(root) = &latest.root
-			&& !self.marked_roots().await?.contains(root)
+			&& !known.roots.contains(root)
 		{
 			return Err(BackupUnrelated {
 				tables: self.tables.describe(),
@@ -219,7 +233,7 @@ impl TableBackup {
 		}
 
 		// everything the backup names, sent before anything names it
-		let made = self.back_up(&latest.files).await?;
+		let made = self.back_up(&latest.files, &known.missing).await?;
 		let mut report = made.report;
 		let edit = folders
 			.edit(
@@ -233,7 +247,8 @@ impl TableBackup {
 		}
 
 		// a run cut short after its record lands still knows it for its own
-		self.mark(latest.root.iter().chain(&edit.root)).await?;
+		let roots = latest.root.iter().chain(&edit.root);
+		self.mark(roots, &report.missing).await?;
 		let taken = Provenance::new([]);
 		let (body, precondition) = match found {
 			Some(found) => {
@@ -251,13 +266,14 @@ impl TableBackup {
 		folders
 			.swap::<BackupRecord>(body, &edit, precondition)
 			.await?;
-		self.mark(&edit.root).await?;
+		self.mark(&edit.root, &report.missing).await?;
 		report.xok()
 	}
 
 	/// Restore the latest backup into these tables and their blob store,
 	/// which go on from it, `None` where the folder was never backed up. One
-	/// cut short is finished by running it again.
+	/// cut short is finished by running it again, and until it is
+	/// [`is_restoring`](Self::is_restoring) says so.
 	///
 	/// ## Errors
 	/// Errors as [`BackedUpTables::copy_into`] does, and until it has
@@ -268,10 +284,22 @@ impl TableBackup {
 		else {
 			return Ok(None);
 		};
+		self.write_mark(BackupMark {
+			is_restoring: true,
+			..self.marked().await?
+		})
+		.await?;
+		let backup = backup.with_indexed(self.indexed.clone());
 		let report =
 			backup.copy_into(&self.tables, self.blobs.as_ref()).await?;
-		self.mark(backup.root()).await?;
+		self.mark(backup.root(), &report.missing).await?;
 		report.xsome().xok()
+	}
+
+	/// Whether a [`restore`](Self::restore) of these tables began and has not
+	/// ended, so they hold a part of the backup alone.
+	pub async fn is_restoring(&self) -> Result<bool> {
+		self.marked().await?.is_restoring.xok()
 	}
 
 	/// Give up the latest backup for these tables, which the next
@@ -279,7 +307,7 @@ impl TableBackup {
 	/// lost.
 	pub async fn adopt(&self) -> Result {
 		let backup = BackedUpTables::open(&self.pds, &self.folder).await?;
-		self.mark(backup.iter().filter_map(BackedUpTables::root))
+		self.mark(backup.iter().filter_map(BackedUpTables::root), &[])
 			.await
 	}
 
@@ -288,56 +316,66 @@ impl TableBackup {
 		self.pds.uri(&BackupRecord::COLLECTION, &self.folder.rkey())
 	}
 
-	/// The roots this store knows the backup by.
-	async fn marked_roots(&self) -> Result<Vec<Cid>> {
+	/// What this store remembers of the backup, nothing where it was neither
+	/// backed up there nor restored from it.
+	async fn marked(&self) -> Result<BackupMark> {
+		let backup = SmolStr::from(self.uri().to_string());
 		self.tables
 			.table::<BackupMark>()
-			.get(self.uri().to_string())
+			.get(backup.as_str())
 			.await?
-			.map(|mark| mark.roots)
-			.unwrap_or_default()
+			.unwrap_or_else(|| BackupMark {
+				backup,
+				roots: Vec::new(),
+				is_restoring: false,
+				missing: Vec::new(),
+			})
 			.xok()
 	}
 
-	/// Know the backup by `roots` alone.
-	async fn mark(&self, roots: impl IntoIterator<Item = &Cid>) -> Result {
-		self.tables
-			.table::<BackupMark>()
-			.put(BackupMark {
-				backup: self.uri().to_string().into(),
-				roots: roots.into_iter().cloned().collect(),
-			})
-			.await?;
+	/// Know the backup by `roots` alone, `missing` the blobs it is without.
+	async fn mark(
+		&self,
+		roots: impl IntoIterator<Item = &Cid>,
+		missing: &[Cid],
+	) -> Result {
+		self.write_mark(BackupMark {
+			backup: self.uri().to_string().into(),
+			roots: roots.into_iter().cloned().collect(),
+			is_restoring: false,
+			missing: missing.to_vec(),
+		})
+		.await
+	}
+
+	async fn write_mark(&self, mark: BackupMark) -> Result {
+		self.tables.table::<BackupMark>().put(mark).await?;
 		OK
 	}
 
 	/// The partitions the folder's own table lists.
 	async fn listed_partitions(&self) -> Result<Vec<PartitionId>> {
-		let mut listed = Vec::new();
 		let Some(table) = &self.partition_table else {
-			return listed.xok();
+			return Vec::new().xok();
 		};
-		let mut scan = Scan::default().limit(TableCopy::PAGE);
-		loop {
-			let page = self
-				.tables
-				.scan(TableSpec::new(table.clone()), scan.clone())
-				.await?;
-			for row in page.rows {
-				listed.push(PartitionId::parse(row.key())?);
-			}
-			match page.cursor {
-				Some(cursor) => scan.cursor = Some(cursor),
-				None => return listed.xok(),
-			}
-		}
+		self.tables
+			.scan_all(table.clone(), Scan::default().limit(TableCopy::PAGE))
+			.await?
+			.iter()
+			.map(|row| PartitionId::parse(row.key()))
+			.collect()
 	}
 
 	/// Every partition's files and blobs in the repo, those `latest` holds
-	/// not sent again.
-	async fn back_up(&self, latest: &FileIndex) -> Result<BackupFiles> {
+	/// not sent again but where they were `missing` as it was made.
+	async fn back_up(
+		&self,
+		latest: &FileIndex,
+		missing: &[Cid],
+	) -> Result<BackupFiles> {
 		let held = latest
 			.blobs()
+			.filter(|(_, blob)| !missing.contains(&blob.cid))
 			.map(|(_, blob)| (blob.cid.clone(), blob.clone()))
 			.collect::<HashMap<_, _>>();
 		let limit = self.pds.provider().blob_limit().await?;
@@ -491,8 +529,8 @@ mod test {
 	use beet_core::prelude::*;
 	use table_test::NamedRow;
 
-	fn folder() -> BackupFolder {
-		BackupFolder::new(
+	fn folder() -> BackupOf {
+		BackupOf::new(
 			PackageName::parse("todos").unwrap(),
 			fwd_path!("threads"),
 		)
@@ -972,6 +1010,41 @@ mod test {
 			.xpect_eq(missing);
 		let (_, kept) = restored(&pds).await;
 		kept.list().await.unwrap().len().xpect_eq(2);
+	}
+
+	/// A blob the repo lost is named by the restore and by every backup of
+	/// the store after it, until it is had again.
+	#[beet_core::test]
+	async fn a_blob_the_repo_lost_stays_named() {
+		let repo = BlobStore::temp();
+		let did = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+		let pds = space(EmulatorPds::new(did, repo.clone())).await;
+		let tables = memory();
+		let blobs = threads(&tables).await;
+		backup(&tables, &blobs, &pds).run().await.unwrap();
+		for path in repo.list().await.unwrap() {
+			if repo.get(&path).await.unwrap() == b"a long text".as_slice() {
+				repo.remove(&path).await.unwrap();
+			}
+		}
+
+		let gone = vec![BlobRef::of(b"a long text", MediaType::Text).cid];
+		let (tables, blobs) = (memory(), BlobStore::temp());
+		let back = backup(&tables, &blobs, &pds);
+		back.restore()
+			.await
+			.unwrap()
+			.unwrap()
+			.missing
+			.xpect_eq(gone.clone());
+		for key in ["2", "3"] {
+			post(&tables, "did:plc:alice", key, "more", None).await;
+			back.run().await.unwrap().missing.xpect_eq(gone.clone());
+		}
+		spill(&blobs, "a long text").await;
+		post(&tables, "did:plc:alice", "4", "more", None).await;
+		back.run().await.unwrap().missing.xpect_empty();
+		restored(&pds).await;
 	}
 
 	/// A folder of documents comes back whole, the large ones and the

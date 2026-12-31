@@ -24,12 +24,13 @@ impl PackageSpaceQuery<'_, '_> {
 	/// not whose it is.
 	///
 	/// ## Errors
-	/// Errors where no package is linked above `entity`.
+	/// Errors where no package is linked above `entity`, and where the account
+	/// declared there has no PDS.
 	pub fn of_account(&self, entity: Entity) -> Result<Option<Pds>> {
 		self.linked
 			.get(entity)?
 			.repo()
-			.account_space(self.accounts.declared(entity).as_ref())
+			.account_space(self.accounts.declared(entity)?.as_ref())
 	}
 
 	/// The account `entity`'s package is of, `None` where only the

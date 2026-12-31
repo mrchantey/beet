@@ -23,6 +23,17 @@ impl core::fmt::Debug for BlobStore {
 	}
 }
 
+/// What a [`BlobStore::rewrite`] leaves of a blob.
+#[cfg(feature = "json")]
+pub(crate) enum BlobRewrite {
+	/// What is there.
+	Keep,
+	/// These bytes.
+	Write(Bytes),
+	/// Nothing.
+	Remove,
+}
+
 impl BlobStore {
 	/// Whether `event` changed a path of this store that is not hidden, ie
 	/// what an author wrote rather than what a compile wrote into `.beet/`.
@@ -77,6 +88,57 @@ impl BlobStore {
 	pub fn is_not_found(err: &BevyError) -> bool {
 		err.downcast_ref::<HttpError>()
 			.is_some_and(|err| err.status_code == StatusCode::NOT_FOUND)
+	}
+
+	/// Leave at `path` what `change` answers of what is there, `None` where
+	/// nothing is, replacing the blob only while it is the one `change` was
+	/// given: another writer's in between is given to it again. Writers of
+	/// one path in this process take `turns`, rather than churn on each
+	/// other's conflicts.
+	///
+	/// ## Errors
+	/// Errors as `change` does, and where this has no
+	/// [conditional writes](BlobProvider::conditional_writes).
+	#[cfg(feature = "json")]
+	pub(crate) async fn rewrite(
+		&self,
+		path: &FwdPath,
+		turns: &KeyedLocks,
+		change: impl Fn(Option<Bytes>) -> Result<BlobRewrite>,
+	) -> Result {
+		let _turn = turns.lock(path.as_str()).await;
+		loop {
+			let (bytes, condition) = match self.get_versioned(path).await? {
+				Some((bytes, version)) => {
+					(Some(bytes), BlobCondition::Matches(version))
+				}
+				None => (None, BlobCondition::Absent),
+			};
+			let written = match change(bytes)? {
+				BlobRewrite::Keep => return OK,
+				BlobRewrite::Write(bytes) => {
+					self.insert_if(path, bytes, condition).await.map(drop)
+				}
+				BlobRewrite::Remove => self.remove_if(path, condition).await,
+			};
+			match written {
+				Err(err) if err.downcast_ref::<BlobConflict>().is_some() => {
+					async_ext::yield_now().await;
+				}
+				written => return written,
+			}
+		}
+	}
+
+	/// Whether all of `blob` is at `path`, asked by its size alone. One of
+	/// another size is not held, being a damaged one, so whoever keeps it
+	/// writes it again.
+	pub async fn holds_blob(
+		&self,
+		path: &FwdPath,
+		blob: &BlobRef,
+	) -> Result<bool> {
+		(self.size(path).await? == Some(blob.size)).xok()
 	}
 
 	/// The erased store a [`StoreUri`] names, for a caller with no entity to

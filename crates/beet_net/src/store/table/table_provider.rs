@@ -675,16 +675,15 @@ impl<T> TablePage<T> {
 		}
 		.xok()
 	}
-}
 
-/// A page of stored rows, what a provider answers.
-pub type ScanPage = TablePage<StoredRow>;
-
-impl ScanPage {
-	/// The page of the rows in `rows` (already filtered to the scan's bounds
-	/// and sorted ascending) that `scan` answers, its cursor the last key
+	/// The page of `rows` (already filtered to the scan's bounds and sorted
+	/// ascending by `key`) that `scan` answers, its cursor the last key
 	/// answered: the scan of a backend that lists rather than queries.
-	pub fn from_sorted(mut rows: Vec<StoredRow>, scan: &Scan) -> Self {
+	pub fn from_sorted(
+		mut rows: Vec<T>,
+		scan: &Scan,
+		key: impl Fn(&T) -> &TableKey,
+	) -> Self {
 		if scan.reverse {
 			rows.reverse();
 		}
@@ -693,11 +692,14 @@ impl ScanPage {
 			rows.truncate(limit);
 		}
 		let cursor = more
-			.then(|| rows.last().map(|row| ScanCursor::new(row.key().as_str())))
+			.then(|| rows.last().map(|row| ScanCursor::new(key(row).as_str())))
 			.flatten();
 		Self { rows, cursor }
 	}
 }
+
+/// A page of stored rows, what a provider answers.
+pub type ScanPage = TablePage<StoredRow>;
 
 /// One write of a [`TableProvider::apply`] batch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

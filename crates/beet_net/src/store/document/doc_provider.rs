@@ -147,7 +147,9 @@ impl DocWrite {
 	}
 }
 
-/// The documents beneath a folder, however deep, a page at a time. They come
+/// The documents beneath a folder, however deep, a page at a time, but for a
+/// folder above partitions, whose are each one's index alone
+/// ([`DocPartition::Child`]). They come
 /// a folder's together and by name within it, so documents named by a [`Tid`]
 /// come in the order they were made.
 ///
@@ -231,28 +233,14 @@ impl DocScan {
 		documents: impl IntoIterator<Item = (FwdPath, T)>,
 	) -> Result<TablePage<(FwdPath, T)>> {
 		let scan = self.keys()?.after_key_cursor();
-		let mut rows = documents
+		let mut documents = documents
 			.into_iter()
 			.map(|(path, document)| (DocKey::order(&path), path, document))
 			.filter(|(key, ..)| scan.contains(key))
 			.collect::<Vec<_>>();
-		rows.sort_by(|(left, ..), (right, ..)| match scan.reverse {
-			false => left.cmp(right),
-			true => right.cmp(left),
-		});
-		let has_more = scan.limit.is_some_and(|limit| rows.len() > limit);
-		rows.truncate(scan.limit.unwrap_or(usize::MAX));
-		TablePage {
-			cursor: rows
-				.last()
-				.filter(|_| has_more)
-				.map(|(key, ..)| ScanCursor::new(key.as_str())),
-			rows: rows
-				.into_iter()
-				.map(|(_, path, document)| (path, document))
-				.collect(),
-		}
-		.xok()
+		documents.sort_by(|(left, ..), (right, ..)| left.cmp(right));
+		TablePage::from_sorted(documents, &scan, |(key, ..)| key)
+			.try_map(|(_, path, document)| (path, document).xok())
 	}
 
 	/// This scan with every path it names mapped.

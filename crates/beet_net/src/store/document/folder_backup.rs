@@ -37,7 +37,7 @@ impl FolderBackup {
 			.with_state::<(AncestorQuery<&LinkedRepo>, PdsQuery), _>(
 				|entity, (repos, accounts)| {
 					repos.get(entity).ok().map(|repo| {
-						let account = accounts.declared(entity);
+						let account = accounts.declared(entity)?;
 						repo.writable_space(account.as_ref())
 							.map(|space| (space, repo.name().clone()))
 					})
@@ -62,7 +62,7 @@ impl FolderBackup {
 			backup: TableBackup::of_documents(
 				documents,
 				space,
-				BackupFolder::new(name, folder.path.clone()),
+				BackupOf::new(name, folder.path.clone()),
 			),
 			every: folder.backup,
 		}
@@ -71,7 +71,12 @@ impl FolderBackup {
 	}
 
 	/// The folder backed up.
-	pub fn folder(&self) -> &BackupFolder { self.backup.folder() }
+	pub fn folder(&self) -> &BackupOf { self.backup.folder() }
+
+	/// Whether a [`begin`](Self::begin) of an earlier run was cut short.
+	pub(super) async fn is_beginning(&self) -> Result<bool> {
+		self.backup.is_restoring().await
+	}
 
 	/// Bring the latest backup into the folder's new store, if there is one.
 	///
@@ -97,13 +102,12 @@ impl FolderBackup {
 			})?;
 		if let Some(report) = restored {
 			info!(
-				"restored the folder `{}` from its backup: {} rows, {} blobs, \
-				 {} missing",
+				"restored the folder `{}` from its backup: {} rows, {} blobs",
 				self.folder().path,
 				report.rows,
-				report.blobs,
-				report.missing.len()
+				report.blobs
 			);
+			self.warn_missing(&report.missing);
 		}
 		OK
 	}
@@ -115,21 +119,26 @@ impl FolderBackup {
 	pub async fn run(&self) -> Result<TableBackupReport> {
 		self.backup.pds().create_package_space().await?;
 		let report = self.backup.run().await?;
-		if !report.missing.is_empty() {
-			warn!(
-				"the backup of the folder `{}` is without {} blobs its \
-				 documents name and no store holds: {}",
-				self.folder().path,
-				report.missing.len(),
-				report
-					.missing
-					.iter()
-					.map(Cid::as_str)
-					.collect::<Vec<_>>()
-					.join(", ")
-			);
-		}
+		self.warn_missing(&report.missing);
 		report.xok()
+	}
+
+	/// Say which blobs the folder is without, if any.
+	fn warn_missing(&self, missing: &[Cid]) {
+		if missing.is_empty() {
+			return;
+		}
+		warn!(
+			"the backup of the folder `{}` is without {} blobs its documents \
+			 name and no store holds: {}",
+			self.folder().path,
+			missing.len(),
+			missing
+				.iter()
+				.map(Cid::as_str)
+				.collect::<Vec<_>>()
+				.join(", ")
+		);
 	}
 
 	/// Back the folder up each time it is due, until dropped.
@@ -337,8 +346,8 @@ mod test {
 		Pds::new(EmulatorPds::new(did, store))
 	}
 
-	fn folder() -> BackupFolder {
-		BackupFolder::new(
+	fn folder() -> BackupOf {
+		BackupOf::new(
 			PackageName::parse("todos").unwrap(),
 			fwd_path!("threads"),
 		)
@@ -428,7 +437,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`threads` has not landed");
+			.xpect_contains("`threads` could not be opened");
 		TableDocStore::new(lost, DocBlobs::Store(BlobStore::temp()))
 			.xmap(DocStore::new)
 			.root()
@@ -436,6 +445,72 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_true();
+	}
+
+	/// A folder whose restore was cut short stays shut, and opens whole once
+	/// the rest of its backup is had: never on the part that came.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_restore_cut_short_is_finished() {
+		let repo = BlobStore::temp();
+		let daily = DocFolder::default().backup;
+		let attic = fwd_path!("threads/attic/index.md");
+		let (mut world, root) =
+			package(&local_in(repo.clone()), &machine(), daily).await;
+		let path = attic.clone();
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let documents =
+					DocStoreQuery::resolve(&world.entity(root)).await?;
+				documents.create(&path, words("kept in the attic")).await?;
+				documents.remove(&SEED).await?;
+				documents.create(&POST, words("a post")).await?;
+				OK
+			})
+			.await
+			.unwrap();
+		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		answer(&mut world, now, "now").await.unwrap();
+		drop(world);
+
+		// what holds the lobby is out of reach
+		let mut lost = Vec::new();
+		for path in repo.list().await.unwrap() {
+			let bytes = repo.get(&path).await.unwrap();
+			if String::from_utf8_lossy(&bytes).contains("a post") {
+				repo.remove(&path).await.unwrap();
+				lost.push((path, bytes));
+			}
+		}
+		lost.len().xpect_eq(1);
+		let part = machine();
+		let open = async |pds: Pds| {
+			let (mut world, root) = package(&pds, &part, daily).await;
+			let attic = attic.clone();
+			world
+				.run_async_local_then(async move |world: AsyncWorld| {
+					let documents =
+						DocStoreQuery::resolve(&world.entity(root)).await?;
+					(
+						documents.get::<()>(&SEED).await?.is_some(),
+						documents.get::<()>(&attic).await?.is_some(),
+						documents.get::<()>(&POST).await?.is_some(),
+					)
+						.xok::<BevyError>()
+				})
+				.await
+		};
+		open(local_in(repo.clone()))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`threads` could not be opened");
+		for (path, bytes) in lost {
+			repo.insert(&path, bytes).await.unwrap();
+		}
+		open(local_in(repo))
+			.await
+			.unwrap()
+			.xpect_eq((false, true, true));
 	}
 
 	/// The verbs back a folder up now, and give up another store's backup.

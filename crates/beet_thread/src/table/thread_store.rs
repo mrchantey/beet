@@ -198,7 +198,10 @@ impl ThreadStore {
 
 	/// Ensure the backing store exists, creating it if needed.
 	pub async fn try_create(&self) -> Result {
-		self.tables.tables().store_try_create().await
+		self.tables.tables().store_try_create().await?;
+		// a thread's listing left behind by a process that died
+		self.tables.settle().await?;
+		OK
 	}
 
 	/// Whether the backing store exists, so a read writes nothing to find
@@ -1912,7 +1915,7 @@ pub(crate) mod thread_store_test {
 
 		let pds = Pds::temp().package_space("garden").unwrap();
 		pds.create_space().await.unwrap();
-		let folder = BackupFolder::new(
+		let folder = BackupOf::new(
 			PackageName::parse("garden").unwrap(),
 			fwd_path!("threads"),
 		);

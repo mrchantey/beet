@@ -916,6 +916,8 @@ impl PackageCompiler {
 					})
 					.collect::<Result<_>>()?,
 			);
+			namespace.backed =
+				declarations.try_get::<BackedFolders>()?.unwrap_or_default();
 			for import in &package.imports {
 				namespace.import(import).map_err(|err| {
 					CompiledDocument::place_declaration::<Import>(
@@ -1251,7 +1253,7 @@ impl PackageCompiler {
 					package_body,
 					&package_files,
 					&declarations
-						.try_get::<StoredFolders>()?
+						.try_get::<BackedFolders>()?
 						.unwrap_or_default()
 						.backings(&package.name),
 				)

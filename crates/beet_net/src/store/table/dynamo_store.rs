@@ -683,7 +683,7 @@ impl TableProvider for DynamoStore {
 			};
 			// an empty range, which `BETWEEN` refuses rather than answers
 			if low > high {
-				return ScanPage::from_sorted(Vec::new(), &scan).xok();
+				return ScanPage::default().xok();
 			}
 			let mut values = value!({":pk": {"S": this.pk()}});
 			values.insert(":low", value!({"S": low}))?;
@@ -716,7 +716,7 @@ impl TableProvider for DynamoStore {
 			if scan.reverse {
 				rows.reverse();
 			}
-			ScanPage::from_sorted(rows, &scan).xok()
+			ScanPage::from_sorted(rows, &scan, StoredRow::key).xok()
 		})
 	}
 

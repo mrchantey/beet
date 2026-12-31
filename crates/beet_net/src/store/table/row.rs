@@ -285,6 +285,14 @@ impl StoredRow {
 pub struct TableKey(SmolStr);
 
 impl TableKey {
+	/// What parts a key into folders, where its keys have any, ie
+	/// `posts:3lf2kq7`: the one character an rkey has for it, which holds no
+	/// `/`.
+	pub(crate) const FOLDER: char = ':';
+	/// The character after [`FOLDER`](Self::FOLDER), where a folder's keys
+	/// end.
+	pub(crate) const PAST_FOLDER: char = ';';
+
 	/// Refuse a key no backend can address: empty, or holding a control
 	/// character.
 	pub fn validate(&self) -> Result {

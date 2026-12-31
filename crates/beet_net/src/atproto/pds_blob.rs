@@ -39,11 +39,12 @@ impl BlobOrigin {
 	}
 }
 
-/// A repo asked for a blob it does not hold.
+/// A repo, or the blob store beside a folder's tables, asked for a blob it
+/// does not hold.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{repo} holds no blob {}", cid.as_str())]
 pub struct BlobMissing {
-	/// The repo, as it describes itself.
+	/// The repo or store, as it describes itself.
 	pub repo: String,
 	/// The blob asked for.
 	pub cid: Cid,

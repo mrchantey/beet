@@ -127,6 +127,7 @@ mod pds_table_store;
 #[cfg(any(test, feature = "testing"))]
 pub mod pds_test;
 mod repo_duties;
+mod scene_record_store;
 mod space;
 mod sync;
 mod takedown;
@@ -154,6 +155,7 @@ pub use pds_store::*;
 #[cfg(feature = "json")]
 pub use pds_table_store::*;
 pub(crate) use repo_duties::*;
+pub use scene_record_store::*;
 pub use space::*;
 pub use sync::*;
 pub use user_account::*;

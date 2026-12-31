@@ -167,62 +167,63 @@ impl JsonTableProvider {
 			})
 	}
 
-	/// The partition as it is now, and the version it was read at, `None` for
-	/// a partition never written.
-	async fn read(&self) -> Result<(PartitionRows, Option<BlobVersion>)> {
+	/// The partition as it is now, empty where it was never written.
+	async fn read(&self) -> Result<PartitionRows> {
+		let file = self.opened_file()?;
+		self.blobs
+			.get_versioned(&file)
+			.await?
+			.map(|(bytes, _)| bytes)
+			.xmap(|bytes| self.parse(&file, bytes))
+	}
+
+	/// The file this partition is, noted as one of this declaration's.
+	fn opened_file(&self) -> Result<FwdPath> {
 		let file = self.file()?;
 		self.opened
 			.lock()
 			.unwrap_or_else(|err| err.into_inner())
 			.insert(file.clone());
-		match self.blobs.get_versioned(&file).await? {
-			Some((bytes, version)) => (
-				PartitionRows::parse_json(&bytes).map_err(|err| {
-					bevyhow!(
-						"`{file}` in `{}` is not a table partition: {err}",
-						self.blobs.describe()
-					)
-				})?,
-				Some(version),
-			),
-			None => (default(), None),
-		}
-		.xok()
+		file.xok()
 	}
 
-	/// Change the partition with `func`, which answers whether it did, and
-	/// replace the file only while it is the one `func` was given: another
-	/// writer's change in between reads it again.
+	/// The partition whose `file` holds `bytes`, an empty one for none.
+	fn parse(
+		&self,
+		file: &FwdPath,
+		bytes: Option<Bytes>,
+	) -> Result<PartitionRows> {
+		let Some(bytes) = bytes else {
+			return PartitionRows::default().xok();
+		};
+		PartitionRows::parse_json(&bytes).map_err(|err| {
+			bevyhow!(
+				"`{file}` in `{}` is not a table partition: {err}",
+				self.blobs.describe()
+			)
+		})
+	}
+
+	/// Change the partition with `func`, which answers whether it did, run
+	/// again on what another writer left where one came between.
 	async fn update(
 		&self,
 		func: impl Fn(&mut PartitionRows) -> Result<bool>,
 	) -> Result {
-		let file = self.file()?;
-		let _turn = self.writing.lock(file.as_str()).await;
-		loop {
-			let (mut partition, version) = self.read().await?;
-			if !func(&mut partition)? {
-				return Ok(());
-			}
-			let condition = match version {
-				Some(version) => BlobCondition::Matches(version),
-				None => BlobCondition::Absent,
-			};
-			let written = match partition.is_empty() {
-				true => self.blobs.remove_if(&file, condition).await,
-				false => self
-					.blobs
-					.insert_if(&file, partition.to_json_bytes(), condition)
-					.await
-					.map(drop),
-			};
-			match written {
-				Err(err) if err.downcast_ref::<BlobConflict>().is_some() => {
-					async_ext::yield_now().await;
+		let file = self.opened_file()?;
+		self.blobs
+			.rewrite(&file, &self.writing, |bytes| {
+				let mut partition = self.parse(&file, bytes)?;
+				match (func(&mut partition)?, partition.is_empty()) {
+					(false, _) => BlobRewrite::Keep,
+					(true, true) => BlobRewrite::Remove,
+					(true, false) => {
+						BlobRewrite::Write(partition.to_json_bytes())
+					}
 				}
-				written => return written,
-			}
-		}
+				.xok()
+			})
+			.await
 	}
 }
 
@@ -326,7 +327,7 @@ impl TableProvider for JsonTableProvider {
 		let this = self.clone();
 		let table = table.clone();
 		let key = key.clone();
-		Box::pin(async move { this.read().await?.0.get(&table, &key) })
+		Box::pin(async move { this.read().await?.get(&table, &key) })
 	}
 
 	fn put_row(
@@ -357,7 +358,7 @@ impl TableProvider for JsonTableProvider {
 
 	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
 		let this = self.clone();
-		Box::pin(async move { this.read().await?.0.tables().xok() })
+		Box::pin(async move { this.read().await?.tables().xok() })
 	}
 
 	fn scan_rows(
@@ -367,7 +368,7 @@ impl TableProvider for JsonTableProvider {
 	) -> SendBoxedFuture<Result<ScanPage>> {
 		let this = self.clone();
 		let table = table.clone();
-		Box::pin(async move { this.read().await?.0.scan(&table, &scan) })
+		Box::pin(async move { this.read().await?.scan(&table, &scan) })
 	}
 
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
@@ -393,9 +394,9 @@ impl TableProvider for JsonTableProvider {
 		let this = self.clone();
 		let table = table.clone();
 		let index = index.clone();
-		Box::pin(async move {
-			this.read().await?.0.scan_index(&table, &index, &scan)
-		})
+		Box::pin(
+			async move { this.read().await?.scan_index(&table, &index, &scan) },
+		)
 	}
 }
 

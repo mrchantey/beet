@@ -23,37 +23,36 @@ use bytes::Bytes;
 ///   it. A folder of documents beet does write has a store of its own
 ///   ([`DocStore::with_folder`]).
 ///
-/// The record is read on every call, so what a compile changed is seen at
-/// once, unless this is of [one version](Self::at), and each folder once by
-/// its cid.
+/// It is of one version, so a page and the documents beside it agree: a
+/// runtime that loads another shows that one's.
 #[derive(Debug, Clone)]
 pub struct PackageDocStore {
 	package: PdsStore,
-	/// The root of the one version this is of, `None` within for a package
-	/// holding no file.
-	version: Option<Option<RootFolder>>,
+	scenes: SceneRecordStore,
+	/// The root of the version's tree, `None` for a package holding no file.
+	root: Option<RootFolder>,
 }
 
 impl PackageDocStore {
-	/// The documents of the package `package` reads, sharing the folders and
-	/// the blobs it keeps.
-	pub fn new(package: PdsStore) -> Self {
+	/// The documents of the package `package` reads at the version whose tree
+	/// starts at `root`, `None` for one holding no file, sharing the folders
+	/// and the blobs it keeps and the records `scenes` does.
+	pub fn new(
+		package: PdsStore,
+		scenes: SceneRecordStore,
+		root: Option<RootFolder>,
+	) -> Self {
 		Self {
 			package,
-			version: None,
+			scenes,
+			root,
 		}
-	}
-
-	/// These documents at the version whose tree starts at `root` and no
-	/// other, `None` for a package holding no file: what a runtime that has
-	/// loaded that version shows.
-	pub fn at(mut self, root: Option<RootFolder>) -> Self {
-		self.version = Some(root);
-		self
 	}
 
 	/// The package's store.
 	pub fn package(&self) -> &PdsStore { &self.package }
+
+	fn root(&self) -> Option<&Cid> { self.root.as_ref().map(|root| &root.0) }
 
 	/// The collection of the record naming what the package compiled to.
 	fn collection(&self) -> Nsid {
@@ -65,47 +64,6 @@ impl PackageDocStore {
 
 	fn rkey(&self) -> Rkey { self.package.variant().rkey(self.package.name()) }
 
-	/// The root of the tree, as its record names it now where this is of no
-	/// one version.
-	async fn root(&self) -> Result<Option<Cid>> {
-		if let Some(root) = &self.version {
-			return root.clone().map(|root| root.0).xok();
-		}
-		let entry = self
-			.package
-			.pds()
-			.get_record(&self.collection(), &self.rkey())
-			.await?
-			.ok_or_else(|| {
-				bevyhow!(
-					"{} holds no compiled package: compile it, or release it",
-					self.describe()
-				)
-			})?;
-		EntityBodyRecord::try_from(entry.value)?
-			.try_get::<RootFolder>()?
-			.map(|root| root.0)
-			.xok()
-	}
-
-	/// What `read` answers of the tree as it is now, asked again where an
-	/// edit retired a folder of it meanwhile.
-	async fn read<T, Fut>(
-		&self,
-		read: impl Fn(FolderStore, Option<Cid>) -> Fut,
-	) -> Result<T>
-	where
-		Fut: Future<Output = Result<T>>,
-	{
-		let folders = self.package.folders();
-		match read(folders.clone(), self.root().await?).await {
-			Err(err) if err.downcast_ref::<FolderMissing>().is_some() => {
-				read(folders.clone(), self.root().await?).await
-			}
-			answer => answer,
-		}
-	}
-
 	/// The document at `path` whole, as `scene` compiled.
 	async fn document(
 		&self,
@@ -113,27 +71,8 @@ impl PackageDocStore {
 		scene: SceneRef,
 	) -> Result<StoredDocument> {
 		let key = scene.resolved().record;
-		let pds = self.package.pds();
-		let entry = pds
-			.get_record(&SceneRecord::COLLECTION, &key.rkey())
-			.await?
-			.ok_or_else(|| {
-				bevyhow!(
-					"{} holds no scene record `{}`",
-					pds.describe(),
-					key.rkey()
-				)
-			})?;
-		if entry.cid != key.cid {
-			bevybail!(
-				"the scene record `{}` is at `{}`, not the `{}` the package \
-				 names",
-				key.rkey(),
-				entry.cid,
-				key.cid
-			);
-		}
-		let scene = EntityBodyRecord::try_from(entry.value)?;
+		let scene = self.scenes.get(&key).await?;
+		let scene = scene.body();
 		let mut record = DocumentRecord::default().with(&Spilled(
 			[(SceneBody::DEF, scene.get::<BlobRef>()?)].into(),
 		))?;
@@ -230,12 +169,7 @@ impl DocProvider for PackageDocStore {
 		let this = self.clone();
 		let path = path.clone();
 		Box::pin(async move {
-			let file = this
-				.read(|folders, root| {
-					let path = path.clone();
-					async move { folders.file(root.as_ref(), &path).await }
-				})
-				.await?;
+			let file = this.package.folders().file(this.root(), &path).await?;
 			match file.and_then(|file| file.scene) {
 				Some(scene) => this.document(path, scene).await?.xsome(),
 				None => None,
@@ -251,10 +185,9 @@ impl DocProvider for PackageDocStore {
 		let this = self.clone();
 		Box::pin(async move {
 			let files = this
-				.read(|folders, root| {
-					let folder = scan.folder.clone();
-					async move { folders.files(root.as_ref(), &folder).await }
-				})
+				.package
+				.folders()
+				.files(this.root(), &scan.folder)
 				.await?;
 			let scenes = files.0.into_iter().filter_map(|(path, file)| {
 				(scan.folder.join(&path), file.scene?).xsome()
@@ -298,7 +231,7 @@ mod test {
 	/// The package `todos`, compiled by hand into a repo of its own: a png
 	/// and a document at each of `paths`, each saying its path in its
 	/// metadata and provenance, its body a root of its own name.
-	async fn todos(paths: &[&str]) -> PdsStore {
+	async fn todos(paths: &[&str]) -> (Pds, PackageDocStore) {
 		let pds = Pds::temp();
 		let name = PackageName::parse("todos").unwrap();
 		let branch = Branch::new(name.clone(), BranchName::MAIN);
@@ -362,7 +295,13 @@ mod test {
 		pds.put(&PackageRecord::accept(package).unwrap().rkeyed())
 			.await
 			.unwrap();
-		PdsStore::new(pds, name, PackageVariant::Branch(BranchName::MAIN))
+		let variant = PackageVariant::Branch(BranchName::MAIN);
+		let documents = PackageDocStore::new(
+			PdsStore::new(pds.clone(), name, variant),
+			SceneRecordStore::new(pds.clone()),
+			root.xsome(),
+		);
+		(pds, documents)
 	}
 
 	fn said<T>(page: &TablePage<LoadedDocument<T>>) -> Vec<String> {
@@ -376,8 +315,9 @@ mod test {
 	/// one asked for more is fetched.
 	#[beet_core::test]
 	async fn reads_a_package() {
-		let package = todos(&["index.md", "issues/a.md", "issues/b.md"]).await;
-		let store = DocStore::new(PackageDocStore::new(package));
+		let (_, package) =
+			todos(&["index.md", "issues/a.md", "issues/b.md"]).await;
+		let store = DocStore::new(package);
 		let page = store
 			.list::<Words>(DocScan::beneath(default()))
 			.await
@@ -407,10 +347,10 @@ mod test {
 		whole.cid().xpect_eq(listed.cid().clone());
 		// what a listing leaves out is there for a caller asking
 		listed
-			.record()
-			.contains(&Provenance::DEF)
-			.unwrap()
-			.xpect_false();
+			.get::<Provenance>()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the listing `issues/a.md` was read from leaves");
 		store
 			.list::<Provenance>(issues())
 			.await
@@ -449,27 +389,32 @@ mod test {
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_folder_with_a_store_of_its_own() {
 		let backings = [
-			TableDocStore::temp(),
+			// the records of the package's own repo, for none
+			None,
+			TableDocStore::temp().xsome(),
 			TableDocStore::new(
 				JsonTableStore::over(BlobStore::temp()).unwrap(),
 				DocBlobs::Store(BlobStore::temp()),
-			),
-			TableDocStore::of_pds(Pds::temp()),
+			)
+			.xsome(),
 			TableDocStore::new(
 				RowFileTableStore::over(BlobStore::temp()).unwrap(),
 				DocBlobs::Store(BlobStore::temp()),
 			)
-			.with_partition(DocPartition::Child),
+			.with_partition(DocPartition::Child)
+			.xsome(),
 			#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 			TableDocStore::new(
 				TableStore::new(SqliteStore::memory("package-folder")),
 				DocBlobs::Store(BlobStore::temp()),
 			)
-			.with_partition(DocPartition::Child),
+			.with_partition(DocPartition::Child)
+			.xsome(),
 		];
 		for backing in backings {
-			let package = todos(&["index.md", "threads/seed.md"]).await;
-			let pds = package.pds().clone();
+			let (pds, package) = todos(&["index.md", "threads/seed.md"]).await;
+			let backing =
+				backing.unwrap_or_else(|| TableDocStore::of_pds(pds.clone()));
 			let records = async || {
 				let mut versions = Vec::new();
 				for collection in [
@@ -489,7 +434,7 @@ mod test {
 			};
 			let before = records().await;
 			(before.len() >= 5).xpect_true();
-			let store = DocStore::new(PackageDocStore::new(package))
+			let store = DocStore::new(package)
 				.with_folder(fwd_path!("threads"), DocStore::new(backing));
 			let post = fwd_path!("threads/chat/posts/a");
 			store

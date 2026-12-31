@@ -30,7 +30,10 @@ impl AtprotoRecord for DocumentRecord {
 impl LexiconRecord for DocumentRecord {
 	const KEY: &'static str = "any";
 	fn components() -> Vec<LexiconComponent> {
-		vec![LexiconComponent::of::<Spilled>(false)]
+		vec![
+			LexiconComponent::of::<Spilled>(false),
+			LexiconComponent::of::<SpilledRefs>(false),
+		]
 	}
 }
 
@@ -76,6 +79,27 @@ impl From<DocumentRecord> for EntityBodyRecord {
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
 pub struct Spilled(pub BTreeMap<DefId, BlobRef>);
 
+/// `org.beet.core#spilledRefs`, beside a [`Spilled`]: the blobs named within
+/// each spilled component, by the component's def id, ie a scene body's
+/// pictures. The row so names every blob the document needs, whether a PDS, a
+/// backup or a sweep is reading it.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Deref,
+	DerefMut,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct SpilledRefs(pub BTreeMap<DefId, Vec<BlobRef>>);
+
 /// A component's bytes on their way to a blob, see
 /// [`DocumentRecord::spill`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,8 +116,8 @@ impl DocumentRecord {
 	/// row well beneath what any table store takes.
 	pub const INLINE_MAX: usize = 64 * 1024;
 
-	/// Every component held in the row itself, by def id, [`Spilled`] among
-	/// them.
+	/// Every component held in the row itself, by def id, [`Spilled`] and
+	/// [`SpilledRefs`] among them.
 	pub fn components(&self) -> impl Iterator<Item = (&DefId, &AtprotoValue)> {
 		self.0.components()
 	}
@@ -103,7 +127,7 @@ impl DocumentRecord {
 		let mut defs = self
 			.components()
 			.map(|(def, _)| def.clone())
-			.filter(|def| def != &Spilled::DEF)
+			.filter(|def| ![Spilled::DEF, SpilledRefs::DEF].contains(def))
 			.chain(self.spilled()?.0.into_keys())
 			.collect::<Vec<_>>();
 		defs.sort();
@@ -118,6 +142,11 @@ impl DocumentRecord {
 	/// What has spilled.
 	pub fn spilled(&self) -> Result<Spilled> {
 		self.0.try_get::<Spilled>()?.unwrap_or_default().xok()
+	}
+
+	/// The blobs what has spilled names itself.
+	pub fn spilled_refs(&self) -> Result<SpilledRefs> {
+		self.0.try_get::<SpilledRefs>()?.unwrap_or_default().xok()
 	}
 
 	/// The component `def` as stored in the row, `None` where it is absent or
@@ -190,18 +219,22 @@ impl DocumentRecord {
 		if spilled.remove(def).is_none() {
 			return false.xok();
 		}
-		self.set_spilled(spilled)?;
+		let mut refs = self.spilled_refs()?;
+		refs.remove(def);
+		self.set_spilled(spilled, refs)?;
 		true.xok()
 	}
 
-	fn set_spilled(&mut self, spilled: Spilled) -> Result {
-		match spilled.is_empty() {
-			true => {
-				self.0.remove(&Spilled::DEF);
-				OK
-			}
-			false => self.0.insert(&spilled),
+	fn set_spilled(&mut self, spilled: Spilled, refs: SpilledRefs) -> Result {
+		self.0.remove(&Spilled::DEF);
+		self.0.remove(&SpilledRefs::DEF);
+		if !spilled.is_empty() {
+			self.0.insert(&spilled)?;
 		}
+		if !refs.is_empty() {
+			self.0.insert(&refs)?;
+		}
+		OK
 	}
 
 	/// Move into blobs what the row cannot hold, answering each for its
@@ -216,6 +249,7 @@ impl DocumentRecord {
 	) -> Result<Vec<SpilledBlob>> {
 		let mut blobs = Vec::new();
 		let mut spilled = self.spilled()?;
+		let mut refs = self.spilled_refs()?;
 		let mut sizes = self
 			.0
 			.components()
@@ -226,7 +260,8 @@ impl DocumentRecord {
 		let mut size = sizes.iter().map(|(size, _)| size).sum::<usize>();
 		let scene = SceneBody::DEF;
 		let is_kept = |def: &DefId| {
-			[Spilled::DEF, DocMeta::DEF].contains(def) || kept(def)
+			[Spilled::DEF, SpilledRefs::DEF, DocMeta::DEF].contains(def)
+				|| kept(def)
 		};
 		let scenes = sizes.iter().position(|(_, def)| def == &scene);
 		let mut next = scenes.map(|index| sizes.remove(index));
@@ -242,13 +277,17 @@ impl DocumentRecord {
 			let Some(value) = self.0.remove(&def) else {
 				continue;
 			};
+			let named = value.blob_refs();
+			if !named.is_empty() {
+				refs.insert(def.clone(), named);
+			}
 			let blob = SpilledBlob::write(&def, value)?;
 			size -= bytes;
 			spilled.insert(def, blob.blob.clone());
 			blobs.push(blob);
 		}
 		if !blobs.is_empty() {
-			self.set_spilled(spilled)?;
+			self.set_spilled(spilled, refs)?;
 		}
 		blobs.xok()
 	}
@@ -334,6 +373,9 @@ pub struct LoadedDocument<T = ()> {
 	meta: DocMeta,
 	value: T,
 	record: DocumentRecord,
+	/// What the listing this is of leaves out, see
+	/// [`with_unlisted`](LoadedDocument::with_unlisted).
+	unlisted: Vec<DefId>,
 }
 
 impl<T> core::ops::Deref for LoadedDocument<T> {
@@ -360,6 +402,7 @@ impl<T: DocComponents> LoadedDocument<T> {
 			meta: meta.unwrap_or_default(),
 			value,
 			record,
+			unlisted: Vec::new(),
 		}
 		.xok()
 	}
@@ -382,7 +425,16 @@ impl<T> LoadedDocument<T> {
 	/// The components asked for as it was loaded, alone.
 	pub fn into_value(self) -> T { self.value }
 
-	/// Everything it holds, as stored.
+	/// This, of a listing that leaves out each of `defs` whether or not the
+	/// document holds it, so an error says so and never that there is none.
+	pub fn with_unlisted(mut self, defs: Vec<DefId>) -> Self {
+		self.unlisted = defs;
+		self
+	}
+
+	/// Everything its store answered of it, as stored: all it holds, but in a
+	/// listing of a package's compiled documents, which answers their
+	/// frontmatter alone.
 	pub fn record(&self) -> &DocumentRecord { &self.record }
 
 	/// Its components as stored, for an edit.
@@ -390,6 +442,14 @@ impl<T> LoadedDocument<T> {
 
 	/// The component `C`, decoded now, see [`DocumentRecord::get`].
 	pub fn get<C: LexiconDef + DeserializeOwned>(&self) -> Result<C> {
+		if self.unlisted.contains(&C::DEF) && !self.record.contains(&C::DEF)? {
+			bevybail!(
+				"the listing `{}` was read from leaves out `{}`: read it \
+				 through the document's store",
+				self.path,
+				C::DEF
+			);
+		}
 		self.record
 			.get()
 			.map_err(|err| bevyhow!("the document `{}`: {err}", self.path))
@@ -397,7 +457,10 @@ impl<T> LoadedDocument<T> {
 
 	/// The same document read as holding a `U`.
 	pub fn read_as<U: DocComponents>(self) -> Result<LoadedDocument<U>> {
-		LoadedDocument::new(self.path, self.cid, self.record)
+		let unlisted = self.unlisted;
+		LoadedDocument::<U>::new(self.path, self.cid, self.record)?
+			.with_unlisted(unlisted)
+			.xok()
 	}
 }
 
@@ -456,6 +519,15 @@ mod test {
 	struct Progress {
 		done: f64,
 		note: Option<String>,
+	}
+
+	/// A picture and what is said of it.
+	#[derive(
+		Debug, Clone, PartialEq, Reflect, LexiconDef, Serialize, Deserialize,
+	)]
+	struct Album {
+		picture: BlobRef,
+		caption: String,
 	}
 
 	fn words(len: usize) -> Words { Words("w".repeat(len)) }
@@ -541,6 +613,32 @@ mod test {
 			.blob
 			.xref()
 			.xpect_eq(BlobRef::of(compiled.bytes(), MediaType::Postcard));
+	}
+
+	/// A blob named within a component is named by the row once the component
+	/// has spilled, for as long as it stays so.
+	#[crate::test]
+	fn names_the_blobs_within_what_spilled() {
+		let picture = BlobRef::of(b"a picture", MediaType::Png);
+		let named = |record: &DocumentRecord| {
+			AtprotoValue::from(EntityBodyRecord::from(record.clone()))
+				.blob_refs()
+				.contains(&picture)
+		};
+		let album = Album {
+			picture: picture.clone(),
+			caption: "w".repeat(90_000),
+		};
+		let mut record = DocumentRecord::default().with(&album).unwrap();
+		let whole = record.clone();
+		let blobs = record.spill(|_| false).unwrap();
+		named(&record).xpect_true();
+		record.defs().unwrap().xpect_eq(vec![Album::DEF]);
+		record.unspill(&Album::DEF, &blobs[0].bytes).unwrap();
+		record.clone().xpect_eq(whole);
+		record.spill(|_| false).unwrap();
+		record.remove(&Album::DEF).unwrap();
+		record.xpect_eq(DocumentRecord::default());
 	}
 
 	/// Replacing or removing a component forgets the blob that held it.
