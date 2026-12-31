@@ -786,7 +786,7 @@ pub(crate) mod test {
 			),
 		] {
 			fs_ext::write(path("Card.bsx"), card).unwrap();
-			let expected = format!("released now: clean@{version}, {basis}");
+			let expected = format!("if released now: clean@{version}, {basis}");
 			let checked = run(&mut world, host, &check).await;
 			checked.as_str().xpect_contains(&expected);
 			checked

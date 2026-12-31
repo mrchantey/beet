@@ -80,11 +80,12 @@ impl Guide {
 		String::from_utf8(output.stdout).unwrap()
 	}
 
-	/// The guide's package served, on a port of its own.
-	fn serve(&self) -> Served {
+	/// The guide's package served by `command`, on a port of its own.
+	fn serve(&self, command: &[&str]) -> Served {
 		let port = HttpServer::free_port().unwrap();
 		Command::new(env!("CARGO_BIN_EXE_beet"))
-			.args(["--server=http", &format!("--port={port}")])
+			.args(command)
+			.arg(format!("--port={port}"))
 			.current_dir(self.dir.path())
 			.spawn()
 			.unwrap()
@@ -232,7 +233,7 @@ async fn shares_a_list() {
 		.to_string();
 	guide.run(&read).xpect_contains(r#""records":[]"#);
 
-	let server = guide.serve();
+	let server = guide.serve(&["--server=http"]);
 	server
 		.get("/")
 		.await
@@ -256,4 +257,59 @@ async fn shares_a_list() {
 	guide
 		.run(&read)
 		.xpect_contains(r#""done":false,"title":"login""#);
+}
+
+/// The board as its reader makes it, checked and served: the painting waits on
+/// the paint, and may be started once the paint's own file says it is done.
+#[beet::test(timeout_ms = 120_000)]
+async fn keeps_work_on_a_board() {
+	let guide = Guide::new("site/routes/docs/how-to/work-board.md");
+	let fences = guide.fences();
+	for (_, body) in fences.iter().filter(|(lang, _)| *lang == "jsx") {
+		guide.write(body).xpect_true();
+	}
+	// frontmatter opens a file, so the page names these in its text alone
+	let documents = [
+		"issues/index.md",
+		"issues/order-paint.md",
+		"issues/paint-shed.md",
+		"actors/robin.md",
+	];
+	for (path, (_, body)) in documents
+		.into_iter()
+		.zip(fences.iter().filter(|(lang, _)| *lang == "md"))
+	{
+		fs_ext::write(guide.dir.path().join(path), body).unwrap();
+	}
+	guide.run("beet check .");
+	guide.run("beet schema Issue").xpect_contains("waits");
+
+	let server = guide.serve(&["serve", "--watch", "--server=http"]);
+	let board = server.get("/").await;
+	board
+		.as_str()
+		.xpect_contains("Doing (1)")
+		.xpect_contains("Needs attention (1)")
+		.xpect_contains(r#"href="/?show=leaves""#);
+	server
+		.get("/?show=leaves")
+		.await
+		.xpect_contains("Doing (1)");
+	server
+		.get("/paint-shed")
+		.await
+		.xpect_contains("Waits on <a")
+		.xnot()
+		.xpect_contains("Waited on");
+
+	let paint = String::from_utf8(guide.read(documents[1])).unwrap();
+	fs_ext::write(
+		guide.dir.path().join(documents[1]),
+		paint.replace("[Issue]\n", "[Issue]\noutcome = \"completed\"\n"),
+	)
+	.unwrap();
+	while !server.get("/paint-shed").await.contains("Waited on <a") {
+		time_ext::sleep_millis(50).await;
+	}
+	server.get("/").await.xpect_contains("Done (1)");
 }

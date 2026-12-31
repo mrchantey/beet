@@ -67,7 +67,7 @@ beet check examples/beetmania
 ```
 
 ```text
-released now: beetmania@0.2.0, a break from 0.1.4
+if released now: beetmania@0.2.0, a break from 0.1.4
 - break: `Card.bsx` prop `title` removed
 ```
 

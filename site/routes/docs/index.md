@@ -49,7 +49,7 @@ A package belongs to an account and runs the same everywhere. Identity and sync 
 ## Where to go next
 
 - [Tutorials](/docs/tutorials) build one guestbook three times over, once at each layer of malleability, and the first installs `beet`. Start here if you are new.
-- [How-to guides](/docs/how-to) take one task from start to finish, ie making a site from a folder of markdown.
+- [How-to guides](/docs/how-to) take one task from start to finish, ie making a site from a folder of markdown, or keeping a project's work on a board.
 - [Scenes](/docs/scenes), [Scripts](/docs/scripts) and [Plugins](/docs/plugins) explain the three layers, and the scenes page carries the draft standard beet implements.
 - [Timelines](/docs/timelines) explains how beet keeps what happens over time, and [How to animate a picture](/docs/animate-a-picture) makes one, from a drawing to a page and a video.
 - [Formulas](/docs/formulas) lists what a table's cells can compute, and [Charts](/docs/design/charts) shows how its figures are drawn.

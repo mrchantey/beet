@@ -103,4 +103,5 @@ beet --server=cli birds
 
 - If a page needs more than markdown, name it `.bsx` instead. [Scenes](/docs/scenes) explains what one can hold.
 - If part of the site needs its own layout, a blog or more styling, [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a larger site made the same way, and does each.
+- If a project's open work should show as a board, see [How to keep your work on a board](/docs/how-to/work-board).
 - If the folder is kept in git, add `.beet/` to its `.gitignore`. It holds what `beet` compiles your files into.

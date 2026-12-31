@@ -90,7 +90,7 @@ pub(crate) fn next_release(next: &NextRelease) -> impl Bundle + use<> {
 		.collect::<Vec<_>>();
 	rsx! {
 		<>
-			<p>{format!("released now: {next}")}</p>
+			<p>{format!("if released now: {next}")}</p>
 			<ul>{changes}</ul>
 		</>
 	}

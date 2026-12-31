@@ -919,7 +919,9 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_contains("sources is release 0.1.0")
-			.xpect_contains("released now: clean@0.1.0, unchanged from 0.1.0");
+			.xpect_contains(
+				"if released now: clean@0.1.0, unchanged from 0.1.0",
+			);
 
 		fs_ext::write(
 			path("routes/about.md"),

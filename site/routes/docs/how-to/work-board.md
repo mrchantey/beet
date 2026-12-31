@@ -77,6 +77,7 @@ An agent's says `kind = "agent"`.
 `templates/Layout.bsx` is what every page is drawn inside. The header shows a page's title and description, and `<IssueBoard/>` draws the board of what is beneath it:
 
 ```jsx
+<!-- templates/Layout.bsx -->
 <PageShell flow=ShellFlow::Document>
 	<Header/>
 	<main>
@@ -91,6 +92,7 @@ An agent's says `kind = "agent"`.
 `main.bsx` serves the two folders, and adds a command that checks them and one that explains them:
 
 ```jsx
+<!-- main.bsx -->
 <RuntimeConfig title="The Shed" description="What is left to do"/>
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
@@ -125,7 +127,8 @@ Every change is an edit to a file, and the board never changes one.
 - **Finish it** with `outcome = "completed"`, saying what came of it in the body if that is worth keeping. What waited on it is then free to start.
 - **Drop it** with `outcome = "canceled"`, or `outcome = { superseded = "./other.md" }` where another took its place. Neither frees what waited on it, which is yours to change.
 - **Split it** by adding a folder of its name beside it. The files in `issues/paint-shed/` are the parts of `issues/paint-shed.md`, whose card then opens a board of its own and counts how many are done.
-- **Ask somebody** by writing the question as a piece of work assigned to them, and having what needs the answer wait on it. The answer goes in that file, with `outcome = "completed"`.
+- **Ask somebody** by writing the question as a piece of work assigned to them, and having what needs the answer wait on it. The answer goes in that file, beneath `## Outcome`, with `outcome = "completed"`, and the page of what waited on it links there.
+- **Send it back** by taking its `outcome` out and saying in the file what is still wrong.
 - **Hold it back** with `draft = true` beneath its title, until it is ready for anybody to pick up.
 
 A path starting with `./` or `../` is relative to the file it is written in, and any other starts from the folder holding `main.bsx`.
@@ -167,7 +170,15 @@ An agent works from the same files. Give it a file in `actors`, write it as the 
 Open work is in `issues/`, a file each. Yours are those whose `assignee` is `actors/claude.md`. Take only what has no open `waits`. When one is done, say what you did beneath `## Outcome`, add `outcome = "completed"` to its `[Issue]` table and run `beet check .`. To ask me something, write it as an issue assigned to `actors/robin.md`.
 ```
 
-Nothing starts the agent for you. It finds its work the next time you start it.
+Nothing starts the agent for you. It finds its work the next time you start it. Its page shows its file as it is written, where a person's is laid out, since an agent's file may hold all it is told to do.
+
+If you work while it does, give it a copy of the repository of its own:
+
+```sh
+git worktree add ../shed-claude -b claude
+```
+
+Two of you never clash over pieces of work, each being a file of its own. Over the project's other files you do, since whoever saves last wins, and a commit takes in whatever the other has half written. What it has done, and what it asks you, shows on your board once you merge its branch, and it sees your answer once it merges yours.
 
 ## Where to go from here
 
