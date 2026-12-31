@@ -1809,6 +1809,29 @@ pub(crate) mod thread_store_test {
 		}
 	}
 
+	/// Each index reads a field its component has, so none is a misspelling
+	/// that finds nothing.
+	#[beet_core::test]
+	fn indexes_read_fields_there_are() {
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			default(),
+		)
+		.unwrap();
+		let world = ThreadPlugin::world();
+		let registry = world.resource::<AppTypeRegistry>().read();
+		let spec = store.tables.spec();
+		spec.indexes.len().xpect_eq(4);
+		for index in spec.indexes {
+			index
+				.check(
+					&ValueSchema::Map(MapSchema::Keyed),
+					SchemaResolver::default().with_types(&registry),
+				)
+				.unwrap();
+		}
+	}
+
 	/// A thread somebody writes by hand is a thread as any other: opened,
 	/// posted to, backed up to its package's space, and carried on by another
 	/// package from that backup, neither seeing what the other then says.
