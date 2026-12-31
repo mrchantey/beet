@@ -74,6 +74,32 @@
 //!    ```rust,ignore
 //!    use beet_core::prelude::*;
 //!    ```
+//!
+//! ## Property Tests
+//!
+//! A property test states a rule that holds for every input and lets the
+//! runner make up hundreds to break it, cutting the first failure down to the
+//! simplest input that still fails. Enable the `property` feature, then call
+//! [`check`](property::check) inside an ordinary test, naming the type of the
+//! input it makes up:
+//!
+//! ```rust,ignore
+//! #[beet_core::test]
+//! fn a_char_count_never_exceeds_the_byte_count() -> Result<(), String> {
+//!     check(|text: &String| {
+//!         // a rule that holds for every string; it may assert or panic
+//!         (text.chars().count() <= text.len()).xpect_true();
+//!     })
+//! }
+//! ```
+//!
+//! Any [`Arbitrary`](property::Arbitrary) type can be the input: the leaf
+//! types (bools, integers, floats, [`char`] over the whole of Unicode,
+//! strings, options, vectors, small tuples) are provided. A landing uses a
+//! fixed seed, so it never flakes; the night sets `BEET_PROPTEST_SEED=random`
+//! and prints the seed and the simplest failing input it finds, which then
+//! becomes a test of its own. `BEET_PROPTEST_CASES` sets how many inputs each
+//! rule is checked against.
 
 mod matchers;
 pub use matchers::*;
@@ -81,6 +107,12 @@ mod runner;
 mod utils;
 pub use runner::*;
 pub use utils::*;
+
+/// Property tests plug in here, beside the runner rather than inside it.
+#[cfg(feature = "property")]
+mod property;
+#[cfg(feature = "property")]
+pub use property::*;
 
 // Re-export of [`alloc`] under `testing`, so the `#[crate::test]` macro can
 // name the runner fn's `String` error type as `..testing::_alloc::string::String`.
