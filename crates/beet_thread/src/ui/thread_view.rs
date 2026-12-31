@@ -1055,10 +1055,10 @@ fn row_kind(view: &AuthoredPost) -> &'static str {
 		_ => {}
 	}
 	match view.actor.kind() {
-		ActorKind::System => "system",
-		ActorKind::Developer => "developer",
-		ActorKind::User => "user",
-		ActorKind::Agent => "agent",
+		ThreadActorKind::System => "system",
+		ThreadActorKind::Developer => "developer",
+		ThreadActorKind::User => "user",
+		ThreadActorKind::Agent => "agent",
 	}
 }
 
@@ -1078,7 +1078,7 @@ mod test {
 	fn log_posts_are_dividers() {
 		let mut records = ThreadRecords::new();
 		let thread = ThreadId::now();
-		let user = records.insert_actor(Actor::user());
+		let user = records.insert_actor(ThreadActor::user());
 		records.upsert_post(AgentPost::new_text(
 			user.clone(),
 			thread,
@@ -1087,7 +1087,7 @@ mod test {
 		));
 		records.join(thread, [user], &default()).unwrap();
 		let hello = records.posts()[0].id();
-		records.insert_actor(Actor::agent());
+		records.insert_actor(ThreadActor::agent());
 		records.upsert_post(
 			Post::new_log(ActorId::AGENT, thread, &Compaction {
 				text: "SUMMARY-TEXT".into(),
@@ -1167,7 +1167,7 @@ mod test {
 			.world_mut()
 			.get_mut::<ThreadRecords>(thread)
 			.unwrap()
-			.insert_actor(Actor::agent());
+			.insert_actor(ThreadActor::agent());
 		let mut reasoning = Post::new(
 			agent,
 			thread_id,
@@ -1486,7 +1486,7 @@ mod test {
 		let thread_id = app.world().get::<Thread>(thread).unwrap().id();
 		let mut records =
 			app.world_mut().get_mut::<ThreadRecords>(thread).unwrap();
-		let actor = records.insert_actor(Actor::agent());
+		let actor = records.insert_actor(ThreadActor::agent());
 		records.upsert_post(AgentPost::new_text(
 			actor,
 			thread_id,

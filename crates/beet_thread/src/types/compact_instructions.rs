@@ -30,7 +30,7 @@ pub fn CompactInstructions(
 		true => CompactInstructions::RULE.to_string(),
 		false => format!("{}\n\n{}", CompactInstructions::RULE, lines.trim()),
 	};
-	(Actor::system(), children![Post::spawn(text)])
+	(ThreadActor::system(), children![Post::spawn(text)])
 }
 
 impl CompactInstructions {

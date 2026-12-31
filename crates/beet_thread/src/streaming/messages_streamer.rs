@@ -389,10 +389,15 @@ mod test {
 						Thread::default(),
 						MountThreadStore::new(fwd_path!("threads")),
 						children![
-							Actor::system(),
-							Actor::new("Ann", ActorKind::User).unwrap(),
+							ThreadActor::system(),
+							ThreadActor::new("Ann", ThreadActorKind::User)
+								.unwrap(),
 							(
-								Actor::new("Claude", ActorKind::Agent).unwrap(),
+								ThreadActor::new(
+									"Claude",
+									ThreadActorKind::Agent
+								)
+								.unwrap(),
 								scripted.clone(),
 								children![tools()],
 							),

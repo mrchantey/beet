@@ -34,8 +34,8 @@ mod test {
 		(Thread::default(), mock, Repeat::new(), children![(
 			Sequence::new(),
 			children![
-				(Actor::user(), UserInput),
-				(Actor::agent(), MockPostStreamer::default(), agent),
+				(ThreadActor::user(), UserInput),
+				(ThreadActor::agent(), MockPostStreamer::default(), agent),
 			]
 		)])
 	}
@@ -45,9 +45,9 @@ mod test {
 	fn call(mock: MockRealtime) -> impl Bundle {
 		(Thread::default(), mock, Race::new(), children![
 			(Parallel::new(), children![
-				(Actor::user(), UserInput),
+				(ThreadActor::user(), UserInput),
 				(
-					Actor::agent(),
+					ThreadActor::agent(),
 					MockPostStreamer::default(),
 					RealtimeStreamer {
 						respond: Respond::Provider,

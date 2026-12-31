@@ -848,7 +848,7 @@ pub(crate) mod held_test {
 			})
 			.collect();
 		thread_store(store, path)
-			.store_thread(&thread, vec![Actor::user()], posts)
+			.store_thread(&thread, vec![ThreadActor::user()], posts)
 			.await
 			.unwrap();
 		thread
@@ -1394,7 +1394,11 @@ mod test {
 					ChildOf(router),
 					Thread::default(),
 					MountThreadStore::new(fwd_path!("people")),
-					children![Actor::new_with_id(id, name, ActorKind::User)],
+					children![ThreadActor::new_with_id(
+						id,
+						name,
+						ThreadActorKind::User
+					)],
 				))
 				.id()
 		};

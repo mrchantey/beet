@@ -43,6 +43,8 @@ pub use snippet::*;
 mod record;
 #[cfg(feature = "serde")]
 pub use record::*;
+mod actor;
+pub use actor::*;
 mod entity_body;
 pub use entity_body::*;
 mod run_script;

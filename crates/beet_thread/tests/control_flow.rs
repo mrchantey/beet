@@ -26,10 +26,10 @@ fn setup(mut commands: Commands) {
 			BypassErrors(ChildError::NO_ACTION),
 			Sequence::new(),
 			children![
-				(Actor::system(), children![Post::spawn(
+				(ThreadActor::system(), children![Post::spawn(
 					"you are robot, make beep boop noises"
 				)]),
-				(Actor::agent(), OllamaProvider::default_12gb()),
+				(ThreadActor::agent(), OllamaProvider::default_12gb()),
 				(Action::<(), Outcome>::new_system(assert_and_exit))
 			],
 		))
@@ -46,7 +46,7 @@ fn assert_and_exit(
 		.authored_posts()
 		.find(|view| {
 			matches!(view.kind(), PostKind::Text | PostKind::Refusal)
-				&& view.actor.kind() == ActorKind::Agent
+				&& view.actor.kind() == ThreadActorKind::Agent
 		})
 		.unwrap()
 		.to_string()

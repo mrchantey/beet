@@ -98,7 +98,7 @@ tid_id!(
 	PostId
 );
 
-/// An actor's id within its thread, the [`Actor`](crate::prelude::Actor)
+/// An actor's id within its thread, the [`ThreadActor`](crate::prelude::ThreadActor)
 /// row's key: an [`Rkey`], by
 /// default the actor's name in kebab-case ([`Self::from_name`]).
 #[derive(

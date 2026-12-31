@@ -279,7 +279,7 @@ impl ThreadFunction {
 			.entity(self.root)
 			.with_state::<(
 				Query<&Children>,
-				Query<(Entity, Option<&Actor>), With<UserInput>>,
+				Query<(Entity, Option<&ThreadActor>), With<UserInput>>,
 				ThreadRecordsQuery,
 			), _>(|root, (children, inputs, records)| {
 				children
@@ -366,10 +366,9 @@ impl ThreadFunction {
 			.rev()
 			.filter(|post| {
 				acting.contains(post.author())
-					&& records
-						.actor(post.author())
-						.is_ok_and(|actor| actor.kind() != ActorKind::User)
-					&& !post.in_progress()
+					&& records.actor(post.author()).is_ok_and(|actor| {
+						actor.kind() != ThreadActorKind::User
+					}) && !post.in_progress()
 			})
 			.find_map(|post| match post.as_agent_post()? {
 				AgentPost::Text(text) => Some(Ok(text.to_string())),
