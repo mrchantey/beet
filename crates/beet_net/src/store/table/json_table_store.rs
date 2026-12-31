@@ -83,15 +83,42 @@ impl JsonTableStore {
 	/// The extension of every partition's file, its id before it.
 	const EXTENSION: &'static str = ".json";
 
-	/// The file holding the rows of `partition`, the declaration's own for
+	/// The file holding the rows of `partition`
+	/// ([`file_path`](PartitionId::file_path)), the declaration's own for
 	/// `None`.
 	///
 	/// ```
 	/// # use beet_net::prelude::*;
 	/// assert_eq!(JsonTableStore::file_name(None), "@root.json");
 	/// ```
-	pub fn file_name(partition: Option<&str>) -> String {
-		format!("{}{}", partition.unwrap_or(Self::ROOT), Self::EXTENSION)
+	pub fn file_name(partition: Option<&PartitionId>) -> String {
+		let name = partition.map_or(Self::ROOT.into(), PartitionId::file_path);
+		format!("{name}{}", Self::EXTENSION)
+	}
+
+	/// How a page's script names a [`file_name`](Self::file_name): `fileOf` of
+	/// a partition's [`file_path`](PartitionId::file_path), the declaration's
+	/// own for the empty text.
+	pub fn script() -> String {
+		format!(
+			"const fileOf=partition=>`${{partition||{:?}}}{}`;",
+			Self::ROOT,
+			Self::EXTENSION
+		)
+	}
+
+	/// The partition whose file is `path`, `None` for the declaration's own.
+	///
+	/// ## Errors
+	/// Errors where it is no partition's.
+	fn partition_of(path: &FwdPath) -> Result<Option<PartitionId>> {
+		match path.as_str().strip_suffix(Self::EXTENSION) {
+			Some(Self::ROOT) => None.xok(),
+			Some(name) => {
+				PartitionId::of_file_names(name.split('/'))?.xsome().xok()
+			}
+			None => bevybail!("`{path}` is no partition's file"),
+		}
 	}
 
 	/// The tables this declares in `blobs`.
@@ -150,9 +177,7 @@ impl JsonTableProvider {
 
 	/// The file name this partition is.
 	fn file_name(&self) -> String {
-		JsonTableStore::file_name(
-			self.partition.as_ref().map(PartitionId::as_str),
-		)
+		JsonTableStore::file_name(self.partition.as_ref())
 	}
 
 	/// The file this partition is.
@@ -160,11 +185,7 @@ impl JsonTableProvider {
 
 	/// Whether `path` is named as a partition's file.
 	fn is_partition(path: &FwdPath) -> bool {
-		path.as_str()
-			.strip_suffix(JsonTableStore::EXTENSION)
-			.is_some_and(|name| {
-				name == JsonTableStore::ROOT || PartitionId::parse(name).is_ok()
-			})
+		JsonTableStore::partition_of(path).is_ok()
 	}
 
 	/// The partition as it is now, empty where it was never written.
@@ -257,10 +278,9 @@ impl StoreBackend for JsonTableProvider {
 			let files = blobs.list().await?;
 			if let Some(removed) = removed {
 				for file in files.iter().filter(|file| {
-					file.as_str()
-						.strip_suffix(JsonTableStore::EXTENSION)
-						.and_then(|name| PartitionId::parse(name).ok())
-						.is_some_and(|id| id.is_within(&removed))
+					JsonTableStore::partition_of(file).is_ok_and(|id| {
+						id.is_some_and(|id| id.is_within(&removed))
+					})
 				}) {
 					blobs.remove(file).await?;
 				}

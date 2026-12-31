@@ -243,7 +243,7 @@ impl RollupFolder {
 
 	/// The folder of the partition `id` and every one nested in it.
 	pub fn partition_folder(id: Option<&PartitionId>) -> Result<FwdPath> {
-		id.map(|id| FwdPath::new(id.as_str()))
+		id.map(|id| FwdPath::new(id.file_path()))
 			.transpose()?
 			.unwrap_or_default()
 			.xok()

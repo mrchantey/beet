@@ -91,6 +91,8 @@ Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobPr
 <Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 ```
 
+A partition's file or folder is named for it so that no two share one on any disk (`PartitionId::file_names`): `Notes` is `%4Eotes`, since a Mac's disk and a Windows one ignore letter case. `<id>` below is that name.
+
 | backend | atomic batches | secondary indexes | sql | partition actions, wakes | a partition is | limits |
 | --- | --- | --- | --- | --- | --- | --- |
 | `JsonTableStore` over a blob store (memory, fs, S3, R2, IndexedDB, local storage, `SqliteBlobStore`) | yes, the file replaced while it is the one read | yes, a sort | no | no | its own file, `<id>.json` | the blob store's object size; every operation reads its partition's file and a write rewrites it, one writer of a process at a time |

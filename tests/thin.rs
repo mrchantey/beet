@@ -458,7 +458,9 @@ async fn an_account_is_shown_its_own_settings() {
 		write_beside(
 			host,
 			HomeTableStore::DEVICE_DB,
-			&JsonTableStore::file_name(account),
+			&JsonTableStore::file_name(
+				account.map(|id| PartitionId::parse(id).unwrap()).as_ref(),
+			),
 			&format!(
 				"() => JSON.stringify({{ 'org.beet.ui.theme': \
 				 {{ self: {{ scheme: {scheme:?} }} }} }})"
