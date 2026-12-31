@@ -245,6 +245,7 @@ pub async fn run_rows(store: &TableStore) {
 	atomic_apply(&store).await;
 	indexes(&store).await;
 	expiry(&store).await;
+	row_blobs(&store).await;
 }
 
 /// Runs the cases a record-only backend (a PDS) answers: record tables,
@@ -1012,6 +1013,55 @@ async fn indexes(store: &TableStore) {
 }
 
 /// Expired rows are gone from every read, and a write treats them as absent.
+/// Blobs written with the rows naming them, and swept once none does.
+async fn row_blobs(store: &TableStore) {
+	let partition = store.partition("row-blobs").unwrap();
+	let row_blobs = RowBlobs::new(partition.clone(), BlobStore::temp())
+		.unwrap()
+		.with_grace(Duration::ZERO);
+	let rows = partition.table::<IndexedRow>();
+	let write = async |text: &'static str| {
+		let row = IndexedRow {
+			key: "k".into(),
+			group: Value::Str(Cid::raw(text.as_bytes()).as_str().into()),
+			rank: 1,
+		};
+		let write = rows.put_write(row, Precondition::Any).unwrap();
+		row_blobs
+			.apply(vec![text.into()], vec![write])
+			.await
+			.unwrap();
+	};
+	write("first").await;
+	write("second").await;
+	row_blobs.sweep().await.unwrap().unnamed.xpect_eq(1);
+	row_blobs
+		.sweep()
+		.await
+		.unwrap()
+		.removed
+		.xpect_eq(vec![Cid::raw(b"first")]);
+	// beside a sweep there has been, and what it removed named again
+	write("first").await;
+	row_blobs.sweep().await.unwrap().named.xpect_eq(1);
+	row_blobs.sweep().await.unwrap().named.xpect_eq(1);
+	rows.remove("k").await.unwrap();
+	for _ in 0..2 {
+		row_blobs.sweep().await.unwrap();
+	}
+	row_blobs.blobs().list().await.unwrap().xpect_empty();
+	// leave the store as empty as it was found
+	for table in partition.tables().await.unwrap() {
+		let rows = partition.scan_all(table.clone(), default()).await;
+		for row in rows.unwrap() {
+			partition
+				.remove(table.clone(), row.key(), Precondition::Any)
+				.await
+				.unwrap();
+		}
+	}
+}
+
 async fn expiry(store: &TableStore) {
 	let rows = store.table::<NamedRow>();
 	for key in ["a", "b", "c"] {
