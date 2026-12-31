@@ -1632,6 +1632,7 @@ dependencies = [
  "blocking",
  "brotli",
  "bytes",
+ "flate2",
  "heck",
  "libc",
  "pretty_env_logger",
@@ -1642,6 +1643,7 @@ dependencies = [
  "sha2 0.11.0",
  "ssh-key",
  "syn 2.0.117",
+ "tar",
  "thiserror 2.0.21",
 ]
 

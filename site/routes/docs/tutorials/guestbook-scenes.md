@@ -11,13 +11,25 @@ In this tutorial we will build a guestbook that people can sign, and serve it ov
 
 ## Install the engine
 
-Beet ships as a binary that links a library of capabilities and no behavior at all. It is compiled on your machine, so you need [Rust](https://rustup.rs), a C compiler and CMake. Install it once:
+Beet ships as a binary that links a library of capabilities and no behavior at all. On 64-bit Linux, download it:
+
+```sh
+curl -fL "https://beet.org/runtime/beet-full?machine=$(uname)-$(uname -m)" | tar xz
+```
+
+That leaves one file, `beet`, in the directory you ran it in. Put it where your shell looks for commands:
+
+```sh
+sudo mv beet /usr/local/bin/
+```
+
+Anywhere else, compile it yourself. You need [Rust](https://rustup.rs), a C compiler, CMake and about 4 GB of disk, and it takes about twenty minutes on four cores:
 
 ```sh
 cargo install --locked beet-cli
 ```
 
-This builds a whole engine, so leave it running: about twenty minutes on a machine with four cores. It needs about 4 GB of disk while it builds. Nothing after it in this lesson compiles. Where the released version does not install, [build it from source](https://github.com/mrchantey/beet#from-source) instead.
+Where the released version does not install, [build it from source](https://github.com/mrchantey/beet#from-source) instead. Nothing after this in the lesson compiles.
 
 Now make a directory for the guestbook and move into it:
 
