@@ -190,7 +190,7 @@ async fn enter_mounted(app: &mut App) {
 
 /// The kinds of every actor in the reduced records, so a scene's `kind="..."`
 /// attributes are verified to resolve (not silently default to `Agent`).
-fn actor_kinds(app: &mut App) -> Vec<ActorKind> {
+fn actor_kinds(app: &mut App) -> Vec<ThreadActorKind> {
 	let mut threads = app.world_mut().query_filtered::<Entity, With<Thread>>();
 	let thread = threads.iter(app.world()).next().unwrap();
 	let records = app.world().get::<ThreadRecords>(thread).unwrap();
@@ -229,8 +229,8 @@ async fn chat_scene_reduces() {
 	// the `kind="System"` / `kind="User"` attributes resolve, rather than
 	// silently defaulting to `Agent`
 	let kinds = actor_kinds(&mut app);
-	kinds.contains(&ActorKind::User).xpect_true();
-	kinds.contains(&ActorKind::System).xpect_true();
+	kinds.contains(&ThreadActorKind::User).xpect_true();
+	kinds.contains(&ThreadActorKind::System).xpect_true();
 }
 
 #[beet::test]
@@ -289,8 +289,8 @@ async fn persistent_chat_scene_reduces() {
 	record_counts(&mut app).xpect_eq((3, 1));
 	agent_count(&mut app).xpect_eq(1);
 	let kinds = actor_kinds(&mut app);
-	kinds.contains(&ActorKind::User).xpect_true();
-	kinds.contains(&ActorKind::System).xpect_true();
+	kinds.contains(&ThreadActorKind::User).xpect_true();
+	kinds.contains(&ThreadActorKind::System).xpect_true();
 }
 
 /// The page routes a scene declares, each its path, mount and hold: a page
@@ -341,11 +341,11 @@ async fn group_chat_scene_serves_two_pages() {
 	held::<PageWindow>(&mut app).len().xpect_eq(2);
 	// people alone: no actor takes a turn, and nothing runs the thread
 	app.world_mut()
-		.query_filtered_once::<Entity, (With<Actor>, With<ActionMeta>, Allow<Held>)>(
+		.query_filtered_once::<Entity, (With<ThreadActor>, With<ActionMeta>, Allow<Held>)>(
 		)
 		.len()
 		.xpect_eq(0);
-	held::<Actor>(&mut app).len().xpect_eq(2);
+	held::<ThreadActor>(&mut app).len().xpect_eq(2);
 	held::<RunThread>(&mut app).xpect_empty();
 	app.world_mut()
 		.query_filtered_once::<&CreatePostForm, Allow<Held>>()

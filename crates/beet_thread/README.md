@@ -25,7 +25,7 @@ replies[0].to_string().xpect_eq("you said: hi");
 
 [`Thread`]: crate::prelude::Thread
 [`Post`]: crate::prelude::Post
-[`Actor`]: crate::prelude::Actor
+[`ThreadActor`]: crate::prelude::ThreadActor
 [`RunThread`]: crate::prelude::RunThread
 [`TabWindow`]: crate::prelude::TabWindow
 [`ThreadRoute`]: crate::prelude::ThreadRoute
