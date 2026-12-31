@@ -318,10 +318,13 @@ impl BackedUpTables {
 		let file = self.open_file(blob).await?;
 		let source = TableStore::new(file.clone());
 		let copied = async {
+			// a store's note of its own backups is in none that beet wrote, and
+			// is not taken from one it did not
 			let tables = source
 				.tables()
 				.await?
 				.into_iter()
+				.filter(|name| !TableBackup::is_mark(name))
 				.map(|name| {
 					self.indexed
 						.iter()
@@ -329,7 +332,10 @@ impl BackedUpTables {
 						.cloned()
 						.unwrap_or_else(|| TableSpec::new(name))
 				})
-				.collect();
+				.collect::<Vec<_>>();
+			if tables.is_empty() {
+				return TableCopyReport::default().xok();
+			}
 			TableCopy::new(source.clone(), dest.clone())
 				.with_tables(tables)
 				.run()
