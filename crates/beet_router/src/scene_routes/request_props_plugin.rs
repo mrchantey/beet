@@ -628,8 +628,15 @@ mod test {
 	/// A capture its input could never read is refused as the route builds.
 	#[beet_core::test]
 	async fn a_capture_an_input_cannot_read_is_refused() {
-		serve_at("card/*count").await;
-		RaisedErrors::take_one()
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		test_package::load_failure(&mut world, &[
+			("Card.bsx", CARD),
+			(
+				"main.bsx",
+				r#"<Router><Route path="card/*count" {PrefabPage}><template><Instance document="./Card" {RequestProps}/></template></Route></Router>"#,
+			),
+		])
+		.await
 			.xpect_contains(
 				"`*count` from the path `card/*count` of `<Route>` at main.bsx:1:9",
 			)

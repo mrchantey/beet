@@ -1,6 +1,7 @@
 //! The one `SystemParam` a [`RouteTree`] rebuild threads, instead of its
 //! queries and [`Commands`] passed separately.
 
+use super::route_pattern::RouteMountQuery;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -21,8 +22,17 @@ pub struct RouteTreeBuilder<'w, 's> {
 	// the pattern each route last composed
 	composed: Query<'w, 's, (Entity, &'static PathPattern)>,
 	patterns: RoutePatternQuery<'w, 's>,
+	mounts: RouteMountQuery<'w, 's>,
 	params: ParamsQuery<'w, 's>,
-	existing_trees: Query<'w, 's, Entity, With<RouteTree>>,
+	existing_trees: Query<'w, 's, (Entity, &'static RouteTree)>,
+	// the package a url space is of, and whether it is still loading
+	#[cfg(feature = "scene")]
+	packages: AncestorQuery<
+		'w,
+		's,
+		(Entity, Has<beet_scene::prelude::PackageLoading>),
+		With<beet_scene::prelude::LinkedPackage>,
+	>,
 	commands: Commands<'w, 's>,
 }
 
@@ -65,7 +75,7 @@ impl RouteTreeBuilder<'_, '_> {
 
 	/// Every entity that currently carries a [`RouteTree`].
 	pub fn existing_roots(&self) -> impl Iterator<Item = Entity> + '_ {
-		self.existing_trees.iter()
+		self.existing_trees.iter().map(|(entity, _)| entity)
 	}
 
 	/// The one grouping walk every [`RouteTree`] rebuild trigger runs: descend
@@ -99,8 +109,12 @@ impl RouteTreeBuilder<'_, '_> {
 	///
 	/// Errors where a route's pattern or params contradict themselves
 	/// ([`RoutePattern`]), its action cannot answer a request, or two routes
-	/// answer one path.
+	/// answer one path ([`RouteClash`]), once every tree is inserted without
+	/// it: a route the tree already held keeps its path. A package still
+	/// loading fails its load instead, and one already serving is warned of,
+	/// see [`report`](Self::report).
 	pub fn rebuild_subtree(&mut self, root: Entity) -> Result {
+		let mut faults = Vec::new();
 		// the url space roots first, so a routeless one still gets its tree
 		let mut spaces: Vec<(Entity, Vec<ActionNode>)> = self
 			.space_roots
@@ -121,7 +135,10 @@ impl RouteTreeBuilder<'_, '_> {
 				Ok(path) => path,
 				// a hidden route answers nothing, so it fails as it is shown
 				Err(_) if hidden => continue,
-				Err(err) => return Err(err),
+				Err(err) => {
+					faults.push(err);
+					continue;
+				}
 			};
 			if self.composed.get(route).ok().map(|(_, path)| path)
 				!= Some(&path)
@@ -132,13 +149,20 @@ impl RouteTreeBuilder<'_, '_> {
 				continue;
 			}
 			if !item.1.matches::<Request, Response>() {
-				bevybail!(
+				faults.push(bevyhow!(
 					"{pattern}: the action `{}` is {}, so it cannot answer a request: declare it `#[action(exchange)]`, or mount it with `route::exchange`",
 					item.1.name(),
 					item.1.signatures(),
-				);
+				));
+				continue;
 			}
-			let params = self.params.of_pattern(route, &pattern)?;
+			let params = match self.params.of_pattern(route, &pattern) {
+				Ok(params) => params,
+				Err(err) => {
+					faults.push(err);
+					continue;
+				}
+			};
 			let node = ActionNode::from_query(item, path, params);
 			let space_root = self.namespace_of(route);
 			match spaces.iter_mut().find(|(space, _)| *space == space_root) {
@@ -152,20 +176,100 @@ impl RouteTreeBuilder<'_, '_> {
 			}
 		}
 		let stale: Vec<Entity> = self
-			.existing_trees
-			.iter()
+			.existing_roots()
 			.filter(|entity| self.is_at_or_under(*entity, root))
 			.filter(|entity| !spaces.iter().any(|(space, _)| space == entity))
 			.collect();
 		for entity in stale {
 			self.commands.entity(entity).remove::<RouteTree>();
 		}
-		for (space_root, nodes) in spaces {
-			self.commands
-				.entity(space_root)
-				.insert(RouteTree::from_nodes(nodes)?);
+		for (space_root, mut nodes) in spaces {
+			// a route already served comes first, so one added later never
+			// takes its path, those sharing one keeping the order they are in
+			if let Ok((_, served)) = self.existing_trees.get(space_root) {
+				let served = served
+					.flatten_nodes()
+					.into_iter()
+					.map(|node| node.entity)
+					.collect::<HashSet<_>>();
+				nodes.sort_by_key(|node| {
+					!node.is_shared && !served.contains(&node.entity)
+				});
+			}
+			let (tree, clashes) = RouteTree::from_nodes(nodes)?;
+			faults.extend(clashes.iter().map(|clash| {
+				bevyhow!(
+					"{}",
+					clash.describe(
+						self.mounts.of(clash.kept),
+						self.mounts.of(clash.refused)
+					)
+				)
+			}));
+			self.commands.entity(space_root).insert(tree);
 		}
-		Ok(())
+		self.report(root, faults)
+	}
+
+	/// Every url space at or under each of `roots` rebuilt, see
+	/// [`rebuild_subtree`](Self::rebuild_subtree).
+	///
+	/// ## Errors
+	///
+	/// Errors with every fault of every one of them.
+	pub(crate) fn rebuild_subtrees(
+		&mut self,
+		roots: impl IntoIterator<Item = Entity>,
+	) -> Result {
+		roots
+			.into_iter()
+			.filter_map(|root| self.rebuild_subtree(root).err())
+			.collect::<Vec<_>>()
+			.xmap(Self::join_faults)
+	}
+
+	/// Report what the trees at and under `root` left out. A package still
+	/// loading fails its load ([`TemplateError`]), so what is awaiting it says
+	/// so and nothing runs against part of it. One already serving, ie edited
+	/// since, goes on serving and is warned of. Any other tree raises it.
+	fn report(&mut self, root: Entity, faults: Vec<BevyError>) -> Result {
+		let Err(err) = Self::join_faults(faults) else {
+			return OK;
+		};
+		#[cfg(feature = "scene")]
+		match self.packages.get(root) {
+			Ok((package, true)) => {
+				self.commands
+					.entity(package)
+					.insert_if_new(TemplateError::new(err));
+				return OK;
+			}
+			Ok((_, false)) => {
+				return Err(err.with_severity(Severity::Warning));
+			}
+			Err(_) => {}
+		}
+		#[cfg(not(feature = "scene"))]
+		let _ = root;
+		Err(err)
+	}
+
+	/// `faults` as one error at the severity of the worst, a line each.
+	fn join_faults(faults: Vec<BevyError>) -> Result {
+		let Some(severity) = faults.iter().map(BevyError::severity).max()
+		else {
+			return OK;
+		};
+		match <[_; 1]>::try_from(faults) {
+			Ok([only]) => Err(only),
+			Err(faults) => {
+				let lines = faults
+					.iter()
+					.map(|err| err.to_string())
+					.collect::<Vec<_>>();
+				Err(bevyhow!("{}", lines.join("\n")).with_severity(severity))
+			}
+		}
 	}
 
 	/// Whether `entity` is a route: an action whose entity itself carries a
@@ -247,7 +351,7 @@ mod test {
 		struct TreePortName {
 			port: String,
 		}
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let root = world.spawn(SubtreeParams::new::<TreePortNumber>()).id();
 		world.spawn((
 			ChildOf(root),

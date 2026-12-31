@@ -91,6 +91,16 @@ beet --server=http --watch
 
 Open `http://127.0.0.1:8080` and leave it open while you write. Each save shows in the browser by itself, which is what `<ClientIoRoute/>` is for, and a new file under `routes` is a new page. A mistyped tag or a link to a page that isn't there is named in the terminal, with its file and line.
 
+## Put pictures beside the pages
+
+A picture can live in the folder of the page that shows it. For a folder `routes/walks`, add a route for its files beside the `<RoutesFolder>` in `main.bsx`:
+
+```jsx
+<Route path="walks" {ServeBlobs} {FolderPath("routes/walks")}/>
+```
+
+`routes/walks/heron.png` is then at `/walks/heron.png`, and a page in that folder shows it with `![A heron](/walks/heron.png)`. The pages answer at their own addresses as before. Every file in the folder is served, the text a page was written in too.
+
 ## Read it without a browser
 
 The same pages answer on the command line, where a page is a command:

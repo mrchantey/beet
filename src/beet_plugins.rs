@@ -416,7 +416,9 @@ fn winit_default_plugins() -> PluginGroupBuilder {
 /// response and sets the exit status on that path instead.
 ///
 /// A **debug** build panics on an error, so a misconfiguration surfaces the
-/// instant it is introduced and a dev run cannot quietly carry on wrong. A
+/// instant it is introduced and a dev run cannot quietly carry on wrong. In a
+/// task that panic ends the task alone, logged, and in the launch it ends the
+/// process. A
 /// **release** build logs and keeps running, because the release build is the
 /// deployed server: a detached analytics write that cannot reach its table
 /// must not take the site down with it. The loud-once latch on

@@ -463,15 +463,14 @@ impl PathPatternSegment {
 	}
 
 	/// Whether some one path segment could match both this segment and
-	/// `other`, so a route tree cannot hold them side by side: two statics
-	/// with one name, or two dynamic segments whose prefixes and suffixes
-	/// overlap. A static never overlaps an affixed segment, being matched
-	/// first, but does a bare dynamic one.
+	/// `other` with neither tried first, so a route tree cannot hold them side
+	/// by side: two statics with one name, or two dynamic segments whose
+	/// prefixes and suffixes overlap. A static never overlaps a dynamic
+	/// segment, being matched first ([`precedence`](Self::precedence)).
 	pub fn overlaps(&self, other: &Self) -> bool {
 		match (self.is_static(), other.is_static()) {
 			(true, true) => self.name == other.name,
-			(true, false) => !other.is_affixed(),
-			(false, true) => !self.is_affixed(),
+			(true, false) | (false, true) => false,
 			(false, false) => {
 				(self.prefix.starts_with(other.prefix.as_str())
 					|| other.prefix.starts_with(self.prefix.as_str()))
@@ -818,8 +817,8 @@ mod test {
 		PathPattern::new("@:path+").xpect_err();
 	}
 
-	/// Segments that could match one path segment overlap, a static never an
-	/// affixed one.
+	/// Segments that could match one path segment overlap, a static never a
+	/// dynamic one.
 	#[beet_core::test]
 	fn overlapping_segments() {
 		let overlaps = |left: &str, right: &str| {
@@ -827,10 +826,13 @@ mod test {
 				.overlaps(&PathPatternSegment::new(right))
 		};
 		overlaps("docs", "docs").xpect_true();
-		overlaps("docs", ":page").xpect_true();
+		overlaps(":name", ":page").xpect_true();
+		overlaps(":name", "*path?").xpect_true();
 		overlaps("@:handle", "@x:handle").xpect_true();
 		overlaps(":name.json", ":name").xpect_true();
 		overlaps("docs", "about").xpect_false();
+		overlaps("docs", ":page").xpect_false();
+		overlaps("docs", "*path?").xpect_false();
 		overlaps("@about", "@:handle").xpect_false();
 		overlaps(":name.json", ":name.md").xpect_false();
 		overlaps("@:handle", "~:handle").xpect_false();

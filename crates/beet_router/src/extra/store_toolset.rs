@@ -77,7 +77,7 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("Duplicate route");
-		// the build refuses the first duplicate it meets, so find its pair by path
+		// every path both answer, each naming its two entities
 		let routes = world
 			.query_filtered::<(Entity, &PathPattern), With<ActionMeta>>()
 			.iter(&world)
@@ -86,8 +86,9 @@ mod test {
 			})
 			.map(|(entity, _)| entity)
 			.collect::<Vec<_>>();
-		routes.len().xpect_eq(2);
-		err.xpect_contains(&routes[0].to_string())
-			.xpect_contains(&routes[1].to_string());
+		routes.is_empty().xpect_false();
+		for route in routes {
+			err.xref().xpect_contains(&route.to_string());
+		}
 	}
 }

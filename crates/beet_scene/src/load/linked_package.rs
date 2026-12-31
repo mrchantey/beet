@@ -469,7 +469,8 @@ impl LinkedPackage {
 	///
 	/// ## Errors
 	/// Errors when the entry's set is refused or does not load, and when the
-	/// entry does not build.
+	/// entry does not build, a fault raised on `root` as it lands included
+	/// ([`TemplateError`]).
 	pub async fn build_entry(
 		&self,
 		world: &AsyncWorld,
@@ -485,7 +486,12 @@ impl LinkedPackage {
 					.insert(linked)
 					.insert_template(InstanceTemplate::entry(prefab))?;
 				world.flush();
-				Ok(())
+				// what its load refused past the build itself, ie two routes
+				// that clash
+				match world.get::<TemplateError>(root) {
+					Some(failed) => Err(failed.error.clone().into()),
+					None => Ok(()),
+				}
 			})
 			.await
 	}

@@ -1,5 +1,5 @@
-//! Two commands of one package run at once, each the `beet` this package
-//! builds.
+//! The `beet` this package builds, launched on an entry: two commands of one at
+//! once, and one that cannot load.
 #![cfg(unix)]
 beet::test_main!();
 
@@ -12,6 +12,18 @@ use std::process::Stdio;
 /// given.
 struct Verbs {
 	home: TempDir,
+}
+
+/// `beet` on the entry in `home`, given `args` and no input.
+fn beet(home: &TempDir, args: &[&str]) -> Command {
+	let mut beet = Command::new(env!("CARGO_BIN_EXE_beet"));
+	beet.args(args)
+		.current_dir(home.as_str())
+		.env("HOME", home.as_str())
+		.stdin(Stdio::null())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped());
+	beet
 }
 
 impl Verbs {
@@ -37,16 +49,7 @@ impl Verbs {
 	}
 
 	/// The verb `name`, given nothing.
-	fn verb(&self, name: &str) -> Command {
-		let mut beet = Command::new(env!("CARGO_BIN_EXE_beet"));
-		beet.arg(name)
-			.current_dir(self.home.as_str())
-			.env("HOME", self.home.as_str())
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped());
-		beet
-	}
+	fn verb(&self, name: &str) -> Command { beet(&self.home, &[name]) }
 }
 
 /// What `output` answered, its process having succeeded.
@@ -71,5 +74,36 @@ fn a_verb_is_piped_into_another() {
 			.unwrap();
 		answer(hear).xpect_contains("a token");
 		say.wait().unwrap().success().xpect_true();
+	}
+}
+
+/// REGRESSION: every command of an entry whose routes clash waited forever,
+/// saying nothing. Each ends, naming both routes.
+#[beet::test]
+fn clashing_routes_end_every_command() {
+	let home = TempDir::new().unwrap();
+	for (path, text) in [
+		("board.md", "one"),
+		("board.html", "<p>two</p>"),
+		(
+			"main.bsx",
+			r#"<CliServer {CallOnReady}><Router>
+	<Route path="check" {Check}/>
+	<Route path="serve" {HttpServer}><Router>
+		<RoutesFolder src="."/>
+	</Router></Route>
+</Router></CliServer>"#,
+		),
+	] {
+		fs_ext::write(home.join(path), text).unwrap();
+	}
+	for args in [&["check", "."][..], &["serve", "--port=0"], &["--help"]] {
+		let output = beet(&home, args).output().unwrap();
+		output.status.success().xpect_false();
+		String::from_utf8(output.stderr)
+			.unwrap()
+			.xpect_contains("the page `board.md` of `<RoutesFolder>`")
+			.xpect_contains("the page `board.html` of `<RoutesFolder>`")
+			.xpect_contains("both answer `/board`");
 	}
 }

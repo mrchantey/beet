@@ -1196,6 +1196,28 @@ pub(crate) mod test_package {
 		.unwrap();
 	}
 
+	/// Why a store of `files` does not [`load`].
+	pub async fn load_failure(
+		world: &mut World,
+		files: &[(&str, &str)],
+	) -> String {
+		let resolved =
+			ResolvedEntry::source(store(files).await, fwd_path!("main.bsx"));
+		world
+			.run_async_local_then(async move |world| {
+				load_entry(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					Inert,
+				)
+				.await
+			})
+			.await
+			.unwrap_err()
+			.to_string()
+	}
+
 	/// [`load`] a store of `files`.
 	pub async fn load_files(
 		world: &mut World,
@@ -1270,6 +1292,112 @@ mod test {
 	async fn build_source(world: &mut World, source: &str) -> Result<Entity> {
 		let store = test_package::store(&[("main.bsx", source)]).await;
 		load(world, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
+	}
+
+	/// REGRESSION: two routes neither of which answers before the other left
+	/// every command of the entry waiting, the error lost. They fail the load,
+	/// which names both routes and where each is written.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn clashing_routes_fail_the_load() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		test_package::load_failure(&mut world, &[
+			("board.md", "one"),
+			("board.html", "<p>two</p>"),
+			(
+				"main.bsx",
+				"<Router>\n\t<RoutesFolder src=\".\"/>\n</Router>",
+			),
+		])
+		.await
+		.xpect_contains("both answer `/board`")
+		.xpect_contains(
+			"the page `board.md` of `<RoutesFolder>` at main.bsx:2:2",
+		)
+		.xpect_contains("the page `board.html`");
+		test_package::load_failure(&mut world, &[(
+			"main.bsx",
+			"<Router>\n\t<Route path=\"files\" {ServeBlobs}/>\n\t<Route path=\"files/:name\" {Status}/>\n</Router>",
+		)])
+		.await
+		.xpect_contains("`/files/*store-path?`, `<Route>` at main.bsx:2:2")
+		.xpect_contains("`/files/:name`, `<Route>` at main.bsx:3:2");
+	}
+
+	/// An edit that makes two routes clash is warned of, the route that stood
+	/// still served beside everything the edit brought.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_clash_after_an_edit_serves_on() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		RaisedErrors::record(&mut world);
+		let store = test_package::store(&[
+			("board.md", "the first board"),
+			("main.bsx", r#"<Router><RoutesFolder src="."/></Router>"#),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		for (path, text) in [
+			("board.html", "<p>the second board</p>"),
+			("about.md", "all about it"),
+		] {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+		RaisedErrors::take_one().xpect_contains("both answer `/board`");
+		for (path, text) in
+			[("board", "the first board"), ("about", "all about it")]
+		{
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path))
+				.await
+				.unwrap_str()
+				.await
+				.xpect_contains(text);
+		}
+	}
+
+	/// A folder's pages and files are served at one path, the page answering
+	/// where both could.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_folder_serves_its_pages_beside_its_files() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, &[
+			("designs/board.md", "the board"),
+			("designs/board.txt", "a sketch"),
+			("designs/board/plan.txt", "a plan"),
+			(
+				"main.bsx",
+				r#"<Router>
+	<RoutesFolder src="."/>
+	<Route path="designs" {ServeBlobs} {FolderPath("designs")}/>
+</Router>"#,
+			),
+		])
+		.await;
+		for (path, text) in [
+			("designs/board", "the board"),
+			("designs/board.txt", "a sketch"),
+			("designs/board/plan.txt", "a plan"),
+		] {
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path))
+				.await
+				.unwrap_str()
+				.await
+				.xpect_contains(text);
+		}
 	}
 
 	/// A package in a directory this process may only read, ie an image's

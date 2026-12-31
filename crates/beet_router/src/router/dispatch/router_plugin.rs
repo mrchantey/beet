@@ -666,10 +666,7 @@ fn rebuild_dirty_route_trees(
 			})
 		})
 		.collect::<Vec<_>>();
-	for root in outermost {
-		builder.rebuild_subtree(root)?;
-	}
-	Ok(())
+	builder.rebuild_subtrees(outermost)
 }
 
 /// Observer that rebuilds the [`RouteTree`] of a built template's url space,
@@ -718,10 +715,8 @@ fn rebuild_route_trees_on_load(
 ) -> Result {
 	// a nested `Router` is its own url space, so the rebuild lands per
 	// namespace, not once on the document root
-	for root in builder.namespaces_built(&ev.entities) {
-		builder.rebuild_subtree(root)?;
-	}
-	Ok(())
+	let roots = builder.namespaces_built(&ev.entities);
+	builder.rebuild_subtrees(roots)
 }
 
 #[cfg(all(test, feature = "std"))]

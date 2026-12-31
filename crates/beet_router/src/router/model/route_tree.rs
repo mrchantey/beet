@@ -43,20 +43,23 @@ pub struct PageRoute;
 /// the params it declares landing, and a built or loaded template settling; the
 /// rebuild writes each route's [`PathPattern`].
 /// Ensures there is only a single route for any given path pattern and
-/// detects conflicts between dynamic and greedy segments that would
-/// cause ambiguous routing.
+/// detects two dynamic segments that would cause ambiguous routing.
 ///
 /// ## Validation Rules
 /// - Only one route per exact path pattern
-/// - No two segments at one level may match one path segment
-///   ([`PathPatternSegment::overlaps`]): a static beside a bare dynamic
-///   segment is refused, beside an affixed one (`@:handle`) allowed
+/// - No two dynamic segments at one level may match one path segment
+///   ([`PathPatternSegment::overlaps`])
 /// - Greedy segments must be the last segment in a path
+///
+/// A route breaking one is left out, the rest served, and reported as a
+/// [`RouteClash`].
 ///
 /// ## Precedence
 /// At each level a static segment is tried before an affixed one, and an
 /// affixed one before a bare dynamic one, so `@about` answers before
-/// `@:handle`.
+/// `@:handle`, and `designs/board`, a page, before `designs/*store-path?`, the
+/// files of its folder. A path the first goes no further with is the next's,
+/// ie `designs/board/plan.png`.
 #[derive(Debug, Clone, Component)]
 pub struct RouteTree {
 	/// The path pattern for this tree node.
@@ -71,12 +74,15 @@ impl RouteTree {
 	/// Returns the [`ActionNode`] at this level of the tree, if any.
 	pub fn node(&self) -> Option<&ActionNode> { self.node.as_ref() }
 
-	/// Builds a [`RouteTree`] from a list of [`ActionNode`].
+	/// The tree of `nodes`, the first holding its path where two would clash,
+	/// beside each clash left out of it.
 	///
 	/// ## Errors
 	///
-	/// Returns an error if there are conflicting or duplicate paths.
-	pub fn from_nodes(nodes: Vec<ActionNode>) -> Result<Self> {
+	/// Errors where a node's path is no pattern.
+	pub fn from_nodes(
+		nodes: Vec<ActionNode>,
+	) -> Result<(Self, Vec<RouteClash>)> {
 		/// A tree under construction, its children keyed by annotated
 		/// segment beside the segment itself.
 		#[derive(Default)]
@@ -85,33 +91,55 @@ impl RouteTree {
 			route: Option<ActionNode>,
 		}
 
+		impl Node {
+			/// The first route here or beneath.
+			fn first_route(&self) -> Option<&ActionNode> {
+				self.route.as_ref().or_else(|| {
+					self.children
+						.values()
+						.find_map(|(_, child)| child.first_route())
+				})
+			}
+
+			/// The route `added` cannot sit beside, if any.
+			fn clash(&self, added: &ActionNode) -> Option<&ActionNode> {
+				let mut node = self;
+				for segment in added.path.iter() {
+					if let Some(route) = node
+						.children
+						.values()
+						.filter(|(existing, _)| {
+							existing != segment && existing.overlaps(segment)
+						})
+						.find_map(|(_, child)| child.first_route())
+					{
+						return Some(route);
+					}
+					node =
+						&node.children.get(&segment.to_string_annotated())?.1;
+				}
+				node.route
+					.as_ref()
+					.filter(|route| !(route.is_shared && added.is_shared))
+			}
+		}
+
 		let mut root = Node::default();
+		let mut clashes = Vec::new();
 		for action_node in nodes {
+			if let Some(kept) = root.clash(&action_node) {
+				clashes.push(RouteClash::new(kept, &action_node));
+				continue;
+			}
 			let mut node = &mut root;
 			for segment in action_node.path.iter() {
-				let key = segment.to_string_annotated();
-				// check for conflicts at this level
-				if let Some(existing_key) = node
-					.children
-					.iter()
-					.find(|(existing_key, (existing, _))| {
-						**existing_key != key && existing.overlaps(segment)
-					})
-					.map(|(existing_key, _)| existing_key)
-				{
-					bevybail!(
-						"Path conflict: '{existing_key}' and '{key}' at the same position \
-						could both match one path segment"
-					);
-				}
 				node = &mut node
 					.children
-					.entry(key)
+					.entry(segment.to_string_annotated())
 					.or_insert_with(|| (segment.clone(), Node::default()))
 					.1;
 			}
 			// the node at the path's last segment, or the root for an empty one
-			Self::assert_unique(node.route.as_ref(), &action_node)?;
 			node.route.get_or_insert(action_node);
 		}
 
@@ -146,26 +174,7 @@ impl RouteTree {
 			.xok()
 		}
 
-		build_tree(Vec::new(), root)
-	}
-
-	/// Refuse a second route at a path one url space already answers, naming
-	/// both entities, ie two `<StoreToolset/>`s under one agent's router, but
-	/// where each says it is shared ([`SharedRoute`]).
-	fn assert_unique(
-		existing: Option<&ActionNode>,
-		node: &ActionNode,
-	) -> Result {
-		match existing {
-			Some(existing) if existing.is_shared && node.is_shared => OK,
-			Some(existing) => bevybail!(
-				"Duplicate route: {} and {} both answer `/{}` in one url space",
-				existing.entity,
-				node.entity,
-				node.path.annotated_path()
-			),
-			None => Ok(()),
-		}
+		(build_tree(Vec::new(), root)?, clashes).xok()
 	}
 
 	/// System wrapper around
@@ -418,8 +427,8 @@ impl RouteTree {
 	/// Find a route node matching the given path segments.
 	///
 	/// Walks the tree looking for an exact match against
-	/// the provided path. There should never be more than one match
-	/// as [`RouteTree::from_nodes`] rejects conflicts.
+	/// the provided path, by [precedence](PathPatternSegment::precedence)
+	/// where several match.
 	pub fn find(&self, path: &[impl AsRef<str>]) -> Option<&ActionNode> {
 		let path_vec: Vec<SmolStr> =
 			path.iter().map(|s| s.as_ref().into()).collect();
@@ -480,23 +489,25 @@ impl RouteTree {
 	///
 	/// Each segment is matched by [precedence](PathPatternSegment::precedence),
 	/// a static child before an affixed one, and an affixed one before a bare
-	/// dynamic one.
+	/// dynamic one, the next tried where the first goes no further.
 	///
 	/// Returns `None` if no tree node matches the prefix.
 	pub fn find_subtree(
 		&self,
 		prefix: &[impl AsRef<str>],
 	) -> Option<&RouteTree> {
-		let mut current = self;
-		for segment in prefix {
-			// children are sorted by precedence, so the first match wins
-			current = current.children.iter().find(|child| {
+		let Some((segment, rest)) = prefix.split_first() else {
+			return Some(self);
+		};
+		// children are sorted by precedence, so the first match wins
+		self.children
+			.iter()
+			.filter(|child| {
 				child.path.last().is_some_and(|last| {
 					last.match_one(segment.as_ref()).is_some()
 				})
-			})?;
-		}
-		Some(current)
+			})
+			.find_map(|child| child.find_subtree(rest))
 	}
 
 	/// The route `path` stops short of: a path the tree holds that no route
@@ -547,6 +558,56 @@ impl RouteTree {
 		});
 		path[missed] = str_ext::closest(path[missed], siblings)?;
 		self.find(&path).map(|_| path.join("/"))
+	}
+}
+
+/// Two routes one url space cannot hold, the first kept in its [`RouteTree`]
+/// and the second left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteClash {
+	/// The route the tree holds.
+	pub kept: Entity,
+	/// The path the kept route answers.
+	pub kept_path: PathPattern,
+	/// The route left out.
+	pub refused: Entity,
+	/// The path the refused route would answer.
+	pub refused_path: PathPattern,
+}
+
+impl RouteClash {
+	fn new(kept: &ActionNode, refused: &ActionNode) -> Self {
+		Self {
+			kept: kept.entity,
+			kept_path: kept.path.clone(),
+			refused: refused.entity,
+			refused_path: refused.path.clone(),
+		}
+	}
+
+	/// The clash as a sentence, `kept` and `refused` saying what each route
+	/// is.
+	pub fn describe(
+		&self,
+		kept: impl core::fmt::Display,
+		refused: impl core::fmt::Display,
+	) -> String {
+		let kept_path = self.kept_path.annotated_path();
+		let refused_path = self.refused_path.annotated_path();
+		match kept_path == refused_path {
+			true => format!(
+				"Duplicate route: {kept} and {refused} both answer `/{kept_path}` in one url space"
+			),
+			false => format!(
+				"Path conflict: `/{kept_path}`, {kept}, and `/{refused_path}`, {refused}, could both match one path in one url space, neither before the other"
+			),
+		}
+	}
+}
+
+impl core::fmt::Display for RouteClash {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(&self.describe(self.kept, self.refused))
 	}
 }
 
@@ -764,11 +825,7 @@ mod test {
 				description: None,
 			},
 		];
-		RouteTree::from_nodes(nodes)
-			.unwrap_err()
-			.to_string()
-			.contains("Duplicate route")
-			.xpect_true();
+		clashes(nodes).xpect_contains("Duplicate route");
 	}
 
 	#[beet_core::test]
@@ -795,42 +852,18 @@ mod test {
 				description: None,
 			},
 		];
-		RouteTree::from_nodes(nodes)
-			.unwrap_err()
-			.to_string()
-			.contains("Path conflict")
-			.xpect_true();
+		clashes(nodes).xpect_contains("Path conflict");
 	}
 
-	#[beet_core::test]
-	fn detects_static_dynamic_mix() {
-		let nodes = vec![
-			ActionNode {
-				entity: Entity::PLACEHOLDER,
-				meta: ActionMeta::of::<(), (), ()>(),
-				params: ParamsPattern::default(),
-				path: PathPattern::new("foo").unwrap(),
-				method: None,
-				is_page_route: false,
-				is_shared: false,
-				description: None,
-			},
-			ActionNode {
-				entity: Entity::PLACEHOLDER,
-				meta: ActionMeta::of::<(), (), ()>(),
-				params: ParamsPattern::default(),
-				path: PathPattern::new(":bar").unwrap(),
-				method: None,
-				is_page_route: false,
-				is_shared: false,
-				description: None,
-			},
-		];
+	/// What the tree of `nodes` leaves out, a line each.
+	fn clashes(nodes: Vec<ActionNode>) -> String {
 		RouteTree::from_nodes(nodes)
-			.unwrap_err()
-			.to_string()
-			.contains("Path conflict")
-			.xpect_true();
+			.unwrap()
+			.1
+			.iter()
+			.map(RouteClash::to_string)
+			.collect::<Vec<_>>()
+			.join("\n")
 	}
 
 	/// A node at `path`, for the tree's own rules.
@@ -855,7 +888,8 @@ mod test {
 			.map(node_at)
 			.to_vec()
 			.xmap(RouteTree::from_nodes)
-			.unwrap();
+			.unwrap()
+			.0;
 		let annotated = |path: &[&str]| {
 			tree.find(path).unwrap().path.annotated_path().to_string()
 		};
@@ -870,11 +904,65 @@ mod test {
 			.to_string()
 			.xpect_eq("@:handle");
 		for paths in [["@:handle", "@x:user"], ["@:handle", ":page"]] {
-			RouteTree::from_nodes(paths.map(node_at).to_vec())
-				.unwrap_err()
-				.to_string()
+			clashes(paths.map(node_at).to_vec())
 				.xpect_contains("Path conflict");
 		}
+	}
+
+	/// A route sits beside one taking anything, which answers what the first
+	/// does not: a folder's pages beside its files.
+	#[beet_core::test]
+	fn a_static_sits_beside_a_dynamic() {
+		let (tree, clashes) = ["designs/board", "designs/*file?", "designs"]
+			.map(node_at)
+			.to_vec()
+			.xmap(RouteTree::from_nodes)
+			.unwrap();
+		clashes.xpect_eq(Vec::new());
+		let answering = |path: &str| {
+			let path = path.split('/').collect::<Vec<_>>();
+			tree.find(&path).unwrap().path.annotated_path().to_string()
+		};
+		answering("designs").xpect_eq("designs");
+		answering("designs/board").xpect_eq("designs/board");
+		answering("designs/board.png").xpect_eq("designs/*file?");
+		answering("designs/board/plan.png").xpect_eq("designs/*file?");
+	}
+
+	/// A prefix the named segment goes no further with is the next one's.
+	#[beet_core::test]
+	fn a_subtree_is_found_past_a_shorter_named_one() {
+		RouteTree::from_nodes(
+			["docs/about", ":package/pages/list"].map(node_at).to_vec(),
+		)
+		.unwrap()
+		.0
+		.find_subtree(&["docs", "pages"])
+		.unwrap()
+		.path
+		.annotated_path()
+		.to_string()
+		.xpect_eq(":package/pages");
+	}
+
+	/// Two routes on one path leave the second out, everything beside them
+	/// served.
+	#[beet_core::test]
+	fn a_clash_leaves_the_rest_served() {
+		let mut world = World::new();
+		let nodes = ["board", "board", "about"]
+			.map(|path| ActionNode {
+				entity: world.spawn_empty().id(),
+				..node_at(path)
+			})
+			.to_vec();
+		let [first, second, _] =
+			[0, 1, 2].map(|index: usize| nodes[index].entity);
+		let (tree, clashes) = RouteTree::from_nodes(nodes).unwrap();
+		tree.find(&["board"]).unwrap().entity.xpect_eq(first);
+		tree.find(&["about"]).xpect_some();
+		clashes.len().xpect_eq(1);
+		(clashes[0].kept, clashes[0].refused).xpect_eq((first, second));
 	}
 
 	/// A path several parts of a url space declare, each saying it is shared,
@@ -894,14 +982,12 @@ mod test {
 		};
 		RouteTree::from_nodes(nodes(true))
 			.unwrap()
+			.0
 			.find(&["did.json"])
 			.unwrap()
 			.entity
 			.xpect_eq(first);
-		RouteTree::from_nodes(nodes(false))
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("Duplicate route");
+		clashes(nodes(false)).xpect_contains("Duplicate route");
 	}
 
 	#[beet_core::test]
@@ -928,7 +1014,7 @@ mod test {
 				description: None,
 			},
 		];
-		let tree = RouteTree::from_nodes(nodes).unwrap();
+		let (tree, _) = RouteTree::from_nodes(nodes).unwrap();
 		tree.flatten().len().xpect_eq(2);
 	}
 

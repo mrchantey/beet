@@ -131,7 +131,14 @@ fn load_entry(world: &mut World) {
 				return;
 			}
 		};
-		if let Err(err) = launch(&world, &config, resolved).await {
+		// a panic ends the launch as an error does, never the task alone with
+		// the process left waiting for an entry that never comes
+		if let Err(err) = world
+			.run_async_local_then(async move |world: AsyncWorld| {
+				launch(&world, &config, resolved).await
+			})
+			.await
+		{
 			error!("{err}");
 			world.write_message(AppExit::error()).await;
 		}
