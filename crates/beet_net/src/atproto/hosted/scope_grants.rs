@@ -13,6 +13,16 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScopeGrants(Vec<ScopeGrant>);
 
+/// A line of what an app asks, as whoever it is to act as reads it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ScopeLine {
+	/// What it may do, ie `read your email address`.
+	pub words: String,
+	/// Each call `words` stands for, exactly, empty where they are exact
+	/// themselves.
+	pub exact: Vec<String>,
+}
+
 /// One scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ScopeGrant {
@@ -356,10 +366,46 @@ impl ScopeGrants {
 		}
 	}
 
-	/// What these let an app do as `account`, a line each as whoever acts as
-	/// it reads them.
-	pub fn words(&self, account: &Did) -> Vec<String> {
-		self.0.iter().map(|grant| grant.words(account)).collect()
+	/// What these let the app served at `app` ([`AppRequest::address`]) do as
+	/// `account`, a line each as whoever acts as it reads them.
+	///
+	/// Calls about the records `app` itself keeps ([`RecordsClient::KEPT`])
+	/// are one line in plain words. Every other is exact, those about a
+	/// records service elsewhere with them, so no app makes itself sound
+	/// harmless.
+	pub fn lines(&self, account: &Did, app: &Url) -> Vec<ScopeLine> {
+		let own = RecordsClient::service(app.authority().unwrap_or_default());
+		let mut lines = Vec::new();
+		let mut kept = None;
+		for grant in &self.0 {
+			let words = grant.words(account);
+			let Some(methods) = grant.kept_methods(&own) else {
+				lines.push(ScopeLine {
+					words,
+					exact: Vec::new(),
+				});
+				continue;
+			};
+			let (idx, changes) = kept.get_or_insert_with(|| {
+				lines.push(ScopeLine::default());
+				(lines.len() - 1, false)
+			});
+			*changes |= methods.iter().any(|method| {
+				*method != RecordsClient::GET_RECORD.as_str()
+					&& *method != RecordsClient::LIST_RECORDS.as_str()
+			});
+			let line = &mut lines[*idx];
+			line.exact.push(words);
+			line.words = format!(
+				"{} what it keeps for you at {}",
+				match *changes {
+					true => "read and change",
+					false => "read",
+				},
+				app.host().unwrap_or_default()
+			);
+		}
+		lines
 	}
 
 	/// Whether the public repo takes `action`, one of `create`, `update` and
@@ -682,7 +728,27 @@ impl ScopeGrant {
 		}
 	}
 
-	/// What it lets an app do as `account`, as whoever acts as it reads it.
+	/// The methods this calls, where each is about the records `service`
+	/// keeps ([`RecordsClient::KEPT`]) and it calls that service alone.
+	fn kept_methods(&self, service: &str) -> Option<&[SmolStr]> {
+		match self {
+			Self::Rpc { lxm, aud }
+				if aud == service
+					&& !lxm.is_empty()
+					&& lxm.iter().all(|method| {
+						RecordsClient::KEPT
+							.iter()
+							.any(|kept| kept.as_str() == method)
+					}) =>
+			{
+				Some(lxm)
+			}
+			_ => None,
+		}
+	}
+
+	/// What it lets an app do as `account`, exactly, as whoever acts as it
+	/// reads it.
 	fn words(&self, account: &Did) -> String {
 		let list = |names: &[SmolStr], any: &str| match names
 			.iter()
@@ -1115,6 +1181,90 @@ mod test {
 			.xpect_true();
 	}
 
+	/// The records an app keeps at its own address are a line in plain words,
+	/// and nothing else is said any softer than it is.
+	#[beet_core::test]
+	fn says_what_it_keeps() {
+		let lines = |address: &str, calls: &[(&str, &str)]| {
+			let scope = calls
+				.iter()
+				.map(|(lxm, aud)| {
+					let aud = aud.replace('%', "%25").replace('#', "%23");
+					format!(" rpc?lxm={lxm}&aud={aud}")
+				})
+				.collect::<String>();
+			ScopeGrants::parse(&format!("atproto{scope}"), &did())
+				.unwrap()
+				.lines(
+					&did(),
+					&Url::parse(format!("https://{address}")).unwrap(),
+				)
+		};
+		let own = "did:web:127.0.0.1%3A8340#beet_records";
+		let get = ("org.beet.records.getRecord", own);
+		let change = ("org.beet.records.changeRecord", own);
+
+		lines("127.0.0.1:8340", &[
+			get,
+			("com.example.search", "did:web:todos.example#search"),
+			change,
+		])
+		.xpect_eq(vec![
+			ScopeLine {
+				words: "read and change what it keeps for you at 127.0.0.1"
+					.into(),
+				exact: vec![
+					format!("call org.beet.records.getRecord of {own} as you"),
+					format!(
+						"call org.beet.records.changeRecord of {own} as you"
+					),
+				],
+			},
+			ScopeLine {
+				words: "call com.example.search of \
+					did:web:todos.example#search as you"
+					.into(),
+				exact: Vec::new(),
+			},
+		]);
+		lines("127.0.0.1:8340", &[get])
+			.remove(0)
+			.words
+			.xpect_eq("read what it keeps for you at 127.0.0.1");
+		// another's records, any service's, another service of its own, a
+		// package's files and a method beside the records' are each exact
+		for (address, call) in [
+			("elsewhere.example", get),
+			("127.0.0.1:9000", get),
+			("app.example", ("org.beet.records.getRecord", "*")),
+			(
+				"app.example",
+				("org.beet.records.getRecord", "did:web:app.example#other"),
+			),
+			(
+				"app.example",
+				(
+					"org.beet.records.commitFile",
+					"did:web:app.example#beet_records",
+				),
+			),
+			("app.example", ("*", "did:web:app.example#beet_records")),
+			(
+				"app.example",
+				(
+					"org.beet.records.getRecord&lxm=com.example.search",
+					"did:web:app.example#beet_records",
+				),
+			),
+		] {
+			let mut lines = lines(address, &[call]);
+			lines.len().xpect_eq(1);
+			let line = lines.remove(0);
+			line.exact.is_empty().xpect_true();
+			line.words.xpect_starts_with("call ");
+		}
+	}
+
 	/// Who acts as an account is told of its spaces as theirs, and never by
 	/// its did.
 	#[beet_core::test]
@@ -1122,7 +1272,10 @@ mod test {
 		let words = |scope: &str| {
 			ScopeGrants::parse(&format!("atproto {scope}"), &did())
 				.unwrap()
-				.words(&did())
+				.lines(&did(), &Url::parse("https://app.example").unwrap())
+				.into_iter()
+				.map(|line| line.words)
+				.collect::<Vec<_>>()
 				.join("; ")
 		};
 		words("space:com.example.team?skey=self&action=read").xpect_eq(
