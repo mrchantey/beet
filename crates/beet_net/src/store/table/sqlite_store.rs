@@ -21,7 +21,8 @@ use std::sync::Mutex;
 /// the same text and `json = ?` comparisons are meaningful.
 ///
 /// Opened by whoever names its path, so it has no holder to say what changed:
-/// a package whose pages show what others change keeps its tables in a
+/// processes sharing a user's hear of each other by its file
+/// ([`TablesWritten`]), and a package whose pages show what others change keeps its tables in a
 /// [`DurableObjectStore`], whose native host keeps SQLite files too.
 #[derive(Debug, Clone, Component, Get, Reflect)]
 #[reflect(Component, Default)]
@@ -440,6 +441,18 @@ impl TableProvider for SqliteStore {
 	/// action, its [`PartitionHost`] does.
 	fn supports(&self, capability: Capability) -> bool {
 		!capability.is_hosted()
+	}
+
+	/// The log a write lands in, and the database it is folded into as the
+	/// last connection closes.
+	fn watch_paths(&self) -> Vec<AbsPath> {
+		match self.in_memory() {
+			true => Vec::new(),
+			false => vec![
+				self.path.clone(),
+				AbsPath::new_unchecked(format!("{}-wal", self.path)),
+			],
+		}
 	}
 
 	fn get_row(

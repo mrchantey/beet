@@ -198,6 +198,12 @@ pub trait TableProvider: StoreBackend {
 		false
 	}
 
+	/// Each file or directory that changes as another process of this machine
+	/// writes this partition, there or not, for a runtime to read it again
+	/// (`TablesWritten`). None for a backend no other process writes, or that
+	/// no file tells of.
+	fn watch_paths(&self) -> Vec<AbsPath> { Vec::new() }
+
 	/// One page of `table`'s rows ordered by the declared index `index`,
 	/// within `scan`'s bounds over its fields. Refused by a backend without
 	/// secondary indexes ([`Capability::Indexes`]).

@@ -930,6 +930,8 @@ impl TableProvider for ScopedPartition {
 		self.inner.holds_blob(event)
 	}
 
+	fn watch_paths(&self) -> Vec<AbsPath> { self.inner.watch_paths() }
+
 	fn scan_index(
 		&self,
 		table: &TableSpec,
