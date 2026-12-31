@@ -11,6 +11,8 @@ use beet_net::prelude::*;
 #[derive(SystemParam)]
 pub struct RouteTreeBuilder<'w, 's> {
 	ancestors: Query<'w, 's, &'static ChildOf>,
+	#[cfg(feature = "scene")]
+	children: Query<'w, 's, &'static Children>,
 	paths: Query<'w, 's, &'static PathPartial>,
 	// the url space roots, bucketed ahead of the routes that land under them
 	space_roots: Query<'w, 's, (Entity, &'static PathPartial)>,
@@ -29,6 +31,36 @@ impl RouteTreeBuilder<'_, '_> {
 	/// ([`PathPattern::namespace_root`]), else the document root.
 	pub fn namespace_of(&self, entity: Entity) -> Entity {
 		PathPattern::namespace_root(entity, &self.ancestors, &self.paths)
+	}
+
+	/// The namespaces the routes at or beneath `built` belong to, none where it
+	/// holds no route, ie a page: what was built elsewhere stands, so a page
+	/// built for a request costs nothing by the routes beside it.
+	///
+	/// Descends from each of `built` that no other owns, so its hierarchy is
+	/// whole by now ([`Self::is_at_or_under`]).
+	#[cfg(feature = "scene")]
+	pub(crate) fn namespaces_built(&self, built: &[Entity]) -> Vec<Entity> {
+		let owned = built.iter().copied().collect::<HashSet<_>>();
+		let mut namespaces = built
+			.iter()
+			.copied()
+			.filter(|entity| {
+				!self
+					.ancestors
+					.get(*entity)
+					.is_ok_and(|parent| owned.contains(&parent.parent()))
+			})
+			.filter(|entity| {
+				self.children
+					.iter_descendants_inclusive::<Children>(*entity)
+					.any(|entity| self.paths.contains(entity))
+			})
+			.map(|entity| self.namespace_of(entity))
+			.collect::<Vec<_>>();
+		namespaces.sort();
+		namespaces.dedup();
+		namespaces
 	}
 
 	/// Every entity that currently carries a [`RouteTree`].
@@ -229,6 +261,30 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("conflicting declarations of `--port`");
+	}
+
+	/// A page built in or beside a url space dirties none, however deep it is,
+	/// and a route built below a page dirties the one it lands in.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn only_a_route_dirties_its_namespace() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = world.spawn(Router).flush();
+		let page = world
+			.spawn((ChildOf(router), Element::new("main"), children![
+				Element::new("p")
+			]))
+			.id();
+		let detached = world.spawn(Element::new("main")).id();
+		let paragraph = world.get::<Children>(page).unwrap()[0];
+		let mut dirtied = |world: &mut World| {
+			world.with_state::<RouteTreeBuilder, _>(|builder| {
+				builder.namespaces_built(&[page, paragraph, detached])
+			})
+		};
+		dirtied(&mut world).xpect_empty();
+		world.spawn((ChildOf(paragraph), PathPartial::new("deploy")));
+		dirtied(&mut world).xpect_eq(vec![router]);
 	}
 
 	/// A router owns its url space from the moment it exists: with no routes

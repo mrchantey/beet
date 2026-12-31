@@ -832,10 +832,7 @@ impl ThreadStore {
 			}
 		}
 		for (post, meta) in posts {
-			records.upsert_post(post);
-			if let Some(meta) = meta {
-				records.set_meta(meta);
-			}
+			records.upsert_read(post, meta);
 		}
 		records.set_run_start(run_start);
 		records.xok()
@@ -2803,6 +2800,72 @@ pub(crate) mod thread_store_test {
 			.unwrap();
 		records.last_word().unwrap().to_string().xpect_eq("said");
 		records.has_older().xpect_false();
+	}
+
+	/// A window joining the thread it opened asks its store for as much
+	/// whatever it opened on: the posts it read are the store's already, and
+	/// written back would each be refused and read again.
+	#[cfg(feature = "action")]
+	#[beet_core::test]
+	async fn joining_writes_no_post_it_read() {
+		async fn calls_joining(count: usize) -> Vec<usize> {
+			let tables = FaultyTableStore::new(InMemoryTableStore::new());
+			let (_, actor) = long_thread(1);
+			let thread = Thread::new("Long");
+			let posts = numbered(&actor, thread.id(), count);
+			ThreadStore::new(
+				TableStore::new(tables.clone()),
+				fwd_path!("threads"),
+			)
+			.unwrap()
+			.store_thread(&thread, vec![actor], posts)
+			.await
+			.unwrap();
+
+			let mut app = App::new();
+			app.add_plugins(MinimalPlugins)
+				.install_types::<ThreadPlugin>();
+			let window = app
+				.world_mut()
+				.spawn((
+					TableStore::new(tables.clone()),
+					Thread::default(),
+					MountThreadStore::new(fwd_path!("threads")),
+					children![Actor::PERSON],
+				))
+				.id();
+			app.world_mut()
+				.run_async_local_then(async move |world: AsyncWorld| {
+					let mount = world
+						.with(move |world: &mut World| {
+							world.get::<MountThreadStore>(window).cloned()
+						})
+						.await;
+					let resolved = Thread::resolve(
+						&world,
+						window,
+						mount.as_ref(),
+						&default(),
+					)
+					.await?;
+					Thread::open(&world, window, &resolved).await?;
+					let calls = || {
+						[TableOp::Get, TableOp::Put, TableOp::Apply]
+							.map(|op| tables.calls(op))
+					};
+					let opened = calls();
+					Thread::join(&world, window, resolved).await?;
+					calls()
+						.into_iter()
+						.zip(opened)
+						.map(|(joined, opened)| joined - opened)
+						.collect::<Vec<_>>()
+						.xok::<BevyError>()
+				})
+				.await
+				.unwrap()
+		}
+		calls_joining(20).await.xpect_eq(calls_joining(2).await);
 	}
 
 	/// A write that failed in the background is the next flush's error, and

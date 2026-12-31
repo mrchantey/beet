@@ -710,23 +710,15 @@ fn rebuild_route_tree_on_build(
 /// The load trigger fires synchronously once the hierarchy is whole, so each
 /// affected namespace is recomputed exactly once, through the same
 /// [`RouteTreeBuilder::rebuild_subtree`] walk, before any async serving begins.
+/// A load holding no route, ie a page, recomputes none.
 #[cfg(feature = "scene")]
 fn rebuild_route_trees_on_load(
 	ev: On<LoadTemplateSerde>,
 	mut builder: RouteTreeBuilder,
 ) -> Result {
-	// collect unique namespace roots so we rebuild each tree at most once. A
-	// nested `Router` is its own url space, so the rebuild must land per
-	// namespace, not once on the document root.
-	let mut roots: Vec<Entity> = ev
-		.entities
-		.iter()
-		.map(|entity| builder.namespace_of(*entity))
-		.collect();
-	roots.sort();
-	roots.dedup();
-
-	for root in roots {
+	// a nested `Router` is its own url space, so the rebuild lands per
+	// namespace, not once on the document root
+	for root in builder.namespaces_built(&ev.entities) {
 		builder.rebuild_subtree(root)?;
 	}
 	Ok(())

@@ -2,7 +2,11 @@
 //! of a record.
 use crate::prelude::*;
 use beet_core_shared::prelude::def_name_ext;
+use bevy::platform::sync::LazyLock;
+use bevy::platform::sync::RwLock;
 use bevy::reflect::TypePathTable;
+use core::any::TypeId;
+use core::borrow::Borrow;
 
 /// One def of a lexicon: an [`Nsid`], `#`, and the def's name, ie
 /// `org.beet.ui#theme`. It names a type where it is part of a record, a
@@ -34,6 +38,11 @@ use bevy::reflect::TypePathTable;
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct DefId(SmolStr);
+
+/// A map keyed by def ids is read by the text of one, unparsed.
+impl Borrow<str> for DefId {
+	fn borrow(&self) -> &str { &self.0 }
+}
 
 impl DefId {
 	/// The name of a lexicon's main def, written bare.
@@ -160,11 +169,30 @@ impl DefId {
 	/// A primitive is core's, `u64` as `org.beet.vnd.core#u64`, `()` as
 	/// `org.beet.vnd.core#unit`, and a reference names its referent.
 	///
+	/// Computed once a type, since a walk of a document asks at each entity.
+	///
 	/// # Panics
 	/// Panics when `T`'s path names no crate or no def name, an array or a
 	/// tuple, which no stored type is.
 	pub fn of<T: TypePath + ?Sized>() -> Self {
-		Self::of_table(&TypePathTable::of::<T>())
+		// one map for every `T`: a generic function's static is shared
+		static COMPUTED: LazyLock<RwLock<HashMap<TypeId, DefId>>> =
+			LazyLock::new(default);
+		let type_id = TypeId::of::<T>();
+		let computed = COMPUTED
+			.read()
+			.unwrap_or_else(|err| err.into_inner())
+			.get(&type_id)
+			.cloned();
+		computed.unwrap_or_else(|| {
+			let def = Self::of_table(&TypePathTable::of::<T>());
+			COMPUTED
+				.write()
+				.unwrap_or_else(|err| err.into_inner())
+				.entry(type_id)
+				.or_insert(def)
+				.clone()
+		})
 	}
 
 	/// [`of`](Self::of) the type `table` names, one body for every type.
@@ -299,6 +327,7 @@ impl DefId {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use bevy::reflect::TypePathTable;
 
 	#[crate::test]
 	fn parses_either_main() {
@@ -320,6 +349,17 @@ mod test {
 		DefId::of::<&str>().xpect_eq(DefId::of::<str>());
 		DefId::of::<&String>().xpect_eq(DefId::of::<String>());
 		DefId::of::<&mut u64>().xpect_eq(DefId::of::<u64>());
+	}
+
+	/// A type is named once however often it is asked, the text of its name
+	/// the one made first.
+	#[crate::test]
+	fn computes_a_type_once() {
+		let text = |def: DefId| def.as_str().as_ptr();
+		let first = DefId::of::<Vec<Provenance>>();
+		text(DefId::of::<Vec<Provenance>>()).xpect_eq(text(first.clone()));
+		text(DefId::of_table(&TypePathTable::of::<Vec<Provenance>>()))
+			.xpect_not_eq(text(first));
 	}
 
 	/// A deeply generic type names a def id rather than failing a launch.

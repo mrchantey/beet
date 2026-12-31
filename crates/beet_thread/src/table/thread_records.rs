@@ -205,6 +205,19 @@ impl ThreadRecords {
 		self.upsert_quiet(post);
 	}
 
+	/// Upsert `post` as it was read from the store, with the `meta` kept
+	/// beside it, neither this window's to write.
+	pub(crate) fn upsert_read(
+		&mut self,
+		post: LoadedPost,
+		meta: Option<ResponseMeta>,
+	) {
+		if let Some(meta) = meta {
+			self.metas.insert(meta.post_id, meta);
+		}
+		self.upsert_received(Arc::new(post));
+	}
+
 	/// Upsert `post` without recording a change.
 	fn upsert_quiet(&mut self, post: Arc<LoadedPost>) {
 		let id = post.id();

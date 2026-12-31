@@ -11,6 +11,7 @@ use bevy_reflect::TypeRegistration;
 use bevy_reflect::TypeRegistry;
 use bevy_reflect::serde::TypedReflectSerializer;
 use core::any::TypeId;
+use core::cell::LazyCell;
 
 /// The scene meta of one document's body: its skeleton spawned in a
 /// throwaway world holding only the components with [`SceneMeta`] type data,
@@ -390,6 +391,11 @@ impl<'a> SceneMetaHoist<'a> {
 		body: &SceneBody,
 		path: &FwdPath,
 	) -> Result {
+		let attributes =
+			Self::components::<Attribute>(registry, def_ids, body)?;
+		if attributes.is_empty() {
+			return OK;
+		}
 		let elements = Self::components::<Element>(registry, def_ids, body)?
 			.into_iter()
 			.collect::<HashMap<_, _>>();
@@ -397,10 +403,6 @@ impl<'a> SceneMetaHoist<'a> {
 			.into_iter()
 			.collect::<HashMap<_, _>>();
 		let parents = Self::parents(body);
-		let attributes =
-			Self::components::<Attribute>(registry, def_ids, body)?
-				.into_iter()
-				.collect::<Vec<_>>();
 		let text = |key| values.get(key).and_then(|value| value.as_str().ok());
 		let loading_links = attributes
 			.iter()
@@ -555,13 +557,17 @@ impl<'a> SceneMetaHoist<'a> {
 	/// content renders apart from the document, as a clone per instance, and whose
 	/// rows scope their own reads.
 	pub(crate) fn in_templates(body: &SceneBody) -> HashSet<EntityKey> {
-		let parents = Self::parents(body);
 		let prefabs = body
 			.entities
 			.iter()
 			.filter(|(_, entity)| entity.key_of::<Prefab>().is_some())
 			.map(|(key, _)| key.clone())
 			.collect::<HashSet<_>>();
+		// most documents hold no template, so nothing to be under
+		if prefabs.is_empty() {
+			return default();
+		}
+		let parents = Self::parents(body);
 		body.entities
 			.keys()
 			.filter(|key| {
@@ -588,7 +594,9 @@ impl<'a> SceneMetaHoist<'a> {
 		def_ids: &DefIds,
 		body: &SceneBody,
 	) -> Result<Vec<(EntityKey, T)>> {
-		let keys = EntityKeys::new(body.entities.keys().cloned());
+		// most bodies hold no `T`, which then have no key to read one against
+		let keys =
+			LazyCell::new(|| EntityKeys::new(body.entities.keys().cloned()));
 		let mut found = Vec::new();
 		for (key, entity) in body.entities.iter() {
 			for (name, value) in entity.iter() {

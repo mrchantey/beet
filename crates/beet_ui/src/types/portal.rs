@@ -217,12 +217,28 @@ impl RenderTreeQuery<'_, '_> {
 	/// where [`iter_ancestors_inclusive`](Self::iter_ancestors_inclusive)
 	/// follows the first of each alone.
 	pub fn is_within(&self, entity: Entity, holder: Entity) -> bool {
-		let mut seen = HashSet::from([entity]);
-		let mut stack = vec![entity];
-		while let Some(entity) = stack.pop() {
-			if entity == holder {
-				return true;
-			}
+		self.is_within_any(
+			entity,
+			&|above| above == holder,
+			&mut HashMap::default(),
+		)
+	}
+
+	/// [`is_within`](Self::is_within) for any holder `is_holder` picks, `memo`
+	/// holding what was answered of each entity already, so asking of a whole
+	/// tree walks each of its entities once.
+	pub fn is_within_any(
+		&self,
+		entity: Entity,
+		is_holder: &impl Fn(Entity) -> bool,
+		memo: &mut HashMap<Entity, bool>,
+	) -> bool {
+		if let Some(within) = memo.get(&entity) {
+			return *within;
+		}
+		// a loop of portals is within what the rest of it is
+		memo.insert(entity, false);
+		let within = is_holder(entity) || {
 			let holders = self
 				.holders
 				.get(entity)
@@ -232,13 +248,14 @@ impl RenderTreeQuery<'_, '_> {
 				self.parents.get(entity).ok(),
 				self.attributes.get(entity).ok(),
 			);
-			for above in holders.iter().copied().chain(parent) {
-				if seen.insert(above) {
-					stack.push(above);
-				}
-			}
-		}
-		false
+			holders
+				.iter()
+				.copied()
+				.chain(parent)
+				.any(|above| self.is_within_any(above, is_holder, memo))
+		};
+		memo.insert(entity, within);
+		within
 	}
 
 	/// `entity` and its visual ancestors, innermost first, each hop through
