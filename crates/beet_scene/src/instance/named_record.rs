@@ -1162,6 +1162,16 @@ mod test {
 		stored(&device).await.xpect_empty();
 	}
 
+	/// Edits are stored while a command waiting stores them too, ie somebody's
+	/// records read again as their connection goes.
+	#[beet_core::test]
+	fn a_waiting_command_may_store_edits_too() {
+		let mut world = ScenePlugin::world();
+		LayeredRecord::store_edits(&mut world);
+		world.commands().queue(LayeredRecord::store_edits);
+		LayeredRecord::store_edits(&mut world);
+	}
+
 	/// A record being read again shows its default meanwhile and stores none
 	/// of it, whatever else of the page changes, where an edit made meanwhile
 	/// is its user's and lands on what was stored.
@@ -1188,9 +1198,7 @@ mod test {
 			read_again(&mut world, entity);
 			// a read of it had landed on the same frame
 			world.get_mut::<Record>(entity).unwrap().set_changed();
-			world
-				.run_system_cached(LayeredRecord::store_changed)
-				.unwrap();
+			LayeredRecord::store_edits(&mut world);
 			settle(&mut world).await;
 			row(&device, &todo("self"))
 				.await

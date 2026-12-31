@@ -382,7 +382,7 @@ impl SpaceVerbs {
 				|| AncestorQuery::world_lineage(world, *entity).contains(&user)
 		};
 		// an edit made since the last run is no part of what is stored yet
-		world.run_system_cached(LayeredRecord::store_changed).ok();
+		LayeredRecord::store_edits(world);
 		match user == world.global().id() {
 			true => SceneLayers::refresh(world),
 			false => {

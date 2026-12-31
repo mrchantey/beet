@@ -628,6 +628,17 @@ impl LayeredRecord {
 		});
 	}
 
+	/// [`store_changed`](Self::store_changed) now, for what reads after it.
+	///
+	/// The commands waiting are applied first: a cached system is looked up in
+	/// a resource scope, which applies them itself once the resource is out, so
+	/// one of them storing edits too would register the system under it.
+	pub(crate) fn store_edits(world: &mut World) {
+		world.flush();
+		// skipped where nothing changed, so there is nothing to send
+		world.run_system_cached(Self::store_changed).ok();
+	}
+
 	/// Store what each changed layered record now sets over its default, or
 	/// remove it once it sets nothing.
 	pub(crate) fn store_changed(
@@ -724,8 +735,7 @@ impl RecordWrites {
 	/// or failed.
 	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 	pub(crate) fn have_landed(world: &mut World) -> bool {
-		// skipped where nothing changed, so there is nothing to send
-		world.run_system_cached(LayeredRecord::store_changed).ok();
+		LayeredRecord::store_edits(world);
 		world.resource::<Self>().writing.is_empty()
 	}
 
@@ -890,8 +900,7 @@ impl RecordWrites {
 		let records = records.clone();
 		let landing = world
 			.with(move |world: &mut World| {
-				// skipped where nothing changed, so there is nothing to send
-				world.run_system_cached(LayeredRecord::store_changed).ok();
+				LayeredRecord::store_edits(world);
 				world
 					.resource_mut::<Self>()
 					.writing
