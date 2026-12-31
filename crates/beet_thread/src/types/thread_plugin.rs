@@ -185,6 +185,8 @@ impl Plugin for ThreadPlugin {
 			.register_type::<StringEnumOptions>()
 			// how many files an agent's context carries
 			.register_type::<KeepBlobs>()
+			// the media type an agent reads documents as
+			.register_type::<ReadDocuments>()
 			// ── Markup templates ──────────────────────────────────────────
 			.install_types::<(CreatePost, CreateActor)>()
 			.add_observer(reapply_string_enum_options)

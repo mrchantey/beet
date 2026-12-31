@@ -20,7 +20,9 @@ mod o11s_streamer;
 mod oneshot;
 mod post_streamer;
 mod request_blobs;
+mod request_documents;
 pub use request_blobs::*;
+pub use request_documents::*;
 #[cfg(feature = "action")]
 mod post_streamer_action;
 #[cfg(all(test, feature = "agent"))]

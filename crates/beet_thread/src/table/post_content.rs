@@ -126,6 +126,8 @@ static INSTALLED: LazyLock<RwLock<HashMap<DefId, ContentTraits>>> =
 			entry::<PostEdited>(),
 			entry::<PostDeleted>(),
 			entry::<Compaction>(),
+			// a whole scene somebody posts, read as a document
+			(SceneBody::DEF, ContentTraits::SAID),
 		]))
 	});
 

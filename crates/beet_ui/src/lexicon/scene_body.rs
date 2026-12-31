@@ -12,7 +12,9 @@ use beet_scene::prelude::*;
 /// the record's write. Parsing spawns the
 /// member through [`TemplateLoader`], its first entity the one parsed onto,
 /// under the body's unregistered rule: a component this binary never
-/// registered is left off and held ([`Unregistered`]).
+/// registered is left off and held ([`Unregistered`]). A member is one tree
+/// and says nothing of the world it is read into, so its `resources` are left
+/// off too, whoever wrote it.
 ///
 /// A record sorts the keys of every map, so the member's entities are read in
 /// [record order](SceneBody::in_record_order), which is the tree order the
@@ -42,9 +44,11 @@ impl LexiconParser for SceneBodyLexicon {
 	fn def(&self) -> DefId { SceneBody::DEF }
 
 	fn parse(&mut self, cx: LexiconParseContext) -> Result {
-		let body =
+		let mut body =
 			SceneBody::from_value(Value::Map(cx.member.fields().clone()))?
 				.in_record_order();
+		// the reader's world is not the author's to set
+		body.resources = default();
 		let entity = cx.entity.id();
 		cx.entity.world_scope(|world| {
 			TemplateLoader::new(world)
@@ -204,6 +208,48 @@ fn main() { println!("hello"); }
 		let post = post(&mut source);
 		let first = render(&mut source, post);
 		render(&mut source, post).xpect_eq(first);
+	}
+
+	/// A member's `resources` are left off, so a document read from somebody
+	/// else changes nothing of the world it is read into.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	fn sets_no_resource() {
+		#[derive(Debug, Default, Clone, PartialEq, Resource, Reflect)]
+		#[reflect(Resource, Default)]
+		struct Volume(u32);
+		let mut world = world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Volume>();
+		world.insert_resource(Volume(3));
+		let entity = world.spawn(Element::new("p")).id();
+		// a body holding the resource, as a whole world's dump writes one
+		let bytes = TemplateSaver::new()
+			.with_entity_tree(&world, entity)
+			.extract_resources()
+			.allow_resource::<Volume>()
+			.save(&world, MediaType::Json)
+			.unwrap();
+		let member = Value::parse_json(bytes.as_utf8().unwrap())
+			.unwrap()
+			.xmap(OpenUnion::try_from)
+			.unwrap();
+		member
+			.fields()
+			.get("resources")
+			.unwrap()
+			.as_map()
+			.unwrap()
+			.is_empty()
+			.xpect_false();
+
+		world.insert_resource(Volume(7));
+		let mut read = world.spawn_empty();
+		LexiconParsers::parse(&mut read, &member, None).unwrap();
+		read.get::<Element>().unwrap().tag().xpect_eq("p");
+		world.resource::<Volume>().xpect_eq(Volume(7));
 	}
 
 	/// A float crosses the data model as `org.beet.core#float` and reads back
