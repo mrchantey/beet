@@ -323,6 +323,7 @@ mod test {
 
 	/// Native only: the document is found on the filesystem and the identity
 	/// is set through the environment.
+	#[cfg(feature = "uuid")]
 	#[cfg(not(target_arch = "wasm32"))]
 	#[crate::test]
 	fn loads_env_vars_by_convention() {

@@ -333,6 +333,7 @@ mod test {
 			.xpect_contains("not-a-key");
 	}
 
+	#[cfg(feature = "uuid")]
 	#[cfg(unix)]
 	#[crate::test]
 	fn refuses_a_file_readable_by_others() {
@@ -364,6 +365,7 @@ mod test {
 
 	/// Native only: the browser host has no mutable environment. One test
 	/// for every discovery step, since they share the process environment.
+	#[cfg(feature = "uuid")]
 	#[cfg(not(target_arch = "wasm32"))]
 	#[crate::test]
 	fn discover_prefers_env_then_config_files() {

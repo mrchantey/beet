@@ -181,6 +181,7 @@ mod test {
 
 	/// The first on the `PATH` this user may run, one that may not be passed
 	/// over and a directory never one.
+	#[cfg(feature = "uuid")]
 	#[cfg(all(unix, feature = "std"))]
 	#[crate::test]
 	fn finds_a_program_as_an_exec_does() {
