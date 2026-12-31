@@ -240,16 +240,18 @@ async fn shares_a_list() {
 	server
 		.get("/")
 		.await
-		.xpect_contains(r#"<form id="add">"#)
+		.xpect_contains(r#"<form id="add" hidden"#)
 		.xpect_contains(r#"name="title""#)
 		.xpect_contains(r#"src="/scripts/list.js""#);
 	server
 		.get("/scripts/list.js")
 		.await
 		.xpect_contains("setInterval(show, 3000)");
-	Request::post(server.url(
-		"/xrpc/org.beet.records.changeRecord?collection=org.example.bug&rkey=a",
-	))
+	Request::post(
+		server.url(
+			"/xrpc/org.beet.records.changeRecord?collection=org.example.bug",
+		),
+	)
 	.with_json_body(&value!({
 		"ops": [{ "verb": "create", "value": { "title": "login" } }],
 	}))
@@ -260,7 +262,8 @@ async fn shares_a_list() {
 	.into_result()
 	.await
 	.unwrap();
-	server.get("/terminal").await.xpect_contains("login");
+	// what a terminal shows of the same page
+	server.get("/").await.xpect_contains("login");
 	drop(server);
 
 	guide
