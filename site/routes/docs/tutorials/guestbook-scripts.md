@@ -15,6 +15,7 @@ If you are arriving here fresh, put this in a file called `main.bsx` in an empty
 
 ```jsx
 <CallOnReady {(CliServer, HttpServer{port:8080})}>
+<JsonTableStore path=".records" {UserTableStore}/>
 <Router>
 	<FieldRoute path="sign" field="entries" verb="Push" list/>
 	<FieldRoute path="list" field="entries" verb="Read" list/>
@@ -139,7 +140,7 @@ curl localhost:8080/visit
 ```text
 visit 1
 visit 2
-script may not write `com.example.guestbook#visits`: its write filter is include: nothing.*
+script may not write `com.example.guestbook#visits`: its write filter is include nothing.*
 visit 3
 ```
 
@@ -187,6 +188,6 @@ Notice that this route *was* allowed to write `com.example.guestbook#visits`; it
 
 You have added behavior to a running tool in the tool's own file: a scripted route, a component type the engine has never heard of with a meaning of its own, and routes that reshaped the world through it. The binary did not change once.
 
-You have also met the edge of what a script can do. Those scripts could not open a file, reach the network or read an environment variable, because they hold no authority at all. So the guestbook still forgets everything the moment it stops.
+You have also met the edge of what a script can do. Those scripts could not open a file, reach the network or read an environment variable, because they hold no authority at all. The book is kept only because the scene names a store the engine ships, and the visit count, which no store was asked to keep, starts again with each launch.
 
-Next, [Extend the engine](/docs/tutorials/guestbook-plugins) gives it a memory, with the one layer that is allowed to have one.
+Next, [Extend the engine](/docs/tutorials/guestbook-plugins) adds a word that does reach a file, with the one layer that is allowed to.

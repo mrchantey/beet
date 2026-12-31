@@ -8,6 +8,7 @@
 beet::test_main!();
 
 use beet::prelude::*;
+use std::process::Child;
 use std::process::Command;
 
 /// A guide's page and the directory it is followed in.
@@ -60,8 +61,9 @@ impl Guide {
 		true
 	}
 
-	/// Runs `line` in the guide's directory, its `beet` this package's.
-	fn run(&self, line: &str) {
+	/// Runs `line` in the guide's directory, its `beet` this package's,
+	/// answering what it prints.
+	fn run(&self, line: &str) -> String {
 		let beet = env!("CARGO_BIN_EXE_beet");
 		let output = Command::new("sh")
 			.arg("-c")
@@ -75,11 +77,67 @@ impl Guide {
 				String::from_utf8_lossy(&output.stderr)
 			);
 		}
+		String::from_utf8(output.stdout).unwrap()
+	}
+
+	/// The guide's package served, on a port of its own.
+	fn serve(&self) -> Served {
+		let port = HttpServer::free_port().unwrap();
+		Command::new(env!("CARGO_BIN_EXE_beet"))
+			.args(["--server=http", &format!("--port={port}")])
+			.current_dir(self.dir.path())
+			.spawn()
+			.unwrap()
+			.xmap(|child| Served { child, port })
 	}
 
 	/// The file at `path` in the guide's directory.
 	fn read(&self, path: &str) -> Vec<u8> {
 		fs_ext::read(self.dir.path().join(path)).unwrap()
+	}
+}
+
+/// A guide's package while it is served, stopped once dropped.
+struct Served {
+	/// The `beet` serving it.
+	child: Child,
+	/// Where it listens.
+	port: u16,
+}
+
+impl Served {
+	/// The address of `path` on it.
+	fn url(&self, path: &str) -> String {
+		format!("http://127.0.0.1:{}{path}", self.port)
+	}
+
+	/// The page at `path`, asked for until the server is up.
+	async fn get(&self, path: &str) -> String {
+		loop {
+			let answer = Request::get(self.url(path))
+				.with_accept(MediaType::Html)
+				.send()
+				.await;
+			match answer {
+				Ok(answer) => {
+					return answer
+						.into_result()
+						.await
+						.unwrap()
+						.text()
+						.await
+						.unwrap();
+				}
+				Err(_) => time_ext::sleep_millis(50).await,
+			}
+		}
+	}
+}
+
+impl Drop for Served {
+	fn drop(&mut self) {
+		self.child.kill().ok();
+		self.child.wait().ok();
 	}
 }
 
@@ -131,7 +189,9 @@ async fn animates_a_picture() {
 				.filter(|line| {
 					!line.contains("--server") && !line.contains("export-video")
 				})
-				.for_each(|line| guide.run(line)),
+				.for_each(|line| {
+					guide.run(line);
+				}),
 			lang => panic!("a guide has no `{lang}` fence"),
 		}
 	}
@@ -150,4 +210,50 @@ async fn animates_a_picture() {
 			.xpect_contains("#E69138");
 	}
 	(guide.read("assets/sprout/sprout.ogg").len() > 1000).xpect_true();
+}
+
+/// The shared list as its reader makes it: the page served with its form, an
+/// entry posted as the page posts one, the server stopped, then the entry read
+/// back by the guide's own command, a process of its own.
+#[beet::test(timeout_ms = 120_000)]
+async fn shares_a_list() {
+	let guide = Guide::new("site/routes/docs/how-to/shared-list.md");
+	for (lang, body) in guide.fences() {
+		if matches!(lang, "jsx" | "html") {
+			guide.write(body).xpect_true();
+		}
+	}
+	let read = guide
+		.fences()
+		.into_iter()
+		.flat_map(|(_, body)| body.lines())
+		.find(|line| line.contains(".listRecords --collection"))
+		.unwrap()
+		.to_string();
+	guide.run(&read).xpect_contains(r#""records":[]"#);
+
+	let server = guide.serve();
+	server
+		.get("/")
+		.await
+		.xpect_contains(r#"<form id="add">"#)
+		.xpect_contains(r#"name="title""#);
+	Request::post(server.url(
+		"/xrpc/org.beet.records.changeRecord?collection=org.example.bug&rkey=a",
+	))
+	.with_json_body(&value!({
+		"ops": [{ "verb": "create", "value": { "title": "login" } }],
+	}))
+	.unwrap()
+	.send()
+	.await
+	.unwrap()
+	.into_result()
+	.await
+	.unwrap();
+	drop(server);
+
+	guide
+		.run(&read)
+		.xpect_contains(r#""done":false,"title":"login""#);
 }

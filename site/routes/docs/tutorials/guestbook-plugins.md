@@ -7,9 +7,9 @@ visibility = "unlisted"
 
 # Extend the engine
 
-In this tutorial we will give the guestbook a memory. By the end you will have written a compiled action, added it to the vocabulary your scene is written in, and watched the book survive a restart.
+In this tutorial we will give the guestbook a word that reaches outside it. By the end you will have written a compiled action that keeps the book in a file of its own, `guestbook.json`, and added it to the vocabulary your scene is written in.
 
-Scripts could not do this one. A script holds no authority: it cannot open a file, reach the network or touch anything the host did not hand it, which is what makes it safe to run one you did not write. Durable storage is authority, so it belongs in compiled code.
+Scripts could not do this one. A script holds no authority: it cannot open a file, reach the network or touch anything the host did not hand it, which is what makes it safe to run one you did not write. The store the first lesson named keeps the book in a shape and a place beet chose. Writing a file of your own choosing is authority, so it belongs in compiled code.
 
 ## Start from a crate
 
@@ -159,7 +159,7 @@ Remember that the book is loaded *before* the scene builds. The scene's `<CallOn
 
 ## Swap one line of the scene
 
-Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.toml`, and change the sign route to your new action:
+Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.toml`. Take out its `<JsonTableStore>`, since the action now keeps the book, and change the sign route to your new action:
 
 ```jsx
 <CallOnReady {(CliServer, HttpServer{port:8080})}>
@@ -176,7 +176,7 @@ Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.to
 </CallOnReady>
 ```
 
-That is the whole change to the scene: one line. `<Route path="sign">` names the place and `{SignGuestbook}` is what answers there. The action takes an `Entry` and answers a `String`, and `#[action(exchange)]` is what lets a request reach it.
+That is the whole change to the routes: one line. `<Route path="sign">` names the place and `{SignGuestbook}` is what answers there. The action takes an `Entry` and answers a `String`, and `#[action(exchange)]` is what lets a request reach it.
 
 ## Sign it, and restart it
 
@@ -218,7 +218,7 @@ INFO Get /list -> 200 OK in 1 ms
 [{"message":"hello","name":"Ada"},{"message":"first computer bug","name":"Grace"}]
 ```
 
-Notice that there is no server running. Each of those commands was a separate process that started, read the book off disk, answered and exited. In the first lesson the same three commands gave you an empty list every time. The book remembers now.
+Notice that there is no server running. Each of those commands was a separate process that started, read the book off disk, answered and exited. The file between them is yours, in a shape you wrote, for any other program to read.
 
 ## Move the route without recompiling
 

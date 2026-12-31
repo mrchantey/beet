@@ -265,12 +265,35 @@ The running tool reshaped itself around each edit. You did not stop it, rebuild 
 
 Notice the other thing that happened. The list is empty. Ada's signature was in memory, the scene was rebuilt from its source, and memory went with it.
 
+## Let the book remember
+
+Stop the server, and add one line above the router:
+
+```jsx
+<JsonTableStore path=".records" {UserTableStore}/>
+<Router>
+```
+
+Now sign the book from the command line and read it back, each a process of its own:
+
+```sh
+beet --server=cli sign --body='{"name":"Ada","message":"hello"}'
+beet --server=cli list
+```
+
+```text
+[{"name":"Ada","message":"hello"}]
+[{"message":"hello","name":"Ada"}]
+```
+
+The book outlived the command that signed it. The line names a place to keep things, a folder called `.records`, and `{UserTableStore}` says that what is written while the scene runs belongs there. The routes and the page didn't change. Start the server again, edit the heading, stop it, start it once more, and Ada is still on the page.
+
 ## What you have built
 
 You have built a guestbook that signs, lists and renders itself, serves the same routes over three interfaces, and rewrites itself while running, out of one file and no code.
 
-Your directory has gained a `.beet` folder beside `main.bsx`. It holds what `beet` compiles your file into, along with any edit made from inside a running tool. If you keep the directory in git, add `.beet/` to its `.gitignore`.
+Your directory has gained a `.beet` folder beside `main.bsx`. It holds what `beet` compiles your file into, along with any edit made from inside a running tool. `.records` holds the signatures. If you keep the directory in git, add `.beet/` and `.records/` to its `.gitignore`.
 
-You have also found its two edges. The book forgets: entries live in the running process, so they last exactly as long as it does. And the vocabulary ran out somewhere: the guestbook can push, read and render because those are words the engine ships, and it can do nothing the engine has no word for.
+You have also found its edge. The guestbook can push, read, render and remember because those are words the engine ships, and it can do nothing the engine has no word for.
 
-Next, [Teach it new words](/docs/tutorials/guestbook-scripts) takes the second edge, adding behavior the scene has no vocabulary for without recompiling anything. The page is plain because nothing styles it yet: [How to make a site from a folder of markdown](/docs/how-to/markdown-site) gives pages a header, a sidebar and a color, and [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a larger site made the same way.
+Next, [Teach it new words](/docs/tutorials/guestbook-scripts) adds behavior the scene has no vocabulary for, without recompiling anything. To open what you make on a phone, or let others write in it, read [How to share a list between devices](/docs/how-to/shared-list). The page is plain because nothing styles it yet: [How to make a site from a folder of markdown](/docs/how-to/markdown-site) gives pages a header, a sidebar and a color, and [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a larger site made the same way.

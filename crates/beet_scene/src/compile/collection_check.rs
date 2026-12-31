@@ -298,8 +298,10 @@ impl PackageCompiler {
 	) -> Result {
 		if authorities.is_empty() {
 			warn!(
-				"the {kind} `{name}` is named under no declared account: \
-				 publishing checks it is under the publisher's handle"
+				"the {kind} `{name}` is under no account this package \
+				 declares, which matters only once it is published: its \
+				 name is then your account's handle backwards, ie \
+				 `com.example.{kind}` for `example.com`"
 			);
 			return OK;
 		}

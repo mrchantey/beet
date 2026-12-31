@@ -2451,7 +2451,10 @@ impl PackageSource {
 /// A source file changed while its package compiled, so the compile refused
 /// rather than mix two versions of the package.
 #[derive(Debug, thiserror::Error)]
-#[error("`{path}` changed while compiling its package, retry the compile")]
+#[error(
+	"`{path}` changed while compiling its package, retry the compile: a file \
+	 written all the while, ie a log, is kept outside the package"
+)]
 pub struct SourceMoved {
 	/// The file that changed.
 	pub path: FwdPath,

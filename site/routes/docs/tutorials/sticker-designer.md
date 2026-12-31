@@ -165,7 +165,7 @@ Name that collection in the designer:
 <Designer document="Sticker.bsx" presets="stickers" collection="org.example.sticker"/>
 ```
 
-Run `beet --server=tui` again. You may see a warning first, that `org.example.sticker` is named under no declared account. It matters only when the package is published, so carry on. Open `square`, click into its `Hue` box and type a `0`, so it reads `300`, press Tab, type `dusk` into the `Design name` box and click `Save as new`. A third row appears, `dusk`, marked `created`.
+Run `beet --server=tui` again. You may see a warning first, that `org.example.sticker` is under no account this package declares. As it says, that matters only once the package is published, so carry on. Open `square`, click into its `Hue` box and type a `0`, so it reads `300`, press Tab, type `dusk` into the `Design name` box and click `Save as new`. A third row appears, `dusk`, marked `created`.
 
 Press Ctrl-C, and run it once more. `dusk` is still there, saved in `.records`, and opening it shows the purple square you made.
 

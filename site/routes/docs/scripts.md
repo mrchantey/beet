@@ -80,4 +80,4 @@ A value the schema refuses fails the document as it compiles, and a `<FolderInde
 
 ## Where the layer ends
 
-A script cannot hold authority, and durable storage, a network connection and a device are authority. When a scene needs one of those, the word for it is compiled into a [plugin](/docs/plugins), and the scene addresses it with the same tag it would use for any other component.
+A script cannot hold authority, and durable storage, a network connection and a device are authority. The word for each is compiled, and the scene addresses it with the same tag it would use for any other component. Beet ships the usual ones, so a scene [keeps what is written in it](/docs/how-to/shared-list) with a store it names and no Rust, and one that beet has no word for is a [plugin](/docs/plugins).
