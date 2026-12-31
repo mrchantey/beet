@@ -333,9 +333,9 @@ impl SceneLayers {
 
 	/// System: read every layer and each record shown again each time another
 	/// runtime of this origin writes its user's records ([`RecordsChannel`]),
-	/// so a tab shows what another tab wrote. Only a browser's runtimes share a
-	/// user's records, so elsewhere, a Worker included, it listens for
-	/// nothing.
+	/// so a tab shows what another tab wrote. Outside a browser it listens for
+	/// nothing: a native process hears of another by the files their tables are
+	/// in (`tables_written`), and a Worker shares none.
 	pub(crate) fn follow_other_runtimes(mut commands: Commands) {
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
 		commands.queue_async_local(async move |world: AsyncWorld| -> Result {
@@ -344,17 +344,25 @@ impl SceneLayers {
 			};
 			// parked on another runtime's write, so a settle reads it idle
 			while AsyncSpawner::idle(written.next()).await.is_some() {
-				world
-					.with(|world: &mut World| {
-						Self::refresh(world);
-						LayeredRecord::follow(world);
-					})
-					.await;
+				world.with(Self::follow).await;
 			}
 			OK
 		});
 		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
 		let _ = &mut commands;
+	}
+
+	/// Observer: [`follow_other_runtimes`](Self::follow_other_runtimes) for a
+	/// native process, whose user's tables another wrote.
+	pub(crate) fn tables_written(_: On<TablesWritten>, mut commands: Commands) {
+		commands.queue(Self::follow);
+	}
+
+	/// Read every layer and each record shown again, for a write made by
+	/// another runtime.
+	fn follow(world: &mut World) {
+		Self::refresh(world);
+		LayeredRecord::follow(world);
 	}
 
 	/// The records `subject` writes, refused where nothing keeps them.

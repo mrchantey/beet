@@ -372,6 +372,10 @@ impl TableProvider for RowFileTableProvider {
 		})
 	}
 
+	fn watch_paths(&self) -> Vec<AbsPath> {
+		self.blobs.watch_dir().into_iter().collect()
+	}
+
 	fn get_row(
 		&self,
 		table: &TableSpec,

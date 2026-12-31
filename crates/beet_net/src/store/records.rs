@@ -1126,7 +1126,8 @@ impl Records {
 	/// since, so what is written of a record of the user's is what they
 	/// changed, laid over what is there now, a declared collection's by its
 	/// fields ([`RecordOp::merge`]) and any other field by field
-	/// ([`Map::merge_three_way`]). Of a package's, which others change too, it
+	/// ([`Map::merge_three_way`]), what they added to the end of a list added
+	/// to the one there now. Of a package's, which others change too, it
 	/// is the verbs that change `read` into `next` ([`RecordOp::diff`]), so a
 	/// page left open undoes no field it left alone. A draft's is written
 	/// whole.
@@ -1231,10 +1232,55 @@ impl Records {
 			return next.cloned().xok();
 		};
 		let read = read.and_then(|read| read.as_map().ok());
-		let merged = Map::merge_three_way(read, next, held, true);
+		let mut merged = Map::merge_three_way(read, next, held, true);
+		// what was added to a list stays an addition to the one there now
+		for (key, next) in next.iter() {
+			let read = read.and_then(|read| read.0.get(key));
+			if let Some(list) = held
+				.0
+				.get(key)
+				.and_then(|held| Self::appended(read, next, held))
+			{
+				merged.insert(key.clone(), list);
+			}
+		}
 		(!merged.is_empty() || !id.is_inline())
 			.then_some(Value::Map(merged))
 			.xok()
+	}
+
+	/// The list `held` with what `next` added to the end of `read`, `None`
+	/// where it is no list or did anything else to it. One neither had read
+	/// began the same for both, so what they still share is what it began as.
+	///
+	/// For a write alone, made once: a sync merges what it may have merged
+	/// before, which would add it twice.
+	fn appended(
+		read: Option<&Value>,
+		next: &Value,
+		held: &Value,
+	) -> Option<Value> {
+		let (Value::List(next), Value::List(held)) = (next, held) else {
+			return None;
+		};
+		let added = match read {
+			Some(Value::List(read)) => next.strip_prefix(read.as_slice())?,
+			Some(_) => return None,
+			None => {
+				let shared = next
+					.iter()
+					.zip(held)
+					.take_while(|(next, held)| next == held)
+					.count();
+				&next[shared..]
+			}
+		};
+		held.iter()
+			.chain(added)
+			.cloned()
+			.collect::<Vec<_>>()
+			.xmap(Value::List)
+			.xsome()
 	}
 
 	/// What a write of `id` made from what is read now rests on, where it
@@ -5212,6 +5258,35 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Some(value!({ "title": "leeks" })));
+	}
+
+	/// REGRESSION: a guest signing a book lost the one who signed it since it
+	/// was read, the whole list written over theirs.
+	#[beet_core::test]
+	async fn an_addition_to_a_list_is_kept() {
+		let records = records();
+		let id = RecordId::parse("main.bsx#0/org.beet.core#value").unwrap();
+		let book = |guests: &[&str]| {
+			let guests = guests.iter().copied().map(Value::str).collect();
+			Value::Map(Map::new([("guests", Value::List(guests))]))
+		};
+		let sign = async |read: Option<Value>, next: &[&str]| {
+			records
+				.change_from(&id, read.as_ref(), book(next).xsome())
+				.await
+				.unwrap();
+			records.stored(&id).await.unwrap().unwrap()
+		};
+		sign(None, &["ada"]).await.xpect_eq(book(&["ada"]));
+		// two who each read an empty book, then two who read the one name
+		sign(None, &["bob"]).await.xpect_eq(book(&["ada", "bob"]));
+		sign(book(&["ada"]).xsome(), &["ada", "cy"])
+			.await
+			.xpect_eq(book(&["ada", "bob", "cy"]));
+		// anything else done to the list is the writer's
+		sign(book(&["ada", "bob"]).xsome(), &["bob"])
+			.await
+			.xpect_eq(book(&["bob"]));
 	}
 
 	/// REGRESSION: a page left open on a shared record undid what another

@@ -234,6 +234,9 @@ impl TableStore {
 		self.provider.holds_blob(event)
 	}
 
+	/// See [`TableProvider::watch_paths`].
+	pub fn watch_paths(&self) -> Vec<AbsPath> { self.provider.watch_paths() }
+
 	/// Where this store lives, ie `dynamo:beetmania--prod--analytics
 	/// (us-west-2)`, for any error naming it.
 	pub fn describe(&self) -> String { self.provider.describe() }
