@@ -2518,7 +2518,10 @@ pub(super) mod test {
 			.unwrap()
 	}
 
-	async fn package_record(source: &BlobStore, rkey: &str) -> PackageRecord {
+	pub(in crate::compile) async fn package_record(
+		source: &BlobStore,
+		rkey: &str,
+	) -> PackageRecord {
 		space(source, "todos")
 			.get::<PackageRecord>(&Rkey::parse(rkey).unwrap())
 			.await

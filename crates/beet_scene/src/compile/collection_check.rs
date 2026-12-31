@@ -52,11 +52,14 @@ impl PackageCompiler {
 	/// from a document with that document's [`DocumentSchema`], each document
 	/// and each shape a field takes its own from read into it, and each
 	/// labeling another with who reads that ([`Collections::fill_labels`]),
-	/// answering every collection the entry declares.
+	/// each field's verbs held as its document or the collection's `set` says
+	/// ([`Grants::fill_fields`]), answering every collection the entry
+	/// declares.
 	///
 	/// ## Errors
 	/// Errors when the document is no document of the package or declares
-	/// no field, and where a collection labels none the package keeps.
+	/// no field, where it grants what is a user's own, and where a collection
+	/// labels none the package keeps.
 	pub(super) fn fill_collection_fields(
 		scenes: &SceneSet,
 		entry: &FwdPath,
@@ -128,6 +131,20 @@ impl PackageCompiler {
 					decl.name
 				);
 			}
+			if decl.fields_document.is_some() {
+				let written =
+					scenes.meta::<DocumentGrants>(&path)?.unwrap_or_default();
+				if decl.owner == Owner::User
+					&& let Some(field) = written.granted()
+				{
+					bevybail!(
+						"`{path}` grants `{field}`, and the collection `{}` \
+						 is its user's, who holds every verb",
+						decl.name
+					);
+				}
+				decl.grants.fill_fields(&fields, &written);
+			}
 			decl.fields = Some(fields);
 		}
 		collections.fill_labels()?;
@@ -137,7 +154,8 @@ impl PackageCompiler {
 
 	/// Refuse a `<Collection>` or a `<SchemaDef>` declared outside the entry,
 	/// a name of `collections` or of `scenes`'s schemas, the entry's, outside
-	/// the package's authority and a seed its collection's fields refuse,
+	/// the package's authority, a grant written in a document no collection
+	/// takes its fields from and a seed its collection's fields refuse,
 	/// answering each key a seed holds that they do not declare. A typed row
 	/// table's name is its type's, under the authority of the crate defining
 	/// it.
@@ -152,6 +170,26 @@ impl PackageCompiler {
 		entry: &FwdPath,
 		seeds: &BTreeMap<FwdPath, Bytes>,
 	) -> Result<Vec<CompileWarning>> {
+		let shapes = collections
+			.0
+			.iter()
+			.filter_map(|decl| decl.fields_document.as_ref())
+			.map(|document| document.resolve(entry))
+			.collect::<Result<BTreeSet<_>>>()?;
+		for document in documents
+			.iter()
+			.filter(|document| !shapes.contains(&document.path))
+		{
+			if let Some(grants) = document.record.try_get::<DocumentGrants>()?
+				&& let Some(field) = grants.granted()
+			{
+				bevybail!(
+					"`{}` grants `{field}`, and no `<Collection>` takes its \
+					 fields from it: a grant governs a collection's records",
+					document.path
+				);
+			}
+		}
 		for document in
 			documents.iter().filter(|document| document.path != *entry)
 		{
@@ -328,6 +366,7 @@ impl PackageCompiler {
 mod test {
 	use super::super::package_compiler::test::*;
 	use beet_core::prelude::*;
+	use beet_net::prelude::*;
 
 	const ACTOR: &str = "+++\n[AtprotoIdentity]\nhandle = \
 	                     \"beetmania.beet.org\"\ndid = \
@@ -364,5 +403,115 @@ mod test {
 		])
 		.await
 		.xpect_contains("name it under `org.beet.beetmania`");
+	}
+
+	/// An entry whose recipes take their fields from `Recipe.bsx`, whoever is
+	/// signed in setting each that says nothing of its own.
+	const RECIPES: &str = r#"<Collection name="org.beet.beetmania.recipe"
+	owner="package" create="signed-in" set="signed-in" fields="Recipe.bsx"/>"#;
+
+	/// The first collection of `source`'s package.
+	async fn first_collection(source: &BlobStore) -> CollectionDecl {
+		compile(source).await.unwrap();
+		package_record(source, "todos:main")
+			.await
+			.body()
+			.get::<Collections>()
+			.unwrap()
+			.0
+			.remove(0)
+	}
+
+	#[beet_core::test]
+	async fn grants_a_documents_fields() {
+		let fields = r#"<StringField name="title"/>
+<StringField name="reviewed" set="nobody"/>
+<GroupField name="size"><U32Field name="serves"/><U32Field name="grams" set="nobody"/></GroupField>
+<CounterField name="likes" increment="signed-in"/>"#;
+		let source = source(&[
+			("todos/main.bsx", RECIPES),
+			("todos/Recipe.bsx", fields),
+		])
+		.await;
+		let recipes = first_collection(&source).await;
+		// a change of a stored recipe by `caller`
+		let change = |caller: &Caller, op: RecordOp| {
+			recipes.grants.check(
+				&recipes.name,
+				&Rkey::SELF,
+				&op,
+				&GrantContext {
+					caller,
+					author: None,
+					access: &CallerAccess::default(),
+				},
+			)
+		};
+		let set = |value: Value| RecordOp::Set { value };
+		let user = Caller::Account(
+			Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
+		);
+		for granted in [
+			set(value!({"title": "Borscht"})),
+			set(value!({"size": {"serves": 4}})),
+			RecordOp::Increment {
+				field: "likes".into(),
+				by: 1,
+			},
+		] {
+			change(&user, granted.clone()).unwrap();
+			change(&Caller::Anonymous, granted).unwrap_err();
+		}
+		// a field's own grant wins
+		for refused in [
+			value!({"reviewed": "yes"}),
+			value!({"size": {"grams": 400}}),
+			value!({"likes": 9}),
+		] {
+			change(&user, set(refused)).unwrap_err();
+		}
+	}
+
+	/// A collection of a component type's values grants each of its fields.
+	#[beet_core::test]
+	async fn grants_a_component_types_fields() {
+		let source = source(&[(
+			"todos/main.bsx",
+			r#"<Collection name="org.beet.core.docMeta" owner="package" set="signed-in"/>"#,
+		)])
+		.await;
+		first_collection(&source).await.grants.fields["title"]
+			.set
+			.clone()
+			.xpect_eq(Some(vec![Grantee::SignedIn]));
+	}
+
+	#[beet_core::test]
+	async fn refuses_a_grant_no_collection_takes() {
+		compile_err(&[
+			("todos/main.bsx", "<main/>"),
+			(
+				"todos/Card.bsx",
+				r#"<StringField name="title" set="anyone"/>"#,
+			),
+		])
+		.await
+		.xpect_contains("`Card.bsx` grants `title`");
+	}
+
+	#[beet_core::test]
+	async fn refuses_a_grant_on_a_users_own() {
+		compile_err(&[
+			(
+				"todos/main.bsx",
+				r#"<Collection name="org.beet.beetmania.note" fields="Note.bsx"/>"#,
+			),
+			(
+				"todos/Note.bsx",
+				r#"<StringField name="title" set="anyone"/>"#,
+			),
+		])
+		.await
+		.xpect_contains("`Note.bsx` grants `title`");
 	}
 }

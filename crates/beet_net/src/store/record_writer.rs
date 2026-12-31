@@ -245,6 +245,7 @@ impl RecordWriter {
 			read: vec![Grantee::Anyone],
 			create: vec![Grantee::Nobody],
 			delete: vec![Grantee::Nobody],
+			set: None,
 			fields: default(),
 		};
 		grants.fields.insert("count".into(), FieldGrants {
@@ -870,6 +871,7 @@ mod test {
 			read: grantees(read),
 			create: grantees(create),
 			delete: grantees(delete),
+			set: None,
 			fields: default(),
 		};
 		for (field, set) in fields {
