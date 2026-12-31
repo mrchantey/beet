@@ -34,7 +34,7 @@ impl FolderBackup {
 			return Ok(None);
 		}
 		let found = entity
-			.with_state::<(AncestorQuery<&PackageRepo>, PdsQuery), _>(
+			.with_state::<(AncestorQuery<&LinkedRepo>, PdsQuery), _>(
 				|entity, (repos, accounts)| {
 					repos.get(entity).ok().map(|repo| {
 						let account = accounts.declared(entity);
@@ -307,7 +307,7 @@ mod test {
 		let root = world
 			.spawn((
 				PackageStore::root(BlobStore::temp()),
-				PackageRepo::new(
+				LinkedRepo::new(
 					pds.clone(),
 					PackageName::parse("todos").unwrap(),
 				),
@@ -331,7 +331,7 @@ mod test {
 
 	/// This runtime's own store, as a source directory keeps it.
 	fn local() -> Pds {
-		let did = Did::parse(PackageRepo::LOCAL_DID).unwrap();
+		let did = Did::parse(LinkedRepo::LOCAL_DID).unwrap();
 		Pds::new(EmulatorPds::new(did, BlobStore::temp()))
 	}
 

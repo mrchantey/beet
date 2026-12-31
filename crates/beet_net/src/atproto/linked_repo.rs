@@ -1,4 +1,4 @@
-//! [`PackageRepo`]: where a package was read from, and the space it is kept
+//! [`LinkedRepo`]: where a package was read from, and the space it is kept
 //! in.
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -6,12 +6,12 @@ use beet_core::prelude::*;
 /// On a package's root: the repo its records were read from, and its name
 /// there.
 #[derive(Debug, Clone, Component)]
-pub struct PackageRepo {
+pub struct LinkedRepo {
 	pds: Pds,
 	name: PackageName,
 }
 
-impl PackageRepo {
+impl LinkedRepo {
 	/// The did a source directory's PDS answers for before any account syncs
 	/// it, its own repo in each space laid out under `self` all the same.
 	pub const LOCAL_DID: &'static str = "did:web:localhost";

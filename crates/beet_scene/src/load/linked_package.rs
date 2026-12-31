@@ -510,8 +510,8 @@ impl LinkedPackage {
 	}
 
 	/// Where the package was read from, landed beside this.
-	pub fn repo(&self) -> PackageRepo {
-		PackageRepo::new(
+	pub fn repo(&self) -> LinkedRepo {
+		LinkedRepo::new(
 			self.loader.pds().clone(),
 			self.package.package().name.clone(),
 		)

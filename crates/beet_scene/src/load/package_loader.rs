@@ -112,7 +112,7 @@ impl PackageLoader {
 	/// The emulator a source directory's compiled form is laid out by.
 	fn local_emulator(source: &BlobStore) -> EmulatorPds {
 		EmulatorPds::new(
-			Did::parse(PackageRepo::LOCAL_DID).expect("a valid did"),
+			Did::parse(LinkedRepo::LOCAL_DID).expect("a valid did"),
 			source.with_subfolder(Self::PDS_FOLDER),
 		)
 	}

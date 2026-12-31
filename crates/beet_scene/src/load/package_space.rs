@@ -10,7 +10,7 @@ use beet_net::prelude::*;
 /// It is the space the package was loaded from. A package loaded from this
 /// runtime's own store, its author's source or the compiled form a deploy
 /// wrote there, is under a placeholder account
-/// ([`PackageRepo::LOCAL_DID`]), so its space is that of the account it is
+/// ([`LinkedRepo::LOCAL_DID`]), so its space is that of the account it is
 /// given, by an `<AtprotoAccount/>` above it or an [`AccountRef`].
 #[derive(SystemParam)]
 pub struct PackageSpaceQuery<'w, 's> {
@@ -42,7 +42,7 @@ impl PackageSpaceQuery<'_, '_> {
 	pub fn authority(&self, entity: Entity) -> Result<Option<Did>> {
 		let linked = self.linked.get(entity)?;
 		let did = linked.package().record().uri.did();
-		if did.as_str() != PackageRepo::LOCAL_DID {
+		if did.as_str() != LinkedRepo::LOCAL_DID {
 			return did.clone().xsome().xok();
 		}
 		// the user's own account is who is looking, not whose it is

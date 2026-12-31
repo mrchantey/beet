@@ -170,7 +170,7 @@ impl ExtensionBuild {
 
 	/// The repo of the account every local package is of, kept in `store`.
 	fn local_pds(store: BlobStore) -> Result<Pds> {
-		Pds::new(EmulatorPds::new(Did::parse(PackageRepo::LOCAL_DID)?, store))
+		Pds::new(EmulatorPds::new(Did::parse(LinkedRepo::LOCAL_DID)?, store))
 			.xok()
 	}
 
@@ -217,7 +217,7 @@ impl ExtensionBuild {
 	fn package_uri(package: &Package) -> Result<StoreUri> {
 		StoreUri::parse(&format!(
 			"at://{}/{}@{}?pds=http:{}",
-			PackageRepo::LOCAL_DID,
+			LinkedRepo::LOCAL_DID,
 			package.name,
 			package.version,
 			Self::PACKAGE
