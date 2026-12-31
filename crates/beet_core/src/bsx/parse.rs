@@ -1157,4 +1157,82 @@ mod test {
 			.clone()
 			.xpect_eq(AttrValue::Str("a".to_string()));
 	}
+
+	/// No source, however it is shaped, makes the markup parser panic: it
+	/// answers every string with a tree or an error, in each dialect. The
+	/// generator mixes BSX tokens with arbitrary characters so the tag,
+	/// attribute, value, comment and close branches are all reached.
+	#[cfg(feature = "property")]
+	#[crate::test]
+	fn no_source_ever_panics_the_parser() -> Result<(), String> {
+		use crate::testing::Arbitrary;
+		use crate::testing::PropGen;
+		use crate::testing::check;
+
+		/// A string built from BSX tokens spliced with arbitrary characters.
+		#[derive(Clone, Debug)]
+		struct BsxSource(String);
+
+		impl Arbitrary for BsxSource {
+			fn arbitrary(source: &mut PropGen) -> Self {
+				const TOKENS: &[&str] = &[
+					"<",
+					">",
+					"</",
+					"/>",
+					"<!--",
+					"-->",
+					"<![CDATA[",
+					"]]>",
+					"<!DOCTYPE html>",
+					"<?xml",
+					"?>",
+					"=",
+					"\"",
+					"'",
+					"{",
+					"}",
+					"$",
+					":",
+					"/",
+					" ",
+					"\n",
+					"div",
+					"Foo",
+					"slot",
+					"script",
+					"style",
+					"bx:if",
+					"bx:for",
+					"=\"x\"",
+					"$record:x",
+					"{1}",
+				];
+				let count = source.below(24);
+				let mut out = String::new();
+				for _ in 0..count {
+					// a quarter of the time an arbitrary char, so raw bytes mix in
+					if source.ratio(1, 4) {
+						out.push(char::arbitrary(source));
+					} else {
+						out.push_str(TOKENS[source.below(TOKENS.len())]);
+					}
+				}
+				Self(out)
+			}
+			fn shrink(&self) -> Vec<Self> {
+				self.0.shrink().into_iter().map(Self).collect()
+			}
+		}
+
+		check(|BsxSource(source): &BsxSource| {
+			for config in [
+				BsxParseConfig::bsx(),
+				BsxParseConfig::html(),
+				BsxParseConfig::xml(),
+			] {
+				let _ = BsxNode::parse_document(source, &config);
+			}
+		})
+	}
 }
