@@ -19,10 +19,11 @@ use bevy::ecs::system::SystemParam;
 /// indexes each registered component asks for ([`DocIndexes`]), or a
 /// [`DocStore`] its declaration landed whole.
 ///
-/// It lands its [`DocStore`], rooted at the folder, once the stores it names
-/// have landed. A new store begins with what the folder had: its last backup
-/// where it has one ([`FolderBackup`]), else the documents the package authors
-/// beneath the path ([`DocSeed`]).
+/// It opens once the stores it names have landed, and [`DocStoreQuery`] waits
+/// for it. A new store begins with what the folder had: its last backup where
+/// it has one ([`FolderBackup`]), else the documents the package authors
+/// beneath the path ([`DocSeed`]). Until it has all of that the folder stays
+/// shut, saying why, and is tried again.
 #[derive(Debug, Clone, PartialEq, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities, SceneMeta)]
 pub struct DocFolder {
@@ -72,7 +73,7 @@ impl SceneMeta for DocFolder {
 				)));
 			}
 		};
-		cx.meta_mut::<StoredFolders>()
+		cx.meta_mut::<BackedFolders>()
 			.insert(folder.path, name)
 			.map_err(|err| cx.error(err))
 	}
@@ -87,39 +88,115 @@ pub(crate) fn on_insert_doc_folder(
 	commands.entity(ev.entity).queue_async_local(
 		async |entity: AsyncEntity| -> Result {
 			let folder = entity.get::<DocFolder, _>(Clone::clone).await?;
-			let (documents, tables) = folder.open(&entity.world()).await?;
-			let is_new = documents.root().wants_seed().await?;
-			#[cfg(feature = "sqlite")]
-			if let Some(tables) = &tables
-				&& let Some(backup) =
-					FolderBackup::new(&entity, &folder, tables).await?
-			{
-				if is_new {
-					backup.begin().await?;
+			entity.insert(FolderState::Opening).await?;
+			let (documents, tables) = match folder.open(&entity.world()).await {
+				Ok(opened) => opened,
+				// the declaration's own fault, which no other try mends
+				Err(err) => {
+					entity.insert(FolderState::Shut(err.to_string())).await?;
+					return Err(err);
 				}
-				entity.insert(backup.clone()).await?;
-				entity.run_async(async move |_| backup.keep().await).await?;
-			}
-			let _ = tables;
-			if is_new
-				&& let Ok(package) = entity
-					.with_state::<DocStoreQuery, _>(|entity, query| {
-						query.package(entity)
-					})
-					.await?
+			};
+			let mut wait = DocFolder::RETRY_MIN;
+			while let Err(err) =
+				folder.begin(&entity, &documents, tables.as_ref()).await
 			{
-				DocSeed::new(package, folder.path.clone(), documents.clone())
-					.run()
-					.await?;
+				error!(
+					"the folder `{}` is shut, and tried again in {wait:?}: \
+					 {err}",
+					folder.path
+				);
+				entity.insert(FolderState::Shut(err.to_string())).await?;
+				AsyncSpawner::idle(time_ext::sleep(wait)).await;
+				wait = (wait * 2).min(DocFolder::RETRY_MAX);
 			}
-			entity.insert(documents).await?;
+			entity.insert(FolderState::Open(documents)).await?;
 			OK
 		},
 	);
 }
 
+/// How far a [`DocFolder`] has come, beside it.
+#[derive(Debug, Clone, Component)]
+pub(super) enum FolderState {
+	/// Its store is landing, being restored or being seeded.
+	Opening,
+	/// Its store holds what the folder had, its documents rooted there.
+	Open(DocStore),
+	/// It could not be opened, for this reason.
+	Shut(String),
+}
+
 impl DocFolder {
+	/// How long after a folder could not be opened it is tried again, at
+	/// first and at most.
+	const RETRY_MIN: Duration = Duration::from_secs(1);
+	const RETRY_MAX: Duration = Duration::from_secs(60);
+
 	fn daily() -> Duration { Duration::from_secs(24 * 60 * 60) }
+
+	/// Give the store of this, `documents` over `tables`, what the folder had
+	/// where it is new or where giving it was cut short, and have it backed
+	/// up from here on.
+	async fn begin(
+		&self,
+		entity: &AsyncEntity,
+		documents: &DocStore,
+		tables: Option<&TableDocStore>,
+	) -> Result {
+		let is_new = documents.root().wants_seed().await?;
+		#[cfg(feature = "sqlite")]
+		let backup = match tables {
+			Some(tables) => FolderBackup::new(entity, self, tables).await?,
+			None => None,
+		};
+		#[cfg(feature = "sqlite")]
+		if let Some(backup) = &backup
+			&& (is_new || backup.is_beginning().await?)
+		{
+			backup.begin().await?;
+		}
+		if !self.backup.is_zero()
+			&& (tables.is_none() || cfg!(not(feature = "sqlite")))
+		{
+			warn!(
+				"the folder `{}` is not backed up, which needs its store \
+				 to be a table store and a build with the `sqlite` feature: \
+				 `backup=\"0s\"` says it need not be",
+				self.path
+			);
+		}
+		if is_new && let Some(package) = self.package(entity).await? {
+			DocSeed::new(package, self.path.clone(), documents.clone())
+				.run()
+				.await?;
+		}
+		if let Some(tables) = tables {
+			tables.settle().await?;
+		}
+		#[cfg(feature = "sqlite")]
+		if let Some(backup) = backup {
+			entity.insert(backup.clone()).await?;
+			entity.run_async(async move |_| backup.keep().await).await?;
+		}
+		OK
+	}
+
+	/// What the package of `entity` authors, `None` in a tree no package
+	/// compiled to.
+	///
+	/// ## Errors
+	/// Errors where there is a package and its documents are not there.
+	async fn package(&self, entity: &AsyncEntity) -> Result<Option<DocStore>> {
+		entity
+			.with_state::<(DocStoreQuery, AncestorQuery<&LinkedRepo>), _>(
+				|entity, (documents, repos)| match documents.package(entity) {
+					Err(_) if repos.get(entity).is_err() => None.xok(),
+					package => package.map(Some),
+				},
+			)
+			.await?
+	}
 
 	/// What an error names this as, refused where it names no folder.
 	fn asker(&self) -> Result<String> {
@@ -189,31 +266,41 @@ impl DocFolder {
 #[derive(SystemParam)]
 pub struct DocStoreQuery<'w, 's> {
 	packages: OwnPackageQuery<'w, 's>,
-	trees: AncestorQuery<'w, 's, &'static DocStore, Without<DocFolder>>,
-	folders:
-		Query<'w, 's, (Entity, &'static DocFolder, Option<&'static DocStore>)>,
+	trees: AncestorQuery<'w, 's, &'static DocStore>,
+	folders: Query<
+		'w,
+		's,
+		(Entity, &'static DocFolder, Option<&'static FolderState>),
+	>,
 }
 
 impl DocStoreQuery<'_, '_> {
+	/// How often a folder is looked at while it opens.
+	const OPENING_POLL: Duration = Duration::from_millis(20);
+
 	/// The documents of `entity`.
 	///
 	/// ## Errors
-	/// Errors where nothing at or above it has any, where a folder's store
-	/// has yet to land and where two back one folder, each by name.
+	/// Errors where nothing at or above it has any, where a folder has yet to
+	/// open or cannot be, and where two stores back one, each by name.
 	pub fn get(&self, entity: Entity) -> Result<DocStore> {
 		let package = self.packages.package_root(entity).ok();
 		let mut documents = self.package(entity)?;
-		for (declared, folder, store) in &self.folders {
+		for (declared, folder, state) in &self.folders {
 			if self.packages.package_root(declared).ok() != package {
 				continue;
 			}
-			let store = store.ok_or_else(|| {
-				bevyhow!(
-					"the store of the folder `{}` has not landed",
+			let store = match state {
+				Some(FolderState::Open(store)) => store,
+				Some(FolderState::Shut(reason)) => bevybail!(
+					"the folder `{}` could not be opened: {reason}",
 					folder.path
-				)
-			})?;
-			if documents.folders().any(|path| path == &folder.path) {
+				),
+				Some(FolderState::Opening) | None => {
+					bevybail!("the folder `{}` is still opening", folder.path)
+				}
+			};
+			if documents.backed_folders().any(|path| path == &folder.path) {
 				bevybail!(
 					"two stores back the folder `{}`: declare one \
 					 `<DocFolder/>` for it",
@@ -244,19 +331,32 @@ impl DocStoreQuery<'_, '_> {
 			.xok()
 	}
 
-	/// [`get`](Self::get), waiting for the stores of its folders to land.
+	/// Whether a folder of `entity`'s package is opening, however long its
+	/// restore takes.
+	fn is_opening(&self, entity: Entity) -> bool {
+		let package = self.packages.package_root(entity).ok();
+		self.folders.iter().any(|(declared, _, state)| {
+			matches!(state, Some(FolderState::Opening))
+				&& self.packages.package_root(declared).ok() == package
+		})
+	}
+
+	/// [`get`](Self::get), waiting for its folders to open.
 	///
 	/// ## Errors
 	/// Errors as [`get`](Self::get) does once the wait is over.
 	pub async fn resolve(entity: &AsyncEntity) -> Result<DocStore> {
 		let mut backoff = Backoff::default().with_max_attempts(5).stream();
 		loop {
-			let found = entity
+			let (found, is_opening) = entity
 				.with_state::<DocStoreQuery, _>(|entity, query| {
-					query.get(entity)
+					(query.get(entity), query.is_opening(entity))
 				})
 				.await?;
 			match found {
+				Err(_) if is_opening => {
+					time_ext::sleep(Self::OPENING_POLL).await
+				}
 				Err(_) if backoff.next().await.is_some() => {}
 				found => return found,
 			}
@@ -342,7 +442,7 @@ mod test {
 		let store = world
 			.with_state::<DocStoreQuery, _>(|query| query.get(page))
 			.unwrap();
-		store.folders().count().xpect_eq(2);
+		store.backed_folders().count().xpect_eq(2);
 		// each in the store it named
 		TableDocStore::new(
 			world.entity(tables).get::<TableStore>().unwrap().clone(),
@@ -360,7 +460,7 @@ mod test {
 		world
 			.with_state::<DocStoreQuery, _>(|query| query.get(other))
 			.unwrap()
-			.folders()
+			.backed_folders()
 			.count()
 			.xpect_eq(0);
 	}

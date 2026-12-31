@@ -137,7 +137,7 @@ pub struct FolderBacking {
 	pub backup: Rkey,
 }
 
-/// `org.beet.core#storedFolders`, hoisted from the declarations an entry holds
+/// `org.beet.core#backedFolders`, hoisted from the declarations an entry holds
 /// that give a folder a store of its own: each folder and the name of its
 /// store. A compile writes them into the package's tree ([`FolderBacking`]).
 #[derive(
@@ -153,9 +153,9 @@ pub struct FolderBacking {
 	Deserialize,
 )]
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct StoredFolders(pub BTreeMap<FwdPath, SmolStr>);
+pub struct BackedFolders(pub BTreeMap<FwdPath, SmolStr>);
 
-impl StoredFolders {
+impl BackedFolders {
 	/// Add the folder at `path`, kept in `store`.
 	///
 	/// ## Errors
@@ -185,8 +185,7 @@ impl StoredFolders {
 			.map(|(path, store)| {
 				(path.clone(), FolderBacking {
 					store: store.clone(),
-					backup: BackupFolder::new(package.clone(), path.clone())
-						.rkey(),
+					backup: BackupOf::new(package.clone(), path.clone()).rkey(),
 				})
 			})
 			.collect()
@@ -696,7 +695,7 @@ mod test {
 	/// A document has one store, so no folder with one is within another.
 	#[crate::test]
 	fn folders_with_stores_stand_apart() {
-		let mut folders = StoredFolders::default();
+		let mut folders = BackedFolders::default();
 		folders.insert(fwd_path!("home/a"), "a".into()).unwrap();
 		folders.insert(fwd_path!("home/ab"), "a".into()).unwrap();
 		for path in [

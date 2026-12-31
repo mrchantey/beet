@@ -33,12 +33,17 @@ use bevy::ecs::system::SystemParam;
 #[derive(Debug, Clone, Component)]
 #[component(on_insert = hook_ext::component_hook(|linked: &LinkedPackage| {
 	let upstream = linked.upstream().ok();
-	let documents = linked.loader.documents(&linked.package).ok();
+	let documents = linked.loader.documents(&linked.package);
 	let repo = linked.repo();
 	move |entity: &mut EntityCommands| {
 		entity.insert(repo);
-		if let Some(documents) = documents {
-			entity.insert(documents);
+		match documents {
+			Ok(documents) => {
+				entity.insert(documents);
+			}
+			Err(err) => entity
+				.commands_mut()
+				.handle_command_error::<LinkedPackage>(err),
 		}
 		if let Some(upstream) = upstream {
 			entity.insert(upstream);
@@ -1431,7 +1436,7 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![(fwd_path!("threads"), FolderBacking {
 				store: "posts".into(),
-				backup: BackupFolder::new(name(), fwd_path!("threads")).rkey(),
+				backup: BackupOf::new(name(), fwd_path!("threads")).rkey(),
 			})]);
 		let release = PackageReleaser::new(default(), pds.clone())
 			.release(&package.strong_ref())
@@ -1470,7 +1475,7 @@ mod test {
 				.edit(None, [(rows, Some(PackageFile::new(blob)))])
 				.await
 				.unwrap();
-			let folder = BackupFolder::new(name(), fwd_path!("threads"));
+			let folder = BackupOf::new(name(), fwd_path!("threads"));
 			let last = folders
 				.read(&BackupRecord::COLLECTION, &folder.rkey())
 				.await

@@ -103,11 +103,12 @@ Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobPr
 
 ## Documents
 
-A `DocStore` (`src/store/document`) is a package's documents as one tree of paths. A page, a board and an agent's context read and write through it by a path, and never learn what backs it: `get`, `list` a folder a page at a time, `find` by an index, `set`, `remove`, `edit` and an atomic `apply`.
+A `DocStore` (`src/store/document`) is a package's documents as one tree of paths. A page, a board and an agent's context reach it by a path, and never learn what backs it: `get`, `list` a folder a page at a time, `find` by an index, `set`, `remove`, `edit` and an atomic `apply`.
 
 - **A document** is a `DocumentRecord`, its components keyed by def id. A read answers a `LoadedDocument<T>`, `T` the components wanted (`Words`, `(Words, Option<Progress>)`, `()` for none), beside its `DocMeta` (`document.meta()`), and `edit` writes back what it does not touch as it was, a component no type here reads among it.
 - **A write** names the version it replaces by its `Precondition`, a failed one a `TableError::Conflict`, and `edit` runs again on what the other writer left.
-- **A folder with a store of its own** is `DocStore::with_folder(path, store)`. It answers under its path as any folder does, is opaque to a listing of the folder above it, and no batch spans two stores.
+- **A folder with a store of its own** is `DocStore::with_folder(path, store)`. It answers under its path as any folder does, is opaque to a listing of the folder above it, and no batch spans two stores. What a package compiled to is read alone: a write to it is refused, naming what to do instead, so a folder written to as the package runs is given a store. A page may name a document in one by its path (`DocPath`), written yet or not, and make no scene of it.
+- **Who may** is asked of `DocRequest::check` by every read, listing and write, a listing leaving out a document refused. What is served beneath a store asks for itself: a page by its package's grants, a table store's wire of the package's own runtimes. A draft is answered as any document is, and hidden by the router that would serve it.
 - **A large component spills.** Past 64KiB a row moves its largest components to blobs it names, each kept before the row is, so a listing stays small and a write cut short leaves the last version whole. A read naming a spilled component fetches it, `DocStore::load` any other, and neither its `DocMeta` nor a component an index reads ever spills.
 - **Who may** is one function, `DocRequest::check`, asked by every read and write with the `DocCaller` the store acts for. No rule is in it yet.
 
@@ -123,7 +124,7 @@ A new store begins with what its folder had, before anything reads it: the folde
 
 In the package's own tree such a folder is opaque: its entry (`FolderBacking`) names the store, by the name its package's entry gives it, and the record its backups are kept at, and no document the store holds, so a package runs on a file at home and in a cloud deployed. The files its author keeps beneath it are its seed. A release leaves out all but those, unless it is asked for a copy, `beet release --freeze=threads`, which keeps the folder's latest backup (`FrozenFolders`) and a publish makes public.
 
-What backs a folder is a `DocProvider`. `TableDocStore` is one over any table store below, a row of `org.beet.document` a document, its key the path. Under `DocPartition::Child` each folder directly beneath is a partition of its own, one a thread say: `document_partitions` lists them, and the listing above holds a copy of each one's `index` document, so listing them opens none. A component found by a field of its own declares its index (`#[reflect(DocIndexes)]`), which every folder kept in tables then keeps, checked as the folder opens, `document_by_author` over the first author among them. A backing of its own passes `document/doc_test.rs`, the suite every one runs.
+What backs a folder is a `DocProvider`. `TableDocStore` is one over any table store below, a row of `org.beet.document` a document, its key the path. Under `DocPartition::Child` each folder directly beneath is a partition of its own, one a thread say: `document_partitions` lists them, and the listing above holds a copy of each one's `index` document, so listing them opens none. A component found by a field of its own declares its index (`#[reflect(DocIndexes)]`), which every folder kept in tables then keeps, checked as the folder opens, `document_by_first_author` over the first author among them. A backing of its own passes `document/doc_test.rs`, the suite every one runs.
 
 ## AWS
 

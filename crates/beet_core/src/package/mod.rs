@@ -60,7 +60,7 @@
 //!   verb its grants do not give the caller; and a [`LabelRow`], what one
 //!   declared to label another holds
 //! - [`BackupRecord`], the copy of a folder kept in a store of its own
-//!   ([`BackupFolder`])
+//!   ([`BackupOf`])
 //! - [`Background`], why the package works for a user while their devices are
 //!   off
 //! - [`AuthorizationRecord`], the permissions the user authorized a

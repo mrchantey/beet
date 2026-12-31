@@ -780,7 +780,7 @@ impl BranchRecordEdit {
 	async fn scene_set(&self, loader: &PackageLoader) -> Result<SceneSet> {
 		// every record in parallel, a round trip as a load set's is
 		let reads = self.files.scenes().map(async |(document, scene)| {
-			let record = loader.scene_record(&scene.record).await?;
+			let record = loader.scenes().get(&scene.record).await?;
 			(document.clone(), record.body().clone()).xok::<BevyError>()
 		});
 		let records = async_ext::try_join_all_bounded(
@@ -790,7 +790,7 @@ impl BranchRecordEdit {
 		.await?
 		.into_iter()
 		.collect::<BTreeMap<_, _>>();
-		loader.retain_scenes(&self.files);
+		loader.scenes().retain(&self.files);
 		SceneSet {
 			records,
 			files: self.files.clone(),

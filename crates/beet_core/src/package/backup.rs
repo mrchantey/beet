@@ -1,10 +1,10 @@
-//! [`BackupFolder`]: the identity of a folder's backup, [`BackupRecord`],
+//! [`BackupOf`]: the identity of a folder's backup, [`BackupRecord`],
 //! beside the [`RootFolder`] the backup's files are under, and
 //! [`FrozenFolders`], the backups a release keeps.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
-/// `org.beet.core#backupFolder`, the identity of a backup record: the folder
+/// `org.beet.core#backupOf`, the identity of a backup record: the folder
 /// of a package kept in a store of its own whose rows the backup holds.
 ///
 /// The folder's entry in its package names this record and not the version of
@@ -21,14 +21,14 @@ use alloc::collections::BTreeMap;
 	Deserialize,
 )]
 #[reflect(Component, LexiconDef, Serialize, Deserialize)]
-pub struct BackupFolder {
+pub struct BackupOf {
 	/// The package.
 	pub package: PackageName,
 	/// The folder's path in it, ie `threads`.
 	pub path: FwdPath,
 }
 
-impl BackupFolder {
+impl BackupOf {
 	/// The folder at `path` of `package`.
 	pub fn new(package: PackageName, path: FwdPath) -> Self {
 		Self { package, path }

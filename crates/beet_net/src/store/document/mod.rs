@@ -1,5 +1,5 @@
-//! Documents: one tree of paths read and written alike whatever backs each
-//! folder of it, see [`DocStore`].
+//! Documents: one tree of paths, reached alike whatever backs each folder of
+//! it, see [`DocStore`].
 //!
 //! - [`DocStore`], what everything reads and writes documents through: `get`,
 //!   `list`, `find` by an index, `set`, `remove`, `edit` and an atomic
@@ -20,8 +20,10 @@
 //!
 //! A folder with a store of its own ([`DocStore::with_folder`]) is reached
 //! through its parent's, so a caller gives a path and never learns what backs
-//! it. What a backing cannot do is a [`Capability`] it lacks, refused by name
-//! where a caller needs it.
+//! it. What a table store cannot do is a [`Capability`] it lacks, refused by
+//! name where a caller needs it. What a package compiled to is only read, and
+//! found by no index: a folder written to as the package runs is given a store
+//! of its own.
 mod doc_blobs;
 #[cfg(feature = "std")]
 mod doc_folder;

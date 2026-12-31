@@ -52,10 +52,17 @@ impl PdsQuery<'_, '_> {
 		}
 	}
 
-	/// The PDS `entity` resolves to where it declares the account, never its
-	/// user's.
-	pub fn declared(&self, entity: Entity) -> Option<Pds> {
-		self.get(entity).ok().filter(|_| !self.is_user(entity))
+	/// The PDS of the account `entity` declares, `None` where it declares
+	/// none, never its user's.
+	///
+	/// ## Errors
+	/// Errors as [`get`](Self::get) does where the account it declares has no
+	/// PDS, so an account that is broken is never taken for none.
+	pub fn declared(&self, entity: Entity) -> Result<Option<Pds>> {
+		match self.is_user(entity) {
+			true => None.xok(),
+			false => self.get(entity).map(Some),
+		}
 	}
 
 	/// Whether `entity` declares no account at or above it, so what it reads

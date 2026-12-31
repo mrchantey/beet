@@ -974,14 +974,15 @@ mod test {
 	async fn a_posts_control_and_bidi_bytes_never_reach_the_terminal() {
 		let (mut app, surface, _) = serve_thread(
 			UVec2::new(56, 24),
-			(Thread::default(), Sequence::new(), children![
-				(ThreadActor::new("Mallory", ThreadActorKind::User).unwrap(), children![
+			(Thread::default(), Sequence::new(), children![(
+				ThreadActor::new("Mallory", ThreadActorKind::User).unwrap(),
+				children![
 					// an ESC, an RTL override and a DEL, as a guest might paste
 					// to repaint or reorder the owner's screen; kept short so
 					// the stripped text stays on one line
 					Post::spawn("GUARD\u{1b}\u{202e}\u{7f}WORD")
-				],),
-			]),
+				],
+			),]),
 		)
 		.await;
 		ThreadRecords::reduce_now(app.world_mut());

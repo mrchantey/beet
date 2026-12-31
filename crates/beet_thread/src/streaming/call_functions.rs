@@ -576,7 +576,10 @@ mod test {
 	#[beet_core::test]
 	async fn read_only_toolset_refuses_every_write_verb() {
 		let store = BlobStore::temp();
-		store.insert(&fwd_path!("doc.md"), "SECRET body").await.unwrap();
+		store
+			.insert(&fwd_path!("doc.md"), "SECRET body")
+			.await
+			.unwrap();
 		let script = vec![
 			MockTurn::Call {
 				tool: "write-text".into(),
@@ -602,7 +605,11 @@ mod test {
 			output.as_str().xpect_contains("404");
 		}
 		// the blob is untouched: same content, still present
-		store.exists(&fwd_path!("doc.md")).await.unwrap().xpect_true();
+		store
+			.exists(&fwd_path!("doc.md"))
+			.await
+			.unwrap()
+			.xpect_true();
 		store
 			.get(&fwd_path!("doc.md"))
 			.await

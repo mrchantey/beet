@@ -107,7 +107,7 @@ impl PartitionRows {
 		if scan.reverse {
 			rows.reverse();
 		}
-		ScanPage::from_sorted(rows, &scan).xok()
+		ScanPage::from_sorted(rows, &scan, StoredRow::key).xok()
 	}
 
 	/// Whether `scan`'s bounds hold any key, which [`BTreeMap::range`]

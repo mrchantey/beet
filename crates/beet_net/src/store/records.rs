@@ -1991,7 +1991,10 @@ impl Records {
 	}
 
 	/// Whether `store` holds the mark of `collection`'s seed.
-	async fn is_marked(store: &TableStore, collection: &Nsid) -> Result<bool> {
+	pub(crate) async fn is_marked(
+		store: &TableStore,
+		collection: &Nsid,
+	) -> Result<bool> {
 		store
 			.get(SeededMark::COLLECTION.as_str(), Self::mark_key(collection)?)
 			.await?
@@ -2008,6 +2011,18 @@ impl Records {
 			})
 			.await?;
 		Ok(!first.rows.is_empty())
+	}
+
+	/// The row `mark` is of `collection`, in the marks' own table.
+	pub(crate) fn mark_row(
+		collection: &Nsid,
+		mark: &SeededMark,
+	) -> Result<StoredRow> {
+		AtprotoValue::try_from(Value::from_serde(mark)?)?
+			.into_record(&SeededMark::COLLECTION)?
+			.into_wire()
+			.xmap(Row::from_value)?
+			.xmap(|row| StoredRow::new(Self::mark_key(collection)?, row))
 	}
 
 	/// The key of `collection`'s mark, its name, an NSID being a legal
@@ -3055,16 +3070,11 @@ impl Records {
 					writes.push(copy.over(Precondition::Absent));
 				}
 			}
-			let mark =
-				AtprotoValue::try_from(Value::from_serde(&SeededMark {
-					seed: seed.cid.clone(),
-				})?)?
-				.into_record(&SeededMark::COLLECTION)?
-				.into_wire()
-				.xmap(Row::from_value)?;
 			writes.push(TableWrite::Put {
 				table: SeededMark::COLLECTION.as_str().into(),
-				row: StoredRow::new(Self::mark_key(&collection)?, mark)?,
+				row: Self::mark_row(&collection, &SeededMark {
+					seed: seed.cid.clone(),
+				})?,
 				precondition: Precondition::Absent,
 			});
 		}
