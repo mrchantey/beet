@@ -19,6 +19,15 @@ mod sql_table;
 // the cold-row archive: rows moved into a SQLite file in a bucket
 #[cfg(feature = "sqlite")]
 mod table_archive;
+// a store's partitions backed up to a repo, only those that changed sent
+#[cfg(feature = "sqlite")]
+mod table_backup;
+// where a partition's rows are cut into files, the same however they came
+#[cfg(feature = "sqlite")]
+mod row_runs;
+// a backup opened, and restored into any store
+#[cfg(feature = "sqlite")]
+mod backed_up_tables;
 // many partitions in one process, each a SQLite file, served over the wire
 #[cfg(feature = "sqlite")]
 mod partition_host;
@@ -60,6 +69,8 @@ mod conflict_retry;
 #[cfg(feature = "std")]
 #[cfg(any(test, feature = "testing"))]
 pub mod table_test;
+#[cfg(feature = "sqlite")]
+pub use backed_up_tables::*;
 pub use conflict_retry::*;
 pub use durable_object_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
@@ -81,11 +92,15 @@ pub use rollup_folder::RollupLost;
 pub(crate) use rollup_folder::*;
 pub use rollup_to::*;
 pub use row::*;
+#[cfg(feature = "sqlite")]
+pub(crate) use row_runs::*;
 pub use sql_table::*;
 #[cfg(feature = "sqlite")]
 pub use sqlite_store::*;
 #[cfg(feature = "sqlite")]
 pub use table_archive::*;
+#[cfg(feature = "sqlite")]
+pub use table_backup::*;
 pub use table_copy::*;
 #[cfg(feature = "sqlite")]
 pub use table_export::*;
