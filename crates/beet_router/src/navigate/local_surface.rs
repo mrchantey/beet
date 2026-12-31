@@ -154,6 +154,7 @@ impl LocalSurface {
 		// screen. It reads through the router it browses, as the navigator would
 		// anchor it, so the loading page already wears the router's theme.
 		let server_entity = server.id();
+		let is_typed = parts.arrived_by() == ArrivedBy::CommandLine;
 		let host = server
 			.world()
 			.with(move |world: &mut World| -> Result<Entity> {
@@ -191,7 +192,9 @@ impl LocalSurface {
 					return OK;
 				};
 				opened?;
-				host.insert(Navigator::in_world(router, home));
+				host.insert(
+					Navigator::in_world(router, home).with_typed_home(is_typed),
+				);
 				OK
 			})
 			.await?;

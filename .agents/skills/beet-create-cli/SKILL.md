@@ -101,7 +101,7 @@ Every `CliServer` answers `--help` for its command line (`CliServer{help:false}`
 
 ## 5. Unknown flags are refused
 
-Every `CliServer` is strict: a flag nothing on the dispatched route's path takes answers `400` (exit `64`) naming the closest one taken, so `deploy --elevate` asks `did you mean --elevated?` instead of running a plain deploy. What a route takes is its own params and those of its steps, middleware and servers, so a flag every command shares, ie a `--verbose`, is a `#[param]` of a middleware on the `Router` (`HelpHandler`'s `help` is one).
+Every `CliServer` is strict: a flag nothing on the dispatched route's path takes answers `400` (exit `64`) naming the closest one taken, so `deploy --elevate` asks `did you mean --elevated?` instead of running a plain deploy. It holds what was typed alone, so an `HttpServer` beside it opens a link holding `?utm_source=..`. What a route takes is its own params and those of its steps, middleware and servers, so a flag every command shares, ie a `--verbose`, is a `#[param]` of a middleware on the `Router` (`HelpHandler`'s `help` is one).
 
 Never allow-list a flag by name. A command running a program takes that program's flags after a `--` (section 6). One forwarding a request to another route takes `any: AnyParams` and hands on `any.undeclared(&pattern)` (see `SceneRun`), and a command line rebuilt from a request keeps only `pattern.recognised(..)`, never a typo the request carried (see `DeployGate`), the pattern being the route's own: `cx.caller.with_state::<ParamsQuery, _>(|entity, query| query.of(entity))`. The full rule: `crates/beet_router/README.md`, Params.
 

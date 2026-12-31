@@ -1,5 +1,5 @@
-//! The router's half of a strict url space ([`RejectUnknownParams`]): refusing
-//! a param the matched route does not take, a path stopping short of a route's
+//! The router's half of a strict url space ([`RejectUnknownParams`]): refusing,
+//! of a command line, a param the matched route does not take, a path stopping short of a route's
 //! positionals and a path misspelling a route.
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -7,10 +7,10 @@ use beet_net::prelude::*;
 
 impl ActionNode {
 	/// Refuse, as a `400`, `params` this route cannot take under
-	/// `validation`, before it runs: in a strict url space
-	/// ([`RejectUnknownParamsQuery::governs`]) a param it does not declare,
-	/// named beside the declared one it most plausibly misspells, and in any a
-	/// value no declaration's type reads, named as `--help` lists it; each
+	/// `validation`, before it runs: of a command line ([`TypedAddress`]) in a
+	/// strict url space ([`RejectUnknownParamsQuery::governs`]) a param it does
+	/// not declare, named beside the declared one it most plausibly misspells,
+	/// and of any request a value no declaration's type reads, named as `--help` lists it; each
 	/// pointing at the route's help. What it takes is its [`ParamsPattern`],
 	/// so a route taking [`AnyParams`] refuses no key.
 	///
@@ -537,6 +537,61 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("deployed");
+	}
+
+	/// A link is no command line: over http a page opens whatever its address
+	/// adds, in the short form, one router behind the command line and the
+	/// server, and in the long, the pages in a router of their own beneath a
+	/// command. A route still names the param it needs.
+	#[beet_core::test]
+	async fn a_link_holds_what_it_likes() {
+		let mut world = router_world();
+		let servers = || {
+			(
+				CliServer::default(),
+				HttpServer::default()
+					.with_backend(|_, _| Box::pin(async { Ok(()) })),
+			)
+		};
+		let pages = || {
+			(Router, HelpHandler::default(), children![
+				route::exchange("deploy", Deploy),
+				route::exchange("retry", Retry),
+			])
+		};
+		let short = world.spawn((servers(), children![pages()])).flush();
+		let long = world
+			.spawn((CliServer::default(), children![(Router, children![(
+				PathPartial::new("serve"),
+				children![pages()]
+			)])]))
+			.flush();
+		let commands = router(&world, long);
+		let mount = router(&world, commands);
+		for router in [router(&world, short), router(&world, mount)] {
+			let mut visit = async |url: &str| {
+				let request = Arrival::now().stamp(Request::get(url));
+				let response = world.entity_mut(router).exchange(request).await;
+				let status = response.status();
+				(status, response.text().await.unwrap())
+			};
+			visit("deploy?utm_source=feed")
+				.await
+				.xpect_eq((StatusCode::OK, r#""deployed""#.to_string()));
+			visit("depoy?utm_source=feed")
+				.await
+				.0
+				.xpect_eq(StatusCode::NOT_FOUND);
+			// what a route needs it still says plainly
+			let (status, text) = visit("retry?utm_source=feed").await;
+			status.xpect_eq(StatusCode::BAD_REQUEST);
+			text.xpect_contains("--times");
+		}
+		// the same router holds a command line to what it takes
+		send(&mut world, short, "deploy --utm_source=feed")
+			.await
+			.status()
+			.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	/// A feed's filter, a component a scene binds to a launch param.

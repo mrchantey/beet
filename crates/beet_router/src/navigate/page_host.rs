@@ -197,11 +197,14 @@ pub(crate) enum LiveNavigation {
 /// - Any other route ([`Redirect`], a feed, the analytics beacon) answers
 ///   through the router as a request would: a redirect is followed, any
 ///   other body parsed as a network fetch is ([`parse_page`]).
+/// - An address typed on a command line, misspelt in a strict url space, is
+///   refused ([`Router::refuse_typed`]), its surface showing why.
 pub(crate) async fn build_live_page(
 	router: &AsyncEntity,
 	request: Request,
 	islands: IslandScope,
 ) -> Result<LiveNavigation> {
+	Router::refuse_typed(router, &request).await?;
 	let node =
 		LivePage::find_served_route(router, request.path().clone()).await?;
 	let page = match node {

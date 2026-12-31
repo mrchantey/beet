@@ -104,6 +104,57 @@ impl Router {
 		)
 	}
 
+	/// Refuse, as dispatch would, a typed address ([`TypedAddress`]) misspelling
+	/// a param or a route of a strict url space, for a surface building the page
+	/// in place rather than dispatching it. A draft in production is left to be
+	/// answered as an unknown url.
+	#[cfg(feature = "std")]
+	pub(crate) async fn refuse_typed(
+		router: &AsyncEntity,
+		request: &Request,
+	) -> Result {
+		let FoundRoute {
+			node,
+			rejects_unknown_params,
+			incomplete,
+			unreachable,
+			..
+		} = find_route(
+			router.world(),
+			router.id(),
+			request.path().clone(),
+			Vec::new(),
+			TypedAddress::of(request),
+			request.params().contains("help"),
+		)
+		.await;
+		if !rejects_unknown_params {
+			return OK;
+		}
+		let mut parts = request.parts().clone();
+		match (node?, incomplete, unreachable) {
+			(Some(node), _, _)
+				if hides_draft(
+					router.world(),
+					node.entity,
+					BootstrapConfig::get().is_prod(),
+				)
+				.await =>
+			{
+				OK
+			}
+			(Some(node), _, _) => {
+				node.capture_path(&mut parts);
+				node.validate_params(&parts, ParamsValidation::Strict)
+			}
+			(None, Some(node), _) => {
+				Err(node.missing_positional(&parts).into())
+			}
+			(None, None, Some(refusal)) => Err(refusal.into()),
+			(None, None, None) => OK,
+		}
+	}
+
 	/// What every answer of a router carries: a browser takes its type as it is
 	/// named, so a file of another type is never run as a script.
 	fn finish(mut response: Response) -> Response {
@@ -152,6 +203,7 @@ impl Router {
 			caller.id(),
 			path.clone(),
 			nested,
+			TypedAddress::of(&request),
 			request.params().contains("help"),
 		)
 		.await;
@@ -213,8 +265,8 @@ impl Router {
 				// request's captures, a source of their own
 				node.capture_path(request.request_parts_mut());
 				// refuse a param the route cannot take before it runs,
-				// a strict url space an undeclared one too, the
-				// captures validated with the params
+				// a command line in a strict url space an undeclared
+				// one too, the captures validated with the params
 				let validation = match rejects_unknown_params {
 					true => ParamsValidation::Strict,
 					false => ParamsValidation::Readable,
@@ -236,8 +288,8 @@ impl Router {
 				(action, entity)
 			}
 			Ok(None) => {
-				// a strict url space refuses a misspelt route exactly as
-				// it refuses a misspelt param
+				// a strict url space refuses a command line's misspelt
+				// route exactly as its misspelt param
 				if incomplete.is_none()
 					&& let Some(refusal) = unreachable
 				{
@@ -365,26 +417,30 @@ struct FoundRoute {
 	answered: Option<Vec<SmolStr>>,
 	/// The matched route held in flight.
 	in_flight: Option<InFlightGuard>,
-	/// Whether the router's url space carries a [`RejectUnknownParams`].
+	/// Whether the address was typed ([`TypedAddress`]) in a url space
+	/// carrying a [`RejectUnknownParams`].
 	rejects_unknown_params: bool,
-	/// For no match in a strict url space, the route the path stops short of
+	/// For no match of a command line in a strict url space, the route the
+	/// path stops short of
 	/// ([`RouteTree::incomplete`]).
 	incomplete: Option<ActionNode>,
-	/// For no match in a strict url space, the refusal naming the route the
-	/// path means ([`RouteTree::unreachable`]).
+	/// For no match of a command line in a strict url space, the refusal
+	/// naming the route the path means ([`RouteTree::unreachable`]).
 	unreachable: Option<HttpError>,
 }
 
 /// The route matching `path` and the `nested` tail after a `--`
 /// ([`RouteTree::find_nested`]) in the tree above `router`, with its
 /// [`InFlightGuard`] taken in the same world access (`None` for no match or
-/// no tree), so the route is held from the moment it is resolved. `asks_help`
-/// is whether the request carries a `--help`.
+/// no tree), so the route is held from the moment it is resolved. `is_typed`
+/// is whether a command line wrote the address ([`TypedAddress`]) and
+/// `asks_help` whether the request carries a `--help`.
 async fn find_route(
 	world: &AsyncWorld,
 	router: Entity,
 	path: Vec<SmolStr>,
 	nested: Vec<SmolStr>,
+	is_typed: bool,
 	asks_help: bool,
 ) -> FoundRoute {
 	world
@@ -393,7 +449,7 @@ async fn find_route(
 			Query<&RouteInFlight>,
 			RejectUnknownParamsQuery,
 		), _>(move |(trees, in_flight, strict)| {
-			let rejects_unknown_params = strict.governs(router);
+			let rejects_unknown_params = is_typed && strict.governs(router);
 			let Ok(tree) = trees.get(router) else {
 				return FoundRoute {
 					node: Err(bevyhow!(
