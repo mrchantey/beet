@@ -1480,7 +1480,7 @@ pub(crate) fn forward_progress(
 				continue;
 			};
 			for view in records.content_posts().filter(|view| {
-				view.actor.kind() == ActorKind::Agent
+				view.actor.kind() == ThreadActorKind::Agent
 					&& view.post.is::<PostText>()
 					&& view.post.status() == PostStatus::Completed
 			}) {

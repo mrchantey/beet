@@ -123,10 +123,10 @@ impl Client {
 				Sequence::new(),
 				children![
 					(
-						Actor::new_with_id(
+						ThreadActor::new_with_id(
 							actor_id!("operator"),
 							"Operator",
-							ActorKind::User
+							ThreadActorKind::User
 						),
 						UserInput,
 						OnSpawn::new(move |entity| {
@@ -134,10 +134,10 @@ impl Client {
 						}),
 					),
 					(
-						Actor::new_with_id(
+						ThreadActor::new_with_id(
 							actor_id!("harness"),
 							"Harness",
-							ActorKind::Agent
+							ThreadActorKind::Agent
 						),
 						harness,
 					),

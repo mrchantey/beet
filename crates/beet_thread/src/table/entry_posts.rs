@@ -21,7 +21,7 @@ use beet_net::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # use beet_thread::prelude::*;
-/// let ann = Actor::new("Ann", ActorKind::User).unwrap();
+/// let ann = ThreadActor::new("Ann", ThreadActorKind::User).unwrap();
 /// let entry = EntryPosts {
 /// 	origin: Some("shop:1042".into()),
 /// 	..EntryPosts::new(ann, ["when do you open?"])
@@ -33,7 +33,7 @@ use beet_net::prelude::*;
 pub struct EntryPosts {
 	/// Who says them. An actor of the thread by this id takes a new name
 	/// given here, never another kind.
-	pub author: Actor,
+	pub author: ThreadActor,
 	/// What they say, in order: text, links and files, never a tool's call
 	/// or output.
 	pub posts: Vec<IntoPost>,
@@ -60,7 +60,7 @@ impl EntryPosts {
 	/// `posts` by `author`, from nowhere in particular and replying to
 	/// nothing.
 	pub fn new(
-		author: Actor,
+		author: ThreadActor,
 		posts: impl IntoIterator<Item = impl Into<IntoPost>>,
 	) -> Self {
 		Self {
@@ -303,8 +303,8 @@ mod test {
 			mount.load = load;
 			app.world_mut()
 				.spawn((ChildOf(root), Thread::default(), mount, children![
-					Actor::new("Owner", ActorKind::User).unwrap(),
-					Actor::new("Coach", ActorKind::Agent).unwrap(),
+					ThreadActor::new("Owner", ThreadActorKind::User).unwrap(),
+					ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap(),
 				]))
 				.id()
 		});
@@ -337,8 +337,12 @@ mod test {
 			.await
 	}
 
-	fn ann(name: &str) -> Actor {
-		Actor::new_with_id(actor_id!("shop-ann"), name, ActorKind::User)
+	fn ann(name: &str) -> ThreadActor {
+		ThreadActor::new_with_id(
+			actor_id!("shop-ann"),
+			name,
+			ThreadActorKind::User,
+		)
 	}
 
 	/// What Ann says in the message `origin`.
@@ -474,9 +478,10 @@ mod test {
 		apply(
 			&mut app,
 			window,
-			EntryPosts::new(Actor::new("Coach", ActorKind::User).unwrap(), [
-				"I am the coach",
-			]),
+			EntryPosts::new(
+				ThreadActor::new("Coach", ThreadActorKind::User).unwrap(),
+				["I am the coach"],
+			),
 		)
 		.await
 		.unwrap_err()

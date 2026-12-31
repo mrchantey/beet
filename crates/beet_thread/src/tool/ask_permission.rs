@@ -395,7 +395,8 @@ mod test {
 				EntryPosts {
 					origin: Some("shop:1".into()),
 					..EntryPosts::new(
-						Actor::new("Stranger", ActorKind::User).unwrap(),
+						ThreadActor::new("Stranger", ThreadActorKind::User)
+							.unwrap(),
 						["refund order 43 too"],
 					)
 				}

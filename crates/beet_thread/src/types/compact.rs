@@ -211,7 +211,7 @@ struct CompactPlan {
 	/// The newest post of the conversation the message is built at.
 	read: Option<PostId>,
 	/// Each actor by id, to name a post's author.
-	actors: Vec<Actor>,
+	actors: Vec<ThreadActor>,
 	/// Each document the message being built holds, as it is read there.
 	documents: RequestDocuments,
 }
@@ -814,7 +814,9 @@ pub(crate) mod test {
 					let records = query.records(entity)?;
 					let message = records
 						.content_posts()
-						.filter(|view| view.actor.kind() == ActorKind::User)
+						.filter(|view| {
+							view.actor.kind() == ThreadActorKind::User
+						})
 						.last()
 						.map(|view| view.post.to_string())
 						.unwrap_or_default();

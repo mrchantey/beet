@@ -64,12 +64,12 @@ pub struct ThreadPosts {
 	run_start: Option<PostId>,
 }
 
-/// An [`Actor`] as a tab is sent it.
+/// An [`ThreadActor`] as a tab is sent it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WireActor {
 	id: ActorId,
 	name: String,
-	kind: ActorKind,
+	kind: ThreadActorKind,
 }
 
 /// A [`LoadedPost`] as a tab is sent it, without its files' bytes.
@@ -148,7 +148,7 @@ impl ThreadPosts {
 				.actors
 				.into_iter()
 				.map(|actor| {
-					Actor::new_with_id(actor.id, actor.name, actor.kind)
+					ThreadActor::new_with_id(actor.id, actor.name, actor.kind)
 				})
 				.collect(),
 			posts: self

@@ -57,7 +57,7 @@ impl ThreadRecords {
 		opened: &SessionOpened,
 	) -> Result {
 		for actor in actors {
-			if self.actor(&actor)?.kind() == ActorKind::System {
+			if self.actor(&actor)?.kind() == ThreadActorKind::System {
 				continue;
 			}
 			self.upsert_post(LoadedPost::new_log(actor, thread, opened)?);
@@ -170,13 +170,13 @@ mod test {
 		gap_text(2 * DAY + 5 * MINUTE).unwrap().xpect_eq("2 days");
 	}
 
-	fn actor(id: ActorId) -> Actor {
+	fn actor(id: ActorId) -> ThreadActor {
 		let (name, kind) = match id.as_str() {
-			"person" => ("Person", ActorKind::User),
-			"coach" => ("Coach", ActorKind::Agent),
-			_ => ("Editor", ActorKind::User),
+			"person" => ("Person", ThreadActorKind::User),
+			"coach" => ("Coach", ThreadActorKind::Agent),
+			_ => ("Editor", ThreadActorKind::User),
 		};
-		Actor::new_with_id(id, name, kind)
+		ThreadActor::new_with_id(id, name, kind)
 	}
 
 	/// `post`, created `millis` earlier: its id, which carries its time,
@@ -251,7 +251,7 @@ mod test {
 		));
 		for actor in actors.iter().cloned().map(actor) {
 			match actor.kind() {
-				ActorKind::Agent => {
+				ThreadActorKind::Agent => {
 					window.with_child((actor, MockPostStreamer::default()))
 				}
 				_ => window.with_child(actor),
@@ -490,11 +490,11 @@ mod test {
 			let thread = window.get::<Thread>().unwrap().id();
 			let mut records = window.get_mut::<ThreadRecords>().unwrap();
 			let other = actor_id!("other");
-			records.insert_actor(Actor::system());
-			records.insert_actor(Actor::new_with_id(
+			records.insert_actor(ThreadActor::system());
+			records.insert_actor(ThreadActor::new_with_id(
 				other.clone(),
 				"Other",
-				ActorKind::Agent,
+				ThreadActorKind::Agent,
 			));
 			// each minted in turn, so ids follow the conversation
 			let said = [

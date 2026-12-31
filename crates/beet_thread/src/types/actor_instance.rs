@@ -114,7 +114,7 @@ impl ActorInstance {
 /// own, the actor. As its document reloads in a thread already entered, it
 /// takes the place of the one before it.
 pub(crate) fn link_actor_instance(
-	ev: On<Insert<Actor>>,
+	ev: On<Insert<ThreadActor>>,
 	mut commands: Commands,
 ) {
 	let actor = ev.entity;
@@ -135,7 +135,8 @@ pub(crate) fn link_actor_instance(
 			// who it is in a thread already entered
 			let (speaker, entered) = if instance.is_none() && acts(world, site)
 			{
-				let Some(definition) = world.entity_mut(actor).take::<Actor>()
+				let Some(definition) =
+					world.entity_mut(actor).take::<ThreadActor>()
 				else {
 					return;
 				};

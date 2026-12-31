@@ -389,8 +389,8 @@ mod test {
 				Thread::default(),
 				MountThreadStore::new(fwd_path!("threads")),
 				children![
-					Actor::new("Ann", ActorKind::User).unwrap(),
-					Actor::new("Bob", ActorKind::User).unwrap(),
+					ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+					ThreadActor::new("Bob", ThreadActorKind::User).unwrap(),
 				],
 			))
 			.id();
@@ -707,7 +707,7 @@ mod test {
 		let storeless = app
 			.world_mut()
 			.spawn((Thread::default(), children![
-				Actor::new("Ann", ActorKind::User).unwrap()
+				ThreadActor::new("Ann", ThreadActorKind::User).unwrap()
 			]))
 			.id();
 		app.update();
@@ -782,9 +782,10 @@ mod test {
 				Thread::default(),
 				MountThreadStore::new(fwd_path!("threads")),
 				children![
-					Actor::new("Ann", ActorKind::User).unwrap(),
+					ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
 					(
-						Actor::new("Coach", ActorKind::Agent).unwrap(),
+						ThreadActor::new("Coach", ThreadActorKind::Agent)
+							.unwrap(),
 						MockPostStreamer::default()
 					),
 				],

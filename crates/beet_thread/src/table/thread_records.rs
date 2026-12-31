@@ -33,7 +33,7 @@ use std::sync::Arc;
 pub struct ThreadRecords {
 	/// The actors the window's scene authors, in author order, then those
 	/// that authored a stored post.
-	actors: Vec<Actor>,
+	actors: Vec<ThreadActor>,
 	/// Every post, in [`PostId`] order, each shared with any [`ShownPosts`]
 	/// or [`ThreadChanges`] holding it unchanged.
 	posts: Vec<Arc<LoadedPost>>,
@@ -66,11 +66,11 @@ impl ThreadRecords {
 	// ── actors ──────────────────────────────────────────────────────────
 
 	/// The actors, the scene's in author order first.
-	pub fn actors(&self) -> &[Actor] { &self.actors }
+	pub fn actors(&self) -> &[ThreadActor] { &self.actors }
 
 	/// Resolve an actor by id, in memory.
 	#[track_caller]
-	pub fn actor(&self, id: &ActorId) -> Result<&Actor> {
+	pub fn actor(&self, id: &ActorId) -> Result<&ThreadActor> {
 		self.actors
 			.iter()
 			.find(|actor| actor.id() == id)
@@ -78,7 +78,7 @@ impl ThreadRecords {
 	}
 
 	/// Insert an actor, replacing one of its id in place.
-	pub fn insert_actor(&mut self, actor: Actor) -> ActorId {
+	pub fn insert_actor(&mut self, actor: ThreadActor) -> ActorId {
 		let id = actor.id().clone();
 		match self.actors.iter_mut().find(|existing| existing.id() == &id) {
 			Some(existing) => *existing = actor,
@@ -88,7 +88,7 @@ impl ThreadRecords {
 	}
 
 	/// Insert `actor` unless one of its id is already here.
-	fn insert_actor_absent(&mut self, actor: &Actor) {
+	fn insert_actor_absent(&mut self, actor: &ThreadActor) {
 		if self.actor(actor.id()).is_err() {
 			self.actors.push(actor.clone());
 		}
@@ -107,7 +107,7 @@ impl ThreadRecords {
 			None => self
 				.actors
 				.iter()
-				.find(|actor| actor.kind() == ActorKind::User)
+				.find(|actor| actor.kind() == ThreadActorKind::User)
 				.map(|actor| actor.id().clone())
 				.ok_or_else(|| {
 					bevyhow!(
@@ -302,7 +302,7 @@ impl ThreadRecords {
 			|| self.post(post.id()).is_some()
 	}
 
-	/// Join each post with its authoring [`Actor`] from the records.
+	/// Join each post with its authoring [`ThreadActor`] from the records.
 	pub fn authored_posts(
 		&self,
 	) -> impl DoubleEndedIterator<Item = AuthoredPost<'_>> {
@@ -964,7 +964,7 @@ impl ThreadRecords {
 #[derive(Debug, Default, Clone)]
 pub struct ThreadChanges {
 	/// The authors of [`Self::posts`].
-	pub actors: Vec<Actor>,
+	pub actors: Vec<ThreadActor>,
 	/// Each post as it stands, a post in progress included.
 	pub posts: Vec<Arc<LoadedPost>>,
 	/// The metadata of [`Self::posts`].
@@ -979,11 +979,11 @@ impl ThreadChanges {
 // AuthoredPost
 // ═══════════════════════════════════════════════════════════════════════
 
-/// A post joined with its authoring [`Actor`], sourced from a [`ThreadRecords`].
+/// A post joined with its authoring [`ThreadActor`], sourced from a [`ThreadRecords`].
 #[derive(Debug, Clone, Copy)]
 pub struct AuthoredPost<'a> {
 	pub post: &'a LoadedPost,
-	pub actor: &'a Actor,
+	pub actor: &'a ThreadActor,
 	/// The post this one replies to, resolved for a model reading it
 	/// ([`ThreadRecords::model_posts`]) and `None` anywhere else.
 	pub replying_to: Option<RepliedTo<'a>>,
@@ -995,7 +995,7 @@ pub enum RepliedTo<'a> {
 	/// A post the reader may read, and its author.
 	Post {
 		post: &'a LoadedPost,
-		actor: &'a Actor,
+		actor: &'a ThreadActor,
 	},
 	/// A post its author deleted.
 	Deleted,
@@ -1024,7 +1024,7 @@ impl std::ops::Deref for AuthoredPost<'_> {
 
 impl<'a> AuthoredPost<'a> {
 	/// `post` by `actor`.
-	pub fn new(post: &'a LoadedPost, actor: &'a Actor) -> Self {
+	pub fn new(post: &'a LoadedPost, actor: &'a ThreadActor) -> Self {
 		Self {
 			post,
 			actor,
@@ -1124,12 +1124,12 @@ impl<'a> ModelPost<'a> {
 // ActorRef
 // ═══════════════════════════════════════════════════════════════════════
 
-/// A behavior entity's reference to the [`Actor`] it acts as. The actor's full
+/// A behavior entity's reference to the [`ThreadActor`] it acts as. The actor's full
 /// definition lives in the [`ThreadRecords`]; the behavior scene carries only
 /// this id plus the actor's behavior (its [`Action`] and tools).
 ///
 /// Produced by the author-to-behavior reduction, which swaps every in-place
-/// `Actor` carrying behavior for an `ActorRef`.
+/// `ThreadActor` carrying behavior for an `ActorRef`.
 #[derive(Debug, Clone, Deref, Component, Reflect)]
 #[reflect(Component)]
 pub struct ActorRef(pub ActorId);
@@ -1143,7 +1143,7 @@ impl ThreadRecords {
 	/// a lean behavior scene, keeping its seed posts.
 	///
 	/// For each thread lacking records, walk its descendant actors in author order
-	/// and: hoist each [`Actor`] into `records.actors`, hoist each [`Post`] into
+	/// and: hoist each [`ThreadActor`] into `records.actors`, hoist each [`Post`] into
 	/// `records.posts`, then rewrite the actor entity. An actor that carries behavior
 	/// (an [`Action`]) becomes an [`ActorRef`] keeping its behavior and tools; a
 	/// seed-only actor (eg the system prompt) is despawned, leaving no turn behind.
@@ -1263,7 +1263,8 @@ impl ThreadRecords {
 		actor: Entity,
 		id: ActorId,
 	) {
-		let Some(definition) = world.entity_mut(actor).take::<Actor>() else {
+		let Some(definition) = world.entity_mut(actor).take::<ThreadActor>()
+		else {
 			return;
 		};
 		world.entity_mut(actor).insert(ActorRef(id.clone()));
@@ -1285,7 +1286,7 @@ impl ThreadRecords {
 				.actor(&id)
 				.is_ok_and(|held| held.name() != definition.name())
 		{
-			records.insert_actor(Actor::new_with_id(
+			records.insert_actor(ThreadActor::new_with_id(
 				id,
 				definition.name(),
 				definition.kind(),
@@ -1327,7 +1328,7 @@ impl ThreadRecords {
 #[derive(SystemParam)]
 pub struct Reduction<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
-	actors: Query<'w, 's, &'static Actor>,
+	actors: Query<'w, 's, &'static ThreadActor>,
 	seeds: SeedQuery<'w, 's>,
 	#[cfg(feature = "action")]
 	behaviors: Query<'w, 's, (), With<ActionMeta>>,
@@ -1412,7 +1413,7 @@ impl Reduction<'_, '_> {
 			if has_behavior {
 				commands
 					.entity(actor_entity)
-					.remove::<Actor>()
+					.remove::<ThreadActor>()
 					.insert(ActorRef(actor_id.clone()));
 				#[cfg(feature = "action")]
 				if let Some((site, _)) = instance
@@ -1498,8 +1499,8 @@ impl ThreadRecordsQuery<'_, '_> {
 			.ok_or_else(|| bevyhow!("no ActorRef at or above entity {entity}"))
 	}
 
-	/// The [`Actor`] a behavior entity acts as, from the window's records.
-	pub fn actor(&self, entity: Entity) -> Result<&Actor> {
+	/// The [`ThreadActor`] a behavior entity acts as, from the window's records.
+	pub fn actor(&self, entity: Entity) -> Result<&ThreadActor> {
 		self.records(entity)?.actor(&self.actor_id(entity)?)
 	}
 
@@ -1561,9 +1562,11 @@ mod test {
 		let thread = world
 			.spawn((Thread::default(), children![
 				// seed-only actor: hoisted then despawned
-				(Actor::system(), children![PostText::new("sys prompt")]),
+				(ThreadActor::system(), children![PostText::new(
+					"sys prompt"
+				)]),
 				// behavior actor: kept as an ActorRef
-				(Actor::agent(), MockPostStreamer::default()),
+				(ThreadActor::agent(), MockPostStreamer::default()),
 			]))
 			.id();
 		world.flush();
@@ -1581,12 +1584,16 @@ mod test {
 			.actor(author)
 			.unwrap()
 			.kind()
-			.xpect_eq(ActorKind::System);
+			.xpect_eq(ThreadActorKind::System);
 
-		// behavior scene: exactly one ActorRef (the agent), no Actor or seed
+		// behavior scene: exactly one ActorRef (the agent), no ThreadActor or seed
 		// entities survive, and the survivor keeps its streamer behavior
 		world.query::<&ActorRef>().iter(&world).count().xpect_eq(1);
-		world.query::<&Actor>().iter(&world).count().xpect_eq(0);
+		world
+			.query::<&ThreadActor>()
+			.iter(&world)
+			.count()
+			.xpect_eq(0);
 		world.query::<&Post>().iter(&world).count().xpect_eq(0);
 		world
 			.query_filtered::<Entity, (With<ActorRef>, With<MockPostStreamer>)>(
@@ -1601,8 +1608,12 @@ mod test {
 	fn refuses_two_actors_of_one_id() {
 		let mut world = World::new();
 		world.spawn((Thread::default(), children![
-			Actor::new("Ann", ActorKind::User).unwrap(),
-			Actor::new_with_id(actor_id!("ann"), "Annie", ActorKind::User,),
+			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+			ThreadActor::new_with_id(
+				actor_id!("ann"),
+				"Annie",
+				ThreadActorKind::User,
+			),
 		]));
 		world
 			.run_system_cached::<Result, _, _>(ThreadRecords::reduce)
@@ -1619,10 +1630,10 @@ mod test {
 		let thread = ThreadId::now();
 		let author = actor_id!("author");
 		let mut records = ThreadRecords::new();
-		records.insert_actor(Actor::new_with_id(
+		records.insert_actor(ThreadActor::new_with_id(
 			author.clone(),
 			"A",
-			ActorKind::Agent,
+			ThreadActorKind::Agent,
 		));
 
 		let mut post =
@@ -1653,11 +1664,15 @@ mod test {
 			[actor_id!("person"), actor_id!("agent"), actor_id!("other")];
 		let mut records = ThreadRecords::new();
 		for (id, name, kind) in [
-			(&person, "Cam", ActorKind::User),
-			(&agent, "Bot", ActorKind::Agent),
-			(&other, "Rob", ActorKind::Agent),
+			(&person, "Cam", ThreadActorKind::User),
+			(&agent, "Bot", ThreadActorKind::Agent),
+			(&other, "Rob", ThreadActorKind::Agent),
 		] {
-			records.insert_actor(Actor::new_with_id(id.clone(), name, kind));
+			records.insert_actor(ThreadActor::new_with_id(
+				id.clone(),
+				name,
+				kind,
+			));
 		}
 		let text = |author: &ActorId, text: &str| {
 			AgentPost::new_text(
@@ -1750,15 +1765,15 @@ mod test {
 		let person = actor_id!("person");
 		let agent = actor_id!("agent");
 		let mut records = ThreadRecords::new();
-		records.insert_actor(Actor::new_with_id(
+		records.insert_actor(ThreadActor::new_with_id(
 			person.clone(),
 			"Cam",
-			ActorKind::User,
+			ThreadActorKind::User,
 		));
-		records.insert_actor(Actor::new_with_id(
+		records.insert_actor(ThreadActor::new_with_id(
 			agent.clone(),
 			"Bot",
-			ActorKind::Agent,
+			ThreadActorKind::Agent,
 		));
 		let text = |author: &ActorId, text: &str| {
 			AgentPost::new_text(
@@ -1851,10 +1866,10 @@ mod test {
 	fn another_actors_call_is_one_item() {
 		let thread = ThreadId::now();
 		let mut records = ThreadRecords::new();
-		for actor in [Actor::agent(), Actor::user()] {
+		for actor in [ThreadActor::agent(), ThreadActor::user()] {
 			records.insert_actor(actor);
 		}
-		let other = Actor::new("Other", ActorKind::Agent).unwrap();
+		let other = ThreadActor::new("Other", ThreadActorKind::Agent).unwrap();
 		records.insert_actor(other.clone());
 		let call = AgentPost::new_function_call(
 			other.id().clone(),
@@ -1919,8 +1934,8 @@ mod test {
 	fn an_interrupted_text_reads_whole_with_its_note() {
 		let thread = ThreadId::now();
 		let mut records = ThreadRecords::new();
-		let person = Actor::new("Ann", ActorKind::User).unwrap();
-		let agent = Actor::new("Coach", ActorKind::Agent).unwrap();
+		let person = ThreadActor::new("Ann", ThreadActorKind::User).unwrap();
+		let agent = ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap();
 		records.insert_actor(person.clone());
 		records.insert_actor(agent.clone());
 		for (author, text, status) in [
@@ -1963,15 +1978,17 @@ mod test {
 	#[beet_core::test]
 	fn author_falls_back_to_the_first_user() {
 		let mut records = ThreadRecords::new();
-		records.insert_actor(Actor::agent());
+		records.insert_actor(ThreadActor::agent());
 		records
 			.author(None)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("holds no User actor");
-		let second = Actor::new("Zed", ActorKind::User).unwrap();
+		let second = ThreadActor::new("Zed", ThreadActorKind::User).unwrap();
 		records.insert_actor(second.clone());
-		records.insert_actor(Actor::new("Ann", ActorKind::User).unwrap());
+		records.insert_actor(
+			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+		);
 		// authored first, though `ann` sorts before `zed`
 		records.author(None).unwrap().xpect_eq(second.id().clone());
 		records

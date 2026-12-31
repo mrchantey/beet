@@ -23,7 +23,7 @@ async fn measure(count: usize) {
 		.with_blobs(BlobStore::temp());
 	store.try_create().await.unwrap();
 	let thread = Thread::new("Long");
-	let actors = vec![Actor::user(), Actor::agent()];
+	let actors = vec![ThreadActor::user(), ThreadActor::agent()];
 	let text = |index: usize| match index % 1000 {
 		999 => "large ".repeat(200 * 1024 / 6),
 		_ => format!("post {index:06} {}", "word ".repeat(58)),

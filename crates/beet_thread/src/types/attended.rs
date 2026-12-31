@@ -175,7 +175,7 @@ mod test {
 		let thread = app
 			.world_mut()
 			.spawn((Thread::default(), Sequence::new(), RunThread, children![
-				Actor::user(),
+				ThreadActor::user(),
 				Attended
 			]))
 			.id();

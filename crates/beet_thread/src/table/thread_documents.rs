@@ -44,17 +44,17 @@ pub struct Participant {
 	/// The path of the actor's document from the thread's folder.
 	pub actor: SmolStr,
 	/// What it is to a model reading the thread.
-	pub role: ActorKind,
+	pub role: ThreadActorKind,
 }
 
 impl Participants {
 	/// The role of the actor `id`, a person's where the thread lists none.
-	pub fn role(&self, id: &ActorId) -> ActorKind {
+	pub fn role(&self, id: &ActorId) -> ThreadActorKind {
 		let path = ThreadPaths::actor_within(id);
 		self.actors
 			.iter()
 			.find(|participant| participant.actor == path)
-			.map_or(ActorKind::User, |participant| participant.role)
+			.map_or(ThreadActorKind::User, |participant| participant.role)
 	}
 
 	/// Where the actor `id` stands in the order they joined, last where the
@@ -68,7 +68,7 @@ impl Participants {
 	}
 
 	/// List `actor`, or the role it now plays.
-	pub fn insert(&mut self, actor: &Actor) {
+	pub fn insert(&mut self, actor: &ThreadActor) {
 		let participant = Participant {
 			actor: ThreadPaths::actor_within(actor.id()),
 			role: actor.kind(),
@@ -188,7 +188,7 @@ impl ThreadDocument {
 	}
 }
 
-impl Actor {
+impl ThreadActor {
 	/// The actor whose document is `document`, in the role its thread lists.
 	pub(crate) fn of_document(
 		document: &LoadedDocument<Option<DocMeta>>,

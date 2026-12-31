@@ -327,8 +327,8 @@ mod test {
 	fn a_change_under_a_compaction_makes_it_stale() {
 		let thread = ThreadId::now();
 		let mut records = ThreadRecords::new();
-		records.insert_actor(Actor::user());
-		records.insert_actor(Actor::agent());
+		records.insert_actor(ThreadActor::user());
+		records.insert_actor(ThreadActor::agent());
 		let said = |text: &str| {
 			AgentPost::new_text(
 				ActorId::USER,

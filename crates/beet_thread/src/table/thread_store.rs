@@ -263,7 +263,7 @@ impl ThreadStore {
 	}
 
 	/// The actors of `thread` alone.
-	pub async fn actors(&self, thread: ThreadId) -> Result<Vec<Actor>> {
+	pub async fn actors(&self, thread: ThreadId) -> Result<Vec<ThreadActor>> {
 		let participants = self
 			.read_thread(thread)
 			.await?
@@ -273,7 +273,7 @@ impl ThreadStore {
 			.list_all(DocScan::beneath(ThreadPaths::actors(thread)?))
 			.await?
 			.iter()
-			.map(|document| Actor::of_document(document, &participants))
+			.map(|document| ThreadActor::of_document(document, &participants))
 			.collect()
 	}
 
@@ -761,7 +761,10 @@ impl ThreadStore {
 			for author in authors {
 				let path = ThreadPaths::actor(*id, author)?;
 				if let Some(document) = self.documents.get(&path).await? {
-					actors.push(Actor::of_document(&document, &participants)?);
+					actors.push(ThreadActor::of_document(
+						&document,
+						&participants,
+					)?);
 				}
 			}
 			// in the order they joined, whichever was read first
@@ -1141,7 +1144,7 @@ impl ThreadStore {
 	pub(crate) async fn store_thread(
 		&self,
 		thread: &Thread,
-		actors: Vec<Actor>,
+		actors: Vec<ThreadActor>,
 		posts: Vec<LoadedPost>,
 	) -> Result {
 		let mut records = ThreadRecords::new();
@@ -1186,7 +1189,7 @@ pub struct SyncedRecords {
 	/// The metadata set here not yet written.
 	metas: BTreeSet<PostId>,
 	/// Each actor as last written, or as loaded.
-	actors: HashMap<ActorId, Actor>,
+	actors: HashMap<ActorId, ThreadActor>,
 }
 
 impl SyncedRecords {
@@ -1201,7 +1204,7 @@ impl SyncedRecords {
 	}
 
 	/// Mark `actors` written as they stand, ie as loaded.
-	pub fn hold_actors(&mut self, actors: &[Actor]) {
+	pub fn hold_actors(&mut self, actors: &[ThreadActor]) {
 		self.actors.extend(
 			actors
 				.iter()
@@ -1250,7 +1253,7 @@ impl SyncedRecords {
 #[derive(Clone)]
 pub(crate) struct ThreadFlush {
 	thread: Thread,
-	actors: Vec<Actor>,
+	actors: Vec<ThreadActor>,
 	posts: Vec<LoadedPost>,
 	metas: Vec<ResponseMeta>,
 }
@@ -1435,7 +1438,7 @@ pub(crate) mod thread_store_test {
 	async fn create(
 		store: &ThreadStore,
 		thread: &Thread,
-		actor: &Actor,
+		actor: &ThreadActor,
 		posts: Vec<LoadedPost>,
 	) {
 		store
@@ -1469,7 +1472,7 @@ pub(crate) mod thread_store_test {
 	async fn run_over(open: impl Fn(FwdPath) -> ThreadStore) {
 		let store = open(fwd_path!("threads/a"));
 		store.try_create().await.unwrap();
-		let actor = Actor::user();
+		let actor = ThreadActor::user();
 		let actor_id = actor.id().clone();
 
 		// a thread of three posts, created out of order
@@ -1595,7 +1598,7 @@ pub(crate) mod thread_store_test {
 			.xpect_eq(vec!["post 0", "post 1", "post 2", "mine", "theirs"]);
 
 		// whoever first speaks is listed among the participants with it
-		let guest = Actor::new("Guest", ActorKind::Agent).unwrap();
+		let guest = ThreadActor::new("Guest", ThreadActorKind::Agent).unwrap();
 		let mut records = ThreadRecords::new();
 		records.insert_actor(guest.clone());
 		let said = post(guest.id(), thread.id(), "hello");
@@ -1609,8 +1612,8 @@ pub(crate) mod thread_store_test {
 			.map(|actor| (actor.id().clone(), actor.kind()))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				(guest.id().clone(), ActorKind::Agent),
-				(actor_id.clone(), ActorKind::User),
+				(guest.id().clone(), ThreadActorKind::Agent),
+				(actor_id.clone(), ThreadActorKind::User),
 			]);
 		// and the document they are listed in keeps its name
 		store
@@ -1790,7 +1793,10 @@ pub(crate) mod thread_store_test {
 			)
 		};
 		store
-			.store_thread(&thread, vec![Actor::user()], vec![photo(), photo()])
+			.store_thread(&thread, vec![ThreadActor::user()], vec![
+				photo(),
+				photo(),
+			])
 			.await
 			.unwrap();
 		let stored = blobs.get_all().await.unwrap();
@@ -1881,7 +1887,7 @@ pub(crate) mod thread_store_test {
 		thread.name().xpect_eq("Garden");
 
 		// an agent answers at length, and with a picture
-		let coach = Actor::new("Coach", ActorKind::Agent).unwrap();
+		let coach = ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap();
 		let mut records = ThreadRecords::new();
 		records.insert_actor(coach.clone());
 		let long = "In spring. ".repeat(DocumentRecord::INLINE_MAX / 8);
@@ -1933,8 +1939,8 @@ pub(crate) mod thread_store_test {
 			.map(|actor| (actor.name().to_string(), actor.kind()))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				("Ann".to_string(), ActorKind::User),
-				("Coach".to_string(), ActorKind::Agent),
+				("Ann".to_string(), ThreadActorKind::User),
+				("Coach".to_string(), ThreadActorKind::Agent),
 			]);
 		fork.read_blob(photo.files()[0].blob())
 			.await
@@ -1968,14 +1974,14 @@ pub(crate) mod thread_store_test {
 		let long = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
 		let posts = || vec![post(&ActorId::USER, thread.id(), &long)];
 		store
-			.store_thread(&thread, vec![Actor::user()], posts())
+			.store_thread(&thread, vec![ThreadActor::user()], posts())
 			.await
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("no blob store is declared");
 		let store = store.with_blobs(blobs.clone());
 		store
-			.store_thread(&thread, vec![Actor::user()], posts())
+			.store_thread(&thread, vec![ThreadActor::user()], posts())
 			.await
 			.unwrap();
 		blobs.get_all().await.unwrap().len().xpect_eq(1);
@@ -2005,7 +2011,7 @@ pub(crate) mod thread_store_test {
 		);
 		let posts = vec![post(&ActorId::USER, thread.id(), &long), photo];
 		store
-			.store_thread(&thread, vec![Actor::user()], posts)
+			.store_thread(&thread, vec![ThreadActor::user()], posts)
 			.await
 			.unwrap();
 		let reads = || counted.calls(BlobOp::Get);
@@ -2019,19 +2025,19 @@ pub(crate) mod thread_store_test {
 	}
 
 	/// A store of `load` over memory, and `count` text posts by the user.
-	fn long_thread(load: usize) -> (ThreadStore, Actor) {
+	fn long_thread(load: usize) -> (ThreadStore, ThreadActor) {
 		let store = ThreadStore::new(
 			TableStore::new(InMemoryTableStore::new()),
 			fwd_path!("threads"),
 		)
 		.unwrap()
 		.with_load(load);
-		(store, Actor::user())
+		(store, ThreadActor::user())
 	}
 
 	/// `count` text posts by `actor` in `thread`, `post 0` first.
 	fn numbered(
-		actor: &Actor,
+		actor: &ThreadActor,
 		thread: ThreadId,
 		count: usize,
 	) -> Vec<LoadedPost> {
@@ -2217,7 +2223,7 @@ pub(crate) mod thread_store_test {
 				TableStore::new(faulty.clone()),
 				Thread::default(),
 				MountThreadStore::new(fwd_path!("threads")),
-				children![Actor::user()],
+				children![ThreadActor::user()],
 			))
 			.id();
 		app.world_mut()

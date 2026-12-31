@@ -409,7 +409,7 @@ mod test {
 		// a thread no behavior runs has no voice to turn on
 		let mut world = ThreadPlugin::world();
 		let idle = world
-			.spawn((Thread::default(), children![Actor::user()]))
+			.spawn((Thread::default(), children![ThreadActor::user()]))
 			.id();
 		activity(&mut world, idle).xpect_eq(VoiceActivity::Unavailable);
 	}
@@ -440,7 +440,7 @@ mod test {
 
 		let mut world = ThreadPlugin::world();
 		let idle = world
-			.spawn((Thread::default(), children![Actor::user()]))
+			.spawn((Thread::default(), children![ThreadActor::user()]))
 			.id();
 		ThreadRecords::reduce_now(&mut world);
 		VoiceState::set(&mut world, idle, true, None)

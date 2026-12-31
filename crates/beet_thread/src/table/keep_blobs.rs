@@ -61,7 +61,7 @@ pub(crate) fn release_bytes(
 			.filter(|(_, actor, _)| {
 				records
 					.actor(actor)
-					.is_ok_and(|actor| actor.kind() == ActorKind::Agent)
+					.is_ok_and(|actor| actor.kind() == ThreadActorKind::Agent)
 			})
 			.map(|(.., keep)| keep.map_or(usize::MAX, |keep| keep.count))
 			.max()
@@ -104,9 +104,9 @@ mod test {
 			ChildOf(root),
 			Thread::default(),
 			children![
-				Actor::new("Camera", ActorKind::User).unwrap(),
+				ThreadActor::new("Camera", ThreadActorKind::User).unwrap(),
 				(
-					Actor::new("Robot", ActorKind::Agent).unwrap(),
+					ThreadActor::new("Robot", ThreadActorKind::Agent).unwrap(),
 					MockPostStreamer::default(),
 					KeepBlobs::new(2),
 				),

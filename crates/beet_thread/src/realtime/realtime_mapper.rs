@@ -44,7 +44,8 @@ impl RealtimePriming {
 					if seed.is_some_and(|seed| view.post.id() <= seed)
 						&& matches!(
 							view.actor.kind(),
-							ActorKind::System | ActorKind::Developer
+							ThreadActorKind::System
+								| ThreadActorKind::Developer
 						) =>
 				{
 					instructions.push(documents.read(view.post));
@@ -135,7 +136,9 @@ impl RealtimePriming {
 			ModelPost::Post(view) => view,
 		};
 		let role = match view.actor.kind() {
-			ActorKind::System | ActorKind::Developer => RealtimeRole::System,
+			ThreadActorKind::System | ThreadActorKind::Developer => {
+				RealtimeRole::System
+			}
 			_ if view.actor_id() == agent => RealtimeRole::Assistant,
 			_ => RealtimeRole::User,
 		};
@@ -212,9 +215,9 @@ mod test {
 	fn records() -> (ThreadRecords, ThreadId, ActorId, ActorId) {
 		let thread = ThreadId::now();
 		let mut records = ThreadRecords::new();
-		let system = records.insert_actor(Actor::system());
-		let person = records.insert_actor(Actor::user());
-		let agent = records.insert_actor(Actor::agent());
+		let system = records.insert_actor(ThreadActor::system());
+		let person = records.insert_actor(ThreadActor::user());
+		let agent = records.insert_actor(ThreadActor::agent());
 		records.upsert_post(text(&system, thread, "be brief"));
 		records.set_seed(records.last_post().map(LoadedPost::id));
 		records.upsert_post(text(&person, thread, "hi"));

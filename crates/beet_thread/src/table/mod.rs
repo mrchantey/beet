@@ -11,8 +11,8 @@
 //!
 //! - **Thread.** A conversation: a folder of documents, its posts in the
 //!   order they were made ([`Thread`], its folder named by its [`ThreadId`]).
-//! - **Actor.** A participant, a person, an agent or the system, all on equal
-//!   footing ([`Actor`], its [`ActorKind`]). People and agents post, take
+//! - **ThreadActor.** A participant, a person, an agent or the system, all on equal
+//!   footing ([`ThreadActor`], its [`ThreadActorKind`]). People and agents post, take
 //!   turns, are interrupted, join and answer choices the same way, so actor
 //!   is the word for almost everything here; person or agent names only
 //!   what is truly one's alone, ie a person's typing and voice, an agent's
@@ -65,7 +65,7 @@
 //! | document | holds |
 //! | --- | --- |
 //! | `<thread>/index` | the [`Thread`], its name the title, and its [`Participants`] |
-//! | `<thread>/actors/<actor>` | an [`Actor`], its name the title |
+//! | `<thread>/actors/<actor>` | an [`ThreadActor`], its name the title |
 //! | `<thread>/posts/<post>` | a [`Post`], its content, its author and, where a model wrote it, its [`ResponseMeta`] |
 //!
 //! Every document names who it is by and what it is called in the

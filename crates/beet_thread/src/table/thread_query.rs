@@ -19,7 +19,7 @@ pub struct ThreadQuery<'w, 's> {
 	pub tool_choices: Query<'w, 's, &'static ToolChoice>,
 	pub tools: Query<'w, 's, (Entity, &'static ToolDefinition)>,
 	pub routers: Query<'w, 's, (), With<Router>>,
-	pub actors: Query<'w, 's, (), Or<(With<Actor>, With<ActorRef>)>>,
+	pub actors: Query<'w, 's, (), Or<(With<ThreadActor>, With<ActorRef>)>>,
 	pub path_partials: Query<'w, 's, &'static PathPartial>,
 	/// The [`RouteTool`] routes, whose definitions are read off the routes they
 	/// forward to.

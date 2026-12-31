@@ -78,8 +78,8 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(40, 12),
 			(Thread::default(), Sequence::new(), children![
-				(Actor::user(), children![PostText::new("hello")]),
-				(Actor::agent(), MockPostStreamer::default()),
+				(ThreadActor::user(), children![PostText::new("hello")]),
+				(ThreadActor::agent(), MockPostStreamer::default()),
 			]),
 		)
 		.await;
@@ -148,7 +148,7 @@ mod test {
 			.unwrap()
 			.actors()
 			.iter()
-			.find(|actor| actor.kind() == ActorKind::Agent)
+			.find(|actor| actor.kind() == ThreadActorKind::Agent)
 			.unwrap()
 			.id()
 			.clone()
@@ -184,15 +184,20 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(56, 24),
 			(Thread::default(), Sequence::new(), children![
-				(Actor::new("System", ActorKind::System).unwrap(), children![
-					PostText::new("you are a friendly robot")
-				],),
-				(Actor::new("Billy", ActorKind::User).unwrap(), children![
-					PostText::new("hello there robot")
-				],),
-				(Actor::new("BeepBot", ActorKind::Agent).unwrap(), children![
-					PostText::new("Beep boop! Greetings, human.")
-				],),
+				(
+					ThreadActor::new("System", ThreadActorKind::System)
+						.unwrap(),
+					children![PostText::new("you are a friendly robot")],
+				),
+				(
+					ThreadActor::new("Billy", ThreadActorKind::User).unwrap(),
+					children![PostText::new("hello there robot")],
+				),
+				(
+					ThreadActor::new("BeepBot", ThreadActorKind::Agent)
+						.unwrap(),
+					children![PostText::new("Beep boop! Greetings, human.")],
+				),
 			]),
 		)
 		.await;
@@ -213,10 +218,12 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(48, 16),
 			(Thread::default(), Sequence::new(), children![
-				(Actor::new("System", ActorKind::System).unwrap(), children![
-					PostText::new("be brief")
-				],),
-				(Actor::new("Agent", ActorKind::Agent).unwrap(),),
+				(
+					ThreadActor::new("System", ThreadActorKind::System)
+						.unwrap(),
+					children![PostText::new("be brief")],
+				),
+				(ThreadActor::new("Agent", ThreadActorKind::Agent).unwrap(),),
 			]),
 		)
 		.await;
@@ -242,10 +249,12 @@ mod test {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(48, 16),
 			(Thread::default(), Sequence::new(), children![
-				(Actor::new("System", ActorKind::System).unwrap(), children![
-					PostText::new("be brief")
-				],),
-				(Actor::new("Agent", ActorKind::Agent).unwrap(),),
+				(
+					ThreadActor::new("System", ThreadActorKind::System)
+						.unwrap(),
+					children![PostText::new("be brief")],
+				),
+				(ThreadActor::new("Agent", ThreadActorKind::Agent).unwrap(),),
 			]),
 		)
 		.await;
@@ -327,8 +336,8 @@ mod test {
 	/// exercises both.
 	fn user_then_agent() -> impl Bundle {
 		(Thread::default(), Sequence::new(), children![
-			(Actor::user(), UserInput),
-			(Actor::agent(), MockPostStreamer::default()),
+			(ThreadActor::user(), UserInput),
+			(ThreadActor::agent(), MockPostStreamer::default()),
 		])
 	}
 
@@ -400,7 +409,7 @@ mod test {
 				Thread::default(),
 				TableStore::new(InMemoryTableStore::new()),
 				MountThreadStore::new(fwd_path!("group_chat")),
-				children![Actor::user()],
+				children![ThreadActor::user()],
 			),
 		)
 		.await;
@@ -458,7 +467,7 @@ mod test {
 				Thread::default(),
 				TableStore::new(InMemoryTableStore::new()),
 				mount,
-				children![Actor::user()],
+				children![ThreadActor::user()],
 			),
 		)
 		.await;
@@ -476,7 +485,7 @@ mod test {
 			.collect();
 		ThreadStore::new(table, fwd_path!("threads"))
 			.unwrap()
-			.store_thread(&stored, vec![Actor::user()], posts)
+			.store_thread(&stored, vec![ThreadActor::user()], posts)
 			.await
 			.unwrap();
 		let clock = OwnClock::start();
@@ -653,7 +662,10 @@ mod test {
 	async fn draws_markdown_and_folds_tool_calls() {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(60, 30),
-			(Thread::default(), children![Actor::user(), Actor::agent()]),
+			(Thread::default(), children![
+				ThreadActor::user(),
+				ThreadActor::agent()
+			]),
 		)
 		.await;
 		drive_until(&mut app, surface, "Send");
@@ -719,7 +731,10 @@ mod test {
 	async fn a_click_answers_a_choice() {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(60, 20),
-			(Thread::default(), children![Actor::user(), Actor::agent()]),
+			(Thread::default(), children![
+				ThreadActor::user(),
+				ThreadActor::agent()
+			]),
 		)
 		.await;
 		drive_until(&mut app, surface, "Send");
@@ -759,7 +774,10 @@ mod test {
 	async fn the_composer_edits_and_deletes_its_own_posts() {
 		let (mut app, surface, thread) = serve_thread(
 			UVec2::new(48, 20),
-			(Thread::default(), children![Actor::user(), Actor::agent()]),
+			(Thread::default(), children![
+				ThreadActor::user(),
+				ThreadActor::agent()
+			]),
 		)
 		.await;
 		drive_until(&mut app, surface, "Send");
@@ -851,9 +869,11 @@ mod test {
 		(Thread::default(), Repeat::new(), children![(
 			Sequence::new(),
 			children![
-				(Actor::user(), UserInput, children![PostText::new("go")]),
+				(ThreadActor::user(), UserInput, children![PostText::new(
+					"go"
+				)]),
 				(
-					Actor::agent(),
+					ThreadActor::agent(),
 					MockPostStreamer::with_script([MockTurn::Hold(
 						"thinking".into()
 					)])

@@ -383,14 +383,16 @@ impl ThreadRecords {
 	/// agent's post ends after theirs. A model call that failed read what it
 	/// was given, so its person is told once and not asked for again.
 	pub fn unread_word(&self) -> Option<&LoadedPost> {
-		let is_of = |post: &LoadedPost, kind: ActorKind| {
+		let is_of = |post: &LoadedPost, kind: ThreadActorKind| {
 			self.actor(post.author())
 				.is_ok_and(|actor| actor.kind() == kind)
 		};
 		let read = self
 			.posts()
 			.iter()
-			.filter(|post| !post.is_log() && is_of(post, ActorKind::Agent))
+			.filter(|post| {
+				!post.is_log() && is_of(post, ThreadActorKind::Agent)
+			})
 			.filter_map(|post| match self.meta(post.id()) {
 				Some(meta) => meta.read,
 				// words no model call wrote, ie a seed or a turn cut short,
@@ -406,7 +408,7 @@ impl ThreadRecords {
 			.find(|post| {
 				post.is_word()
 					&& post.status() == PostStatus::Completed
-					&& is_of(post, ActorKind::User)
+					&& is_of(post, ThreadActorKind::User)
 			})
 			.map(|post| &**post)
 	}
@@ -502,7 +504,11 @@ mod test {
 	fn person(seed: Option<&str>, typing: bool) -> impl Bundle {
 		let seed = seed.map(String::from);
 		(
-			Actor::new_with_id(actor_id!("actor-1"), "Person", ActorKind::User),
+			ThreadActor::new_with_id(
+				actor_id!("actor-1"),
+				"Person",
+				ThreadActorKind::User,
+			),
 			OnSpawn::new(move |entity| {
 				if typing {
 					entity.insert(UserInput);
@@ -521,10 +527,10 @@ mod test {
 		script: impl IntoIterator<Item = MockTurn>,
 	) -> impl Bundle {
 		(
-			Actor::new_with_id(
+			ThreadActor::new_with_id(
 				ActorId::parse(id).unwrap(),
 				"Agent",
-				ActorKind::Agent,
+				ThreadActorKind::Agent,
 			),
 			MockPostStreamer::with_script(script).with_gate(gate.clone()),
 		)
