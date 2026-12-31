@@ -185,15 +185,17 @@ pub fn checkbox_base() -> Rule {
 		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 }
 
-/// Focused checkbox - primary-colored. The marker *is* the control on the
-/// terminal, so focus tints the glyph rather than a border.
-pub fn checkbox_focus() -> Rule {
-	Rule::new()
-		.with_selector(Selector::AllOf(vec![
-			Selector::class(CHECKBOX),
-			Selector::state(ElementState::Focused),
-		]))
-		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
+/// A focused checkbox or radio, a page's own `<input>` as much as a
+/// `<Checkbox>`. The marker *is* the control on the terminal, with no border to
+/// tint, so it is filled as a link is ([`focus_mark`](super::focus_mark)).
+pub fn checkbox_focus() -> [Rule; 2] {
+	super::focus_mark(Selector::AllOf(vec![
+		Selector::tag("input"),
+		Selector::AnyOf(vec![
+			Selector::attribute("type", Some("checkbox".into())),
+			Selector::attribute("type", Some("radio".into())),
+		]),
+	]))
 }
 
 /// Slider control. The browser's track and thumb are painted in the theme

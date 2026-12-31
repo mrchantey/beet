@@ -89,9 +89,12 @@ pub struct RenderTreeQuery<'w, 's> {
 impl RenderTreeQuery<'_, '_> {
 	/// Document metadata and scripting, never rendered by any target: a visual
 	/// one hides them with `display: none`, a text one skips them.
+	///
+	/// A `<noscript>` is none of them: it is what a reader running none of the
+	/// page's scripts is shown, ie one at a terminal, and a browser running
+	/// them hides it by itself.
 	pub const METADATA_TAGS: &'static [&'static str] = &[
-		"head", "script", "style", "template", "noscript", "meta", "link",
-		"title", "base",
+		"head", "script", "style", "template", "meta", "link", "title", "base",
 	];
 
 	/// Embedded resources and pictures: visual on the web, but no text, so a

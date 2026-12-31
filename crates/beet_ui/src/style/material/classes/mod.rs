@@ -227,12 +227,9 @@ fn page_bar_rules() -> Vec<Rule> {
 /// outrank.
 #[cfg(feature = "controls")]
 fn control_focus_rules() -> Vec<Rule> {
-	vec![
-		input_focus(),
-		checkbox_focus(),
-		slider_focus(),
-		select_focus(),
-	]
+	let mut rules = vec![input_focus(), slider_focus(), select_focus()];
+	rules.extend(checkbox_focus());
+	rules
 }
 
 /// The form controls'.
