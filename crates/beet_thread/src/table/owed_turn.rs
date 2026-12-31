@@ -13,22 +13,18 @@ pub struct OwedTurn(ActorId);
 
 impl ThreadRecords {
 	/// Close every tool call the thread's last runtime stopped without an
-	/// output, as no turn is open on a thread nothing runs: each is given one
-	/// saying it may or may not have run, and the permission it waited on is
-	/// refused. Answers who is owed their turn again: whoever has the last
-	/// word, where it is such a call, a tool's answer they never read or
-	/// anything a harness wrote mid-turn ([`ResponseMeta::mid_turn`]). A turn
-	/// cut short on purpose was closed, so it is not owed.
+	/// output, any it inherits among them, as no turn is open on a thread
+	/// nothing runs: each is given one saying why it has no answer, and the
+	/// permission it waited on is refused. Answers who is owed their turn
+	/// again: whoever has the last word, where it is such a call, a tool's
+	/// answer they never read or anything a harness wrote mid-turn
+	/// ([`ResponseMeta::mid_turn`]). A turn cut short on purpose was closed,
+	/// so it is not owed.
 	pub(crate) fn close_dangling(
 		&mut self,
 		thread: ThreadId,
 	) -> Option<OwedTurn> {
-		let answered = self
-			.posts()
-			.iter()
-			.filter(|post| post.is::<ToolOutput>())
-			.filter_map(|post| post.subject())
-			.collect::<HashSet<_>>();
+		let answered = self.answered_calls();
 		let owed = self
 			.last_word()
 			.filter(|post| {
@@ -40,39 +36,76 @@ impl ThreadRecords {
 					|| mid_turn.unwrap_or_else(|| post.is::<ToolOutput>())
 			})
 			.map(|post| OwedTurn(post.author().clone()));
-		let dangling = self
-			.posts()
-			.iter()
-			.filter(|post| {
-				post.thread() == thread && !answered.contains(&post.id())
-			})
-			.filter_map(|post| match AgentPost::new(post)? {
-				AgentPost::FunctionCall(call) => {
-					(post.author().clone(), call.into_owned()).xsome()
-				}
-				_ => None,
-			})
-			.collect::<Vec<_>>();
 		// a later word was said, so the output is not the last one
 		let status = match owed.is_some() {
 			true => PostStatus::Completed,
 			false => PostStatus::Interrupted,
 		};
-		for (actor, call) in dangling {
+		self.answer_dangling(thread, status, |_| true);
+		owed
+	}
+
+	/// Close every tool call the branch `thread` inherits that was yet to
+	/// answer where it left its parent, as [`close_dangling`] closes a stopped
+	/// one: its answer is the parent's, so without one of its own the branch
+	/// would send the call unanswered for good.
+	///
+	/// [`close_dangling`]: Self::close_dangling
+	pub(crate) fn close_inherited(&mut self, thread: ThreadId) {
+		self.answer_dangling(thread, PostStatus::Interrupted, |post| {
+			post.thread() != thread
+		});
+	}
+
+	/// Write in `thread` an output for each call `closes` that has none,
+	/// saying why, and refuse the permission it waited on.
+	fn answer_dangling(
+		&mut self,
+		thread: ThreadId,
+		status: PostStatus,
+		closes: impl Fn(&LoadedPost) -> bool,
+	) {
+		let answered = self.answered_calls();
+		let dangling = self
+			.posts()
+			.iter()
+			.filter(|post| closes(post) && !answered.contains(&post.id()))
+			.filter_map(|post| match AgentPost::new(post)? {
+				AgentPost::FunctionCall(call) => {
+					(post.author().clone(), post.thread(), call.into_owned())
+						.xsome()
+				}
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		for (actor, asked, call) in dangling {
+			let why = match asked == thread {
+				true => {
+					"the thread stopped before it answered, so it may or may not have run"
+				}
+				false => {
+					"this thread branched off before it answered, so its answer is not known here"
+				}
+			};
 			self.refuse_unanswered(&actor, thread, call.post());
 			self.upsert_post(AgentPost::new_function_call_output(
 				actor,
 				thread,
 				call.post(),
 				call.call_id().to_string(),
-				format!(
-					"Function call interrupted '{}': the thread stopped before it answered, so it may or may not have run",
-					call.name()
-				),
+				format!("Function call interrupted '{}': {why}", call.name()),
 				status,
 			));
 		}
-		owed
+	}
+
+	/// The calls these records hold an output of.
+	fn answered_calls(&self) -> HashSet<PostId> {
+		self.posts()
+			.iter()
+			.filter(|post| post.is::<ToolOutput>())
+			.filter_map(|post| post.subject())
+			.collect()
 	}
 
 	/// Whether the last word is `actor`'s, written in a turn yet to end.
@@ -177,6 +210,12 @@ mod test {
 			.await
 			.unwrap();
 
+		entered(table, default()).await
+	}
+
+	/// A window looping the owner's turn then the coach's, entered at
+	/// `entry` onto the threads `table` keeps.
+	async fn entered(table: TableStore, entry: ThreadEntry) -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
@@ -199,7 +238,7 @@ mod test {
 		let window = app.world().get::<Children>(root).unwrap()[0];
 		app.world_mut()
 			.run_async_local_then(async move |world: AsyncWorld| {
-				Thread::enter(world, window, default()).await
+				Thread::enter(world, window, entry).await
 			})
 			.await
 			.unwrap();
@@ -266,6 +305,86 @@ mod test {
 		// paid, so the owner's turn waits
 		carried_on(app.world(), window).xpect_eq(1);
 		app.world().get::<OwedTurn>(window).xpect_none();
+	}
+
+	/// A branch taken at a tool's call holds an answer of its own to it, as
+	/// it is made or, one stored without, as it is joined again, so no model
+	/// is sent the call alone. The answer its parent was given stays there.
+	#[beet_core::test]
+	async fn a_branch_answers_the_call_it_left_at() {
+		let coach = ThreadActor::new("Coach", ActorRole::Agent).unwrap();
+		let mut parent = Thread::new("Parent");
+		parent.set_mount(fwd_path!("threads"));
+		let call = AgentPost::new_function_call(
+			coach.id().clone(),
+			parent.id(),
+			"wait",
+			"c1",
+			"{}",
+			PostStatus::Completed,
+		);
+		let answer = AgentPost::new_function_call_output(
+			coach.id().clone(),
+			parent.id(),
+			call.id(),
+			"c1",
+			"waited",
+			PostStatus::Completed,
+		);
+		let point = parent.post_path(call.id()).unwrap();
+		let stored = Thread::new("Stored").with_branch_of(point.clone());
+		for (entry, is_stored) in [
+			(
+				ThreadEntryParams {
+					branch_of: Some(point),
+					..default()
+				},
+				false,
+			),
+			(
+				ThreadEntryParams {
+					thread: Some(stored.id()),
+					..default()
+				},
+				true,
+			),
+		] {
+			let table = TableStore::new(InMemoryTableStore::new());
+			let store =
+				ThreadStore::new(table.clone(), fwd_path!("threads")).unwrap();
+			store.try_create().await.unwrap();
+			let actors = || vec![coach.clone()];
+			let posts = vec![call.clone(), answer.clone()];
+			store.store_thread(&parent, actors(), posts).await.unwrap();
+			if is_stored {
+				store
+					.store_thread(&stored, actors(), Vec::new())
+					.await
+					.unwrap();
+			}
+			let (app, window) =
+				entered(table, ThreadEntry::new(default(), entry)).await;
+			let records = records(app.world(), window);
+			records
+				.model_posts(&records.shown(..), coach.id(), None)
+				.into_iter()
+				.filter_map(|item| item.post())
+				.map(|view| (view.post.content_label(), view.post.subject()))
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![
+					(call.content_label(), None),
+					(answer.content_label(), Some(call.id())),
+				]);
+			output(app.world(), window)
+				.0
+				.xpect_contains("branched off before it answered");
+			// a branch left at a call owes no turn until it is joined again
+			app.world()
+				.get::<OwedTurn>(window)
+				.is_some()
+				.xpect_eq(is_stored);
+			store.posts(parent.id()).await.unwrap().len().xpect_eq(2);
+		}
 	}
 
 	/// Where the owner spoke since, the call is closed as interrupted and
