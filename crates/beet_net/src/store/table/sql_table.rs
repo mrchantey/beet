@@ -108,19 +108,13 @@ impl SqlTable {
 	/// The `json_extract` of a dotted field path, each segment quoted.
 	fn field_expr(field: &str) -> Result<String> {
 		let path = field
-			.split(match field.contains('/') {
-				true => '/',
-				false => '.',
-			})
+			.split('.')
 			.map(|segment| {
 				if segment.is_empty()
 					|| segment.contains(['"', '\'', '\\'])
 					|| segment.chars().any(char::is_control)
 				{
 					bevybail!("invalid index field `{field}`");
-				}
-				if segment.parse::<usize>().is_ok() {
-					return format!("[{segment}]").xok();
 				}
 				format!(".\"{segment}\"").xok()
 			})
