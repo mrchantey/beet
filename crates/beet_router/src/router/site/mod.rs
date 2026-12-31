@@ -93,12 +93,12 @@ mod video_derivation;
 #[cfg(all(feature = "site", feature = "json", feature = "scene"))]
 mod visits;
 
+#[cfg(feature = "std")]
+pub use actor_page::*;
 #[cfg(feature = "vector")]
 pub use animated_svg_derivation::*;
 #[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
 pub use audio_mix_derivation::*;
-#[cfg(feature = "std")]
-pub use actor_page::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
 #[cfg(feature = "std")]

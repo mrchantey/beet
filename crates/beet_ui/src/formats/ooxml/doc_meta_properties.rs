@@ -238,8 +238,6 @@ mod test {
 		DocMeta::from_core_properties(written.as_bytes())
 			.unwrap()
 			.xpect_eq(meta);
-		DocMeta::default()
-			.core_properties(&default())
-			.xpect_none();
+		DocMeta::default().core_properties(&default()).xpect_none();
 	}
 }

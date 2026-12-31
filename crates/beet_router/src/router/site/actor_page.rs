@@ -42,31 +42,39 @@ pub fn ActorProfile(
 	pages: Query<&ScenePage>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
-	let profile = actors.get(cx.content()).ok().map(|(actor, meta, identity)| {
-		let actor = ListedActor {
-			path: pages
-				.get(cx.route())
-				.map(|page| page.document.clone())
-				.unwrap_or_default(),
-			actor: *actor,
-			meta: meta.cloned().unwrap_or_default(),
-			identity: identity.cloned(),
-		};
-		let name = actor.name().to_string();
-		let picture = actor.meta.image_url.as_ref().map(|src| {
-			rsx! { <img src={src.to_string()} alt={name.clone()}/> }
-		});
-		let account = actor.identity.as_ref().map(|identity| {
-			let href = format!("{}/profile/{}", FeedPost::WEB_APP, identity.did);
-			let handle = format!("@{}", identity.handle);
-			rsx! { <p><a href=href>{handle}</a></p> }
-		});
-		rsx! {
-			{picture}
-			<h1>{name}</h1>
-			{account}
-		}
-	});
+	let profile =
+		actors
+			.get(cx.content())
+			.ok()
+			.map(|(actor, meta, identity)| {
+				let actor = ListedActor {
+					path: pages
+						.get(cx.route())
+						.map(|page| page.document.clone())
+						.unwrap_or_default(),
+					actor: *actor,
+					meta: meta.cloned().unwrap_or_default(),
+					identity: identity.cloned(),
+				};
+				let name = actor.name().to_string();
+				let picture = actor.meta.image_url.as_ref().map(|src| {
+					rsx! { <img src={src.to_string()} alt={name.clone()}/> }
+				});
+				let account = actor.identity.as_ref().map(|identity| {
+					let href = format!(
+						"{}/profile/{}",
+						FeedPost::WEB_APP,
+						identity.did
+					);
+					let handle = format!("@{}", identity.handle);
+					rsx! { <p><a href=href>{handle}</a></p> }
+				});
+				rsx! {
+					{picture}
+					<h1>{name}</h1>
+					{account}
+				}
+			});
 	rsx! { {profile} }.xok()
 }
 
@@ -108,9 +116,10 @@ pub fn ActorDocuments(
 		.into_iter()
 		.filter(|entry| {
 			entry.route().is_browsable(is_prod)
-				&& entry.doc().zip(actor.as_ref()).is_some_and(
-					|(meta, actor)| meta.authors.contains(actor),
-				)
+				&& entry
+					.doc()
+					.zip(actor.as_ref())
+					.is_some_and(|(meta, actor)| meta.authors.contains(actor))
 		})
 		.collect::<Vec<_>>();
 	let documents = SortOrder::parse("created desc")?
@@ -264,7 +273,10 @@ mod test {
 	async fn refuses_a_missing_actor() {
 		let world = syndication_world(None);
 		let store = test_package::store(&[
-			("main.bsx", r#"<Router><RoutesFolder src="routes"/></Router>"#),
+			(
+				"main.bsx",
+				r#"<Router><RoutesFolder src="routes"/></Router>"#,
+			),
 			(
 				"routes/harvest.md",
 				"+++\nauthors = [\"actors/moved.md\"]\n+++\n\nA good year.",

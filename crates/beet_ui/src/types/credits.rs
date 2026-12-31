@@ -152,13 +152,13 @@ impl ActorQuery<'_, '_> {
 		)?
 		.xref()
 		.xmap(ListedActor::read)
-			.ok_or_else(|| {
-				bevyhow!(
-					"`{document}` describes nobody: an actor's document \
+		.ok_or_else(|| {
+			bevyhow!(
+				"`{document}` describes nobody: an actor's document \
 					 declares what they are, ie `[Actor]` with \
 					 `kind = \"person\"`"
-				)
-			})
+			)
+		})
 	}
 
 	/// Who `meta` credits, the metadata of a document of the package linked
