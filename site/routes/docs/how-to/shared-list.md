@@ -19,13 +19,20 @@ bugs/
   routes/index.bsx
 ```
 
+If the folder is in a git repository, first add these two lines to its `.gitignore`. Beet makes both folders: `.beet` holds what your files compile into, and `.records` what people write. Leave `.records` out if you want the list itself in your history.
+
+```text
+.beet/
+.records/
+```
+
 ## Say what is kept, and who may change it
 
 ```jsx
 <!-- main.bsx -->
 <RuntimeConfig title="Broken things" description="What is broken in this project"/>
 <Collection name="org.example.bug" owner="package" key="any" read="anyone" create="anyone" set="anyone">
-	<StringField name="title"/>
+	<StringField name="title" required/>
 	<BoolField name="done"/>
 </Collection>
 <CallOnReady {(CliServer, HttpServer{port:8080})}>
@@ -86,22 +93,35 @@ The page is a form, an empty list and a script of the browser's own, which asks 
 
 	function entry({ key, value }) {
 		const label = document.createElement('label');
-		label.style.flexDirection = 'row';
+		label.style = 'flex-direction: row; align-items: center; gap: 0.75rem; padding: 0.5rem 0';
 		const box = document.createElement('input');
 		box.type = 'checkbox';
 		box.checked = value.done;
-		box.onchange = () => show(() => change(key, 'set', { done: box.checked }));
+		box.onchange = () => show(() => change(key, 'set', { done: box.checked })
+			.catch((err) => { box.checked = value.done; throw err; }));
 		label.append(box, value.title);
 		return label;
 	}
+	// an answer holds a hundred entries at most, and a cursor to the next
+	async function entries(cursor) {
+		const page = await ask('listRecords', cursor ? { cursor } : {});
+		return page.cursor
+			? [...page.records, ...await entries(page.cursor)]
+			: page.records;
+	}
+	let shown;
 	async function show(work) {
 		try {
 			await work?.();
-			const { records } = await ask('listRecords');
-			list.replaceChildren(...records.map(entry));
+			const records = await entries();
+			// drawn again only once changed, so a box keeps the focus
+			if (shown !== JSON.stringify(records)) {
+				list.replaceChildren(...records.map(entry));
+				shown = JSON.stringify(records);
+			}
 			problem.textContent = '';
 		} catch (err) {
-			problem.textContent = err.message;
+			problem.textContent = `Not saved or not up to date: ${err.message}`;
 		}
 	}
 	add.onsubmit = (event) => {
@@ -117,7 +137,7 @@ The page is a form, an empty list and a script of the browser's own, which asks 
 </script>
 ```
 
-Each entry has a key, here the time it was made, and a change names the key and only the fields it changes, so two devices changing two entries never undo each other. The last line asks again every three seconds, which is how a change made on one device comes to show on the other. The answer holds a hundred entries at most, with a `cursor` to ask for the next by.
+Each entry has a key, here the time it was made, and a change names the key and only the fields it changes, so two devices changing two entries never undo each other. The last line asks again every three seconds, which is how a change made on one device comes to show on the other.
 
 ## Start it
 
@@ -127,7 +147,9 @@ beet --server=http
 
 A warning says that `org.example.bug` is under no account this package declares. It matters only once a package is published, so carry on.
 
-Open `http://127.0.0.1:8080` and add an entry. Stop the server, start it again and the entry is still there. It is in `.records/@root.json`, which you can read, copy and, while the server is stopped, edit.
+Open `http://127.0.0.1:8080` and add an entry. Stop the server, start it again and the entry is still there. It is in `.records/@root.json`, beside a row or two of beet's own, which you can read, copy and, while the server is stopped, edit.
+
+While you change the page, start it with `beet --server=http --watch` instead, or an edit shows only once you start it again.
 
 The same list can be read from a terminal, the server running or not:
 
@@ -143,20 +165,11 @@ A server answers its own machine alone until you say otherwise. Stop it, and sta
 beet --server=http --host=0.0.0.0
 ```
 
-Then open your machine's address on the phone, ie `http://192.168.1.20:8080`. `ip addr` on Linux and `ipconfig getifaddr en0` on a Mac say what the address is. If the phone waits and gets nothing, a firewall on your machine is the usual reason.
+The line saying it is listening ends with the address to open on the phone, ie `http://192.168.1.20:8080`. If the phone waits and gets nothing, a firewall on your machine is the usual reason.
 
-Everybody on that network can now read the list, add to it and change it, without a password, and what they send isn't encrypted. That suits a network at home and not one in a cafe. Your files stay yours: `.records` and `main.bsx` are never served. To let in only people you know, keep the list under an account or a group, write `members` in place of `anyone`, and give the page a way to [sign in](/docs/scenes). `signed-in` doesn't do it: anybody may make an account, so it lets in whoever does.
+Everybody on that network can now read the list, add to it and change it, without a password, and what they send isn't encrypted. That suits a network at home and not one in a cafe. Your files stay yours: `.records` and `main.bsx` are never served.
 
-## Keep it out of git
-
-If the folder is in a git repository, ignore the two folders beet makes:
-
-```text
-.beet/
-.records/
-```
-
-`.beet` holds what your files compile into, and `.records` what people wrote. Leave `.records` out of the `.gitignore` if you want the list itself in your history.
+There is no shared password to set. To let in only people you know, each needs an atproto account, ie the one they have on Bluesky. Keep the list under an account or a group, write `members` in place of `anyone`, and give the page a way to sign in: [Scenes](/docs/scenes#records) explains each, and it is a good deal more to set up than this page. `signed-in` doesn't do it: anybody may make an account, so it lets in whoever does.
 
 ## Where to go from here
 
