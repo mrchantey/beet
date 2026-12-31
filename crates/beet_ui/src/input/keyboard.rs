@@ -104,8 +104,8 @@ impl KeyBindings {
 
 /// The bindings every page with focus has: on the page root `Tab` and
 /// `Shift+Tab` step focus and `Escape` dismisses, and the focused element
-/// activates on [`PrimaryInput`], bound to `Enter` beside [`SecondaryInput`]
-/// on `Shift+Enter`.
+/// activates on [`PrimaryInput`], bound to `Enter`, and to `Space` on a control
+/// that is pressed, beside [`SecondaryInput`] on `Shift+Enter`.
 pub(super) fn install_key_bindings(app: &mut App) {
 	let world = app.world_mut();
 	KeyBindings::declare(
@@ -119,6 +119,7 @@ pub(super) fn install_key_bindings(app: &mut App) {
 			.with_value(Dismiss, ControlBinding::new("Escape")),
 	);
 	KeyBindings::insert_rule(world, PrimaryInput::activates_focused());
+	KeyBindings::insert_rule(world, PrimaryInput::pressed_by_space());
 }
 
 /// The text controls focused on each surface, whose typing keys are their own.
@@ -519,6 +520,7 @@ mod test {
 		let key_code = match &key {
 			Key::Tab => KeyCode::Tab,
 			Key::Enter => KeyCode::Enter,
+			Key::Space => KeyCode::Space,
 			Key::Shift => KeyCode::ShiftLeft,
 			_ => KeyCode::KeyA,
 		};
@@ -952,6 +954,45 @@ mod test {
 			core::mem::take(&mut app.world_mut().resource_mut::<Activated>().0);
 		activated.contains(&first).xpect_true();
 		activated.contains(&second).xpect_false();
+	}
+
+	/// `Space` presses a focused button or box, as in a browser, and never
+	/// follows a link.
+	#[beet_core::test]
+	fn space_presses_what_is_pressed() {
+		#[derive(Resource, Default)]
+		struct Activated(Vec<Entity>);
+		let mut app = app();
+		app.init_resource::<Activated>().add_observer(
+			|ev: On<PointerUp>, mut activated: ResMut<Activated>| {
+				activated.0.push(ev.event_target());
+			},
+		);
+		let button = app.world_mut().spawn(Element::new("button")).id();
+		let checkbox = app
+			.world_mut()
+			.spawn((
+				Element::new("input"),
+				Attribute::bundle("type", "checkbox"),
+			))
+			.id();
+		let link = app.world_mut().spawn(Element::new("a")).id();
+		let window = app.world_mut().spawn(Keyboard).id();
+		app.world_mut()
+			.spawn(SurfaceRef(window))
+			.add_children(&[button, checkbox, link]);
+		app.update();
+
+		for entity in [button, checkbox, link] {
+			type_keys(&mut app, window, [Key::Tab]);
+			is_focused(&app, entity).xpect_true();
+			type_keys(&mut app, window, [Key::Space]);
+		}
+		let activated =
+			core::mem::take(&mut app.world_mut().resource_mut::<Activated>().0);
+		activated.contains(&button).xpect_true();
+		activated.contains(&checkbox).xpect_true();
+		activated.contains(&link).xpect_false();
 	}
 
 	/// `Shift+Enter` activates the element aliasing [`SecondaryInput`]
