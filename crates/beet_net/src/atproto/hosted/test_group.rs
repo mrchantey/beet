@@ -634,6 +634,66 @@ mod test {
 		garden.put_record(&release, note()).await.unwrap_err();
 	}
 
+	/// Nobody lets anybody in beyond what their roles give: a plain member,
+	/// and a stranger forced to act as the group, are each refused the role
+	/// they cannot give, and the newcomer waiting to join is let in only once
+	/// an admin does it.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_member_without_the_role_admits_nobody() {
+		let host = garden().await;
+		let admin = GroupRoster::new(account(&host, &group()).await);
+		// ada, the admin, lets bob in as a plain member
+		admin.admit(&bob(), vec![RoleId::MEMBER]).await.unwrap();
+		// a newcomer asks to join, so a request waits for whoever may admit
+		let cat = Did::parse("did:plc:dddddddddddddddddddddddd").unwrap();
+		host.add_account(&cat).await;
+		host.set_join_policy(&group(), JoinPolicy::Approval)
+			.await
+			.unwrap();
+		person(&host, &cat)
+			.await
+			.join(&group(), Some("let me in"))
+			.await
+			.unwrap()
+			.xpect_eq(JoinOutcome::Waiting);
+
+		// bob, a member, acts as the group no further than his role: the host
+		// refuses the membership write his roles do not reach
+		host.approve_as(&group(), &bob());
+		GroupRoster::new(account(&host, &group()).await)
+			.admit(&cat, vec![RoleId::MEMBER])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("your roles in the group don't allow this");
+
+		// a stranger, forced to act as the group, holds no role at all and is
+		// refused as well
+		host.approve_as(&group(), &cat);
+		GroupRoster::new(account(&host, &group()).await)
+			.admit(&cat, vec![RoleId::MEMBER])
+			.await
+			.unwrap_err();
+
+		// cat waited throughout, in nobody's roster as a member
+		admin
+			.list()
+			.await
+			.unwrap()
+			.iter()
+			.any(|member| member.did == cat)
+			.xpect_false();
+		// only the admin lets the newcomer in, and now they are on the roster
+		admin.admit(&cat, vec![RoleId::MEMBER]).await.unwrap();
+		admin
+			.list()
+			.await
+			.unwrap()
+			.iter()
+			.any(|member| member.did == cat)
+			.xpect_true();
+	}
+
 	/// An app is let act as the group only by what the member's roles hold
 	/// any of as they let it in, and told so.
 	#[beet_core::test]
