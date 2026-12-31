@@ -164,7 +164,7 @@ impl HeldVerbs {
 }
 
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
-mod test {
+pub(super) mod test {
 	use crate::instance::RecordRows;
 	use crate::instance::inline_record::test::*;
 	use beet_core::prelude::*;
@@ -172,7 +172,7 @@ mod test {
 
 	/// A chat, its messages listed each with its author's controls, and the
 	/// user's own drafts.
-	const ENTRY: &str = r#"<main>
+	pub(in crate::instance) const ENTRY: &str = r#"<main>
 	<Collection name="org.beet.beetmania.message" owner="package" key="tid"
 		read="anyone" create="signed-in" delete="author, role:moderator" set="author">
 		<StringField name="text"/>
@@ -193,7 +193,7 @@ mod test {
 	fn bob() -> Did { Did::parse("did:web:bob.example").unwrap() }
 
 	/// The package's records, its server answering one message of ada's and
-	/// that its user is `member`.
+	/// that its user is `member`, and refusing every change.
 	fn origin(member: Option<MemberAccess>) -> OriginRecords {
 		OriginRecords::new(RecordsClient::new("records:test", move |request| {
 			let message = StoredRecord {
@@ -202,8 +202,23 @@ mod test {
 				author: Some(ada()),
 				labels: Vec::new(),
 			};
-			let is_list = request.url().path().last().map(SmolStr::as_str)
-				== Some(RecordsClient::LIST_RECORDS.as_str());
+			let method = request.url().path().last().map(SmolStr::as_str);
+			if method == Some(RecordsClient::CHANGE_RECORD.as_str()) {
+				let refusal = RecordsClient::refusal(&GrantRefusal {
+					collection: nsid!("org.beet.beetmania.message"),
+					key: message.key,
+					verb: RecordVerb::Set,
+					field: None,
+					caller: Caller::Anonymous,
+					kind: GrantRefusalKind::NotHeld {
+						holders: vec![Grantee::Author],
+					},
+				});
+				return Box::pin(async move { refusal });
+			}
+			let is_held =
+				request.get_param("rkey") == Some(message.key.as_str());
+			let is_list = method == Some(RecordsClient::LIST_RECORDS.as_str());
 			let member = member.clone();
 			let answer = match is_list {
 				true => Response::with_json(&RecordsPage {
@@ -212,7 +227,7 @@ mod test {
 					member,
 				}),
 				false => Response::with_json(&RecordReply {
-					record: Some(message),
+					record: is_held.then_some(message),
 					member,
 				}),
 			};
@@ -222,7 +237,10 @@ mod test {
 
 	/// The page `entry` is as a visitor's runtime shows it, its user
 	/// `member`.
-	async fn visit(entry: &str, member: Option<MemberAccess>) -> World {
+	pub(in crate::instance) async fn visit(
+		entry: &str,
+		member: Option<MemberAccess>,
+	) -> World {
 		let mut world =
 			unsettled_with(&[("main.bsx", entry)], (), move |world| {
 				world.spawn(RecordsRoute);

@@ -1,8 +1,9 @@
 //! Agnostic reactive chat UI for a [`ThreadRecords`](crate::prelude::ThreadRecords), built on `beet_ui`.
 //!
 //! [`ThreadView`] renders a window's records as a scroll container holding one
-//! row entity a loaded post, each row its own [`Record`] its fields bind to
-//! through a [`FieldRef`]. The view draws only what changed since it last
+//! row entity a drawn post, each row its own [`Record`] its fields bind to
+//! through a [`FieldRef`], those about the screen alone on a surface beet lays
+//! out. The view draws only what changed since it last
 //! looked ([`ThreadRecords::changed_since`](crate::prelude::ThreadRecords::changed_since)),
 //! so an appended post spawns one row and a growing in-progress body writes
 //! that row's document alone, however long the thread. A message is drawn as
@@ -39,6 +40,7 @@ mod thread_tabs;
 pub use thread_tabs::*;
 mod thread_ref;
 pub use thread_ref::*;
+mod row_places;
 mod thread_view;
 pub use thread_view::*;
 mod voice_controls;
@@ -49,6 +51,7 @@ mod voice_surface;
 
 use beet_core::prelude::*;
 use beet_router::prelude::*;
+use beet_ui::prelude::SurfaceReflowSet;
 use thread_wire::*;
 
 /// Registers the views' row drawing, their scroll and the reactive UI
@@ -72,6 +75,7 @@ impl Plugin for ThreadUiPlugin {
 			.add_observer(input::show_answer)
 			.add_observer(thread_ask::answer_ask)
 			.add_observer(read_older_answered)
+			.add_observer(draw_whole)
 			.add_observer(input::stop_on_dismiss);
 		// a tab's thread, over the channel to its server
 		app.install_types::<ClientIoPlugin>()
@@ -103,6 +107,11 @@ impl Plugin for ThreadUiPlugin {
 			(sync_thread_rows, follow_thread_scroll, read_older_on_scroll)
 				.chain(),
 		)
-		.add_systems(Update, voice_controls::sync_voice_controls);
+		.add_systems(Update, voice_controls::sync_voice_controls)
+		// where the rows were laid out, before anything clamps or paints them
+		.add_systems(
+			PostParseTree,
+			settle_thread_rows.in_set(SurfaceReflowSet),
+		);
 	}
 }

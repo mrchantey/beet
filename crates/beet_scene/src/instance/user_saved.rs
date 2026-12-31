@@ -1,4 +1,5 @@
-//! [`UserSaved`]: what a user saved landed where their runtime keeps it.
+//! [`UserSaved`]: what a user saved landed where their runtime keeps it, and
+//! [`UserSaveFailed`], that it did not.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -30,5 +31,95 @@ impl UserSaved {
 				});
 			})
 			.await;
+	}
+}
+
+/// What `entity`'s user made was not saved, which a page tells them: a change
+/// of a record, a new one or a removal its layer refused, or could not be
+/// reached for. What they made stays where they made it.
+#[derive(Debug, Clone, Event)]
+pub struct UserSaveFailed {
+	/// The entity that saved, on the surface it was saved from.
+	pub entity: Entity,
+	/// Why, ie a [`GrantRefusal`] or a [`RemovedMeanwhile`]
+	/// ([`CloneError::find`]).
+	pub error: CloneError,
+}
+
+impl UserSaveFailed {
+	/// Say `entity`'s save failed as `error`, and hand `error` to the world's
+	/// error handler as any other.
+	pub(crate) fn raise(world: &mut World, entity: Entity, error: BevyError) {
+		let error = CloneError::new(error);
+		world.trigger(Self {
+			entity,
+			error: error.clone(),
+		});
+		world.handle_command_error::<Self>(error.into());
+	}
+
+	/// `save`, its failure raised as one of `entity`'s user's.
+	pub(crate) async fn raising(
+		entity: &AsyncEntity,
+		save: impl Future<Output = Result>,
+	) -> Result {
+		if let Err(error) = save.await {
+			let id = entity.id();
+			entity
+				.world()
+				.with(move |world: &mut World| Self::raise(world, id, error))
+				.await;
+		}
+		OK
+	}
+}
+
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
+mod test {
+	use super::super::held_verb::test::*;
+	use super::super::inline_record::test::*;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A change, a new record and a removal the server refuses are each told
+	/// as the refusal, what was typed still shown.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn tells_each_refusal() {
+		let mut world = visit(ENTRY, None).await;
+		let refused = Store::<Vec<bool>>::default();
+		world.add_observer(move |ev: On<UserSaveFailed>| {
+			refused.push(CloneError::find::<GrantRefusal>(&ev.error).is_some());
+		});
+		let list = world.query_once::<(Entity, &RecordRows)>()[0].0;
+		let row = world.query_once::<(Entity, &RecordRow)>()[0].0;
+
+		world
+			.get_mut::<Record>(row)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("text")], "hello")
+			.unwrap();
+		settle(&mut world).await;
+		refused.get().xpect_eq(vec![true]);
+		world.get::<Record>(row).unwrap().value["text"]
+			.clone()
+			.xpect_eq(Value::str("hello"));
+
+		world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection: nsid!("org.beet.beetmania.message"),
+			value: value!({ "text": "hey" }),
+			key: None,
+		});
+		settle(&mut world).await;
+		refused.get().xpect_eq(vec![true; 2]);
+
+		world
+			.entity_mut(row)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut world).await;
+		refused.get().xpect_eq(vec![true; 3]);
+		world.query_once::<&RecordRow>().len().xpect_eq(1);
+		RaisedErrors::take().len().xpect_eq(3);
 	}
 }

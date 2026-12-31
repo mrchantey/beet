@@ -1,14 +1,23 @@
 //! The reactive transcript widget: a window's [`ThreadRecords`] rendered as a
-//! scrollable list of posts, one row entity a loaded post, each its own
+//! scrollable list of posts, one row entity a drawn post, each its own
 //! [`Record`].
 
+use super::row_places::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 // `ScrollPosition` is beet_ui's renderer-agnostic type; pin it explicitly so it wins
 // over bevy's same-named ui type (reached via `beet_core::prelude` under
 // `bevy_default`). The rest of beet_ui's prelude arrives via `crate::prelude`.
+use beet_ui::prelude::Focus;
+use beet_ui::prelude::InlineTokens;
+use beet_ui::prelude::LayoutAxis;
+use beet_ui::prelude::LayoutRect;
+use beet_ui::prelude::LengthRole;
+use beet_ui::prelude::RenderOnce;
 use beet_ui::prelude::RenderTreeQuery;
 use beet_ui::prelude::ScrollPosition;
+use beet_ui::prelude::SurfaceContexts;
+use beet_ui::prelude::SurfaceQuery;
 // styling for the transcript: an `inline_class!` per role keeps the rule colocated
 // with the widget.
 use beet_ui::prelude::Declaration;
@@ -16,13 +25,14 @@ use beet_ui::prelude::inline_class;
 use beet_ui::prelude::material::colors;
 use beet_ui::prelude::style;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 // ═══════════════════════════════════════════════════════════════════════
 // ThreadView: the reactive chat widget
 // ═══════════════════════════════════════════════════════════════════════
 
 /// A reactive view of a window, rendering its [`ThreadRecords`] as a scrollable
-/// list of posts: one row entity a loaded post, in [`PostId`] order, each
+/// list of posts: one row entity a drawn post, in [`PostId`] order, each
 /// carrying its own [`Record`] `{author, kind, status, text}` that the row's
 /// fields bind to by ancestry. A change writes the documents of the posts that
 /// changed and nothing else ([`ThreadRecords::changed_since`]), so streaming a
@@ -31,6 +41,13 @@ use std::collections::BTreeMap;
 ///
 /// Scrolled near its oldest row, the view reads the window's older posts
 /// ([`ThreadStore::read_older`]), keeping the reader's place.
+///
+/// On a surface beet lays out, a terminal's or a window's, only the rows about
+/// the screen are drawn, a space as tall standing for the rest, so a frame costs
+/// the same however many posts are loaded. A row the user left focus in, or
+/// opened, stays drawn. Anywhere else every loaded post is: a browser finds and
+/// selects text only in a page that holds it, and a page rendered once is read
+/// whole ([`RenderOnce`]).
 ///
 /// Host-agnostic content, not a host: spawn it under any render surface (a
 /// charcell terminal host, a web page) and bind it to its window with an
@@ -90,8 +107,8 @@ impl ThreadView {
 	}
 }
 
-/// A [`ThreadView`]'s rows: the row entity of each loaded post, and the
-/// window and revision of its records the view last drew.
+/// A [`ThreadView`]'s rows: the row entity of each drawn post, where the rest
+/// would be, and the window and revision of its records the view last drew.
 #[derive(Debug, Default, Component)]
 pub struct ThreadRows {
 	/// The window drawn and the thread it was on, so a view bound to another
@@ -100,10 +117,32 @@ pub struct ThreadRows {
 	window: Option<(Entity, ThreadId)>,
 	/// The revision of the window's records last drawn.
 	read: Revision,
-	/// The row entity of each loaded post.
+	/// The row entity of each drawn post.
 	rows: BTreeMap<PostId, Entity>,
 	/// The controls of each row that carries them ([`RowControls`]).
 	controls: BTreeMap<PostId, Entity>,
+	/// Where each loaded post's row is, drawn or not.
+	places: RowPlaces,
+	/// The spaces standing for rows not drawn.
+	spaces: Vec<RowSpace>,
+	/// The screen the rows were chosen for, `None` where every row is drawn.
+	screen: Option<RowScreen>,
+	/// The row at the top of the reader's screen and where it was before the
+	/// rows about it changed, to be held there once they are laid out.
+	held: Option<(PostId, i32)>,
+	/// Whether the rows drawn are yet to be laid out.
+	unsettled: bool,
+	/// Whether the rows were laid out elsewhere than they were chosen by.
+	is_stale: bool,
+}
+
+/// An element standing for the rows between two drawn ones.
+#[derive(Debug, Clone, Copy)]
+struct RowSpace {
+	entity: Entity,
+	height: u32,
+	/// The post whose row follows it, `None` for the last.
+	before: Option<PostId>,
 }
 
 impl ThreadRows {
@@ -143,13 +182,16 @@ fn transcript_style() -> OnSpawn {
 		),
 		(style::properties::FlexGrowProp, 1_f32),
 		(style::properties::OverflowYProp, style::Overflow::Auto),
-		(style::properties::RowGapProp, style::Length::Rem(1.)),
+		(style::properties::RowGapProp, ROW_GAP),
 		(
 			style::properties::Padding,
 			style::Spacing::all(style::Length::Rem(1.))
 		),
 	]
 }
+
+/// The space between two rows.
+const ROW_GAP: style::Length = style::Length::Rem(1.);
 
 /// Marks a [`ThreadView`]'s transcript container, and carries the follow state
 /// `follow_thread_scroll` uses to keep the latest post in view and a scrolled
@@ -183,6 +225,25 @@ impl Default for ThreadScroll {
 			last_max: 0,
 			last_scroller: None,
 		}
+	}
+}
+
+impl ThreadScroll {
+	/// Whether the reader scrolled `scroller` off the tail of a transcript it
+	/// was following. Growing content leaves an offset where it was, at the end
+	/// of the extent last seen, so one short of that extent is the reader's
+	/// doing, as long as it is of the container it was seen on.
+	fn left_tail(
+		&self,
+		scroller: Entity,
+		scroll: &ScrollPosition,
+		newest_first: bool,
+	) -> bool {
+		self.last_scroller == Some(scroller)
+			&& match newest_first {
+				false => scroll.offset.y < scroll.max.y.min(self.last_max),
+				true => scroll.offset.y > 0,
+			}
 	}
 }
 
@@ -446,7 +507,19 @@ pub(crate) fn sync_thread_rows(
 	views: Query<Entity, With<ThreadView>>,
 ) {
 	for view in views.iter() {
-		draw.draw(view);
+		draw.draw(view, false);
+	}
+}
+
+/// Observer: draw every row of the views in a tree about to be rendered once,
+/// ie an http `GET` of a page a terminal is showing.
+pub(crate) fn draw_whole(
+	ev: On<RenderOnce>,
+	mut draw: ThreadRowsDraw,
+	tree: RenderTreeQuery,
+) {
+	for entity in tree.iter_descendants_inclusive(ev.entity) {
+		draw.draw(entity, true);
 	}
 }
 
@@ -460,7 +533,7 @@ impl ThreadView {
 				for item in
 					items.get(window).into_iter().flat_map(|items| items.iter())
 				{
-					draw.draw(item);
+					draw.draw(item, false);
 				}
 			},
 		);
@@ -481,56 +554,71 @@ pub(crate) struct ThreadRowsDraw<'w, 's> {
 			&'static ThreadView,
 			&'static ThreadRef,
 			&'static mut ThreadRows,
-			Option<&'static mut ThreadScroll>,
+			&'static mut ThreadScroll,
 		),
 	>,
 	documents: Query<'w, 's, &'static mut Record, With<ThreadRow>>,
+	screens: RowScreens<'w, 's>,
+	kept: KeptRows<'w, 's>,
 }
 
 impl ThreadRowsDraw<'_, '_> {
 	/// Draw what changed in the window of `view`, if it is a view, since it
-	/// last looked: a changed post's row has its [`Record`] written from
-	/// the post as shown, a new post gets a row in [`PostId`] order, and
-	/// nothing else is touched; a [`PostEdited`] or [`PostDeleted`] gets none, the
-	/// post it names showing the change, nor does reasoning its provider
-	/// kept the words of. A row the view's composer may
-	/// change carries its controls while it may. A view bound to another
-	/// window draws it afresh.
-	fn draw(&mut self, view: Entity) {
-		let Self {
-			commands,
-			windows,
-			composers,
-			views,
-			documents,
-		} = self;
-		let Ok((thread_view, thread_ref, mut rows, mut thread_scroll)) =
-			views.get_mut(view)
+	/// last looked, and the rows its scroll brought near the screen, or every
+	/// row where `whole`: a changed post's row has its [`Record`] written
+	/// from the post as shown, a post now near the screen gets a row in
+	/// [`PostId`] order, one long off it gives its up, and nothing else is
+	/// touched. A view bound to another window draws it afresh.
+	fn draw(&mut self, view: Entity, whole: bool) {
+		let Ok((thread_view, thread_ref, rows, thread_scroll)) =
+			self.views.get(view)
 		else {
 			return;
 		};
 		let window = thread_ref.thread();
-		let Ok((thread, records)) = windows.get(window) else {
+		let Ok((thread, records)) = self.windows.get(window) else {
 			return;
 		};
-		if rows.window != Some((window, thread.id())) {
-			for row in core::mem::take(&mut rows.rows).into_values() {
-				commands.entity(row).despawn();
-			}
-			rows.controls.clear();
-			rows.window = Some((window, thread.id()));
-			rows.read = Revision::default();
-		}
-		if rows.read == records.revision() {
+		let newest_first = thread_view.newest_first;
+		let screen = match whole {
+			true => None,
+			false => self.screens.of(view, newest_first, thread_scroll),
+		};
+		let is_other = rows.window != Some((window, thread.id()));
+		if !is_other
+			&& !rows.is_stale
+			&& rows.read == records.revision()
+			&& rows.screen == screen
+		{
 			return;
 		}
+		let Ok((_, _, mut rows, mut thread_scroll)) = self.views.get_mut(view)
+		else {
+			return;
+		};
+		let rows = &mut *rows;
+		let commands = &mut self.commands;
+		if is_other {
+			rows.clear(commands);
+			rows.window = Some((window, thread.id()));
+		}
+		let was = core::mem::replace(&mut rows.screen, screen);
 		let since = core::mem::replace(&mut rows.read, records.revision());
+		rows.is_stale = false;
+		// the row at the top of the reader's screen before anything changes
+		// about it
+		rows.held = rows
+			.held
+			.or_else(|| rows.places.topmost(was.and(screen.as_ref())?));
+
 		// the actor whose posts carry controls, its composer's
-		let editor = composers
+		let editor = self
+			.composers
 			.of(view, window)
 			.and_then(|form| records.author(form.actor.as_ref()).ok());
-		let mut spawned = Vec::new();
-		let mut controlled = Vec::new();
+		let content = |post: PostId| {
+			RowContent::of(records, thread.id(), post, editor.as_ref())
+		};
 		// an answer changes the row of the choice it answers
 		let changed = records
 			.changed_since(since)
@@ -542,117 +630,450 @@ impl ThreadRowsDraw<'_, '_> {
 					.and_then(LoadedPost::subject);
 				[Some(id), choice].into_iter().flatten()
 			})
-			.collect::<std::collections::BTreeSet<_>>();
-		for id in changed {
-			let Some(post) = records.authored(id) else {
+			.collect::<BTreeSet<_>>();
+		for (id, content) in changed
+			.into_iter()
+			.filter_map(|id| Some((id, content(id)?)))
+		{
+			// a drawn row keeps its height until it is laid out again
+			let height = rows
+				.row(id)
+				.and_then(|_| rows.places.height(id))
+				.or_else(|| Some(content.estimate(screen.as_ref()?)))
+				.unwrap_or_default();
+			rows.places.insert(id, RowPlace {
+				height,
+				may_focus: content.may_focus(),
+			});
+			let Some(row) = rows.row(id) else {
 				continue;
 			};
-			if (post.is::<PostEdited>() || post.is::<PostDeleted>())
-				|| post.is_untold()
+			let document = content.document();
+			if let Ok(mut existing) = self.documents.get_mut(row)
+				&& existing.set_if_neq(document.clone())
+				&& content.shape == RowShape::Prose
 			{
-				continue;
+				commands.queue(move |world: &mut World| {
+					let text = record_field(&document, "text");
+					Prose::set_beneath(world, row, text);
+				});
 			}
-			let shown = records.shown(id..=id);
-			let shown = AuthoredPost::new(&shown[0], post.actor);
-			let controls = editor.as_ref().and_then(|editor| {
-				match post.post.content::<Choice>() {
-					Some(choice) => records
-						.chosen(id)
-						.is_none()
-						.then_some(RowControls::Choose(choice.options)),
-					None => post
-						.check_change(editor, thread.id())
-						.is_ok()
-						.then_some(RowControls::Change {
-							edit: post.is::<PostText>(),
-						}),
+			rows.set_controls(id, row, content.controls, commands);
+		}
+		// a height is of the width it was laid out in
+		if let Some(screen) = &screen
+			&& was.map(|was| was.width) != Some(screen.width)
+		{
+			for id in rows.places.posts().collect::<Vec<_>>() {
+				if let Some(content) = content(id) {
+					rows.places.measure(id, content.estimate(screen));
 				}
-			});
-			let offered = matches!(controls, Some(RowControls::Choose(_)));
-			let document = row_document(records, &shown, offered);
-			controlled.push((id, controls));
-			match rows.rows.get(&id).copied() {
-				Some(row) => {
-					let Ok(mut existing) = documents.get_mut(row) else {
-						continue;
-					};
-					if existing.set_if_neq(document.clone())
-						&& RowShape::of(post.post) == RowShape::Prose
-					{
-						commands.queue(move |world: &mut World| {
-							let text = record_field(&document, "text");
-							Prose::set_beneath(world, row, text);
-						});
-					}
-				}
-				None => spawned.push((id, document, RowShape::of(post.post))),
 			}
 		}
-		// a row landing above one already drawn shifts what a scrolled
-		// reader sees: an older one oldest first, a newer one newest first
-		let newest_first = thread_view.newest_first;
-		let lands_above = |id: PostId| match newest_first {
-			false => {
-				rows.rows.keys().next_back().is_some_and(|last| id < *last)
+
+		// the rows about the screen, wherever the one held at its top is now
+		let drawn = match &screen {
+			Some(screen) => {
+				let moved = rows.held.and_then(|(post, was)| {
+					Some(rows.places.start(screen, post)? - was)
+				});
+				let screen = RowScreen {
+					offset: screen
+						.offset
+						.map(|offset| offset + moved.unwrap_or_default()),
+					..*screen
+				};
+				let mut drawn =
+					rows.places.near(&screen, |post| rows.row(post).is_some());
+				drawn.extend(
+					rows.rows
+						.iter()
+						.filter(|(_, row)| self.kept.contains(**row))
+						.map(|(post, _)| *post),
+				);
+				drawn
 			}
-			true => rows.rows.keys().next().is_some_and(|first| id > *first),
+			None => {
+				rows.held = None;
+				// every row drawn and none new, as each token of a reply
+				if was.is_none() && rows.places.len() == rows.rows.len() {
+					return;
+				}
+				rows.places.posts().collect()
+			}
 		};
-		if spawned.iter().any(|(id, ..)| lands_above(*id))
-			&& let Some(thread_scroll) = thread_scroll.as_mut()
+		let items = rows.places.items(
+			screen.map(|screen| screen.gap).unwrap_or_default(),
+			newest_first,
+			&drawn,
+		);
+		// a row landing above one already drawn shifts what a scrolled reader
+		// sees, which a view drawing every row moves them by once it knows how
+		// far
+		let has_row = |item: &RowItem| match item {
+			RowItem::Row(post) => rows.row(*post).is_some(),
+			RowItem::Space(_) => false,
+		};
+		if screen.is_none()
+			&& was.is_none()
+			&& items
+				.iter()
+				.skip_while(|item| has_row(item))
+				.any(|item| has_row(item))
 		{
 			thread_scroll.keep_place = FOLLOW_FRAMES;
 		}
-		// each row's successor is placed first: the newer row oldest first,
-		// the older row newest first
-		match newest_first {
-			false => spawned.sort_by_key(|(id, ..)| core::cmp::Reverse(*id)),
-			true => spawned.sort_by_key(|(id, ..)| *id),
+		rows.unsettled = screen.is_some();
+		rows.leave(&drawn, commands);
+		rows.place(view, items, screen.as_ref(), content, commands);
+	}
+}
+
+impl ThreadRows {
+	/// Despawn every row, drawing nothing of the window they were of.
+	fn clear(&mut self, commands: &mut Commands) {
+		let Self { rows, spaces, .. } = core::mem::take(self);
+		for entity in rows
+			.into_values()
+			.chain(spaces.into_iter().map(|space| space.entity))
+		{
+			commands.entity(entity).despawn();
 		}
-		for (id, document, shape) in spawned {
-			let next = match newest_first {
-				false => rows
-					.rows
-					.range((
-						core::ops::Bound::Excluded(id),
-						core::ops::Bound::Unbounded,
-					))
-					.next(),
-				true => rows.rows.range(..id).next_back(),
-			}
-			.map(|(_, row)| *row);
-			let row = commands
-				.spawn((ThreadRow(id), post_row(&document, shape), document))
-				.id();
-			rows.rows.insert(id, row);
-			commands.queue(move |world: &mut World| {
-				place_row(world, view, row, next);
+	}
+
+	/// Despawn each row of a post not in `drawn`.
+	fn leave(&mut self, drawn: &BTreeSet<PostId>, commands: &mut Commands) {
+		for (post, row) in
+			self.rows.extract_if(.., |post, _| !drawn.contains(post))
+		{
+			self.controls.remove(&post);
+			commands.entity(row).despawn();
+		}
+	}
+
+	/// Make the children of `view` be `items`, in order: a post with no row
+	/// gets one of its `content`, and a space is as tall as the rows it stands
+	/// for.
+	fn place<'a>(
+		&mut self,
+		view: Entity,
+		items: Vec<RowItem>,
+		screen: Option<&RowScreen>,
+		content: impl Fn(PostId) -> Option<RowContent<'a>>,
+		commands: &mut Commands,
+	) {
+		let mut spaces = core::mem::take(&mut self.spaces);
+		// the last first, so each is placed before one already there
+		let mut next = None;
+		for (index, item) in items.iter().enumerate().rev() {
+			let height = match *item {
+				RowItem::Space(height) => height,
+				RowItem::Row(post) => {
+					if let Some(row) = self.row(post) {
+						next = Some(row);
+					} else if let Some(content) = content(post) {
+						next = self
+							.spawn_row(view, post, content, next, commands)
+							.xsome();
+					}
+					continue;
+				}
+			};
+			// no row is off the screen where there is none
+			let Some(screen) = screen else {
+				continue;
+			};
+			let before = match items.get(index + 1) {
+				Some(RowItem::Row(post)) => Some(*post),
+				_ => None,
+			};
+			let kept = spaces
+				.iter()
+				.position(|space| space.before == before)
+				.map(|index| spaces.swap_remove(index));
+			let entity = match kept {
+				Some(space) => {
+					if space.height != height {
+						commands
+							.entity(space.entity)
+							.insert(space_style(height, screen));
+					}
+					space.entity
+				}
+				None => {
+					let entity = commands
+						.spawn((
+							Element::new("div"),
+							space_style(height, screen),
+						))
+						.id();
+					place_child(commands, view, entity, next);
+					entity
+				}
+			};
+			next = Some(entity);
+			self.spaces.push(RowSpace {
+				entity,
+				height,
+				before,
 			});
 		}
-		// controls follow whether the composer may change the post, added
-		// once the row's own content is in place
-		for (id, controls) in controlled {
-			match (controls, rows.controls.get(&id).copied()) {
-				(Some(controls), None) => {
-					let Some(row) = rows.row(id) else {
-						continue;
-					};
-					let entity = commands.spawn_empty().id();
-					rows.controls.insert(id, entity);
-					commands.queue(move |world: &mut World| {
-						if world.get_entity(row).is_ok()
-							&& let Ok(mut entity) = world.get_entity_mut(entity)
-						{
-							entity.insert((ChildOf(row), controls.into_row()));
-						}
-					});
-				}
-				(None, Some(entity)) => {
-					rows.controls.remove(&id);
-					commands.entity(entity).try_despawn();
-				}
-				_ => {}
-			}
+		for space in spaces {
+			commands.entity(space.entity).despawn();
 		}
+	}
+
+	/// Spawn the row of `post` before `next`, answering its entity.
+	fn spawn_row(
+		&mut self,
+		view: Entity,
+		post: PostId,
+		content: RowContent,
+		next: Option<Entity>,
+		commands: &mut Commands,
+	) -> Entity {
+		let document = content.document();
+		let row = commands
+			.spawn((
+				ThreadRow(post),
+				post_row(&document, content.shape),
+				document,
+			))
+			.id();
+		self.rows.insert(post, row);
+		place_child(commands, view, row, next);
+		self.set_controls(post, row, content.controls, commands);
+		row
+	}
+
+	/// Have `row`, of `post`, carry `controls` where the composer may change
+	/// the post, and none where it may not, added once the row's own content
+	/// is in place.
+	fn set_controls(
+		&mut self,
+		post: PostId,
+		row: Entity,
+		controls: Option<RowControls>,
+		commands: &mut Commands,
+	) {
+		match (controls, self.controls.get(&post).copied()) {
+			(Some(controls), None) => {
+				let entity = commands.spawn_empty().id();
+				self.controls.insert(post, entity);
+				commands.queue(move |world: &mut World| {
+					if world.get_entity(row).is_ok()
+						&& let Ok(mut entity) = world.get_entity_mut(entity)
+					{
+						entity.insert((ChildOf(row), controls.into_row()));
+					}
+				});
+			}
+			(None, Some(entity)) => {
+				self.controls.remove(&post);
+				commands.entity(entity).try_despawn();
+			}
+			_ => {}
+		}
+	}
+}
+
+/// The look of a space as tall as `height` units of `screen`, held to it by
+/// neither growing nor shrinking.
+fn space_style(height: u32, screen: &RowScreen) -> InlineTokens {
+	let declare = || -> Result<InlineTokens> {
+		let mut tokens = InlineTokens::default();
+		tokens
+			.insert_value(
+				style::properties::Height,
+				style::Length::Px(height as f32 * screen.unit_px),
+			)?
+			.insert_value(style::properties::FlexShrinkProp, 0_f32)?;
+		tokens.xok()
+	};
+	declare().expect("a height is a length, and a factor a number")
+}
+
+/// The screen a view's rows are drawn for, where beet lays it out.
+#[derive(SystemParam)]
+struct RowScreens<'w, 's> {
+	surfaces: SurfaceQuery<'w, 's>,
+	contexts: SurfaceContexts<'w, 's>,
+	tree: RenderTreeQuery<'w, 's>,
+	scrolls: Query<'w, 's, &'static ScrollPosition>,
+	rects: Query<'w, 's, &'static LayoutRect>,
+}
+
+impl RowScreens<'_, '_> {
+	/// The screen of `view`, `None` on no surface beet lays out, ie in a
+	/// browser's page or one rendered once.
+	fn of(
+		&self,
+		view: Entity,
+		newest_first: bool,
+		thread_scroll: &ThreadScroll,
+	) -> Option<RowScreen> {
+		let surface = self.contexts.get(self.surfaces.surface_of(view)?)?;
+		let laid_out = |entity: Entity| {
+			self.rects
+				.get(entity)
+				.ok()
+				.map(|rect| rect.0.size().as_uvec2())
+				.filter(|size| size.x > 0 && size.y > 0)
+		};
+		// what scrolls the view, as the follow finds it
+		let scroller =
+			self.tree.iter_ancestors_inclusive(view).find_map(|entity| {
+				let scroll = self.scrolls.get(entity).ok()?;
+				(scroll.max.y > 0).then_some((entity, scroll))
+			});
+		let metrics = surface.metrics;
+		RowScreen {
+			width: laid_out(view).unwrap_or(surface.size).x,
+			height: scroller
+				.and_then(|(entity, _)| laid_out(entity))
+				.map(|size| size.y.min(surface.size.y))
+				.unwrap_or(surface.size.y),
+			offset: scroller
+				.filter(|(entity, scroll)| {
+					!thread_scroll.following
+						|| thread_scroll.left_tail(
+							*entity,
+							scroll,
+							newest_first,
+						)
+				})
+				.map(|(_, scroll)| scroll.offset.y.clamp(0, scroll.max.y)),
+			line: metrics.font_units(style::Length::Rem(1.)).round() as u32,
+			gap: metrics
+				.resolve_extent(
+					ROW_GAP,
+					LengthRole::Size,
+					LayoutAxis::Vertical,
+					surface.size,
+					None,
+				)
+				.unwrap_or_default(),
+			unit_px: 1. / metrics.size.y.per_px,
+			newest_first,
+		}
+		.xsome()
+	}
+}
+
+/// The rows that stay drawn however far off the screen, what the user did to
+/// each being its entity's alone: the one they left focus in, and those they
+/// opened.
+#[derive(SystemParam)]
+struct KeptRows<'w, 's> {
+	focused: Query<'w, 's, Entity, With<Focus>>,
+	parents: Query<'w, 's, &'static ChildOf>,
+	elements: ElementQuery<'w, 's>,
+}
+
+impl KeptRows<'_, '_> {
+	fn contains(&self, row: Entity) -> bool {
+		self.elements
+			.get(row)
+			.is_ok_and(|element| element.attribute("open").is_some())
+			|| self.focused.iter().any(|focused| {
+				self.parents
+					.iter_ancestors_inclusive(focused)
+					.any(|entity| entity == row)
+			})
+	}
+}
+
+/// What the row of a post shows, or would where it is not drawn.
+struct RowContent<'a> {
+	records: &'a ThreadRecords,
+	/// The post as shown.
+	post: std::sync::Arc<LoadedPost>,
+	actor: &'a ThreadActor,
+	shape: RowShape,
+	controls: Option<RowControls>,
+}
+
+impl<'a> RowContent<'a> {
+	/// What the row of the post `id` of `thread` shows a view whose composer
+	/// posts as `editor`, `None` for a post with no row of its own: an
+	/// `edited` or `deleted` log, the post it names showing the change, and
+	/// reasoning its provider kept the words of.
+	fn of(
+		records: &'a ThreadRecords,
+		thread: ThreadId,
+		id: PostId,
+		editor: Option<&ActorId>,
+	) -> Option<Self> {
+		let post = records.authored(id)?;
+		if (post.is::<PostEdited>() || post.is::<PostDeleted>())
+			|| post.is_untold()
+		{
+			return None;
+		}
+		let controls =
+			editor.and_then(|editor| match post.post.content::<Choice>() {
+				Some(choice) => records
+					.chosen(id)
+					.is_none()
+					.then_some(RowControls::Choose(choice.options)),
+				None => post.check_change(editor, thread).is_ok().then_some(
+					RowControls::Change {
+						edit: post.is::<PostText>(),
+					},
+				),
+			});
+		Self {
+			records,
+			post: records.shown(id..=id).first()?.clone(),
+			actor: post.actor,
+			shape: RowShape::of(post.post),
+			controls,
+		}
+		.xsome()
+	}
+
+	/// Whether the row offers a choice's options as buttons.
+	fn is_offered(&self) -> bool {
+		matches!(self.controls, Some(RowControls::Choose(_)))
+	}
+
+	fn document(&self) -> Record {
+		row_document(
+			self.records,
+			&AuthoredPost::new(&self.post, self.actor),
+			self.is_offered(),
+		)
+	}
+
+	fn text(&self) -> String {
+		row_text(
+			&AuthoredPost::new(&self.post, self.actor),
+			self.is_offered(),
+		)
+	}
+
+	/// The height the row is laid out near on `screen`.
+	fn estimate(&self, screen: &RowScreen) -> u32 {
+		let above = match self.shape {
+			RowShape::Divider => 0,
+			RowShape::Fold => return screen.line,
+			RowShape::Prose | RowShape::Plain => 1,
+		};
+		screen.estimate(above + self.controls.iter().count(), &self.text())
+	}
+
+	/// Whether a user may step focus into the row: its controls, a fold's
+	/// line or a link.
+	fn may_focus(&self) -> bool {
+		self.controls.is_some()
+			|| match self.shape {
+				RowShape::Fold => true,
+				RowShape::Prose => {
+					let text = self.post.text().unwrap_or_default();
+					text.contains("](") || text.contains("://")
+				}
+				RowShape::Divider | RowShape::Plain => false,
+			}
 	}
 }
 
@@ -730,8 +1151,20 @@ fn control_style() -> OnSpawn {
 	),]
 }
 
-/// Place `row` among `view`'s children before its successor `next`, else
-/// last.
+/// Queue placing `row` as [`place_row`] does.
+fn place_child(
+	commands: &mut Commands,
+	view: Entity,
+	row: Entity,
+	next: Option<Entity>,
+) {
+	commands.queue(move |world: &mut World| {
+		place_row(world, view, row, next);
+	});
+}
+
+/// Place `row`, or a space, among `view`'s children before its successor
+/// `next`, else last.
 fn place_row(
 	world: &mut World,
 	view: Entity,
@@ -772,6 +1205,7 @@ pub(crate) fn read_older_on_scroll(
 	for (view, thread_view, thread_ref, thread_scroll, rows) in views.iter() {
 		let window = thread_ref.thread();
 		if thread_scroll.keep_place > 0
+			|| rows.unsettled
 			|| !windows.get(window).is_ok_and(|records| {
 				records.has_older() && records.revision() == rows.read
 			}) {
@@ -812,6 +1246,81 @@ pub(crate) fn read_older_answered(
 	match &ev.refused {
 		Some(refused) => bevybail!("older posts were not read: {refused}"),
 		None => Ok(()),
+	}
+}
+
+/// Read where the drawn rows were laid out, before they are painted, and move
+/// a scrolled up reader with the row at the top of their screen
+/// ([`ThreadRows::held`]), which moved as the rows above it changed or were
+/// drawn at another height than estimated.
+pub(crate) fn settle_thread_rows(
+	mut views: Query<(Entity, &mut ThreadRows, &ThreadScroll)>,
+	rects: Query<&LayoutRect>,
+	tree: RenderTreeQuery,
+	mut scrolls: Query<&mut ScrollPosition>,
+) {
+	for (view, mut rows, thread_scroll) in views.iter_mut() {
+		if rows.screen.is_none() {
+			continue;
+		}
+		let span = |entity: Entity| {
+			rects
+				.get(entity)
+				.ok()
+				.map(|rect| (rect.0.min.y, rect.0.height().max(0) as u32))
+				.filter(|(_, height)| *height > 0)
+		};
+		let measured = rows
+			.rows
+			.iter()
+			.filter_map(|(post, row)| {
+				let (start, height) = span(*row)?;
+				Some((*post, start, height))
+			})
+			.collect::<Vec<_>>();
+		let scroller = tree
+			.iter_ancestors_inclusive(view)
+			.find(|entity| {
+				scrolls.get(*entity).is_ok_and(|scroll| scroll.max.y > 0)
+			})
+			.unwrap_or(view);
+		let top = span(scroller).map(|(start, _)| start).unwrap_or_default();
+		let origin = measured
+			.iter()
+			.map(|(_, start, _)| *start)
+			.chain(
+				rows.spaces
+					.iter()
+					.filter_map(|space| Some(span(space.entity)?.0)),
+			)
+			.min()
+			.map(|start| start - top);
+		let is_moved = origin
+			.is_some_and(|origin| rows.places.origin != origin)
+			|| measured.iter().any(|(post, _, height)| {
+				rows.places.height(*post) != Some(*height)
+			});
+		if !is_moved && !rows.unsettled {
+			continue;
+		}
+		if let Some((post, was)) = rows.held.take()
+			&& !thread_scroll.following
+			&& let Some((_, start, _)) =
+				measured.iter().find(|(id, ..)| *id == post)
+			&& start - top != was
+			&& let Ok(mut scroll) = scrolls.get_mut(scroller)
+		{
+			scroll.offset.y += start - top - was;
+		}
+		if let Some(origin) = origin {
+			rows.places.origin = origin;
+		}
+		for (post, _, height) in measured {
+			rows.places.measure(post, height);
+		}
+		rows.unsettled = false;
+		// rows shorter than estimated may leave some of the screen bare
+		rows.is_stale |= is_moved;
 	}
 }
 
@@ -890,11 +1399,7 @@ pub(crate) fn follow_thread_scroll(
 		};
 		// the reader's own scroll, read whatever the content is doing
 		let left_tail = scroller.is_some_and(|(entity, scroll)| {
-			thread_scroll.last_scroller == Some(entity)
-				&& match thread_view.newest_first {
-					false => scroll.offset.y < max.min(thread_scroll.last_max),
-					true => scroll.offset.y > 0,
-				}
+			thread_scroll.left_tail(entity, &scroll, thread_view.newest_first)
 		});
 		thread_scroll.last_scroller = scroller.map(|(entity, _)| entity);
 		if at_tail {
@@ -1450,6 +1955,292 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_eq("completed");
+	}
+
+	/// A post of one of six shapes, from a line to a page.
+	fn varied_text(index: usize) -> String {
+		match index % 6 {
+			0 => format!("post {index}: could you look at this?"),
+			1 => {
+				format!("post {index}: {}", "a few **bold** words. ".repeat(9))
+			}
+			2 => format!(
+				"post {index}:\n\n- one thing\n- another thing\n\n```rust\nfn main() {{\n\tlet value = 3;\n}}\n```\n\nand so on."
+			),
+			3 => format!("post {index}: yes"),
+			4 => format!(
+				"post {index}:\n\n{}\n\n{}",
+				"Some words about the first part of it. ".repeat(12),
+				"And a [link](https://example.com). ".repeat(8)
+			),
+			_ => format!("post {index}: ok, go on then"),
+		}
+	}
+
+	/// A view of `count` posts of very different heights on a host of `size`,
+	/// a rem of whose heights is `rem_cells` cells.
+	fn varied_host(
+		size: UVec2,
+		count: usize,
+		newest_first: bool,
+		rem_cells: f32,
+	) -> (App, Entity, Entity) {
+		let mut app = test_ext::render_app();
+		let thread = app
+			.world_mut()
+			.spawn((Thread::default(), ThreadRecords::default()))
+			.id();
+		for index in 0..count {
+			push_post(&mut app, thread, &varied_text(index));
+		}
+		let (host, _) = test_ext::mount_page(
+			&mut app,
+			size,
+			Snippet::from_bundle(rsx! {
+				<ThreadView newest_first={newest_first} {ThreadRef(thread)}/>
+			}),
+		);
+		app.world_mut()
+			.get_mut::<SurfaceMetrics>(host)
+			.unwrap()
+			.size
+			.y
+			.per_px *= rem_cells;
+		(0..3).for_each(|_| settle(&mut app));
+		(app, thread, host)
+	}
+
+	fn scroller(app: &mut App) -> Entity {
+		app.world_mut()
+			.query::<(Entity, &ScrollPosition)>()
+			.iter(app.world())
+			.find(|(_, scroll)| scroll.max.y > 0)
+			.unwrap()
+			.0
+	}
+
+	fn drawn_rows(app: &mut App) -> usize {
+		app.world_mut()
+			.query::<&ThreadRow>()
+			.iter(app.world())
+			.count()
+	}
+
+	/// The painted lines of `host`, its scrollbar's column aside.
+	fn lines(app: &App, host: Entity) -> Vec<String> {
+		frame(app, host)
+			.lines()
+			.map(|line| {
+				line.chars().take(40).collect::<String>().trim_end().into()
+			})
+			.collect()
+	}
+
+	/// A chat of posts of very different heights scrolls line for line as
+	/// it would with every row drawn, each frame the slice of the whole it is
+	/// scrolled to, while few of its rows are drawn.
+	#[beet_core::test]
+	fn scrolls_as_the_whole_would() {
+		const COUNT: usize = 90;
+		const HEIGHT: usize = 12;
+		for (newest_first, rem_cells) in [(false, 1.), (true, 1.), (false, 2.)]
+		{
+			// tall enough to overflow nothing, so every row is on its screen,
+			// and a scrollbar narrower
+			let (mut app, _, host) = varied_host(
+				UVec2::new(40, 3_000),
+				COUNT,
+				newest_first,
+				rem_cells,
+			);
+			drawn_rows(&mut app).xpect_eq(COUNT);
+			let mut whole = lines(&app, host);
+			let end = whole.iter().rposition(|line| !line.is_empty()).unwrap();
+			whole.truncate(end + 1);
+
+			let (mut app, _, host) = varied_host(
+				UVec2::new(41, HEIGHT as u32),
+				COUNT,
+				newest_first,
+				rem_cells,
+			);
+			let scroller = scroller(&mut app);
+			// the end the follow holds, a row of padding past the rows
+			let mut top = match newest_first {
+				false => whole.len() + 1 - HEIGHT,
+				true => 0,
+			};
+			let step = 3;
+			loop {
+				let screen = lines(&app, host);
+				let expected = (top..top + HEIGHT)
+					.map(|row| whole.get(row).cloned().unwrap_or_default())
+					.collect::<Vec<_>>();
+				if screen != expected {
+					panic!(
+						"at row {top} of the whole, newest first {newest_first}, {rem_cells} cells a rem\nexpected:\n{}\nshown:\n{}",
+						expected.join("\n"),
+						screen.join("\n")
+					);
+				}
+				drawn_rows(&mut app).xpect_less_than(COUNT / 2);
+				let next = match newest_first {
+					false => top.checked_sub(step),
+					true => Some(top + step)
+						.filter(|top| top + HEIGHT <= whole.len() + 1),
+				};
+				let Some(next) = next else {
+					break;
+				};
+				let mut scroll = app
+					.world_mut()
+					.get_mut::<ScrollPosition>(scroller)
+					.unwrap();
+				scroll.offset.y += next as i32 - top as i32;
+				top = next;
+				app.update();
+			}
+		}
+	}
+
+	/// A jump to the far end paints rows in the frame it lands, and one back
+	/// to the tail follows it.
+	#[beet_core::test]
+	fn jumps_to_either_end() {
+		let (mut app, thread, host) =
+			varied_host(UVec2::new(41, 12), 300, false, 1.);
+		let scroller = scroller(&mut app);
+		let jump = |app: &mut App, offset: i32| {
+			app.world_mut()
+				.get_mut::<ScrollPosition>(scroller)
+				.unwrap()
+				.offset
+				.y = offset;
+			app.update();
+		};
+		jump(&mut app, ScrollPosition::START);
+		frame(&app, host).xpect_contains("post 0: could you look");
+		let middle =
+			app.world().get::<ScrollPosition>(scroller).unwrap().max.y / 2;
+		jump(&mut app, middle);
+		frame(&app, host).trim().is_empty().xpect_false();
+		jump(&mut app, ScrollPosition::END);
+		settle(&mut app);
+		frame(&app, host).xpect_contains("post 299: ok");
+		push_post(&mut app, thread, "newest post");
+		app.update();
+		frame(&app, host).xpect_contains("newest post");
+	}
+
+	/// A reply streams beneath a reader far above it, moving nothing they
+	/// see, and is whole once they come back to it.
+	#[beet_core::test]
+	fn a_reply_grows_off_the_screen() {
+		let (mut app, thread, host) =
+			varied_host(UVec2::new(41, 12), 120, false, 1.);
+		let scroller = scroller(&mut app);
+		app.world_mut()
+			.get_mut::<ScrollPosition>(scroller)
+			.unwrap()
+			.offset
+			.y -= 200;
+		settle(&mut app);
+		// all but the scrollbar, whose thumb the longer chat moves
+		let read = lines(&app, host);
+		read.iter().all(|line| line.is_empty()).xpect_false();
+		let thread_id = app.world().get::<Thread>(thread).unwrap().id();
+		let mut reply = AgentPost::new_text(
+			ActorId::AGENT,
+			thread_id,
+			"",
+			PostStatus::InProgress,
+		);
+		for index in 0..30 {
+			reply.set_text(&"a line\n\n".repeat(index));
+			app.world_mut()
+				.get_mut::<ThreadRecords>(thread)
+				.unwrap()
+				.upsert_post(reply.clone());
+			app.update();
+			lines(&app, host).xpect_eq(read.clone());
+		}
+		reply.set_text("the last of it");
+		app.world_mut()
+			.get_mut::<ThreadRecords>(thread)
+			.unwrap()
+			.upsert_post(reply);
+		app.world_mut()
+			.get_mut::<ScrollPosition>(scroller)
+			.unwrap()
+			.offset
+			.y = ScrollPosition::END;
+		settle(&mut app);
+		frame(&app, host).xpect_contains("the last of it");
+	}
+
+	/// A row the user opened, or left focus in, is the same row once
+	/// scrolled away from and back to.
+	#[beet_core::test]
+	fn keeps_what_the_user_did_to_a_row() {
+		let (mut app, _, _) = varied_host(UVec2::new(41, 12), 300, false, 1.);
+		let rows = |app: &mut App| {
+			app.world_mut()
+				.query::<(Entity, &ThreadRow)>()
+				.iter(app.world())
+				.map(|(entity, row)| (row.0, entity))
+				.collect::<std::collections::BTreeMap<_, _>>()
+		};
+		let drawn = rows(&mut app);
+		let mut tail = drawn.values().rev().copied();
+		let (focused, opened) = (tail.next().unwrap(), tail.next().unwrap());
+		app.world_mut().spawn((ChildOf(focused), Focus));
+		app.world_mut()
+			.with_state::<ElementQueryMut, _>(|mut elements| {
+				elements.get_mut(opened).unwrap().toggle_attribute("open");
+			});
+		let scroller = scroller(&mut app);
+		app.world_mut()
+			.get_mut::<ScrollPosition>(scroller)
+			.unwrap()
+			.offset
+			.y = ScrollPosition::START;
+		settle(&mut app);
+		let kept = rows(&mut app);
+		kept.values().any(|row| *row == focused).xpect_true();
+		kept.values().any(|row| *row == opened).xpect_true();
+		drawn
+			.values()
+			.filter(|row| kept.values().any(|kept| kept == *row))
+			.count()
+			.xpect_eq(2);
+	}
+
+	/// A page a terminal shows is rendered once whole, and the terminal's
+	/// screen is as it was after.
+	#[beet_core::test]
+	fn renders_whole_what_a_screen_shows_part_of() {
+		let (mut app, _, host) =
+			varied_host(UVec2::new(41, 12), 300, false, 1.);
+		let shown = frame(&app, host);
+		drawn_rows(&mut app).xpect_less_than(100);
+		let view = app
+			.world_mut()
+			.query_filtered::<Entity, With<ThreadView>>()
+			.single(app.world())
+			.unwrap();
+		let html = DocRenderers::render(
+			app.world_mut(),
+			view,
+			&beet_net::prelude::RequestParts::default(),
+		)
+		.unwrap()
+		.to_string();
+		html.contains("post 0: could you look").xpect_true();
+		html.contains("post 150: could you look").xpect_true();
+		html.contains("post 299: ok").xpect_true();
+		settle(&mut app);
+		drawn_rows(&mut app).xpect_less_than(100);
+		frame(&app, host).xpect_eq(shown);
 	}
 
 	/// A page-bound view of a fresh thread in the live-TUI render stack: the

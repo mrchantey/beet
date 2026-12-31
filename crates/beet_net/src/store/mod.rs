@@ -144,7 +144,11 @@ mod records;
 #[cfg(feature = "json")]
 pub use records::*;
 #[cfg(feature = "json")]
+mod record_read;
+#[cfg(feature = "json")]
 mod record_writer;
+#[cfg(feature = "json")]
+pub use record_read::*;
 #[cfg(feature = "json")]
 pub use record_writer::*;
 // an account's own records as its package's runtime keeps them

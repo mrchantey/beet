@@ -1,5 +1,6 @@
 //! [`FactoryPlugin`]: the factory's widgets and their rules.
 use crate::prelude::*;
+use beet_project::prelude::*;
 use beet_ui::prelude::*;
 use bevy::time::common_conditions::on_real_timer;
 
@@ -39,15 +40,11 @@ pub const REVIEW_FORM: ClassName = ClassName::new_static("review-form");
 /// One option of a decision, its button beside what it means.
 pub const DECISION_OPTION: ClassName = ClassName::new_static("decision-option");
 
-/// The board of every goal ([`GoalBoard`]).
-pub const GOAL_BOARD: ClassName = ClassName::new_static("goal-board");
-
-/// One state's column of the [`GoalBoard`].
-pub const GOAL_COLUMN: ClassName = ClassName::new_static("goal-column");
-
 impl Plugin for FactoryPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(
+			// how the board's cards look and open
+			ProjectPlugin,
 			OpenReviews,
 			PlanNexts,
 			PlanGoals,
@@ -95,28 +92,6 @@ impl Plugin for FactoryPlugin {
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules([
-				// the columns side by side, scrolled across where they
-				// outgrow the page
-				Rule::new()
-					.with_selector(Selector::class(GOAL_BOARD))
-					.with_value(
-						style::properties::DisplayProp,
-						style::Display::Flex,
-					)
-					.with_value(
-						style::properties::ColumnGapProp,
-						style::Length::Rem(1.),
-					)
-					.with_value(
-						style::properties::OverflowXProp,
-						style::Overflow::Auto,
-					),
-				Rule::new()
-					.with_selector(Selector::class(GOAL_COLUMN))
-					.with_value(
-						style::properties::MinWidth,
-						style::Length::Rem(14.),
-					),
 				Rule::new()
 					.with_selector(Selector::descendant(
 						Selector::class(PLAN_NEXT),
@@ -338,8 +313,8 @@ mod test {
 		get("/").await.xnot().xpect_contains("Parent goal");
 	}
 
-	/// The board holds every goal under its state, a child beneath a parent
-	/// sharing its state and naming one that does not.
+	/// The board holds every goal under its state, on a card of its own naming
+	/// its parent.
 	#[beet_core::test]
 	async fn the_board_lists_every_goal() {
 		let page = serve(FACTORY).await("/board").await;
@@ -349,12 +324,15 @@ mod test {
 			.xpect_contains("completed (0)")
 			.xpect_contains("phase 2 (build)")
 			.xpect_contains("r6 on cat")
-			.xpect_contains("waits on factory 9")
+			.xpect_contains(
+				r#"Waits on <a href="/plans/running/factory">factory</a> 9"#,
+			)
 			// the one goal whose waits are met is in hand
+			.xpect_contains("In progress")
 			.xnot()
-			.xpect_contains("ready");
-		// the approved child alone names its parent, the started one beneath it
-		page.matches("part of factory").count().xpect_eq(1);
+			.xpect_contains("Ready");
+		page.matches("<article").count().xpect_eq(3);
+		page.matches("Part of <a").count().xpect_eq(2);
 	}
 
 	/// A parent the factory does not hold is named with no link, and goals
@@ -388,9 +366,51 @@ mod test {
 			.xpect_contains("<span>elsewhere</span>");
 		get("/board")
 			.await
-			.xpect_contains("part of left")
-			.xpect_contains("part of right")
-			.xpect_contains("ready")
-			.xpect_contains("waits not said");
+			.xpect_contains(r#"Part of <a href="/plans/started/left">left"#)
+			.xpect_contains(r#"Part of <a href="/plans/started/right">right"#)
+			.xpect_contains("Ready")
+			.xpect_contains("Nobody has said what it waits on");
+	}
+
+	/// A goal with a mistake in its document says each on its card, where the
+	/// rest of the board stands.
+	#[beet_core::test]
+	async fn a_goal_that_does_not_read_says_so() {
+		let mut files = FACTORY.to_vec();
+		files.extend([
+			(
+				"plans/approved/typo/index.md",
+				"+++\n[Goal]\nrunning_in = \"r7\"\n+++\n\n# Typo\n",
+			),
+			(
+				"plans/started/astray/index.md",
+				"+++\n[Goal]\nrunner = \"r9\"\nwaits = [\"elsewhere 2\", \"factory phase 3\"]\n+++\n\n# Astray\n",
+			),
+		]);
+		let page = serve(&files).await("/board").await;
+		let card = |name: &str| {
+			page.split("<article")
+				.find(|card| card.contains(&format!(r#"/{name}">{name}"#)))
+				.unwrap()
+				.to_string()
+		};
+		card("typo")
+			.xpect_contains("Broken")
+			.xpect_contains("plans/approved/typo/index.md")
+			.xpect_contains("does not read")
+			.xpect_contains("running_in")
+			.xnot()
+			.xpect_contains("Nobody has said");
+		card("astray")
+			.xpect_contains("Broken")
+			.xpect_contains(
+				"waits on `elsewhere`, a goal the factory does not hold",
+			)
+			.xpect_contains("waits on `factory phase 3`, which is no wait")
+			.xpect_contains("r9");
+		// each is counted where its folder puts it
+		page.as_str()
+			.xpect_contains("approved (2)")
+			.xpect_contains("started (3)");
 	}
 }

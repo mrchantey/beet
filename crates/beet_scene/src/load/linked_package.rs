@@ -547,6 +547,27 @@ impl LinkedPackage {
 		(path, owner.package().body().try_get::<T>()?).xok()
 	}
 
+	/// The frontmatter component `T` of `document`, as its package's folders
+	/// list it, `None` where it holds none: no scene is fetched for it.
+	///
+	/// ## Errors
+	/// Errors as [`locate`](Self::locate) does, and when its `T` does not read.
+	pub fn document_meta<T: LexiconDef + serde::de::DeserializeOwned>(
+		&self,
+		document: &DocPath,
+	) -> Result<Option<T>> {
+		let (owner, local) = self.locate(document)?;
+		let (path, _) = owner.package().scene(&local)?;
+		owner
+			.package()
+			.files()
+			.scene(&path)
+			.and_then(|scene| scene.meta.get(T::DEF.as_str()).ok())
+			.map(|value| value.clone().into_serde::<T>())
+			.transpose()?
+			.xok()
+	}
+
 	/// The package `document` is of and its path there: this package's
 	/// own, else, through a dependency's prefix, the file the name after it
 	/// is exported from, in that dependency, an extension left off

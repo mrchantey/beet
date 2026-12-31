@@ -47,6 +47,9 @@ pub struct LayeredRecord {
 	/// equal to it writes nothing: for an inline record what was set over its
 	/// default, for a named one the whole row.
 	stored: Option<Value>,
+	/// Whether a layer held it when it was last read or sent, false of a named
+	/// one shown by its defaults alone, whose `stored` is those.
+	is_held: bool,
 }
 
 /// How many times a [`Record`] was read from its layers, so only its latest
@@ -106,6 +109,7 @@ impl LayeredRecord {
 		Self {
 			records,
 			loaded: false,
+			is_held: stored.is_some(),
 			stored,
 		}
 	}
@@ -205,6 +209,7 @@ impl LayeredRecord {
 			records: records.clone(),
 			loaded: false,
 			stored: None,
+			is_held: false,
 		});
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
@@ -300,7 +305,7 @@ impl LayeredRecord {
 		unsent: Option<Option<Value>>,
 	) {
 		let is_copy = |shown_id: &RecordId, layered: &Self| {
-			shown_id == id && layered.records.same_user(records)
+			shown_id == id && layered.records.same_place(id, records)
 		};
 		if Self::shown(world, is_copy).len() < 2 {
 			return;
@@ -394,6 +399,7 @@ impl LayeredRecord {
 		if is_edited || !layered.loaded || record.value == shown {
 			return;
 		}
+		let is_held = stored.is_some();
 		let stored = match id.is_inline() {
 			true => stored,
 			false => Self::over(stored, shown.clone()).xsome(),
@@ -401,6 +407,7 @@ impl LayeredRecord {
 		let mut entity = world.entity_mut(entity);
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.stored = stored;
+			layered.is_held = is_held;
 		}
 		if let Some(mut record) = entity.get_mut::<Record>() {
 			record.value = shown;
@@ -464,6 +471,9 @@ impl LayeredRecord {
 		record.value = value;
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
+			if id.is_inline() {
+				layered.is_held = read.is_some();
+			}
 			layered.stored = match id.is_inline() {
 				true if layered.in_draft(id) => unset.xsome(),
 				true => read,
@@ -635,7 +645,13 @@ impl LayeredRecord {
 			if !layered.loaded || set == layered.stored {
 				continue;
 			}
-			let read = core::mem::replace(&mut layered.stored, set.clone());
+			let read = RecordRead {
+				is_held: core::mem::replace(
+					&mut layered.is_held,
+					set.is_some(),
+				),
+				value: core::mem::replace(&mut layered.stored, set.clone()),
+			};
 			let records = layered.records.clone();
 			let (entity, drafted) = (entity, layered.in_draft(&id));
 			commands.queue(move |world: &mut World| {
@@ -685,7 +701,7 @@ pub struct RecordWrites {
 	writing: Vec<RecordWriting>,
 	/// Those whose last write failed, each what its page last knew to be
 	/// stored, so the next write of it sends what the last did not.
-	failed: Vec<(RecordId, Records, Option<Value>)>,
+	failed: Vec<(RecordId, Records, RecordRead)>,
 }
 
 /// One record being stored.
@@ -694,7 +710,7 @@ struct RecordWriting {
 	id: RecordId,
 	records: Records,
 	/// What its page last knew to be stored, which `set` changes.
-	read: Option<Value>,
+	read: RecordRead,
 	/// What the record sets over its default, `None` to remove it.
 	set: Option<Value>,
 	/// Whether `set` has yet to be sent.
@@ -718,9 +734,9 @@ impl RecordWrites {
 		id: &RecordId,
 		records: &Records,
 	) -> Option<&mut RecordWriting> {
-		self.writing
-			.iter_mut()
-			.find(|write| write.id == *id && write.records.same_user(records))
+		self.writing.iter_mut().find(|write| {
+			write.id == *id && write.records.same_place(id, records)
+		})
 	}
 
 	/// What the record `id` will hold once every write has landed, `None`
@@ -732,7 +748,9 @@ impl RecordWrites {
 	) -> Option<Option<Value>> {
 		self.writing
 			.iter()
-			.find(|write| write.id == *id && write.records.same_user(records))
+			.find(|write| {
+				write.id == *id && write.records.same_place(id, records)
+			})
 			.map(|write| write.set.clone())
 	}
 
@@ -744,7 +762,7 @@ impl RecordWrites {
 		entity: Entity,
 		id: RecordId,
 		records: Records,
-		read: Option<Value>,
+		read: RecordRead,
 		set: Option<Value>,
 	) {
 		let mut writes = world.resource_mut::<Self>();
@@ -773,11 +791,17 @@ impl RecordWrites {
 			{
 				let place = set.is_some().then(|| records.save_place(&id));
 				let stored =
-					records.change_from(&id, read.as_ref(), set.clone()).await;
+					records.change_from(&id, read.clone(), set.clone()).await;
 				landed |= stored.is_ok();
 				unsent = stored.is_err().then_some(set);
 				match stored {
 					Ok(()) => {
+						let (id, records) = (id.clone(), records.clone());
+						world
+							.with(move |world: &mut World| {
+								Self::mark_failed(world, &id, &records, false)
+							})
+							.await;
 						UserSaved::tell(&world.entity(entity), place.flatten())
 							.await
 					}
@@ -785,10 +809,11 @@ impl RecordWrites {
 						let (id, records) = (id.clone(), records.clone());
 						world
 							.with(move |world: &mut World| {
+								Self::mark_failed(world, &id, &records, true);
 								world
 									.resource_mut::<Self>()
 									.keep_failed(id, records, read);
-								world.handle_command_error::<Self>(err)
+								UserSaveFailed::raise(world, entity, err)
 							})
 							.await;
 					}
@@ -807,13 +832,36 @@ impl RecordWrites {
 		});
 	}
 
+	/// Mark each record showing `id` unsaved while its last write failed, a
+	/// draft's own mark left to the draft.
+	fn mark_failed(
+		world: &mut World,
+		id: &RecordId,
+		records: &Records,
+		is_failed: bool,
+	) {
+		let showing = world
+			.query_once::<(Entity, &Record, &LayeredRecord)>()
+			.into_iter()
+			.filter(|(_, record, layered)| {
+				record.id.as_ref() == Some(id)
+					&& layered.records.same_place(id, records)
+					&& !layered.in_draft(id)
+			})
+			.map(|(entity, ..)| entity)
+			.collect::<Vec<_>>();
+		for entity in showing {
+			LayeredRecord::mark_unsaved(world, entity, is_failed);
+		}
+	}
+
 	/// Note that the record `id`, last known to be stored as `read`, is so
 	/// still.
 	fn keep_failed(
 		&mut self,
 		id: RecordId,
 		records: Records,
-		read: Option<Value>,
+		read: RecordRead,
 	) {
 		match self.find(&id, &records) {
 			Some(write) if write.waiting => write.read = read,
@@ -827,10 +875,10 @@ impl RecordWrites {
 		&mut self,
 		id: &RecordId,
 		records: &Records,
-	) -> Option<Option<Value>> {
+	) -> Option<RecordRead> {
 		self.failed
 			.extract_if(.., |(failed, by, _)| {
-				failed == id && by.same_user(records)
+				failed == id && by.same_place(id, records)
 			})
 			.last()
 			.map(|(.., read)| read)
@@ -848,7 +896,9 @@ impl RecordWrites {
 					.resource_mut::<Self>()
 					.writing
 					.iter_mut()
-					.filter(|write| write.records.same_user(&records))
+					.filter(|write| {
+						write.records.same_place(&write.id, &records)
+					})
 					.map(|write| {
 						let (landed, landing) = OnceValue::oneshot();
 						write.landed.push(landed);
@@ -868,7 +918,7 @@ impl RecordWrites {
 		world: &AsyncWorld,
 		id: &RecordId,
 		records: &Records,
-	) -> Option<(Option<Value>, Option<Value>)> {
+	) -> Option<(RecordRead, Option<Value>)> {
 		let (id, records) = (id.clone(), records.clone());
 		world
 			.with(move |world: &mut World| {
@@ -878,7 +928,7 @@ impl RecordWrites {
 					return Some((write.read.clone(), write.set.clone()));
 				}
 				writes.writing.retain(|write| {
-					write.id != id || !write.records.same_user(&records)
+					write.id != id || !write.records.same_place(&id, &records)
 				});
 				None
 			})

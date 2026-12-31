@@ -150,6 +150,8 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::instance::release_held_reloads)
 			.add_observer(crate::instance::scope_slotted)
 			.add_observer(crate::load::load_located_scenes)
+			.add_observer(AccountIdentities::declared)
+			.add_observer(AccountIdentities::relinked)
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()
 			.init_resource::<RecordFailures>()

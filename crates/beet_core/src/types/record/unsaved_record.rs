@@ -1,10 +1,10 @@
-//! [`UnsavedRecord`]: a record a draft holds an edit of, not yet saved.
+//! [`UnsavedRecord`]: a record showing an edit that is not saved.
 use crate::prelude::*;
 
-/// Marks a record whose draft holds an edit of it not yet written to its
-/// owner's layer, and each element it is shown by, which carries
-/// [`CLASS`](Self::CLASS) on the web and leads with `[unsaved]` on a
-/// terminal. Saving or discarding the draft removes it.
+/// Marks a record showing an edit its owner's layer does not hold, and each
+/// element it is shown by, which carries [`CLASS`](Self::CLASS) on the web and
+/// leads with `[unsaved]` on a terminal: a draft holds the edit, until it is
+/// saved or discarded, or the layer refused it, until a later write lands.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 #[component(
 	on_insert = Classes::mark(UnsavedRecord::classes),

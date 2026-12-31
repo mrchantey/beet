@@ -64,9 +64,10 @@ impl Plugin for DocMetaPlugin {
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, LexiconDef,
 )]
-// naming an author never loads their document
-#[reflect(Component, Default, LexiconDef, LazyReferences)]
+#[reflect(Component, Default, LexiconDef)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+// naming an author never loads their document
+#[cfg_attr(feature = "serde", reflect(LazyReferences))]
 // read field by field, as authored: no `ReflectDeserialize`
 #[cfg_attr(feature = "serde", reflect(Frontmatter))]
 pub struct DocMeta {

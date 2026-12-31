@@ -121,6 +121,9 @@ pub enum DiagnosticKind {
 	/// A collection granting a verb to a `role:` the package's account has
 	/// none of, so nobody holds it by that.
 	UnknownRole,
+	/// What a check a plugin adds found wrong with the package
+	/// ([`PackageCheck`]).
+	PackageCheck,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
@@ -168,7 +171,7 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// package serves, short of what the warning names. A release that would
 /// break from the one before it is a warning, since it is the author's to
 /// make, and so is a grant to a role the package's account lacks, since the
-/// role may yet be made.
+/// role may yet be made. What a plugin's own check finds is an error.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -208,6 +211,8 @@ pub struct RenderDiagnostics {
 	pub breaking_release: DiagnosticSeverity,
 	/// A grant to a role the package's account lacks. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub unknown_role: DiagnosticSeverity,
+	/// What a plugin's check found. Default [`Error`](DiagnosticSeverity::Error).
+	pub package_check: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -231,6 +236,7 @@ impl Default for RenderDiagnostics {
 			compile_warning: DiagnosticSeverity::Warn,
 			breaking_release: DiagnosticSeverity::Warn,
 			unknown_role: DiagnosticSeverity::Warn,
+			package_check: DiagnosticSeverity::Error,
 		}
 	}
 }
@@ -257,6 +263,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::BreakingRelease => self.breaking_release,
 			DiagnosticKind::UnknownRole => self.unknown_role,
+			DiagnosticKind::PackageCheck => self.package_check,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}

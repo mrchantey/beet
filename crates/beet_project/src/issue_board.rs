@@ -1,5 +1,5 @@
 //! [`IssueBoard`]: the work beneath an issue as columns of cards, on the
-//! issue's own page.
+//! issue's own page, and [`CardColumns`], the columns any board draws.
 use crate::prelude::*;
 use beet_router::prelude::*;
 use beet_scene::prelude::*;
@@ -70,6 +70,82 @@ pub fn IssueBoard(
 	rsx! { {board} }.xok()
 }
 
+/// Columns of [cards](BoardCard), each headed by how many it holds: side by
+/// side where they fit, wrapping where they do not, so a phone reads one
+/// beneath another.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_project::prelude::*;
+/// let stove = BoardCard::new("Borrow a stove", IssueState::Ready).markup();
+/// let columns = CardColumns::default()
+/// 	.with_column("Errands", None, vec![stove])
+/// 	.with_column("Shopping", Some("/shopping".into()), default())
+/// 	.markup();
+/// ```
+#[derive(Default, Clone)]
+pub struct CardColumns(Vec<Snippet>);
+
+impl CardColumns {
+	/// The columns.
+	const COLUMNS: ClassName = ClassName::new_static("card-columns");
+	/// One column, its heading above its cards.
+	const COLUMN: ClassName = ClassName::new_static("card-column");
+
+	/// Adds a column of `cards` headed `title`, linked to `url` where it has a
+	/// page.
+	pub fn with_column(
+		mut self,
+		title: &str,
+		url: Option<SmolStr>,
+		cards: Vec<Snippet>,
+	) -> Self {
+		let title = format!("{title} ({})", cards.len());
+		let title = match url {
+			Some(href) => rsx! { <a href=href>{title}</a> },
+			None => rsx! { {title} },
+		};
+		self.0.push(rsx! {
+			<section {Classes::new([Self::COLUMN])}>
+				<h2 {Classes::new([classes::TEXT_TITLE_MEDIUM])}>{title}</h2>
+				{cards}
+			</section>
+		});
+		self
+	}
+
+	/// The columns as a page shows them.
+	pub fn markup(self) -> Snippet {
+		let columns = self.0;
+		rsx! { <div {Classes::new([Self::COLUMNS])}>{columns}</div> }
+	}
+
+	/// How the columns are laid out.
+	pub(crate) fn rules() -> Vec<Rule> {
+		vec![
+			IssueBoard::wrap(Self::COLUMNS)
+				.with_value(AlignItemsProp, AlignItems::Start)
+				.with_value(ColumnGapProp, Length::Rem(1.))
+				.with_value(RowGapProp, Length::Rem(1.)),
+			// five fit beside the sidebar on a laptop
+			IssueBoard::stack(Self::COLUMN, 0.75)
+				.with_value(FlexGrowProp, 1_f32)
+				.with_value(FlexBasisProp, Length::Rem(11.5))
+				.with_value(MinWidth, Length::Px(0.)),
+			// a cell is far narrower than a card's letters are on a page
+			IssueBoard::class(Self::COLUMN)
+				.with_media(MediaQuery::Terminal)
+				.with_value(FlexBasisProp, Length::Rem(28.)),
+			Rule::new()
+				.with_selector(Selector::descendant(
+					Selector::class(Self::COLUMN),
+					Selector::tag("h2"),
+				))
+				.with_value(MarginProp, Spacing::DEFAULT),
+		]
+	}
+}
+
 /// One board as its page draws it.
 struct BoardPage<'a> {
 	project: &'a ProjectIssues,
@@ -133,31 +209,23 @@ impl BoardPage<'_> {
 		if columns.is_empty() {
 			return rsx! { <p>"No issue is any of these"</p> };
 		}
-		let columns = columns
+		columns
 			.into_iter()
-			.map(|column| {
-				let title =
-					format!("{} ({})", column.title, column.issues.len());
-				let title = match &column.key {
+			.fold(CardColumns::default(), |columns, column| {
+				let url = match &column.key {
 					BoardColumnKey::Parent(parent) => {
-						self.cards.link_to(parent.path(), title)
+						self.cards.url(parent.path())
 					}
-					_ => rsx! { {title} },
+					_ => None,
 				};
 				let cards = column
 					.issues
 					.iter()
 					.map(|issue| self.cards.card(issue))
-					.collect::<Vec<_>>();
-				rsx! {
-					<section {Classes::new([IssueBoard::COLUMN])}>
-						<h2 {Classes::new([classes::TEXT_TITLE_MEDIUM])}>{title}</h2>
-						{cards}
-					</section>
-				}
+					.collect();
+				columns.with_column(&column.title, url, cards)
 			})
-			.collect::<Vec<_>>();
-		rsx! { <div {Classes::new([IssueBoard::COLUMNS])}>{columns}</div> }
+			.markup()
 	}
 
 	/// Every choice of `view`, each a link to the page with it changed.
@@ -341,27 +409,31 @@ impl IssueBoard {
 	const CHOICE: ClassName = ClassName::new_static("issue-board-choice");
 	/// A choice the board shows.
 	const CHOSEN: ClassName = ClassName::new_static("issue-board-chosen");
-	/// The columns.
-	const COLUMNS: ClassName = ClassName::new_static("issue-board-columns");
-	/// One column, its heading above its cards.
-	const COLUMN: ClassName = ClassName::new_static("issue-board-column");
 
-	/// How a board is laid out: its columns side by side, wrapping where
-	/// there is no room for them, so a phone reads one beneath another.
+	/// A rule of the class `name`.
+	fn class(name: ClassName) -> Rule {
+		Rule::new().with_selector(Selector::class(name))
+	}
+
+	/// Lays the class `name` out one part beneath another, `gap` rem between.
+	fn stack(name: ClassName, gap: f32) -> Rule {
+		Self::class(name)
+			.with_value(DisplayProp, Display::Flex)
+			.with_value(FlexDirectionProp, Direction::Vertical)
+			.with_value(AlignItemsProp, AlignItems::Stretch)
+			.with_value(RowGapProp, Length::Rem(gap))
+	}
+
+	/// Lays the class `name` out side by side, wrapping.
+	fn wrap(name: ClassName) -> Rule {
+		Self::class(name)
+			.with_value(DisplayProp, Display::Flex)
+			.with_value(FlexWrapProp, FlexWrap::Wrap)
+	}
+
+	/// How a board's choices are laid out above its columns.
 	pub(crate) fn rules() -> Vec<Rule> {
-		let class = |name| Rule::new().with_selector(Selector::class(name));
-		let stack = |name, gap| {
-			class(name)
-				.with_value(DisplayProp, Display::Flex)
-				.with_value(FlexDirectionProp, Direction::Vertical)
-				.with_value(AlignItemsProp, AlignItems::Stretch)
-				.with_value(RowGapProp, Length::Rem(gap))
-		};
-		let wrap = |name| {
-			class(name)
-				.with_value(DisplayProp, Display::Flex)
-				.with_value(FlexWrapProp, FlexWrap::Wrap)
-		};
+		let (class, stack, wrap) = (Self::class, Self::stack, Self::wrap);
 		let choice = |name| {
 			class(name)
 				.with_token(ShapeProps, geometry::ShapeSmall)
@@ -409,24 +481,6 @@ impl IssueBoard {
 				.unwrap()
 				.with_token(ForegroundColor, colors::OnSecondaryContainer)
 				.unwrap(),
-			wrap(Self::COLUMNS)
-				.with_value(AlignItemsProp, AlignItems::Start)
-				.with_value(ColumnGapProp, Length::Rem(1.))
-				.with_value(RowGapProp, Length::Rem(1.)),
-			stack(Self::COLUMN, 0.75)
-				.with_value(FlexGrowProp, 1_f32)
-				.with_value(FlexBasisProp, Length::Rem(12.))
-				.with_value(MinWidth, Length::Px(0.)),
-			// a cell is far narrower than a card's letters are on a page
-			class(Self::COLUMN)
-				.with_media(MediaQuery::Terminal)
-				.with_value(FlexBasisProp, Length::Rem(28.)),
-			Rule::new()
-				.with_selector(Selector::descendant(
-					Selector::class(Self::COLUMN),
-					Selector::tag("h2"),
-				))
-				.with_value(MarginProp, Spacing::DEFAULT),
 		]
 	}
 }

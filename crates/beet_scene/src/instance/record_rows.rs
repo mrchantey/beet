@@ -1290,24 +1290,31 @@ impl RecordRows {
 			};
 			entity_mut.run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let key =
-						Self::create_record(&entity, &collection, value, key)
-							.await?;
-					entity
-						.world()
-						.with(move |world: &mut World| {
-							Self::empty_field(world, field);
-							if let Some(list) = list.filter(|list| {
-								world.get::<ContentRows>(*list).is_none()
-							}) {
-								world
-									.entity_mut(list)
-									.insert(OpenEntry(RowEntry::Record(key)));
-							}
-							Self::list_all(world, &collection)
-						})
-						.await;
-					OK
+					UserSaveFailed::raising(&entity, async {
+						let key = Self::create_record(
+							&entity,
+							&collection,
+							value,
+							key,
+						)
+						.await?;
+						entity
+							.world()
+							.with(move |world: &mut World| {
+								Self::empty_field(world, field);
+								if let Some(list) = list.filter(|list| {
+									world.get::<ContentRows>(*list).is_none()
+								}) {
+									world.entity_mut(list).insert(OpenEntry(
+										RowEntry::Record(key),
+									));
+								}
+								Self::list_all(world, &collection)
+							})
+							.await;
+						OK
+					})
+					.await
 				},
 			);
 			OK
@@ -1422,34 +1429,39 @@ impl RecordRows {
 			let owner = Self::row_owner(world, entity);
 			world.entity_mut(owner).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let resolved = PackageCollections::of(&entity).await?;
-					let value = resolved.records.stored(&id).await?;
-					// a delete is a save, beneath any draft, its unsaved
-					// edit dropped with it
-					resolved.records.discard(&id).await?;
-					resolved
-						.records
-						.clone()
-						.without_session()
-						.remove(&id)
-						.await?;
-					entity
-						.world()
-						.with(move |world: &mut World| {
-							Self::list_all(world, &collection);
-							if let Some(value) = value
-								&& world.get::<ContentRows>(announcer).is_none()
-							{
-								world.trigger(RecordDeleted {
-									entity: announcer,
-									collection,
-									key,
-									value,
-								});
-							}
-						})
-						.await;
-					OK
+					UserSaveFailed::raising(&entity, async {
+						let resolved = PackageCollections::of(&entity).await?;
+						let value = resolved.records.stored(&id).await?;
+						// a delete is a save, beneath any draft, its unsaved
+						// edit dropped with it
+						resolved.records.discard(&id).await?;
+						resolved
+							.records
+							.clone()
+							.without_session()
+							.remove(&id)
+							.await?;
+						entity
+							.world()
+							.with(move |world: &mut World| {
+								Self::list_all(world, &collection);
+								if let Some(value) = value
+									&& world
+										.get::<ContentRows>(announcer)
+										.is_none()
+								{
+									world.trigger(RecordDeleted {
+										entity: announcer,
+										collection,
+										key,
+										value,
+									});
+								}
+							})
+							.await;
+						OK
+					})
+					.await
 				},
 			);
 			OK
@@ -1481,28 +1493,34 @@ impl RecordRows {
 			let owner = Self::row_owner(world, entity);
 			world.entity_mut(owner).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let resolved = PackageCollections::of(&entity).await?;
-					resolved.decl(&collection)?.check_key(&key)?;
-					resolved
-						.records
-						.rename(
-							&RecordId::named(collection.clone(), from),
-							&RecordId::named(collection.clone(), key.clone()),
-						)
-						.await?;
-					entity
-						.world()
-						.with(move |world: &mut World| {
-							Self::empty_field(world, field);
-							if let Some(list) = reopen {
-								world
-									.entity_mut(list)
-									.insert(OpenEntry(RowEntry::Record(key)));
-							}
-							Self::list_all(world, &collection)
-						})
-						.await;
-					OK
+					UserSaveFailed::raising(&entity, async {
+						let resolved = PackageCollections::of(&entity).await?;
+						resolved.decl(&collection)?.check_key(&key)?;
+						resolved
+							.records
+							.rename(
+								&RecordId::named(collection.clone(), from),
+								&RecordId::named(
+									collection.clone(),
+									key.clone(),
+								),
+							)
+							.await?;
+						entity
+							.world()
+							.with(move |world: &mut World| {
+								Self::empty_field(world, field);
+								if let Some(list) = reopen {
+									world.entity_mut(list).insert(OpenEntry(
+										RowEntry::Record(key),
+									));
+								}
+								Self::list_all(world, &collection)
+							})
+							.await;
+						OK
+					})
+					.await
 				},
 			);
 			OK
@@ -1537,27 +1555,31 @@ impl RecordRows {
 			let (key, field) = Self::key_or_field(world, Some(list), key)?;
 			world.entity_mut(row).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let key = Self::create_record(
-						&entity,
-						&collection,
-						record.value,
-						key,
-					)
-					.await?;
-					if let Some(id) = &record.id {
-						let resolved = PackageCollections::of(&entity).await?;
-						resolved.records.discard(id).await?;
-					}
-					entity
-						.with_world(move |world, row| {
-							Self::empty_field(world, field);
-							LayeredRecord::read_again(world, row);
-							world
-								.entity_mut(list)
-								.insert(OpenEntry(RowEntry::Record(key)));
-							Self::list_all(world, &collection)
-						})
-						.await
+					UserSaveFailed::raising(&entity, async {
+						let key = Self::create_record(
+							&entity,
+							&collection,
+							record.value,
+							key,
+						)
+						.await?;
+						if let Some(id) = &record.id {
+							let resolved =
+								PackageCollections::of(&entity).await?;
+							resolved.records.discard(id).await?;
+						}
+						entity
+							.with_world(move |world, row| {
+								Self::empty_field(world, field);
+								LayeredRecord::read_again(world, row);
+								world
+									.entity_mut(list)
+									.insert(OpenEntry(RowEntry::Record(key)));
+								Self::list_all(world, &collection)
+							})
+							.await
+					})
+					.await
 				},
 			);
 			OK
@@ -1614,35 +1636,40 @@ impl RecordRows {
 			let id = SeedFile::record_id(&path);
 			world.entity_mut(row).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					match commits {
-						FileCommits::Here => {
-							SeedFile::commit(entity.clone()).await?;
-						}
-						#[cfg(feature = "json")]
-						FileCommits::Origin(client) => {
-							let Some(schema) = schema else {
-								bevybail!(
-									"`{path}` declares no schema to commit \
+					UserSaveFailed::raising(&entity, async {
+						match commits {
+							FileCommits::Here => {
+								SeedFile::commit(entity.clone()).await?;
+							}
+							#[cfg(feature = "json")]
+							FileCommits::Origin(client) => {
+								let Some(schema) = schema else {
+									bevybail!(
+										"`{path}` declares no schema to commit \
 									 under"
-								);
-							};
-							client
-								.commit_file(&FileCommit {
-									path: path.clone(),
-									document: SeedDocument::new(schema, value),
-									create: false,
-								})
-								.await?;
+									);
+								};
+								client
+									.commit_file(&FileCommit {
+										path: path.clone(),
+										document: SeedDocument::new(
+											schema, value,
+										),
+										create: false,
+									})
+									.await?;
+							}
 						}
-					}
-					let resolved = PackageCollections::of(&entity).await?;
-					resolved.records.revert(&id).await?;
-					entity
-						.with_world(move |world, row| {
-							LayeredRecord::read_again(world, row);
-							Self::list(world, list);
-						})
-						.await
+						let resolved = PackageCollections::of(&entity).await?;
+						resolved.records.revert(&id).await?;
+						entity
+							.with_world(move |world, row| {
+								LayeredRecord::read_again(world, row);
+								Self::list(world, list);
+							})
+							.await
+					})
+					.await
 				},
 			);
 			OK
@@ -1739,14 +1766,17 @@ impl RecordRows {
 			};
 			world.entity_mut(row).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let resolved = PackageCollections::of(&entity).await?;
-					resolved.records.revert(&id).await?;
-					entity
-						.with_world(move |world, row| {
-							LayeredRecord::read_again(world, row);
-							Self::list(world, list);
-						})
-						.await
+					UserSaveFailed::raising(&entity, async {
+						let resolved = PackageCollections::of(&entity).await?;
+						resolved.records.revert(&id).await?;
+						entity
+							.with_world(move |world, row| {
+								LayeredRecord::read_again(world, row);
+								Self::list(world, list);
+							})
+							.await
+					})
+					.await
 				},
 			);
 			OK

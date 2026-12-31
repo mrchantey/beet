@@ -191,15 +191,16 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_extra::prelude::BeetExtraPlugin);
 		}
-		// the factory's inbox widgets, ie `<OpenReviews/>`
-		#[cfg(feature = "factory")]
-		{
-			builder = builder.add(beet_factory::prelude::FactoryPlugin);
-		}
 		// a project's issues, ie an `[Issue]` table
 		#[cfg(feature = "project")]
 		{
 			builder = builder.add(beet_project::prelude::ProjectPlugin);
+		}
+		// the factory's inbox widgets, ie `<OpenReviews/>`, after a
+		// project's, which it installs where absent
+		#[cfg(feature = "factory")]
+		{
+			builder = builder.add(beet_factory::prelude::FactoryPlugin);
 		}
 		builder
 	}

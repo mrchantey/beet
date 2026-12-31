@@ -56,6 +56,8 @@ A mistake makes the issue holding it Broken and is named there (`IssueFault`), e
 - a wait nothing could meet: on itself, on an issue above or beneath it, or on one that cannot be done before it starts
 - an ended issue holding an open one, and one superseded by itself
 
+`beet check` fails on each of them, naming the file, beside what the package's compile refuses, ie an unknown field of `[Issue]` or a path naming no file. It looks beneath the highest folder above an issue that is named `issues` or has an issue for its own page, where every file is to be an issue. One with no such folder above it has no parent, which is a mistake, and a package with no issues has none to make.
+
 ## Reading a tree
 
 An `IssueTree` is built from what each document declares (`IssueDocument`), so it needs no package, page or file. An `IssueNode` of it answers for one issue, its `state`, `progress` and `blockers`, and walks to those around it.
@@ -87,3 +89,5 @@ The url of each document and each actor's name and picture are given to it, the 
 ```
 
 `folder` names where the issues are, `issues` where unset. What a board shows is kept in its page's address (`BoardView`), each choice above the columns a link to the same page at another address, and a value it does not know shows no cards and is named.
+
+The parts it is drawn with serve a board of anything else: a `BoardCard` for each piece of work, in `CardColumns`.

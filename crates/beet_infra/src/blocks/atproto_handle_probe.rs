@@ -70,7 +70,7 @@ pub async fn AtprotoHandleProbe(
 pub struct AtprotoHandleQuery<'w, 's> {
 	stacks: StackQuery<'w, 's>,
 	blocks: Query<'w, 's, &'static AtprotoHandleBlock>,
-	accounts: Query<'w, 's, &'static AtprotoAccount>,
+	accounts: Query<'w, 's, &'static AtprotoIdentity>,
 }
 
 impl AtprotoHandleQuery<'_, '_> {
