@@ -244,6 +244,7 @@ pub async fn run_rows(store: &TableStore) {
 	records(&store).await;
 	atomic_apply(&store).await;
 	indexes(&store).await;
+	index_paths(&store).await;
 	expiry(&store).await;
 }
 
@@ -693,7 +694,8 @@ async fn records(store: &TableStore) {
 		.unwrap()
 		.unwrap()
 		.row()
-		.field("scale.$type")
+		.get_path(&FieldPath::parse("scale.$type"))
+		.unwrap()
 		.cloned()
 		.xpect_eq(Some(Value::from("org.beet.core#float")));
 	// the typed path refuses a body naming another collection
@@ -1009,6 +1011,162 @@ async fn indexes(store: &TableStore) {
 	})
 	.await
 	.unwrap_err();
+}
+
+/// An index over a table of documents, each component of a row one segment of
+/// a path however many dots its name holds.
+async fn index_paths(store: &TableStore) {
+	if !store.supports(Capability::Indexes) {
+		return;
+	}
+	let post = def_id!("com.example.chat#post");
+	let meta = def_id!("com.example.page#docMeta");
+	let table = TableSpec::new("com.example.document").with_indexes([
+		TableIndex::over("by_content", &post, ["content"]),
+		TableIndex::over("by_author", &meta, [
+			FieldPath::parse("authors.[0]"),
+			FieldPath::parse("title"),
+		]),
+	]);
+	let document = |key: &str, components: Value| {
+		let mut row = value!({ "$type": "com.example.document" });
+		row.merge(components);
+		StoredRow::new(key, Row::from_value(row).unwrap()).unwrap()
+	};
+	let scan = |index: &'static str, scan: IndexScan| {
+		let (store, table) = (store.clone(), table.clone());
+		async move {
+			store
+				.scan_index(table, index, scan)
+				.await
+				.unwrap()
+				.rows
+				.into_iter()
+				.map(|row| row.key().to_string())
+				.collect::<Vec<_>>()
+		}
+	};
+	for row in [
+		document(
+			"ada",
+			value!({
+				"com.example.page#docMeta": { "title": "Ada" }
+			}),
+		),
+		document(
+			"p1",
+			value!({
+				"com.example.chat#post": { "content": "sow" },
+				"com.example.page#docMeta": {
+					"title": "Second", "authors": ["ada", "grace"]
+				}
+			}),
+		),
+		document(
+			"p2",
+			value!({
+				"com.example.chat#post": { "content": "reap" },
+				"com.example.page#docMeta": { "title": "First", "authors": ["ada"] }
+			}),
+		),
+		document(
+			"p3",
+			value!({
+				"com.example.chat#post": { "content": "till" },
+				"com.example.page#docMeta": { "title": "Third", "authors": ["grace"] }
+			}),
+		),
+		document(
+			"p4",
+			value!({
+				"com.example.chat#post": {},
+				"com.example.page#docMeta": { "title": "Unsigned", "authors": [] }
+			}),
+		),
+	] {
+		store
+			.put(table.clone(), row, Precondition::Any)
+			.await
+			.unwrap();
+	}
+	// one without the component or the field is null, so first
+	scan("by_content", default())
+		.await
+		.xpect_eq(vec!["ada", "p4", "p2", "p1", "p3"]);
+	scan("by_content", IndexScan::default().eq(["sow"]))
+		.await
+		.xpect_eq(vec!["p1"]);
+	// a first author, never a second
+	scan("by_author", IndexScan::default().eq(["ada"]))
+		.await
+		.xpect_eq(vec!["p2", "p1"]);
+	scan("by_author", IndexScan::default().eq(["grace"]))
+		.await
+		.xpect_eq(vec!["p3"]);
+	scan("by_author", IndexScan::default().eq([Value::Null]))
+		.await
+		.xpect_eq(vec!["ada", "p4"]);
+
+	// a row that can hold nothing at a path is refused, a batch whole
+	let astray = || {
+		document(
+			"p5",
+			value!({
+				"com.example.page#docMeta": { "authors": "ada" }
+			}),
+		)
+	};
+	store
+		.put(table.clone(), astray(), Precondition::Any)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("com.example.page#docMeta.authors` is a string");
+	if store.supports(Capability::AtomicApply) {
+		store
+			.apply(vec![
+				TableWrite::Put {
+					table: table.clone(),
+					row: document("p6", value!({})),
+					precondition: Precondition::Any,
+				},
+				TableWrite::Put {
+					table: table.clone(),
+					row: astray(),
+					precondition: Precondition::Any,
+				},
+			])
+			.await
+			.unwrap_err();
+	}
+	for key in ["p5", "p6"] {
+		store.get(table.clone(), key).await.unwrap().xpect_none();
+	}
+	// a path no store may take is refused by each
+	for path in [
+		FieldPath::default(),
+		FieldPath::new([0]),
+		FieldPath::new(["a\"b"]),
+		FieldPath::new(["a", ""]),
+	] {
+		store
+			.put(
+				TableSpec::new("com.example.document")
+					.with_indexes([TableIndex::new("invalid", [path])]),
+				document("p5", value!({})),
+				Precondition::Any,
+			)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("invalid field");
+	}
+	for key in ["ada", "p1", "p2", "p3", "p4"] {
+		store
+			.remove(table.clone(), key, Precondition::Any)
+			.await
+			.unwrap();
+	}
 }
 
 /// Expired rows are gone from every read, and a write treats them as absent.

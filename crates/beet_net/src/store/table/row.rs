@@ -66,15 +66,43 @@ impl Row {
 	/// The row as a [`Value::Map`].
 	pub fn into_value(self) -> Value { Value::Map(self.0) }
 
-	/// The value at a dotted field path, ie `author.name`, `None` where any
-	/// step is missing or not a map.
-	pub fn field(&self, path: &str) -> Option<&Value> {
-		let mut segments = path.split('.');
-		let mut value = self.0.get(segments.next()?).ok()?;
-		for segment in segments {
-			value = value.as_map().ok()?.get(segment).ok()?;
+	/// The value of the field `name`, taken whole however many dots it holds:
+	/// a document's row names each of its components by [`DefId`].
+	pub fn field(&self, name: &str) -> Option<&Value> { self.0.get(name).ok() }
+
+	/// The value at `path`, `None` where a field on the way is missing or
+	/// null, or a list is shorter than the position.
+	///
+	/// ## Errors
+	/// Errors where the path steps by name into anything but a map, or by
+	/// position into anything but a list: the row can hold no value there.
+	pub fn get_path(&self, path: &[FieldSegment]) -> Result<Option<&Value>> {
+		let Some((FieldSegment::ObjectKey(name), steps)) = path.split_first()
+		else {
+			bevybail!(
+				"`{}` begins with no field of the row",
+				FieldPath::from(path)
+			);
+		};
+		let mut current = self.field(name);
+		for (depth, step) in steps.iter().enumerate() {
+			current = match (current, step) {
+				(None | Some(Value::Null), _) => return Ok(None),
+				(Some(Value::Map(map)), FieldSegment::ObjectKey(key)) => {
+					map.get(key).ok()
+				}
+				(Some(Value::List(items)), FieldSegment::ArrayIndex(index)) => {
+					items.get(*index)
+				}
+				(Some(other), _) => bevybail!(
+					"`{}` is {}, which holds nothing at `{}`",
+					FieldPath::from(&path[..=depth]),
+					other.describe(),
+					FieldPath::from(&path[depth + 1..])
+				),
+			};
 		}
-		Some(value)
+		current.xok()
 	}
 
 	/// The row's content id: CIDv1 over its canonical DAG-CBOR with floats
@@ -405,6 +433,44 @@ mod test {
 		let late = TableKey::from(Tid::from_parts(2_000_000_000, 0));
 		(early < late).xpect_true();
 		(early.as_bytes() < late.as_bytes()).xpect_true();
+	}
+
+	#[beet_core::test]
+	fn paths_are_read_by_segment() {
+		let row = Row::from_value(value!({
+			"com.example.chat#post": { "content": "hi", "authors": ["ada"] },
+			"com": { "example": "nested" },
+			"none": null
+		}))
+		.unwrap();
+		let get = |path: &[FieldSegment]| {
+			row.get_path(path).map(|value| value.cloned())
+		};
+		let post = FieldPath::new(["com.example.chat#post"]);
+		get(&post.with_pushed("content"))
+			.unwrap()
+			.xpect_eq(Some(Value::str("hi")));
+		let authors = post.with_pushed("authors");
+		get(&authors.with_pushed(0))
+			.unwrap()
+			.xpect_eq(Some(Value::str("ada")));
+		get(&FieldPath::parse("com.example"))
+			.unwrap()
+			.xpect_eq(Some(Value::str("nested")));
+		// left out, null, or past the end of a list
+		get(&authors.with_pushed(1)).unwrap().xpect_none();
+		get(&post.with_pushed("missing")).unwrap().xpect_none();
+		get(&FieldPath::parse("none.of.this")).unwrap().xpect_none();
+		// a value of another shape on the way
+		get(&post.with_pushed("content").with_pushed("text"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("com.example.chat#post.content` is a string")
+			.xpect_contains("holds nothing at `text`");
+		get(&authors.with_pushed("first")).unwrap_err();
+		get(&post.with_pushed(0)).unwrap_err();
+		get(&[]).unwrap_err();
+		get(&[FieldSegment::index(0)]).unwrap_err();
 	}
 
 	#[beet_core::test]

@@ -87,7 +87,8 @@ impl TableDocStore {
 		self
 	}
 
-	/// Keeping these indexes over the documents' components.
+	/// Keeping these indexes over the documents' components
+	/// ([`TableIndex::over`]).
 	pub fn with_indexes(
 		mut self,
 		indexes: impl IntoIterator<Item = TableIndex>,
@@ -110,10 +111,11 @@ impl TableDocStore {
 
 	/// Whether an index reads the component `def`.
 	fn is_indexed(&self, def: &DefId) -> bool {
+		let component = FieldSegment::key(def.as_str());
 		self.indexes
 			.iter()
 			.flat_map(|index| &index.fields)
-			.any(|field| field.starts_with(def.as_str()))
+			.any(|field| field.first() == Some(&component))
 	}
 
 	/// Where the document at `path` is, or for a folder the documents
@@ -462,6 +464,7 @@ impl DocProvider for TableDocStore {
 mod test {
 	use super::*;
 	use crate::store::document::doc_test;
+	use crate::store::document::doc_test::Progress;
 	use crate::store::document::doc_test::Words;
 	use crate::store::document::doc_test::words;
 
@@ -566,6 +569,55 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("two partitions");
+	}
+
+	/// An index reads a field of a component, in its order beneath one
+	/// folder, a document without it first. What it reads never spills.
+	#[beet_core::test]
+	async fn finds_by_a_component() {
+		for (tables, blobs) in stores() {
+			let store = DocStore::new(
+				TableDocStore::new(tables, blobs).with_indexes([
+					TableIndex::over("by_subject", &Progress::DEF, ["subject"]),
+				]),
+			);
+			let progress = |subject: String| {
+				words("w".repeat(80_000)).with(&Progress {
+					done: 0.5,
+					subject: Some(subject.into()),
+				})
+			};
+			for (path, record) in [
+				("posts/a", progress("sow".into())),
+				("posts/b", progress("p".repeat(80_000))),
+				("posts/c", words("no progress").xok()),
+				("other/a", progress("reap".into())),
+			] {
+				store
+					.create(&FwdPath::new(path).unwrap(), record.unwrap())
+					.await
+					.unwrap();
+			}
+			let find = async |scan: IndexScan| {
+				store
+					.find::<()>(
+						DocFind::new(fwd_path!("posts"), "by_subject")
+							.with_scan(scan),
+					)
+					.await
+					.unwrap()
+					.rows
+					.into_iter()
+					.map(|document| document.path().to_string())
+					.collect::<Vec<_>>()
+			};
+			find(default())
+				.await
+				.xpect_eq(vec!["posts/c", "posts/b", "posts/a"]);
+			find(IndexScan::default().eq(["sow"]))
+				.await
+				.xpect_eq(vec!["posts/a"]);
+		}
 	}
 
 	/// A write cut short between its blob and its row leaves the version
