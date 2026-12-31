@@ -4,7 +4,6 @@ use crate::prelude::*;
 use crate::render::layout::LayoutNodeQuery;
 use crate::render::layout::LayoutTree;
 use crate::render::layout::scrollable_extent;
-use crate::style::Length;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 // bevy's same-named ui types arrive through `beet_core::prelude` under
@@ -92,7 +91,7 @@ pub(crate) fn scroll_input(
 		};
 		let units = match ev.unit {
 			MouseScrollUnit::Line => {
-				surface.line() * ScrollPosition::NOTCH_LINES as f32
+				surface.line().as_vec2() * ScrollPosition::NOTCH_LINES as f32
 			}
 			MouseScrollUnit::Pixel => surface.metrics.units_per_screen_px(),
 		};
@@ -210,15 +209,5 @@ impl SurfaceScroller<'_, '_> {
 				scroll.offset = next;
 			}
 		}
-	}
-}
-
-impl SurfaceContext {
-	/// The units a column and a line of the page's text take, the step a scroll
-	/// moves by.
-	fn line(&self) -> Vec2 {
-		self.text
-			.cell(self.text.scale(Length::Rem(1.), &self.metrics))
-			.as_vec2()
 	}
 }

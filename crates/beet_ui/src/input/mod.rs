@@ -77,6 +77,8 @@ pub(crate) use pointer_input::PointerChange;
 pub(crate) use pointer_input::PointerChanged;
 mod scroll;
 pub use scroll::*;
+mod scroller_query;
+pub use scroller_query::*;
 #[cfg(feature = "surface_input")]
 mod scroll_input;
 #[cfg(feature = "surface_input")]

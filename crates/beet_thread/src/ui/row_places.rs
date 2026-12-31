@@ -3,6 +3,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_ui::prelude::text_ext;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -17,8 +18,8 @@ pub(super) struct RowScreen {
 	pub height: u32,
 	/// How far it is scrolled, `None` while it follows the tail.
 	pub offset: Option<i32>,
-	/// The height of a line of text.
-	pub line: u32,
+	/// What a column and a line of text take.
+	pub cell: UVec2,
 	/// The space between two rows.
 	pub gap: u32,
 	/// The css pixels a unit is worth.
@@ -31,17 +32,15 @@ impl RowScreen {
 	/// The height a row holding `text` beneath `label_lines` is laid out near,
 	/// its measure once it has been drawn being exact.
 	pub fn estimate(&self, label_lines: usize, text: &str) -> u32 {
-		// a character is near half as wide as its line is tall, and a cell at
-		// least
-		let columns = (self.width / (self.line / 2).max(1))
+		let columns = (self.width / self.cell.x.max(1))
 			.saturating_sub(Self::ROW_INSET)
 			.max(1) as usize;
 		let lines = text
 			.lines()
-			.map(|line| line.chars().count().div_ceil(columns).max(1))
+			.map(|line| text_ext::display_width(line).div_ceil(columns).max(1))
 			.sum::<usize>()
 			.max(1);
-		(label_lines + lines) as u32 * self.line
+		(label_lines + lines) as u32 * self.cell.y
 	}
 
 	/// The columns a row's padding and accent take of its width.
@@ -224,7 +223,7 @@ mod test {
 			width: 40,
 			height: 10,
 			offset,
-			line: 1,
+			cell: UVec2::ONE,
 			gap: 1,
 			unit_px: 16.,
 			newest_first: false,
@@ -251,6 +250,21 @@ mod test {
 			.filter(|(_, post)| near.contains(*post))
 			.map(|(index, _)| index)
 			.collect()
+	}
+
+	/// A row not yet drawn is as tall as its text wraps to, a wide character
+	/// two columns and a pixel surface's line its glyph's own height.
+	#[beet_core::test]
+	fn estimates_by_the_cell() {
+		let terminal = screen(None);
+		terminal.estimate(1, &"word ".repeat(12)).xpect_eq(3);
+		terminal.estimate(1, &"漢字".repeat(30)).xpect_eq(5);
+		let window = RowScreen {
+			width: 400,
+			cell: UVec2::new(10, 20),
+			..terminal
+		};
+		window.estimate(1, &"word ".repeat(12)).xpect_eq(60);
 	}
 
 	/// The rows a screen each way are drawn and no others, the tail's where

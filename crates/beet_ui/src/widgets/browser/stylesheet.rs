@@ -396,7 +396,7 @@ mod test {
 	/// toast shown there was bare text beneath the page.
 	#[beet_core::test]
 	fn every_build_keeps_its_sheets_current() {
-		let mut world = world_ext::ui_world();
+		let world = world_ext::ui_world();
 		let registry = world.resource::<AppTypeRegistry>().clone();
 		ReflectCargoFeature::feature_of(
 			&registry.read(),

@@ -344,6 +344,13 @@ impl SurfaceContext {
 		}
 	}
 
+	/// The units a column and a line of the page's text take: the step a scroll
+	/// moves by, and a terminal's cell or a pixel surface's glyph.
+	pub fn line(&self) -> UVec2 {
+		self.text
+			.cell(self.text.scale(Length::Rem(1.), &self.metrics))
+	}
+
 	/// The same surface at another extent, ie the unconstrained space a
 	/// measure grants.
 	pub fn with_size(mut self, size: UVec2) -> Self {

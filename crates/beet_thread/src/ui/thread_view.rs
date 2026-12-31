@@ -16,6 +16,7 @@ use beet_ui::prelude::LengthRole;
 use beet_ui::prelude::RenderOnce;
 use beet_ui::prelude::RenderTreeQuery;
 use beet_ui::prelude::ScrollPosition;
+use beet_ui::prelude::ScrollerQuery;
 use beet_ui::prelude::SurfaceContexts;
 use beet_ui::prelude::SurfaceQuery;
 // styling for the transcript: an `inline_class!` per role keeps the rule colocated
@@ -660,9 +661,10 @@ impl ThreadRowsDraw<'_, '_> {
 			}
 			rows.set_controls(id, row, content.controls, commands);
 		}
-		// a height is of the width it was laid out in
+		// a height is of the width and the text it was laid out in
 		if let Some(screen) = &screen
-			&& was.map(|was| was.width) != Some(screen.width)
+			&& was.map(|was| (was.width, was.cell))
+				!= Some((screen.width, screen.cell))
 		{
 			for id in rows.places.posts().collect::<Vec<_>>() {
 				if let Some(content) = content(id) {
@@ -898,8 +900,7 @@ fn space_style(height: u32, screen: &RowScreen) -> InlineTokens {
 struct RowScreens<'w, 's> {
 	surfaces: SurfaceQuery<'w, 's>,
 	contexts: SurfaceContexts<'w, 's>,
-	tree: RenderTreeQuery<'w, 's>,
-	scrolls: Query<'w, 's, &'static ScrollPosition>,
+	scrollers: ScrollerQuery<'w, 's>,
 	rects: Query<'w, 's, &'static LayoutRect>,
 }
 
@@ -920,12 +921,7 @@ impl RowScreens<'_, '_> {
 				.map(|rect| rect.0.size().as_uvec2())
 				.filter(|size| size.x > 0 && size.y > 0)
 		};
-		// what scrolls the view, as the follow finds it
-		let scroller =
-			self.tree.iter_ancestors_inclusive(view).find_map(|entity| {
-				let scroll = self.scrolls.get(entity).ok()?;
-				(scroll.max.y > 0).then_some((entity, scroll))
-			});
+		let scroller = self.scrollers.of(view);
 		let metrics = surface.metrics;
 		RowScreen {
 			width: laid_out(view).unwrap_or(surface.size).x,
@@ -943,7 +939,7 @@ impl RowScreens<'_, '_> {
 						)
 				})
 				.map(|(_, scroll)| scroll.offset.y.clamp(0, scroll.max.y)),
-			line: metrics.font_units(style::Length::Rem(1.)).round() as u32,
+			cell: surface.line(),
 			gap: metrics
 				.resolve_extent(
 					ROW_GAP,
@@ -1056,7 +1052,7 @@ impl<'a> RowContent<'a> {
 	fn estimate(&self, screen: &RowScreen) -> u32 {
 		let above = match self.shape {
 			RowShape::Divider => 0,
-			RowShape::Fold => return screen.line,
+			RowShape::Fold => return screen.cell.y,
 			RowShape::Prose | RowShape::Plain => 1,
 		};
 		screen.estimate(above + self.controls.iter().count(), &self.text())
@@ -1199,8 +1195,7 @@ pub(crate) fn read_older_on_scroll(
 			Without<ReadingOlder>,
 		),
 	>,
-	tree: RenderTreeQuery,
-	scrolls: Query<&ScrollPosition>,
+	scrollers: ScrollerQuery,
 ) {
 	for (view, thread_view, thread_ref, thread_scroll, rows) in views.iter() {
 		let window = thread_ref.thread();
@@ -1211,14 +1206,10 @@ pub(crate) fn read_older_on_scroll(
 			}) {
 			continue;
 		}
-		// the innermost container with somewhere to scroll, as the follow
-		// finds it
 		let near_oldest = !thread_scroll.following
-			&& tree
-				.iter_ancestors_inclusive(view)
-				.filter_map(|entity| scrolls.get(entity).ok())
-				.find(|scroll| scroll.max.y > 0)
-				.is_some_and(|scroll| match thread_view.newest_first {
+			&& scrollers
+				.of(view)
+				.is_some_and(|(_, scroll)| match thread_view.newest_first {
 					false => scroll.offset.y <= READ_OLDER_WITHIN,
 					true => scroll.offset.y >= scroll.max.y - READ_OLDER_WITHIN,
 				});
@@ -1256,8 +1247,7 @@ pub(crate) fn read_older_answered(
 pub(crate) fn settle_thread_rows(
 	mut views: Query<(Entity, &mut ThreadRows, &ThreadScroll)>,
 	rects: Query<&LayoutRect>,
-	tree: RenderTreeQuery,
-	mut scrolls: Query<&mut ScrollPosition>,
+	mut scrollers: ScrollerQuery,
 ) {
 	for (view, mut rows, thread_scroll) in views.iter_mut() {
 		if rows.screen.is_none() {
@@ -1278,13 +1268,11 @@ pub(crate) fn settle_thread_rows(
 				Some((*post, start, height))
 			})
 			.collect::<Vec<_>>();
-		let scroller = tree
-			.iter_ancestors_inclusive(view)
-			.find(|entity| {
-				scrolls.get(*entity).is_ok_and(|scroll| scroll.max.y > 0)
-			})
-			.unwrap_or(view);
-		let top = span(scroller).map(|(start, _)| start).unwrap_or_default();
+		let scroller = scrollers.of(view);
+		// a view nothing scrolls is its own screen
+		let top = span(scroller.map_or(view, |(entity, _)| entity))
+			.map(|(start, _)| start)
+			.unwrap_or_default();
 		let origin = measured
 			.iter()
 			.map(|(_, start, _)| *start)
@@ -1307,10 +1295,9 @@ pub(crate) fn settle_thread_rows(
 			&& !thread_scroll.following
 			&& let Some((_, start, _)) =
 				measured.iter().find(|(id, ..)| *id == post)
-			&& start - top != was
-			&& let Ok(mut scroll) = scrolls.get_mut(scroller)
+			&& let Some((scroller, scroll)) = scroller
 		{
-			scroll.offset.y += start - top - was;
+			scrollers.scroll_to(scroller, scroll.offset.y + start - top - was);
 		}
 		if let Some(origin) = origin {
 			rows.places.origin = origin;
@@ -1355,36 +1342,20 @@ pub struct ReadingOlder;
 /// the follow moves the reader's offset by that growth, so the rows they were
 /// reading stay put.
 pub(crate) fn follow_thread_scroll(
-	views: Query<(Entity, &ThreadView, Ref<ThreadRows>, Option<Ref<Children>>)>,
-	children: Query<&Children>,
-	// the transcript and every container it renders inside, innermost first:
-	// ancestry is visual, so a router page reaches the surface scrollport
-	// hosting it across its transclusion, the walk the charcell wheel/key
-	// scrolling uses to resolve its container.
-	tree: RenderTreeQuery,
-	mut transcripts: Query<&mut ThreadScroll>,
-	mut scrolls: Query<&mut ScrollPosition>,
+	mut views: Query<(
+		Entity,
+		&ThreadView,
+		Ref<ThreadRows>,
+		Option<Ref<Children>>,
+		&mut ThreadScroll,
+	)>,
+	mut scrollers: ScrollerQuery,
 ) {
-	for (view, thread_view, drawn, rows) in views.iter() {
-		// the transcript container is the view entity itself (the `<div>` merges
-		// onto it on insert) or a descendant carrying `ThreadScroll`.
-		let Some(transcript) = std::iter::once(view)
-			.chain(children.iter_descendants(view))
-			.find(|entity| transcripts.contains(*entity))
-		else {
-			continue;
-		};
-		let path = tree
-			.iter_ancestors_inclusive(transcript)
-			.collect::<Vec<_>>();
-		// the innermost container with somewhere to scroll owns the reader's
-		// position; with nothing scrollable yet there is nothing to follow.
-		let scroller = path
-			.iter()
-			.filter_map(|entity| {
-				scrolls.get(*entity).ok().map(|scroll| (*entity, *scroll))
-			})
-			.find(|(_, scroll)| scroll.max.y > 0);
+	for (view, thread_view, drawn, rows, mut thread_scroll) in views.iter_mut()
+	{
+		// the innermost scrolling container owns the reader's position; with
+		// nothing scrollable yet there is nothing to follow.
+		let scroller = scrollers.of(view);
 		let max = scroller.map(|(_, scroll)| scroll.max.y).unwrap_or_default();
 		// the tail is the bottom oldest first, the top newest first
 		let at_tail =
@@ -1394,9 +1365,6 @@ pub(crate) fn follow_thread_scroll(
 			});
 		let new_content =
 			drawn.is_changed() || rows.is_some_and(|rows| rows.is_changed());
-		let Ok(mut thread_scroll) = transcripts.get_mut(transcript) else {
-			continue;
-		};
 		// the reader's own scroll, read whatever the content is doing
 		let left_tail = scroller.is_some_and(|(entity, scroll)| {
 			thread_scroll.left_tail(entity, &scroll, thread_view.newest_first)
@@ -1412,17 +1380,8 @@ pub(crate) fn follow_thread_scroll(
 		if !thread_scroll.following && thread_scroll.keep_place > 0 {
 			thread_scroll.keep_place -= 1;
 			let grown = max - thread_scroll.last_max;
-			if grown != 0
-				&& let Some(mut scroll) = path
-					.iter()
-					.find(|entity| {
-						scrolls
-							.get(**entity)
-							.is_ok_and(|scroll| scroll.max.y > 0)
-					})
-					.and_then(|entity| scrolls.get_mut(*entity).ok())
-			{
-				scroll.offset.y += grown;
+			if let Some((entity, scroll)) = scroller {
+				scrollers.scroll_to(entity, scroll.offset.y + grown);
 			}
 			thread_scroll.last_max = max;
 			continue;
@@ -1445,10 +1404,8 @@ pub(crate) fn follow_thread_scroll(
 			false => ScrollPosition::END,
 			true => ScrollPosition::START,
 		};
-		for entity in path {
-			if let Ok(mut scroll) = scrolls.get_mut(entity) {
-				scroll.offset.y = tail;
-			}
+		for (entity, _) in scrollers.containers(view).collect::<Vec<_>>() {
+			scrollers.scroll_to(entity, tail);
 		}
 	}
 }
