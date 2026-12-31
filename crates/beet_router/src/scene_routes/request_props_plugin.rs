@@ -544,6 +544,12 @@ mod test {
 		get(world, root, request).await.unwrap_str().await
 	}
 
+	/// `url` typed on a command line, so a strict url space takes the params
+	/// its route declares alone.
+	fn typed(url: impl Into<Url>) -> Request {
+		Request::get(url).xtap(TypedAddress::insert)
+	}
+
 	/// The `400` refusing `request`.
 	async fn refusal(
 		world: &mut World,
@@ -627,14 +633,14 @@ mod test {
 	async fn refuses_a_pinned_field() {
 		let (mut world, root) =
 			serve(r#"RequestProps{pin:["mode"]}"#, true).await;
-		refusal(&mut world, root, Request::get("card?mode=dark"))
+		refusal(&mut world, root, typed("card?mode=dark"))
 			.await
 			.xpect_contains("`--mode` is pinned");
 		// a strict url space knows the inputs and refuses the rest
-		refusal(&mut world, root, Request::get("card?titel=x"))
+		refusal(&mut world, root, typed("card?titel=x"))
 			.await
 			.xpect_contains("did you mean `--title`?");
-		text(&mut world, root, Request::get("card?title=x"))
+		text(&mut world, root, typed("card?title=x"))
 			.await
 			.xpect_contains("<h2>x</h2>");
 	}
@@ -805,7 +811,7 @@ mod test {
 			("main.bsx", &main),
 		])
 		.await;
-		text(&mut world, root, Request::get("card?title=Yo&count=4"))
+		text(&mut world, root, typed("card?title=Yo&count=4"))
 			.await
 			.xpect_contains("<h2>Yo</h2>")
 			.xpect_contains("<i>light</i>")
@@ -816,10 +822,10 @@ mod test {
 			.xpect_contains("<td>The heading</td>")
 			.xnot()
 			.xpect_contains("<td>mode</td>");
-		refusal(&mut world, root, Request::get("card?titel=x"))
+		refusal(&mut world, root, typed("card?titel=x"))
 			.await
 			.xpect_contains("did you mean `--title`?");
-		refusal(&mut world, root, Request::get("card?mode=dark"))
+		refusal(&mut world, root, typed("card?mode=dark"))
 			.await
 			.xpect_contains("`--mode` is pinned");
 	}
@@ -848,14 +854,10 @@ mod test {
 			.await
 			.xpect_contains("<td>swatch</td>")
 			.xpect_contains("<td>hue</td>");
-		text(
-			&mut world,
-			root,
-			Request::get("swatches?swatch=red&hue=blue"),
-		)
-		.await
-		.xpect_contains("a row");
-		refusal(&mut world, root, Request::get("swatches?swach=red"))
+		text(&mut world, root, typed("swatches?swatch=red&hue=blue"))
+			.await
+			.xpect_contains("a row");
+		refusal(&mut world, root, typed("swatches?swach=red"))
 			.await
 			.xpect_contains("did you mean `--swatch`?");
 	}
@@ -877,7 +879,7 @@ mod test {
 			("main.bsx", &main),
 		])
 		.await;
-		text(&mut world, root, Request::get("swatches?swatch=red"))
+		text(&mut world, root, typed("swatches?swatch=red"))
 			.await
 			.xpect_contains("a row");
 	}
@@ -900,7 +902,7 @@ mod test {
 		])
 		.await;
 		for route in ["page", "held"] {
-			text(&mut world, root, Request::get(format!("{route}?title=Yo")))
+			text(&mut world, root, typed(format!("{route}?title=Yo")))
 				.await
 				.xpect_contains("<h2>Yo</h2>");
 			text(
@@ -1021,10 +1023,10 @@ mod test {
 			.query_filtered::<Entity, With<Router>>()
 			.single(&world)
 			.unwrap();
-		text(&mut world, root, Request::get("page?title=Yo"))
+		text(&mut world, root, typed("page?title=Yo"))
 			.await
 			.xpect_contains("<h2>Yo</h2>");
-		refusal(&mut world, root, Request::get("page?count=2"))
+		refusal(&mut world, root, typed("page?count=2"))
 			.await
 			.xpect_contains("`--count`");
 	}
@@ -1043,7 +1045,7 @@ mod test {
 		let (mut world, root) =
 			strict(&[("page.bsx", COUNTER), ("main.bsx", &main)]).await;
 		for route in ["page", "held"] {
-			text(&mut world, root, Request::get(format!("{route}?count=4")))
+			text(&mut world, root, typed(format!("{route}?count=4")))
 				.await
 				.xpect_contains("4 beets");
 			text(
@@ -1055,7 +1057,7 @@ mod test {
 			.xpect_contains("<td>count</td>")
 			.xnot()
 			.xpect_contains("<td>label</td>");
-			refusal(&mut world, root, Request::get(format!("{route}?cuont=4")))
+			refusal(&mut world, root, typed(format!("{route}?cuont=4")))
 				.await
 				.xpect_contains("did you mean `--count`?");
 		}
@@ -1210,7 +1212,7 @@ mod test {
 			),
 		])
 		.await;
-		let page = text(&mut world, root, Request::get("neighbors")).await;
+		let page = text(&mut world, root, typed("neighbors")).await;
 		page.as_str().xpect_contains("3 nodes and 2 links.");
 		// follows the first link of `html` holding `param`
 		let follow = |html: &str, param: &str| {
@@ -1226,17 +1228,17 @@ mod test {
 				.xmap(|query| format!("neighbors{query}"))
 		};
 		let opened = follow(&page, "view.open=");
-		let page = text(&mut world, root, Request::get(&opened)).await;
+		let page = text(&mut world, root, typed(&opened)).await;
 		page.as_str().xpect_contains(", close</text>");
 		let selected = follow(&page, "view.select=ada&");
 		selected.as_str().xpect_contains("view.open=");
-		text(&mut world, root, Request::get(&selected))
+		text(&mut world, root, typed(&selected))
 			.await
 			.xpect_contains("<strong>Ada</strong>")
 			.xpect_contains(", close</text>")
 			.xpect_contains("lent to Cy, said by one");
 		// a strict url space knows a view's fields and no others
-		refusal(&mut world, root, Request::get("neighbors?view.selct=ada"))
+		refusal(&mut world, root, typed("neighbors?view.selct=ada"))
 			.await
 			.xpect_contains("did you mean `select`?");
 	}

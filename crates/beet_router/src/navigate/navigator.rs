@@ -80,6 +80,9 @@ pub struct Navigator {
 	/// throws its page away, as a browser abandons a page you click past.
 	newest_load: LoadId,
 	home_url: Url,
+	/// Whether a command line wrote the home url, so a request for it is held
+	/// to what its route takes ([`TypedAddress`]).
+	is_home_typed: bool,
 	/// The path its in-world router's url space is served below.
 	mount: Option<UrlMount>,
 	/// The urls visited and which is displayed.
@@ -206,6 +209,7 @@ impl Default for Navigator {
 		Self {
 			user_agent: SmolStr::new_static("Mozilla/5.0 Beet/0.1"),
 			home_url: home.clone(),
+			is_home_typed: false,
 			mount: None,
 			accepts: vec![
 				// prefer markdown — beet skips scripts/styles so less content
@@ -265,6 +269,15 @@ impl Navigator {
 	/// surface negotiates html where the terminal's default asks for text.
 	pub fn with_accepts(mut self, accepts: Vec<MediaType>) -> Self {
 		self.accepts = accepts;
+		self
+	}
+
+	/// Whether a command line wrote the home url, ie `ssh -t <host> /docs`, so a
+	/// param or a route misspelt in it is refused where its url space is strict
+	/// ([`RejectUnknownParams`]) rather than skipped. A page the user moves on
+	/// to is a link's, never a command line's.
+	pub fn with_typed_home(mut self, is_home_typed: bool) -> Self {
+		self.is_home_typed = is_home_typed;
 		self
 	}
 
@@ -573,8 +586,14 @@ impl Navigator {
 			.world()
 			.with(move |world: &mut World| PageHost::of(world, navigator))
 			.await;
-		let (arrived_by, mount) = entity
-			.get(|nav: &Navigator| (nav.arrived_by, nav.mount.clone()))
+		let (arrived_by, mount, typed) = entity
+			.get(|nav: &Navigator| {
+				(
+					nav.arrived_by,
+					nav.mount.clone(),
+					nav.is_home_typed.then(|| nav.home_url.clone()),
+				)
+			})
 			.await?;
 		let mut redirects = RedirectChain::new(url);
 		loop {
@@ -583,6 +602,9 @@ impl Navigator {
 				.with_header::<header::UserAgent>(user_agent.clone())
 				.with_header::<header::Accept>(accepts.clone());
 			request.request_parts_mut().set_arrived_by(arrived_by);
+			if typed.as_ref() == Some(&url) {
+				TypedAddress::insert(&mut request);
+			}
 			if let Some(mount) = &mount
 				&& !mount.enter(request.request_parts_mut())
 			{

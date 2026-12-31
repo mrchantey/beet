@@ -636,9 +636,8 @@ mod test {
 			.xpect_eq(vec![fwd_path!("a.md"), fwd_path!("b/c.md")]);
 	}
 
-	/// `store` mounted at `/package` on a real loopback listener, strict as a
-	/// served site's url space is, so every flag the protocol names must be
-	/// one the route declares; answers the mount's url.
+	/// `store` mounted at `/package` on a real loopback listener; answers the
+	/// mount's url.
 	#[cfg(all(
 		feature = "json",
 		feature = "http",
@@ -655,7 +654,6 @@ mod test {
 				.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin))
 				.spawn((server, on_spawn, store, children![(
 					Router::default(),
-					RejectUnknownParams,
 					children![route::new(
 						"package",
 						ServeBlobs { write, ..default() }.into_snippet_bundle()
