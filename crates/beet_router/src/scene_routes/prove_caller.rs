@@ -169,7 +169,7 @@ impl ProveCaller {
 					Some(_) => err,
 					None => HttpError::new(
 						StatusCode::UNAUTHORIZED,
-						err.to_string().trim(),
+						BevyhowError::unlocated(&err.to_string()),
 					)
 					.into(),
 				})

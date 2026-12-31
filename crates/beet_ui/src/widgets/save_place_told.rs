@@ -98,7 +98,7 @@ mod test {
 			verb: RecordVerb::Set,
 			field: Some("title".into()),
 			caller: Caller::Anonymous,
-			kind: GrantRefusalKind::NoField,
+			kind: GrantRefusalKind::NoField { fields: default() },
 		};
 		let removed = RemovedMeanwhile(RecordId::named(collection, key));
 		let errors: [(BevyError, &str); 3] = [

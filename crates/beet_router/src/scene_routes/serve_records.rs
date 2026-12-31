@@ -187,9 +187,11 @@ impl ServeRecords {
 	/// How a program calls as an account, said of each method a grant may
 	/// ask that of.
 	const ACCOUNT: &'static str = "Where its collection grants this to an \
-		account, call it at the account's own host, signed in there, with the \
-		header `atproto-proxy` naming the service `#beet_records` of the did \
-		at `/.well-known/did.json`.";
+		account, call it at the account's own host, as signed in there by \
+		`com.atproto.server.createSession` with the account's name and an app \
+		password, and with the header `atproto-proxy` naming the service \
+		`#beet_records` of the did at `/.well-known/did.json`, ie \
+		`did:web:example.com#beet_records`.";
 	/// A change's body, as an example.
 	const BODY: &'static str =
 		r#"{"ops": [{"verb": "set", "value": {"done": true}}]}"#;
@@ -2121,8 +2123,16 @@ mod test {
 					bearer(change(MESSAGE, create("text", "hi")), &token),
 				)
 				.await
-				.status()
-				.xpect_eq(StatusCode::UNAUTHORIZED);
+				.xmap(|response| {
+					response.status().xpect_eq(StatusCode::UNAUTHORIZED);
+					response.into_error()
+				})
+				.await
+				.from_xrpc()
+				.message
+				// told to a stranger, so never where in the source
+				.xnot()
+				.xpect_contains(".rs:");
 			}
 			world.resource_mut::<RuntimeConfig>().homepage = None;
 			send(

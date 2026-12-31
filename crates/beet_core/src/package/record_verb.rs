@@ -532,6 +532,13 @@ impl Grants {
 		}
 	}
 
+	/// The refusal of a verb naming none of the fields these grant.
+	fn no_field(&self) -> GrantRefusalKind {
+		GrantRefusalKind::NoField {
+			fields: self.fields.keys().cloned().collect(),
+		}
+	}
+
 	/// The grantees of the field verb `verb` on `field`.
 	fn of_field(
 		&self,
@@ -539,7 +546,7 @@ impl Grants {
 		field: &str,
 	) -> Result<&[Grantee], GrantRefusalKind> {
 		let Some(grants) = self.fields.get(field) else {
-			return Err(GrantRefusalKind::NoField);
+			return Err(self.no_field());
 		};
 		let (holders, kind) = match verb {
 			RecordVerb::Set => (&grants.set, GrantRefusalKind::Counter),
@@ -644,7 +651,7 @@ impl Grants {
 			RecordOp::Set { value } => {
 				let touched = self.fields_set(value);
 				if touched.is_empty() {
-					return Err(refuse(None, GrantRefusalKind::NoField));
+					return Err(refuse(None, self.no_field()));
 				}
 				touched.iter().try_for_each(|field| check(Some(field)))
 			}
@@ -754,7 +761,11 @@ pub enum GrantRefusalKind {
 		why: SmolStr,
 	},
 	/// The collection declares no such field.
-	NoField,
+	NoField {
+		/// Those it declares.
+		#[serde(default)]
+		fields: Vec<SmolStr>,
+	},
 	/// The field is a counter, which takes increment and decrement alone.
 	Counter,
 	/// The field is no counter, so it takes set alone.
@@ -798,9 +809,15 @@ impl GrantRefusal {
 		};
 		let verb = self.verb;
 		match &self.kind {
-			GrantRefusalKind::NoField => {
-				format!("{verb} names no field of {target}'s collection")
-			}
+			GrantRefusalKind::NoField { fields } => format!(
+				"{verb} names no field of {target}'s collection, whose fields \
+				 are {}",
+				fields
+					.iter()
+					.map(|field| format!("`{field}`"))
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
 			GrantRefusalKind::Counter => format!(
 				"{target} is a counter, which takes increment and decrement \
 				 alone, never {verb}"
@@ -980,7 +997,9 @@ mod test {
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("names no field");
+		.xpect_contains("names no field")
+		.xpect_contains("whose fields are `address`, ")
+		.xpect_contains("`title`");
 		check(RecordOp::increment("title"), Caller::Package, None)
 			.unwrap_err()
 			.to_string()

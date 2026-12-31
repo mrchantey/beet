@@ -157,7 +157,11 @@ impl ServiceAuth {
 		let (header_value, claims_value) = (read(header)?, read(claims)?);
 		let claim = |name: &str| -> Result<&str> {
 			claims_value[name].as_str().map_err(|_| {
-				bevyhow!("a service auth token names its `{name}`")
+				bevyhow!(
+					"the token names no `{name}`, so it is no service auth \
+					 token, which an account's own host signs for one method \
+					 of one service: call the method there"
+				)
 			})
 		};
 		let did = aud.split_once('#').map_or(aud, |(did, _)| did);
