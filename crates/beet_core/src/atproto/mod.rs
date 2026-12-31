@@ -6,7 +6,8 @@
 //! connection all speak it. The PDS these records live on is `beet_net`'s
 //! `Pds`, whose module docs carry the converge's words.
 //!
-//! - [`Did`], an account; [`Nsid`], a lexicon or a collection, a type where
+//! - [`Did`], an account, and [`AtprotoIdentity`], the one an actor's document
+//!   names as theirs; [`Nsid`], a lexicon or a collection, a type where
 //!   it is a record of its own (`org.beet.ui.theme`); [`DefId`], one def of
 //!   a lexicon, a type where it is part of a record (`org.beet.ui#theme`),
 //!   the only identity anything stored carries; [`DefIds`], every stored
@@ -70,6 +71,7 @@
 //!   retention and a bare cid is not one. Beet's own blob, bytes under a path,
 //!   is the glossary's.
 mod at_uri;
+mod atproto_identity;
 #[cfg(feature = "serde")]
 mod atproto_record;
 mod atproto_value;
@@ -105,6 +107,7 @@ mod self_labels;
 mod strong_ref;
 mod tid;
 pub use at_uri::*;
+pub use atproto_identity::*;
 #[cfg(feature = "serde")]
 pub use atproto_record::*;
 pub use atproto_value::*;

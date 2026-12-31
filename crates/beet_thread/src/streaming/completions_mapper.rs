@@ -220,11 +220,11 @@ fn user_message(
 fn build_text_message(
 	post: &AuthoredPost,
 	text: &str,
-	kind: ActorKind,
+	kind: ThreadActorKind,
 	is_self: bool,
 ) -> ChatCompletionRequestMessage {
 	match kind {
-		ActorKind::System => ChatCompletionRequestMessage::System(
+		ThreadActorKind::System => ChatCompletionRequestMessage::System(
 			ChatCompletionRequestSystemMessage {
 				content: ChatCompletionRequestSystemMessageContent::Text(
 					text.to_string(),
@@ -232,7 +232,7 @@ fn build_text_message(
 				name: Some(ModelText::message_name(post.actor.name())),
 			},
 		),
-		ActorKind::Developer => ChatCompletionRequestMessage::Developer(
+		ThreadActorKind::Developer => ChatCompletionRequestMessage::Developer(
 			ChatCompletionRequestDeveloperMessage {
 				content: ChatCompletionRequestDeveloperMessageContent::Text(
 					text.to_string(),
@@ -240,7 +240,7 @@ fn build_text_message(
 				name: Some(ModelText::message_name(post.actor.name())),
 			},
 		),
-		ActorKind::Agent if is_self => {
+		ThreadActorKind::Agent if is_self => {
 			// Own agent text -> assistant message
 			#[allow(deprecated)]
 			ChatCompletionRequestMessage::Assistant(
@@ -712,7 +712,7 @@ mod test {
 	/// The text of the user message a post by a person maps to.
 	fn user_text(post: Post) -> String {
 		let mut records = ThreadRecords::new();
-		records.insert_actor(Actor::user());
+		records.insert_actor(ThreadActor::user());
 		records.upsert_post(post);
 		let shown = records.shown(..);
 		let item = records
@@ -774,7 +774,7 @@ mod test {
 			)
 		};
 		let mut records = ThreadRecords::new();
-		records.insert_actor(Actor::user());
+		records.insert_actor(ThreadActor::user());
 		records.upsert_post(url("https://example.com/cat.png"));
 		let shown = records.shown(..);
 		let item = || {

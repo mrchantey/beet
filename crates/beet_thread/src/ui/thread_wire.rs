@@ -64,12 +64,12 @@ pub struct ThreadPosts {
 	run_start: Option<PostId>,
 }
 
-/// An [`Actor`] with the id its row leaves to its key.
+/// A [`ThreadActor`] with the id its row leaves to its key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WireActor {
 	id: ActorId,
 	name: String,
-	kind: ActorKind,
+	kind: ThreadActorKind,
 }
 
 /// A [`Post`] with the id and thread its row leaves to its key.
@@ -144,7 +144,7 @@ impl ThreadPosts {
 				.actors
 				.into_iter()
 				.map(|actor| {
-					Actor::new_with_id(actor.id, actor.name, actor.kind)
+					ThreadActor::new_with_id(actor.id, actor.name, actor.kind)
 				})
 				.collect(),
 			posts: self

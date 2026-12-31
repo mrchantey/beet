@@ -356,8 +356,8 @@ mod test {
 		let thread = app
 			.world_mut()
 			.spawn((Thread::default(), children![
-				Actor::user(),
-				(Actor::agent(), MockPostStreamer::default()),
+				ThreadActor::user(),
+				(ThreadActor::agent(), MockPostStreamer::default()),
 			]))
 			.id();
 		app.update();
@@ -775,9 +775,10 @@ mod test {
 	fn brought(origin: &str, text: &str) -> Request {
 		EntryPosts {
 			origin: Some(origin.into()),
-			..EntryPosts::new(Actor::new("Ann", ActorKind::User).unwrap(), [
-				text,
-			])
+			..EntryPosts::new(
+				ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+				[text],
+			)
 		}
 		.stamp(Request::get("review/product"))
 	}
@@ -819,7 +820,9 @@ mod test {
 		let records = thread_store(&store, "threads/product");
 		let (thread, _) = only_thread(&store, "threads/product").await;
 		let mut unread = ThreadRecords::new();
-		unread.insert_actor(Actor::new("Ann", ActorKind::User).unwrap());
+		unread.insert_actor(
+			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+		);
 		unread.upsert_post(
 			AgentPost::new_text(
 				actor_id!("ann"),

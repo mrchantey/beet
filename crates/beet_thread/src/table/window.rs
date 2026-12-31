@@ -52,7 +52,7 @@ pub struct ThreadWindows<'w, 's> {
 		'w,
 		's,
 		(),
-		(With<ActionMeta>, Or<(With<Actor>, With<ActorRef>)>),
+		(With<ActionMeta>, Or<(With<ThreadActor>, With<ActorRef>)>),
 	>,
 	#[cfg(feature = "action")]
 	actor_refs: Query<'w, 's, &'static ActorRef, With<ActionMeta>>,
@@ -96,7 +96,7 @@ impl ThreadWindows<'_, '_> {
 			.any(|actor| {
 				records
 					.actor(actor)
-					.is_ok_and(|actor| actor.kind() == ActorKind::Agent)
+					.is_ok_and(|actor| actor.kind() == ThreadActorKind::Agent)
 			})
 	}
 
@@ -134,7 +134,7 @@ impl ThreadWindows<'_, '_> {
 			};
 			if !records
 				.actor(actor)
-				.is_ok_and(|actor| actor.kind() == ActorKind::Agent)
+				.is_ok_and(|actor| actor.kind() == ThreadActorKind::Agent)
 			{
 				continue;
 			}
@@ -268,18 +268,18 @@ mod test {
 			ChildOf(root),
 			Thread::default(),
 			MountThreadStore::new(fwd_path!("threads")),
-			children![Actor::new_with_id(
+			children![ThreadActor::new_with_id(
 				actor_id!("actor-1"),
 				"Person",
-				ActorKind::User,
+				ThreadActorKind::User,
 			)],
 		));
 		if agent {
 			window.with_child((
-				Actor::new_with_id(
+				ThreadActor::new_with_id(
 					actor_id!("actor-2"),
 					"Agent",
-					ActorKind::Agent,
+					ThreadActorKind::Agent,
 				),
 				MockPostStreamer::default(),
 			));
@@ -309,8 +309,12 @@ mod test {
 	}
 
 	/// The person of every window.
-	fn person() -> Actor {
-		Actor::new_with_id(actor_id!("actor-1"), "Person", ActorKind::User)
+	fn person() -> ThreadActor {
+		ThreadActor::new_with_id(
+			actor_id!("actor-1"),
+			"Person",
+			ThreadActorKind::User,
+		)
 	}
 
 	/// Store a thread under `threads` at `root`: a seed of two posts, then

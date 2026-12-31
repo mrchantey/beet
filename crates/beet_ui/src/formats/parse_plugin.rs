@@ -57,8 +57,8 @@ impl Plugin for ParsePlugin {
 	}
 }
 
-/// Registers the metadata a document declares of itself, its route, its span
-/// and its folder, in frontmatter or on its root.
+/// Registers the metadata a document declares of itself, its route, its span,
+/// its folder and whoever it describes, in frontmatter or on its root.
 #[derive(Default)]
 pub struct DocMetaPlugin;
 
@@ -72,12 +72,16 @@ impl Plugin for DocMetaPlugin {
 		app.register_type::<DocMeta>()
 			.register_type::<RouteMeta>()
 			.register_type::<DateRange>()
+			.register_type::<Actor>()
+			.register_type::<AtprotoIdentity>()
 			.register_type::<FolderMeta>()
 			.register_type::<FrontmatterBody>()
 			.register_type::<InlineBlob>();
 		// `beet_core`'s, which cannot name frontmatter
 		#[cfg(feature = "scene")]
-		app.register_type_data::<DateRange, ReflectFrontmatter>();
+		app.register_type_data::<DateRange, ReflectFrontmatter>()
+			.register_type_data::<Actor, ReflectFrontmatter>()
+			.register_type_data::<AtprotoIdentity, ReflectFrontmatter>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// how a listing is ordered, ie `sort="order desc"`
 		app.register_type::<SortOrder>()
@@ -468,6 +472,50 @@ mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("ends before it starts");
+	}
+
+	/// A document describing somebody says what they are and which account is
+	/// theirs in frontmatter, a kind by its name in any case, and writes both
+	/// back.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn an_actor_reads_from_frontmatter() {
+		let mut world = ParsePlugin::world();
+		let parsers = DocParsers::of(&world);
+		let parse = |content: &str| {
+			Frontmatter::parse(content, MediaType::Toml).unwrap()
+		};
+		let block = "title = \"Beetmania\"\n\n[Actor]\nkind = \"group\"\n\n[AtprotoIdentity]\nhandle = \"beetmania.beet.org\"\ndid = \"did:plc:7bxw2ljdoqcny4rio7oiqsru\"";
+		let identity = AtprotoIdentity {
+			handle: "beetmania.beet.org".into(),
+			did: Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
+		};
+		parse(block)
+			.get::<Actor>(&parsers)
+			.unwrap()
+			.xpect_eq(Some(Actor::GROUP));
+		parse(block)
+			.get::<AtprotoIdentity>(&parsers)
+			.unwrap()
+			.xpect_eq(Some(identity.clone()));
+
+		let entity = world.spawn((Actor::GROUP, identity)).id();
+		Frontmatter::write(
+			&world,
+			entity,
+			&DocMeta::short_type_path().into(),
+			&MediaType::Toml,
+		)
+		.unwrap()
+		.unwrap()
+		.xpect_contains("[Actor]\nkind = \"Group\"")
+		.xpect_contains("[AtprotoIdentity]\nhandle = \"beetmania.beet.org\"");
+
+		// a kind nobody is, and a table saying nothing of what they are
+		for content in ["[Actor]\nkind = \"robot\"", "[Actor]\nname = \"Ada\""]
+		{
+			parse(content).get::<Actor>(&parsers).unwrap_err();
+		}
 	}
 
 	/// Every type this crate's plugins register is named by a def id of its

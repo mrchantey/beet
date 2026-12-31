@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Author an [`Actor`] in markup, ie `<CreateActor name="Agent" kind="Agent"/>`.
+/// Author a [`ThreadActor`] in markup, ie `<CreateActor name="Agent" kind="Agent"/>`.
 ///
 /// Its id is its name in kebab-case ([`ActorId::from_name`]): set `id` where
 /// the name gives none, or two actors share a name, ie
@@ -18,12 +18,12 @@ use beet_core::prelude::*;
 #[template]
 pub fn CreateActor(
 	#[prop] name: String,
-	kind: ActorKind,
+	kind: ThreadActorKind,
 	id: Option<ActorId>,
 ) -> Result<impl Bundle> {
 	let actor = match id {
-		Some(id) => Actor::new_with_id(id, name, kind),
-		None => Actor::new(name, kind)?,
+		Some(id) => ThreadActor::new_with_id(id, name, kind),
+		None => ThreadActor::new(name, kind)?,
 	};
 	// forward seed posts / tools as children of the actor entity via `<slot/>`
 	rsx! { <span {actor}><slot/></span> }.xok()
@@ -103,9 +103,9 @@ mod test {
 		}
 	}
 
-	/// A `kind="..."` attribute resolves to the named [`ActorKind`] variant rather
+	/// A `kind="..."` attribute resolves to the named [`ThreadActorKind`] variant rather
 	/// than silently defaulting to `Agent`: a string attribute coercing to a unit
-	/// enum variant by name (`kind="User"` -> `ActorKind::User`).
+	/// enum variant by name (`kind="User"` -> `ThreadActorKind::User`).
 	#[beet_core::test]
 	fn kind_attribute_resolves_to_variant() {
 		let mut app = App::new();
@@ -135,9 +135,9 @@ mod test {
 			.iter()
 			.map(|actor| actor.kind())
 			.collect::<Vec<_>>();
-		kinds.contains(&ActorKind::System).xpect_true();
-		kinds.contains(&ActorKind::User).xpect_true();
-		kinds.contains(&ActorKind::Agent).xpect_true();
+		kinds.contains(&ThreadActorKind::System).xpect_true();
+		kinds.contains(&ThreadActorKind::User).xpect_true();
+		kinds.contains(&ThreadActorKind::Agent).xpect_true();
 	}
 
 	/// A route spreading an `#[action(exchange)]` in a runtime `.bsx` equips the
@@ -238,7 +238,7 @@ line three'/>
 			.count()
 			.xpect_eq(1);
 		app.world_mut()
-			.query::<&Actor>()
+			.query::<&ThreadActor>()
 			.iter(app.world())
 			.count()
 			.xpect_eq(0);

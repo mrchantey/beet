@@ -26,7 +26,7 @@ pub struct SaidPost {
 	/// Its author's id, ie `coach`.
 	pub author: String,
 	/// Its author's kind.
-	pub author_kind: ActorKind,
+	pub author_kind: ThreadActorKind,
 	/// What it is, ie a text or a tool call.
 	pub kind: PostKind,
 	/// What it says.
@@ -115,8 +115,8 @@ impl SpokenCall {
 				let post = view.post;
 				let author_kind = records
 					.actor(post.author())
-					.map(Actor::kind)
-					.unwrap_or(ActorKind::System);
+					.map(ThreadActor::kind)
+					.unwrap_or(ThreadActorKind::System);
 				posts.insert(post.id(), SaidPost {
 					author: post.author().to_string(),
 					author_kind,
@@ -156,9 +156,13 @@ impl SaidPost {
 	pub const TOLD: usize = 8;
 
 	/// Whether an agent said it.
-	pub fn is_agent(&self) -> bool { self.author_kind == ActorKind::Agent }
+	pub fn is_agent(&self) -> bool {
+		self.author_kind == ThreadActorKind::Agent
+	}
 	/// Whether a person said it.
-	pub fn is_person(&self) -> bool { self.author_kind == ActorKind::User }
+	pub fn is_person(&self) -> bool {
+		self.author_kind == ThreadActorKind::User
+	}
 	/// Whether it is said text, rather than a tool call or its output.
 	pub fn is_text(&self) -> bool { self.kind == PostKind::Text }
 	/// How many words it holds.

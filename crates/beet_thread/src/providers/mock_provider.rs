@@ -263,7 +263,9 @@ impl MockPostStreamer {
 					// the last text a User actor posted
 					let last_text = records
 						.content_posts()
-						.filter(|view| view.actor.kind() == ActorKind::User)
+						.filter(|view| {
+							view.actor.kind() == ThreadActorKind::User
+						})
 						.last()
 						.and_then(|view| view.post.text())
 						.unwrap_or_default()
@@ -564,8 +566,8 @@ mod test {
 	#[beet_core::test]
 	async fn echoes_input_without_tools() {
 		Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("Hello world!")]),
-			(Actor::agent(), MockPostStreamer::default()),
+			(ThreadActor::user(), children![Post::spawn("Hello world!")]),
+			(ThreadActor::agent(), MockPostStreamer::default()),
 		])
 		.await
 		.unwrap()
@@ -594,11 +596,12 @@ mod test {
 		.into();
 
 		let (name, args) = Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("Greet someone")]),
-			(Actor::agent(), MockPostStreamer::default(), children![(
-				Router,
-				children![tool]
-			)]),
+			(ThreadActor::user(), children![Post::spawn("Greet someone")]),
+			(
+				ThreadActor::agent(),
+				MockPostStreamer::default(),
+				children![(Router, children![tool])]
+			),
 		])
 		.await
 		.unwrap()
@@ -637,9 +640,9 @@ mod test {
 		let mut world = (AsyncPlugin, ThreadPlugin::default()).into_world();
 		let agent = world
 			.spawn((Thread::default(), children![
-				(Actor::user(), children![Post::spawn("go")]),
+				(ThreadActor::user(), children![Post::spawn("go")]),
 				(
-					Actor::agent(),
+					ThreadActor::agent(),
 					MockPostStreamer::with_script([
 						MockTurn::call("greet", value!({"name":"Ada"}))
 							.unwrap(),
@@ -701,9 +704,9 @@ mod test {
 	#[beet_core::test]
 	async fn custom_response_overrides_echo() {
 		Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("Hello!")]),
+			(ThreadActor::user(), children![Post::spawn("Hello!")]),
 			(
-				Actor::agent(),
+				ThreadActor::agent(),
 				MockPostStreamer::with_response("Custom answer")
 			),
 		])
@@ -747,11 +750,12 @@ mod test {
 		.into();
 
 		let args = Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("place one")]),
-			(Actor::agent(), MockPostStreamer::default(), children![(
-				Router,
-				children![tool]
-			)]),
+			(ThreadActor::user(), children![Post::spawn("place one")]),
+			(
+				ThreadActor::agent(),
+				MockPostStreamer::default(),
+				children![(Router, children![tool])]
+			),
 		])
 		.await
 		.unwrap()
