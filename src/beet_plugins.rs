@@ -481,6 +481,18 @@ fn release_error_handler(
 	if let Some(payload) = error.take_payload() {
 		std::panic::resume_unwind(payload);
 	}
+	// a person at a terminal is told what went wrong, where it was raised
+	// being a type name of beet's
+	#[cfg(not(target_arch = "wasm32"))]
+	if PrettyTracing::is_interactive() {
+		debug!("raised in {} `{}`", cx.kind(), cx.name());
+		match error.severity() {
+			Severity::Panic | Severity::Error => error!("{error}"),
+			Severity::Warning => warn!("{error}"),
+			_ => bevy::ecs::error::match_severity(error, cx),
+		}
+		return;
+	}
 	match error.severity() {
 		Severity::Panic => bevy::ecs::error::error(error, cx),
 		_ => bevy::ecs::error::match_severity(error, cx),

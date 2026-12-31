@@ -126,7 +126,11 @@ fn declare_again(
 		}
 		if pages.contains(entity) {
 			commands.queue(move |world: &mut World| {
-				RequestPropsPlugin::declare_page(world, entity)
+				// a page whose file is gone goes with it once its folder is
+				// read again, and one written by hand says so when asked for
+				if RequestPropsPlugin::is_held(world, entity) {
+					RequestPropsPlugin::declare_page(world, entity)
+				}
 			});
 		} else if held.contains(entity) {
 			commands.queue(move |world: &mut World| {
@@ -148,6 +152,22 @@ impl RequestPropsPlugin {
 		commands.queue(move |world: &mut World| {
 			Self::declare_held(world, entity, root)
 		});
+	}
+
+	/// Whether the package above the [`ScenePage`] route `route` holds its
+	/// document.
+	fn is_held(world: &mut World, route: Entity) -> bool {
+		let Some(document) = world
+			.get::<ScenePage>(route)
+			.map(|page| page.document.clone())
+		else {
+			return false;
+		};
+		world.with_state::<LinkedPackageQuery, _>(|packages| {
+			packages.get(route).is_ok_and(|linked| {
+				!linked.package().files().completions(&document).is_empty()
+			})
+		})
 	}
 
 	/// Declare on the [`ScenePage`] route `route` what its document reads,

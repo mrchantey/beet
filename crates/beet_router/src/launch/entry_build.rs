@@ -740,9 +740,12 @@ async fn held_pds(
 		return Err(refusal);
 	}
 	warn!(
-		"compiling `{}` in memory, so no edit made in this process's pages is \
-		 kept: {refusal}",
-		store.describe()
+		"`{}` is open in another process{}, so this one compiled it for itself \
+		 and keeps no edit made in its own pages",
+		store.describe(),
+		PdsHeld::of(&refusal)
+			.map(|held| held.holder.as_str())
+			.unwrap_or_default()
 	);
 	PackageLoader::local_pds(&BlobStore::temp()).xok()
 }

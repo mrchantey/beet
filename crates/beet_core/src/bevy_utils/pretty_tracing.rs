@@ -185,6 +185,10 @@ impl PrettyTracing {
 	where
 		W: 'static + Send + Sync + for<'a> MakeWriter<'a>,
 	{
+		let is_debugging = self
+			.own_targets
+			.iter()
+			.any(|target| targets.would_enable(target, &tracing::Level::DEBUG));
 		let builder = tracing_subscriber::fmt()
 			.compact()
 			.with_level(true)
@@ -203,9 +207,14 @@ impl PrettyTracing {
 		match self.interactive {
 			// a human at a terminal: colored and roomy, and the wall clock is a
 			// glance away so the timestamp is just noise.
+			// where in the source an event is from is for whoever works on it,
+			// who has the debug events on.
 			true => builder
 				.with_ansi(env_ext::allows_color())
+				// `pretty` turns both on
 				.pretty()
+				.with_file(is_debugging)
+				.with_line_number(is_debugging)
 				.without_time()
 				.finish()
 				.with(targets)
@@ -407,6 +416,28 @@ mod test {
 	impl<'a> MakeWriter<'a> for CaptureWriter {
 		type Writer = Self;
 		fn make_writer(&'a self) -> Self::Writer { self.clone() }
+	}
+
+	/// A person at a terminal is told where in the source an event is from
+	/// only with the debug events on, a log file always.
+	#[crate::test]
+	fn names_the_source_while_debugging() {
+		let logged = |interactive: bool, env: &str| {
+			let writer = CaptureWriter::default();
+			let config = PrettyTracing {
+				interactive,
+				..example_app()
+			};
+			let targets = config.targets_with(Some(env));
+			tracing::dispatcher::with_default(
+				&config.dispatch_filtered(writer.clone(), targets),
+				|| tracing::info!(target: "beet_cli", "hello"),
+			);
+			writer.into_string().contains("pretty_tracing.rs")
+		};
+		logged(true, "info").xpect_false();
+		logged(true, "debug").xpect_true();
+		logged(false, "info").xpect_true();
 	}
 
 	/// Formats a single event with the subscriber built for the given mode.

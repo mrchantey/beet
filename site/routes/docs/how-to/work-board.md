@@ -20,6 +20,8 @@ issues/order-paint.md
 issues/paint-shed.md
 ```
 
+If the folder is in a git repository, first add `.beet/` to its `.gitignore`. Beet makes that folder beside yours, and it holds what your files compile into.
+
 ## Write the work down
 
 `issues/index.md` is the whole project, and the board shows what is beneath it:
@@ -116,8 +118,6 @@ beet serve --watch
 ```
 
 The paint is under "Doing" and the painting is Blocked, saying what it waits on and who has that. Leave the page open while you work, since each save shows by itself.
-
-If your repository is kept in git, add `.beet/` to its `.gitignore`. It holds what `beet` compiles your files into.
 
 ## Change what is there
 
