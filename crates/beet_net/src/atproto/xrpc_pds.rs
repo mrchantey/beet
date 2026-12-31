@@ -18,10 +18,13 @@ use beet_core::prelude::*;
 ///
 /// ## Writes under a precondition
 ///
-/// A precondition is the write's `swapRecord`, checked and written in one
-/// step in the public repo. In a space [`Precondition::Absent`] is
-/// `createRecord` (its `RecordAlreadyExists` the [`RecordConflict`]), which is
-/// one step too, while a write over a version is sent with a `swapRecord` that
+/// The protocol's `putRecord` may create or update, so a server refuses it to
+/// a session granted one of them. So the record is looked for first, and the
+/// one write it takes asked for, [`Precondition::Absent`] always a create.
+///
+/// A write over a version is a `putRecord` where the session is granted both,
+/// the version its `swapRecord`, checked and written in one step in the public
+/// repo. In a space it is sent with a `swapRecord` that
 /// a beet host checks and the protocol's space methods have no word for. So
 /// the record is read and compared first, and at a host that ignores the swap
 /// one of the account's other writers may still come between: the log names
@@ -642,47 +645,101 @@ impl XrpcPds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> Result<StrongRef> {
-		let mut body = self.write_body(&collection, &record)?;
-		let (method, conflict) = match (self.space(), &precondition) {
-			(None, Precondition::Any) => ("com.atproto.repo.putRecord", None),
-			(None, Precondition::Absent) => {
-				body.insert("swapRecord", Value::Null)?;
-				("com.atproto.repo.putRecord", Some("InvalidSwap"))
-			}
-			(None, Precondition::Matches(cid)) => {
-				body.insert("swapRecord", cid.as_str())?;
-				("com.atproto.repo.putRecord", Some("InvalidSwap"))
-			}
-			(Some(_), Precondition::Any) => {
-				("com.atproto.space.putRecord", None)
-			}
-			(Some(_), Precondition::Absent) => (
-				"com.atproto.space.createRecord",
-				Some("RecordAlreadyExists"),
-			),
-			(Some(_), Precondition::Matches(cid)) => {
-				self.check(&collection, record.rkey(), &precondition)
-					.await?;
-				body.insert("swapRecord", cid.as_str())?;
-				("com.atproto.space.putRecord", Some("InvalidSwap"))
-			}
+		let Precondition::Matches(cid) = &precondition else {
+			return self.put_found(collection, record, precondition).await;
 		};
+		if self.space().is_some() {
+			self.check(&collection, record.rkey(), &precondition)
+				.await?;
+		}
+		let mut body = self.write_body(&collection, &record)?;
+		body.insert("swapRecord", cid.as_str())?;
+		let method = self.method(
+			"com.atproto.repo.putRecord",
+			"com.atproto.space.putRecord",
+		);
 		match self.procedure(method, body).await {
 			Ok(response) => response.json::<StrongRef>().await,
-			Err(err)
-				if conflict.is_some_and(|name| XrpcError::is(&err, name)) =>
-			{
+			Err(err) if XrpcError::is(&err, "InvalidSwap") => {
 				Err(RecordConflict {
 					uri: self.uri(&collection, record.rkey()),
-					expected: precondition,
 					found: self
-						.get(collection.clone(), record.rkey().clone())
+						.get(collection, record.rkey().clone())
 						.await?
 						.map(|entry| entry.cid),
+					expected: precondition,
 				}
 				.into())
 			}
-			Err(err) => Err(err),
+			// it may update and not create
+			Err(err) if XrpcError::is_ungranted(&err) => {
+				self.put_found(collection, record, precondition).await
+			}
+			Err(err) => Err(self.lacks(err, "action", "update", &[collection])),
+		}
+	}
+
+	/// One write of the one kind it takes over what is there now, a create or
+	/// an update, so a session is asked for no more than that. Another writer
+	/// coming between is a [`RecordConflict`].
+	async fn put_found(
+		&self,
+		collection: Nsid,
+		record: Rkeyed<AtprotoValue>,
+		precondition: Precondition,
+	) -> Result<StrongRef> {
+		let rkey = record.rkey().clone();
+		let find = async || {
+			self.get(collection.clone(), rkey.clone())
+				.await?
+				.map(|entry| entry.cid)
+				.xok::<BevyError>()
+		};
+		let uri = self.uri(&collection, &rkey);
+		let is_held = match &precondition {
+			// the create itself is refused where it is held
+			Precondition::Absent => false,
+			// the write itself says what an account that can't be read may not do
+			Precondition::Any => {
+				find().await.is_ok_and(|found| found.is_some())
+			}
+			Precondition::Matches(_) => {
+				RecordConflict::check(
+					&precondition,
+					&uri,
+					find().await?.as_ref(),
+				)?;
+				true
+			}
+		};
+		let (action, write) = match is_held {
+			true => ("update", RecordWrite::Update {
+				collection: collection.clone(),
+				record,
+			}),
+			false => ("create", RecordWrite::Create {
+				collection: collection.clone(),
+				record,
+			}),
+		};
+		let err = match self.apply(vec![write]).await {
+			Ok(written) => {
+				return written.into_iter().next().flatten().ok_or_else(|| {
+					bevyhow!("the server names no record written at {uri}")
+				});
+			}
+			Err(err) => err,
+		};
+		// what a server calls a create of a record that is held, or an update
+		// of none, is its own
+		match find().await {
+			Ok(found) if found.is_some() != is_held => Err(RecordConflict {
+				uri,
+				expected: precondition,
+				found,
+			}
+			.into()),
+			_ => Err(self.lacks(err, "action", action, &[collection])),
 		}
 	}
 
@@ -1381,14 +1438,7 @@ impl PdsProvider for XrpcPds {
 		let this = self.clone();
 		Box::pin(async move {
 			this.own("write a record")?;
-			let written = collection.clone();
-			let action = match &precondition {
-				Precondition::Matches(_) => "update",
-				_ => "create",
-			};
-			this.put(collection, record, precondition)
-				.await
-				.map_err(|err| this.lacks(err, "action", action, &[written]))
+			this.put(collection, record, precondition).await
 		})
 	}
 
