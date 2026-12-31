@@ -6,9 +6,11 @@ use beet_core::prelude::*;
 /// thread's post, ie [`Thread::spawned_by`] and [`Thread::branch_of`], never
 /// an [`Entity`].
 ///
-/// Its text form, `<thread id>/<post id>`, is how it travels as a flag, a
-/// query param or a body field (`--spawned-by=<thread id>/<post id>`), and
-/// its serde form is that same string, as with [`Url`].
+/// Its text form is the path of the post's document from the folder both
+/// threads are in, `<thread id>/posts/<post id>`: how it travels as a flag, a
+/// query param or a body field
+/// (`--spawned-by=<thread id>/posts/<post id>`), and its serde form, as with
+/// [`Url`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect, Get)]
 #[reflect(opaque)]
 #[reflect(Debug, PartialEq, Hash, Serialize, Deserialize)]
@@ -24,14 +26,16 @@ impl PostRef {
 	/// Name `post` of `thread`.
 	pub fn new(thread: ThreadId, post: PostId) -> Self { Self { thread, post } }
 
-	/// Parse the text form, `<thread id>/<post id>`.
+	/// Parse the text form, `<thread id>/posts/<post id>`.
 	///
 	/// ## Errors
 	///
-	/// Errors unless the text is two uuids joined by one `/`.
+	/// Errors unless the text is the path of a thread's post.
 	pub fn parse(text: &str) -> Result<Self> {
-		let (thread, post) = text.split_once('/').ok_or_else(|| {
-			bevyhow!("`{text}` names no post: expected `<thread id>/<post id>`")
+		let (thread, post) = text.split_once("/posts/").ok_or_else(|| {
+			bevyhow!(
+				"`{text}` names no post: expected `<thread id>/posts/<post id>`"
+			)
 		})?;
 		Self::new(ThreadId::parse(thread)?, PostId::parse(post)?).xok()
 	}
@@ -50,7 +54,7 @@ impl PostRef {
 
 impl std::fmt::Display for PostRef {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}/{}", self.thread, self.post)
+		write!(f, "{}/posts/{}", self.thread, self.post)
 	}
 }
 
@@ -87,7 +91,7 @@ mod test {
 			.xpect_eq(post_ref);
 		json_ext::to_string(&post_ref)
 			.unwrap()
-			.xpect_eq(format!("\"{thread}/{post}\""));
+			.xpect_eq(format!("\"{thread}/posts/{post}\""));
 	}
 
 	#[beet_core::test]
@@ -96,6 +100,6 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("names no post");
-		PostRef::parse("a/b").unwrap_err();
+		PostRef::parse("a/posts/b").unwrap_err();
 	}
 }

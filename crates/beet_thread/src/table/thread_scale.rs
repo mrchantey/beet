@@ -69,6 +69,12 @@ async fn measure(count: usize) {
 	}
 	note("page back 10 times", clock);
 
+	let newest_posts = records
+		.posts()
+		.iter()
+		.rev()
+		.map(|post| post.id())
+		.collect::<Vec<_>>();
 	drop(records);
 
 	let clock = Instant::now();
@@ -83,6 +89,38 @@ async fn measure(count: usize) {
 		store.append(&thread, &said).await.unwrap();
 	}
 	note("append 100, a flush each", clock);
+
+	// a turn ending after its last post landed says what it cost
+	let clock = Instant::now();
+	for post in newest_posts.iter().take(50) {
+		let mut ended = ThreadRecords::new();
+		ended.set_meta(ResponseMeta {
+			post_id: *post,
+			usage: Some(default()),
+			..default()
+		});
+		store.append(&thread, &ended).await.unwrap();
+	}
+	note("describe 50 stored posts", clock);
+
+	let clock = Instant::now();
+	store
+		.documents()
+		.list_all::<Option<ResponseMeta>>(DocScan::beneath(
+			ThreadPaths::posts(thread.id()).unwrap(),
+		))
+		.await
+		.unwrap()
+		.iter()
+		.filter(|document| {
+			document
+				.value()
+				.as_ref()
+				.is_some_and(|meta| meta.usage.is_some())
+		})
+		.count()
+		.xpect_eq(50);
+	note("sum what it cost", clock);
 
 	let clock = Instant::now();
 	let records = store.open(&found, Reach::Whole).await.unwrap();

@@ -1802,6 +1802,128 @@ pub(crate) mod thread_store_test {
 		}
 	}
 
+	/// A thread somebody writes by hand is a thread as any other: opened,
+	/// posted to, backed up to its package's space, and carried on by another
+	/// package from that backup, neither seeing what the other then says.
+	#[beet_core::test]
+	async fn a_thread_written_by_hand() {
+		let written = value!({
+			"org.beet.document": {
+				"index": {
+					"$type": "org.beet.document",
+					"org.beet.ui#docMeta": {"title": "Garden"},
+					"org.beet.thread#thread": {},
+					"org.beet.thread#participants": {"actors": [
+						{"actor": "actors/ann", "role": "user"}
+					]}
+				},
+				"actors:ann": {
+					"$type": "org.beet.document",
+					"org.beet.ui#docMeta": {"title": "Ann"}
+				},
+				"posts:3n5wyvegmx643": {
+					"$type": "org.beet.document",
+					"org.beet.ui#docMeta": {"authors": ["../actors/ann"]},
+					"org.beet.thread#post": {
+						"content": "org.beet.thread#text",
+						"status": "completed"
+					},
+					"org.beet.thread#text": {"text": "when do we plant?"}
+				}
+			}
+		});
+		let files = BlobStore::temp();
+		files
+			.insert(
+				&fwd_path!("3n5wyvegmrc43.json"),
+				written.to_json_string().into_bytes(),
+			)
+			.await
+			.unwrap();
+		let open = |tables: TableStore, blobs: &BlobStore| {
+			ThreadStore::new(tables, default())
+				.unwrap()
+				.with_blobs(blobs.clone())
+		};
+		let store = open(JsonTableStore::over(files.clone()).unwrap(), &files);
+		let id = ThreadId::parse("3n5wyvegmrc43").unwrap();
+		let thread = store.thread(id).await.unwrap().unwrap();
+		thread.name().xpect_eq("Garden");
+
+		// an agent answers at length, and with a picture
+		let coach = Actor::new("Coach", ActorKind::Agent).unwrap();
+		let mut records = ThreadRecords::new();
+		records.insert_actor(coach.clone());
+		let long = "In spring. ".repeat(DocumentRecord::INLINE_MAX / 8);
+		let answer = post(coach.id(), id, &long);
+		records.set_meta(ResponseMeta {
+			post_id: answer.id(),
+			response_id: "resp_1".into(),
+			..default()
+		});
+		records.upsert_post(answer.clone());
+		let photo = AgentPost::new_media(
+			coach.id().clone(),
+			id,
+			MediaType::Png,
+			vec![1, 2, 3],
+			Some("bed".into()),
+			PostStatus::Completed,
+		);
+		records.upsert_post(photo.clone());
+		store.append(&thread, &records).await.unwrap();
+
+		let pds = Pds::temp().package_space("garden").unwrap();
+		pds.create_space().await.unwrap();
+		let folder = BackupFolder::new(
+			PackageName::parse("garden").unwrap(),
+			fwd_path!("threads"),
+		);
+		TableBackup::of_documents(&store.tables, pds.clone(), folder.clone())
+			.run()
+			.await
+			.unwrap()
+			.missing
+			.xpect_empty();
+
+		let blobs = BlobStore::temp();
+		let fork = open(TableStore::new(InMemoryTableStore::new()), &blobs);
+		TableBackup::of_documents(&fork.tables, pds, folder)
+			.restore()
+			.await
+			.unwrap();
+		let forked = fork.thread(id).await.unwrap().unwrap();
+		forked.xpect_eq(thread);
+		texts(&fork.posts(id).await.unwrap()[..2])
+			.xpect_eq(vec!["when do we plant?".to_string(), long]);
+		fork.actors(id)
+			.await
+			.unwrap()
+			.iter()
+			.map(|actor| (actor.name().to_string(), actor.kind()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("Ann".to_string(), ActorKind::User),
+				("Coach".to_string(), ActorKind::Agent),
+			]);
+		fork.read_blob(photo.files()[0].blob())
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(vec![1, 2, 3]);
+		fork.documents()
+			.get::<ResponseMeta>(&ThreadPaths::post(id, answer.id()).unwrap())
+			.await
+			.unwrap()
+			.xpect_some();
+
+		let mut said = ThreadRecords::new();
+		said.upsert_post(post(coach.id(), id, "or autumn"));
+		fork.append(&forked, &said).await.unwrap();
+		fork.posts(id).await.unwrap().len().xpect_eq(4);
+		store.posts(id).await.unwrap().len().xpect_eq(3);
+	}
+
 	/// A post too long for its row reads back whole from its blob, whatever
 	/// its type, and one with nowhere to put it is refused, saying so.
 	#[beet_core::test]

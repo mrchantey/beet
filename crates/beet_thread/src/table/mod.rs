@@ -1,5 +1,5 @@
-//! Threads: conversations kept as rows, and the windows that show and run
-//! them.
+//! Threads: conversations kept as documents, and the windows that show and
+//! run them.
 //!
 //! A thread is a conversation the way a group chat is one: people post to
 //! each other and open sub-threads whether or not an agent is around, and an
@@ -9,23 +9,26 @@
 //!
 //! # Records
 //!
-//! - **Thread.** A conversation: a sequence of posts, kept as rows in a table
-//!   store ([`Thread`], named by its [`ThreadId`]).
+//! - **Thread.** A conversation: a folder of documents, its posts in the
+//!   order they were made ([`Thread`], its folder named by its [`ThreadId`]).
 //! - **Actor.** A participant, a person, an agent or the system, all on equal
 //!   footing ([`Actor`], its [`ActorKind`]). People and agents post, take
 //!   turns, are interrupted, join and answer choices the same way, so actor
 //!   is the word for almost everything here; person or agent names only
 //!   what is truly one's alone, ie a person's typing and voice, an agent's
-//!   model and its tool calls. An actor is a record; it is an entity only
+//!   model and its tool calls. An actor is a document; it is an entity only
 //!   as behavior, the action that takes its turn, written in place or an
 //!   instance of a document of its own (`ActorInstance`).
-//! - **Post.** One event of a thread, authored by one actor ([`Post`]): a
+//! - **Participant.** An actor listed on a thread's own document with the
+//!   part it plays to a model ([`Participants`]): written as it is added or
+//!   first speaks, so a window knows the cast without reading the posts.
+//! - **Post.** One document of a thread, by one actor ([`Post`]): a
 //!   message, a reasoning step, a tool call, its output, or a log of
 //!   something that happened, which is its content (Posts, below).
 //! - **Seed.** The posts a template opens a new thread with, authored as
 //!   posts beneath its actors, ie `<Text text="be brief"/>`, each credited to
 //!   the actor it is beneath. It is written once, by the entry creating the
-//!   thread, as the thread's first posts, and the thread's row names the last
+//!   thread, as the thread's first posts, and the thread's document names the last
 //!   of them ([`Thread::seed`]); nothing else marks them. A template is built
 //!   on every entry, so an entry continuing a thread discards its seed unread,
 //!   and an edited seed reaches a new thread only (`--new`).
@@ -44,39 +47,48 @@
 //! outside the mount's own prefix. A mount declaring `new:true` persists and
 //! never continues: every entry behaves as `--new`.
 //!
-//! Tables and blobs are separate stores and neither implies the other. A
-//! thread's rows live in the table store declared at or above it, which a
-//! mount refuses without atomic batches and indexes, naming it and the fix,
-//! as it refuses a missing one, never falling back. `JsonTableStore` is the
-//! naive one, for trying things in a small binary and for a browser tab; a
-//! thread that grows wants a native database. Which end of a declared store
-//! a launch reaches is `beet_net`'s and `beet_infra`'s to say, in their
-//! READMEs.
+//! A thread's documents live in the table store declared at or above it
+//! ([`ThreadStore`], over `beet_net`'s
+//! [`DocStore`](beet_net::prelude::DocStore)), which a mount refuses without
+//! atomic batches, naming it and the fix, as it refuses a missing one, never
+//! falling back. `JsonTableStore` is the naive one, for trying things in a
+//! small binary, for a browser tab and for a thread written by hand; a thread
+//! that grows wants a native database. One keeping no indexes, ie a repo's
+//! own records ([`ThreadStore::of_pds`]), is taken with a warning, since it
+//! finds a thread or a reply by reading every document. Which end of a
+//! declared store a launch reaches is `beet_net`'s and `beet_infra`'s to say,
+//! in their READMEs.
 //!
-//! A thread is a partition of that store ([`ThreadStore`]), named by its
-//! thread id, its own isolated database. The root partition holds each
-//! folder's index. No query or atomic batch spans two threads.
+//! A thread is a folder named by its id and a partition of that store, its
+//! own isolated database. No query or atomic batch spans two threads.
 //!
-//! | partition | table | key | holds |
-//! | --- | --- | --- | --- |
-//! | root | `thread_index` | `{folder}//{thread}` | the thread is listed in the folder |
-//! | thread | `thread` | thread id | the [`Thread`] row |
-//! | thread | `actor` | actor id | an [`Actor`] |
-//! | thread | `post` | post id | a [`LoadedPost`]: a [`Post`] and its components |
-//! | thread | `response_meta` | post id | a [`ResponseMeta`] |
+//! | document | holds |
+//! | --- | --- |
+//! | `<thread>/index` | the [`Thread`], its name the title, and its [`Participants`] |
+//! | `<thread>/actors/<actor>` | an [`Actor`], its name the title |
+//! | `<thread>/posts/<post>` | a [`Post`], its content, its author and, where a model wrote it, its [`ResponseMeta`] |
 //!
-//! A folder never holds an empty segment, so no param can spell the `//`,
-//! and a folder's own threads are contiguous in the index, apart from a
-//! nested folder's: its newest is one reverse scan of one row. Creating a
-//! thread writes its actors, seed and thread row in one batch, then its index
-//! row, so a listed thread is whole and a crash between the two leaves an
-//! unlisted orphan. A write is a row, never a rewrite of the thread, so two
-//! writers on one thread never erase each other.
+//! Every document names who it is by and what it is called in the
+//! [`DocMeta`](beet_ui::prelude::DocMeta) any document has, a post's author
+//! the path of their document, `../actors/ann`. A document holding what this
+//! runtime cannot read is refused by its path, and nothing is ever removed
+//! for being unreadable.
 //!
-//! These tables are kept apart from a package's collections, each row type's
-//! `TableStoreRow::collection` `None`: they live in the thread store a mount
-//! declares rather than the package's tables, named by no NSID, and who may
-//! post is a thread's actors, not a collection's grants.
+//! The store's own partition keeps a copy of each index, found by the folder
+//! its thread is mounted at, so a folder's newest is one reverse scan of one
+//! row, apart from any nested folder's. Creating a thread writes its actors
+//! and seed and then its index, so a listed thread is whole and a crash
+//! between the two leaves an unlisted orphan. A write is a document, never a
+//! rewrite of the thread, so two writers on one thread never erase each
+//! other.
+//!
+//! A component too long for its row is kept in the blob store at or above
+//! the thread and read back with it, whatever its type. With no blob store
+//! above, a post that long is refused, saying so.
+//!
+//! Who may open a page of a thread is the page's to say. Nothing in the store
+//! asks who a caller is: a thread's participants are who has spoken in it,
+//! not who may.
 //!
 //! - **Keys.** A `ThreadId` and a `PostId` are typed `Tid`s, so an id carries
 //!   its time and orders by it; a post's is minted after the newest post its
@@ -86,15 +98,17 @@
 //! # Posts
 //!
 //! A post is a document: its [`Post`], which only a post has, beside the
-//! components any document may carry, each its own type by its def id. One of
-//! them is its content, named by [`Post::content`], and any other is
-//! metadata. Its id carries its time and its partition is its thread, so it
-//! stores neither:
+//! components any document may carry, each by its def id. One of them is its
+//! content, named by [`Post::content`], and any other is metadata. Its id is
+//! its document's name, which carries its time, and its folder is its thread,
+//! so it stores neither:
 //!
 //! ```json
-//! {"author":"ann", "status":"completed",
-//!  "content":"org.beet.thread#text",
-//!  "body":{"org.beet.thread#text":{"text":"hi"}}}
+//! {"$type": "org.beet.document",
+//!  "org.beet.ui#docMeta": {"authors": ["../actors/ann"]},
+//!  "org.beet.thread#post": {
+//!    "content": "org.beet.thread#text", "status": "completed"},
+//!  "org.beet.thread#text": {"text": "hi"}}
 //! ```
 //!
 //! - **Status.** `in_progress` while it streams, then `completed`,
@@ -106,9 +120,10 @@
 //!   product's message, unique to it and shared by the posts it became
 //!   ([`Post::origin`]), or the call whose tool answers with words from outside
 //!   ([`AnswersFromElsewhere`](crate::prelude::AnswersFromElsewhere)). A post
-//!   said here has none, and its row no field.
-//! - **Index.** Three serve the reads: `by_subject` over `subject`,
-//!   `by_content` over `content` then `author`, and `by_origin` over `origin`.
+//!   said here has none, and stores no field.
+//! - **Index.** Three serve the reads: `by_subject` over its subject,
+//!   `by_content` over its content then its first author, and `by_origin` over
+//!   its origin.
 //! - **Content.** What the post is, a component of any crate's implementing
 //!   [`PostContent`], whose [`ContentTraits`] say what a reader must know of
 //!   it: whether it is a log, whether a model reads it as a note, which
@@ -135,7 +150,8 @@
 //! | [`ModelChanged`] | `from`, `to`, the models, `replay`? | on messages the model first asked, as its provider wrote it; anyone else nothing | `── large declined, small answers instead ──` |
 //! | [`Choice`] | `question`, `details`?, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options, its details beneath (Choices, below) |
 //! | [`Chosen`] | `option`; `subject` the choice | nothing | the option chosen |
-//! | any other | its type's fields | nothing | a divider naming its type |
+//! | any other said, ie a whole scene or a downstream's own | its type's fields | the document rendered as the media type the agent reads ([`ReadDocuments`](crate::prelude::ReadDocuments)), Markdown unless it says, the same bytes every turn | a line naming it, by its title where it has one |
+//! | any other log, or one this runtime never heard of | its type's fields | nothing | a divider naming its type |
 //!
 //! A post's **role** is relative to the agent reading it, the same on every
 //! protocol: a System actor's is a system message and a Developer's a
@@ -173,14 +189,14 @@
 //!
 //! # Bytes
 //!
-//! Bytes are never in a row. A post's [`Attachments`] hold a `BlobRef` each
+//! A file's bytes are never in a document. A post's [`Attachments`] hold a `BlobRef` each
 //! ([`PostFile`]), the bytes at `blobs/<cid>` in the nearest `BlobStore` at or above the
 //! thread, as a PDS holds them. They are written before the post, so a stored reference always
 //! resolves, and addressed by content, so the same bytes twice are one blob.
 //! Where that blob store is the repo store, the thread is as public as the
 //! repo, which is intended. A thread with no store above it holds bytes in
 //! memory on its window, bounded to what its contexts keep. A deleted or
-//! edited post's blob is kept, as its row is.
+//! edited post's blob is kept, as the post is.
 //!
 //! A request is built in two steps ([`RequestBlobs`](crate::prelude::RequestBlobs)): the records answer its
 //! posts, then the bytes they reference are read, so neither mapper reads a
@@ -458,11 +474,11 @@
 //!
 //! Only its author may edit or delete a post, and only a completed post of text
 //! or attachments of the thread itself, never one a branch inherits
-//! ([`Post::check_change`]). An edit ([`EditPost`]) replaces the row's body
+//! ([`Post::check_change`]). An edit ([`EditPost`]) replaces the post's content
 //! and appends a [`PostEdited`] holding the original. A
-//! deletion ([`DeletePost`]) is a tombstone: the row's status becomes
+//! deletion ([`DeletePost`]) is a tombstone: the post's status becomes
 //! `deleted` and its body stays, with a [`PostDeleted`] saying when
-//! ([`PostDeleted`]). Each is one atomic batch, the row replaced under the
+//! ([`PostDeleted`]). Each is one atomic batch, the post replaced under the
 //! cid its window read it at, so a conflicting change is refused to whoever
 //! made it, never retried over another's. Window sync carries the change to
 //! every window of the runtime that loaded the post, and only the window
@@ -501,7 +517,7 @@
 //!   With no compaction it is the whole shown thread. Its size is the last
 //!   response's recorded input, plus the estimate of what followed what that
 //!   response read ([`ThreadRecords::context_tokens`]), the one estimate a
-//!   quarter of a post's row length and a thousand a file
+//!   quarter of a post's length as json and a thousand a file
 //!   ([`ThreadRecords::estimate`]).
 //! - **Chaining.** A request continuing a provider's stored response sends
 //!   only what follows the newest post that response read (its
@@ -566,8 +582,8 @@
 //!
 //! # Lineage
 //!
-//! Two relations between threads live on the [`Thread`] record, each naming a
-//! post by [`PostRef`] (`<thread id>/<post id>`) and each set by an entry
+//! Two relations between threads live on the [`Thread`], each naming a
+//! post by [`PostRef`] (`<thread id>/posts/<post id>`) and each set by an entry
 //! param:
 //!
 //! - **Spawned** (`--spawned-by`): started by the action of a post in another

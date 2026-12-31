@@ -114,12 +114,12 @@ pub struct ThreadEntryParams {
 	pub new: bool,
 	/// Continue this stored thread rather than the newest.
 	pub thread: Option<ThreadId>,
-	/// The post whose action asked for this entry, `<thread id>/<post id>`:
+	/// The post whose action asked for this entry, `<thread id>/posts/<post id>`:
 	/// a thread the entry creates records it as [`Thread::spawned_by`], and
 	/// each of the entry's joins as its cause.
 	pub spawned_by: Option<PostRef>,
 	/// Create a thread continuing the history of this post,
-	/// `<thread id>/<post id>`, which the mount's store must hold
+	/// `<thread id>/posts/<post id>`, which the mount's store must hold
 	/// ([`Thread::branch_of`]).
 	pub branch_of: Option<PostRef>,
 	/// The directory the work is in, which a thread the entry creates records

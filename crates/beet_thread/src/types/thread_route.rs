@@ -178,7 +178,7 @@ mod test {
 	<Thread {(Sequence, MountThreadStore{path:"delegates"})}>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"review", arguments:{
 			document:"product",
-			spawned_by:"2222222222222/2222222222223",
+			spawned_by:"2222222222222/posts/2222222222223",
 		}}]}}>
 			<Router><RouteTool path="review"/></Router>
 		</CreateActor>
@@ -188,7 +188,7 @@ mod test {
 
 	/// The post [`DELEGATE_THREAD`]'s call names.
 	fn delegating_post() -> PostRef {
-		PostRef::parse("2222222222222/2222222222223").unwrap()
+		PostRef::parse("2222222222222/posts/2222222222223").unwrap()
 	}
 
 	/// A thread with no person in it, whose behavior errors once entered.
