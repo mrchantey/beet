@@ -394,7 +394,7 @@ mod test {
 			UVec2::new(40, 12),
 			(
 				Thread::default(),
-				TableStore::new(InMemoryTableStore::new()),
+				ThreadStore::temp_package(),
 				MountThreadStore::new(fwd_path!("group_chat")),
 				children![Actor::PERSON],
 			),
@@ -438,8 +438,8 @@ mod test {
 			.xpect_eq(vec!["hello all".to_string()]);
 	}
 
-	/// Serve a view and composer onto a window mounting `threads` over its own
-	/// table store, `load` posts at a time, its stored thread holding `count`
+	/// Serve a view and composer onto a window mounting `threads` in a package
+	/// of its own, `load` posts at a time, its stored thread holding `count`
 	/// numbered posts by the user (`line 000000` first), and enter it.
 	/// Returns `(app, surface, window)` and how long the entry took.
 	async fn serve_stored(
@@ -452,13 +452,13 @@ mod test {
 			UVec2::new(48, 16),
 			(
 				Thread::default(),
-				TableStore::new(InMemoryTableStore::new()),
+				ThreadStore::temp_package(),
 				mount,
 				children![Actor::PERSON],
 			),
 		)
 		.await;
-		let table = app.world().get::<TableStore>(window).unwrap().clone();
+		let package = app.world().get::<DocStore>(window).unwrap().clone();
 		let stored = Thread::new("Long");
 		let posts = (0..count)
 			.map(|index| {
@@ -470,7 +470,7 @@ mod test {
 				)
 			})
 			.collect();
-		ThreadStore::new(table, fwd_path!("threads"))
+		ThreadStore::new(&package, fwd_path!("threads"))
 			.unwrap()
 			.store_thread(&stored, vec![ThreadActor::user()], posts)
 			.await

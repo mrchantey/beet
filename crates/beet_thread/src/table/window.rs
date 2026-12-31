@@ -257,10 +257,7 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
-		let root = app
-			.world_mut()
-			.spawn(TableStore::new(InMemoryTableStore::new()))
-			.id();
+		let root = app.world_mut().spawn(ThreadStore::temp_package()).id();
 		(app, root)
 	}
 
@@ -324,8 +321,8 @@ mod test {
 		root: Entity,
 		count: usize,
 	) -> Thread {
-		let table = app.world().get::<TableStore>(root).unwrap().clone();
-		let store = ThreadStore::new(table, fwd_path!("threads")).unwrap();
+		let package = app.world().get::<DocStore>(root).unwrap();
+		let store = ThreadStore::new(package, fwd_path!("threads")).unwrap();
 		let mut thread = Thread::new("Long");
 		let id = thread.id();
 		let text = |text: String| {

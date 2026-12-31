@@ -132,7 +132,6 @@ mod test {
 	use crate::types::hold_thread::held_test::pump_until;
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
-	use beet_net::prelude::*;
 
 	/// A stored thread in which the owner said `go` and the coach called
 	/// `wait`, asking permission for it, when the runtime stopped, `later`
@@ -143,10 +142,8 @@ mod test {
 			ThreadActor::new("Owner", ActorRole::User).unwrap(),
 			ThreadActor::new("Coach", ActorRole::Agent).unwrap(),
 		);
-		let table = TableStore::new(InMemoryTableStore::new());
-		let store =
-			ThreadStore::new(table.clone(), fwd_path!("threads")).unwrap();
-		store.try_create().await.unwrap();
+		let package = ThreadStore::temp_package();
+		let store = ThreadStore::new(&package, fwd_path!("threads")).unwrap();
 		let thread = Thread::new("Stopped");
 		let say = |text: &str| {
 			AgentPost::new_text(
@@ -182,7 +179,7 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let root = app
 			.world_mut()
-			.spawn((table, Repeat::new(), children![(
+			.spawn((package, Repeat::new(), children![(
 				Thread::default(),
 				Sequence::new(),
 				MountThreadStore::new(fwd_path!("threads")),

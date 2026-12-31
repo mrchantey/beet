@@ -232,7 +232,7 @@ mod test {
 			.spawn((
 				sweep(),
 				store.clone(),
-				JsonTableStore::over(store.clone()).unwrap(),
+				ThreadStore::package_in(&store),
 				children![scene(system, agent)],
 			))
 			.trigger(|entity| StartRunning::new(entity, Request::default()));
@@ -260,7 +260,7 @@ mod test {
 			.spawn((
 				sweep(),
 				store.clone(),
-				JsonTableStore::over(store.clone()).unwrap(),
+				ThreadStore::package_in(&store),
 				children![(RunThread, children![
 					window("ann", "Ann"),
 					window("bob", "Bob")
@@ -298,7 +298,7 @@ mod test {
 	/// records are re-read rather than served from an in-memory snapshot.
 	async fn stored_threads(store: &BlobStore) -> usize {
 		ThreadStore::new(
-			JsonTableStore::over(store.clone()).unwrap(),
+			&ThreadStore::package_in(&store),
 			FwdPath::new(RECORDS).unwrap(),
 		)
 		.unwrap()
@@ -348,10 +348,7 @@ mod test {
 		let mut app = app();
 		let root = app
 			.world_mut()
-			.spawn((
-				store.clone(),
-				JsonTableStore::over(store.clone()).unwrap(),
-			))
+			.spawn((store.clone(), ThreadStore::package_in(&store)))
 			.id();
 		let thread = app
 			.world_mut()

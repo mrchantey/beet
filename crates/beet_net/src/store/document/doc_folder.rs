@@ -20,6 +20,9 @@ use bytes::Bytes;
 /// indexes each registered component asks for ([`DocIndexes`]), or a
 /// [`DocStore`] its declaration landed whole.
 ///
+/// Its store is its alone: a second folder naming it is refused, since their
+/// documents would be one another's and so would the blobs each sweeps.
+///
 /// It opens once the stores it names have landed, and [`DocStoreQuery`] waits
 /// for it. A new store begins with what the folder had: its last backup where
 /// it has one ([`FolderBackup`]), else the documents the package authors
@@ -147,6 +150,13 @@ impl DocFolder {
 		documents: &DocStore,
 		tables: Option<&TableDocStore>,
 	) -> Result {
+		let folder = self.clone();
+		entity
+			.with_state::<Query<(Entity, &DocFolder, &FolderState)>, _>(
+				move |entity, folders| folder.assert_unshared(entity, &folders),
+			)
+			.await??;
+		documents.root().store_try_create().await?;
 		let is_new = documents.root().wants_seed().await?;
 		#[cfg(feature = "sqlite")]
 		let backup = match tables {
@@ -181,6 +191,35 @@ impl DocFolder {
 		if let Some(backup) = backup {
 			entity.insert(backup.clone()).await?;
 			entity.run_async(async move |_| backup.keep().await).await?;
+		}
+		OK
+	}
+
+	/// Refuse what another of `folders` keeps its own documents or blobs in:
+	/// each would write over the other's rows, and sweep the blobs only the
+	/// other names. The first to open keeps it.
+	fn assert_unshared(
+		&self,
+		entity: Entity,
+		folders: &Query<(Entity, &DocFolder, &FolderState)>,
+	) -> Result {
+		for (declared, other, state) in folders {
+			let is_before = match state {
+				FolderState::Open(_) => declared != entity,
+				FolderState::Opening => declared < entity,
+				FolderState::Shut(_) => false,
+			};
+			let shares_blobs = self.blobs.is_some()
+				&& self.blobs == other.blobs
+				&& self.path == other.path;
+			if is_before && (self.store == other.store || shares_blobs) {
+				bevybail!(
+					"{} is kept where {} is: give each a store of its own, \
+					 and blobs of its own where both are at one path",
+					self.asker()?,
+					other.asker()?
+				);
+			}
 		}
 		OK
 	}
@@ -582,6 +621,41 @@ mod test {
 						.to_string()
 						.xpect_contains("`threads` is backed by two stores");
 				}
+				OK
+			})
+			.await
+			.unwrap();
+	}
+
+	/// Two folders kept in one store would write over each other's documents
+	/// and sweep each other's blobs, so the second never opens.
+	#[beet_core::test]
+	async fn no_two_folders_share_a_store() {
+		let mut world = world();
+		let (root, page) = package(&mut world);
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let shared =
+			world.spawn((ChildOf(root), tables, BlobStore::temp())).id();
+		for path in ["threads", "notes"] {
+			world.spawn((ChildOf(root), DocFolder {
+				path: FwdPath::new(path).unwrap(),
+				store: Some(shared),
+				..default()
+			}));
+		}
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let store = DocStoreQuery::resolve(&world.entity(page)).await?;
+				store.create(&fwd_path!("threads/a"), words("kept")).await?;
+				store
+					.create(&fwd_path!("notes/a"), words("lost"))
+					.await
+					.unwrap_err()
+					.to_string()
+					.xpect_contains(
+						"`<DocFolder path=\"notes\"/>` is kept where the \
+						 `<DocFolder path=\"threads\"/>` is",
+					);
 				OK
 			})
 			.await

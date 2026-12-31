@@ -181,8 +181,23 @@ async fn compaction_refresh_on_a_local_model() {
 		.unwrap();
 	let root = app
 		.world_mut()
-		.spawn((store.clone(), JsonTableStore::over(store.clone()).unwrap()))
+		.spawn((store.clone(), DocStore::new(TableDocStore::temp())))
 		.id();
+	let kept = app
+		.world_mut()
+		.spawn((
+			ChildOf(root),
+			JsonTableStore::over(store.clone()).unwrap(),
+			store,
+		))
+		.id();
+	app.world_mut().spawn((ChildOf(root), DocFolder {
+		path: fwd_path!("chat"),
+		store: Some(kept),
+		partition: DocPartition::Child,
+		backup: Duration::ZERO,
+		..default()
+	}));
 	let window = BsxParser::spawn(
 		app.world_mut(),
 		r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>

@@ -1,11 +1,11 @@
 <!--
 The thread `function.bsx` builds for each request. It mounts a path naming the
-document, in the table store `function.bsx` declares around its route, so a second
+document, in the folder `function.bsx` declares a store for, so a second
 review of one document continues its thread, and the message that asks for the review
 is the route's, never the template's. The agent loop is `{RepeatWhileFunctionCallOutput}`: read through the tool, then answer.
 -->
 <RepeatWhileFunctionCallOutput>
-	<Thread {(Sequence, MountThreadStore{path:"reviews/{document}"})}>
+	<Thread {(Sequence, MountThreadStore{path:"threads/{document}"})}>
 		<Participant role="System">
 			<PostText text="You review documents. Read the document you are asked about with the read-blob tool, then answer with one thing it does well and one thing to improve, in under sixty words."/>
 		</Participant>

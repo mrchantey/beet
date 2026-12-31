@@ -433,26 +433,14 @@ pub(crate) mod voice_test {
 		chat: &str,
 		mock: MockRealtime,
 	) -> (App, Entity) {
-		for (path, source) in documents {
-			store
-				.insert(&FwdPath::new(*path).unwrap(), source.to_string())
-				.await
-				.unwrap();
-		}
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>()
 			.register_type::<HangUpOnBye>()
 			.add_systems(PostUpdate, hear_bye);
-		let (mut app, router, _) = url_space_in(app, &[], chat).await;
-		let linked =
-			crate::streaming::request_test::link(&mut app, store).await;
-		app.world_mut().entity_mut(router).insert((
-			store.clone(),
-			linked,
-			JsonTableStore::over(store.clone()).unwrap(),
-			mock,
-		));
+		let (mut app, router) =
+			url_space_over(app, store, documents, chat).await;
+		app.world_mut().entity_mut(router).insert(mock);
 		let root = app
 			.world_mut()
 			.query_filtered::<Entity, With<RunThread>>()

@@ -28,7 +28,7 @@ impl KeepBlobs {
 
 /// Drop the bytes each changed window holds in memory that none of its
 /// agents' contexts carry: beyond the most any agent keeps, nothing for a
-/// window with no agent, and, where a blob store holds the thread's bytes,
+/// window with no agent, and, where a store holds the thread,
 /// only those already handed to a flush. A window with an agent carrying
 /// every file keeps them all.
 pub(crate) fn release_bytes(
@@ -66,7 +66,7 @@ pub(crate) fn release_bytes(
 			.map(|(.., keep)| keep.map_or(usize::MAX, |keep| keep.count))
 			.max()
 			.unwrap_or(0);
-		let stored = store.is_some_and(ThreadStore::keeps_blobs);
+		let stored = store.is_some();
 		// a post awaiting its flush keeps its bytes until they are written
 		let unwritten = synced
 			.map(|synced| synced.unwritten(&records).collect::<HashSet<_>>());
@@ -98,7 +98,13 @@ mod test {
 		let blobs = BlobStore::temp();
 		let root = app
 			.world_mut()
-			.spawn((TableStore::new(InMemoryTableStore::new()), blobs.clone()))
+			.spawn((
+				ThreadStore::package(
+					TableStore::new(InMemoryTableStore::new()),
+					blobs.clone(),
+				),
+				blobs.clone(),
+			))
 			.id();
 		let mut window = app.world_mut().spawn((
 			ChildOf(root),

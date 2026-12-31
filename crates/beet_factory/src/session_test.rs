@@ -2,6 +2,7 @@
 //! a harness speaking ACP with no process.
 use crate::prelude::*;
 use beet_core::exports::async_channel;
+use beet_net::prelude::*;
 use beet_thread::prelude::*;
 use std::path::Path;
 use std::path::PathBuf;
@@ -25,6 +26,28 @@ pub fn factory() -> (TempDir, PathBuf, PathBuf) {
 	fs_ext::create_dir_all(runners.join("r3/cache/factory")).unwrap();
 	fs_ext::write(runners.join("r3/cache/factory/held"), "chat\n").unwrap();
 	(temp, factory, runners)
+}
+
+/// Declare beneath `root` that its sessions' threads are kept as json in
+/// `store`, over a package of its own where it has none.
+pub fn keep_sessions(world: &mut World, root: Entity, store: &BlobStore) {
+	let kept = world
+		.spawn((
+			ChildOf(root),
+			store.clone(),
+			JsonTableStore::over(store.clone()).unwrap(),
+		))
+		.id();
+	world.spawn((ChildOf(root), DocFolder {
+		path: fwd_path!("sessions"),
+		store: Some(kept),
+		partition: DocPartition::Child,
+		backup: Duration::ZERO,
+		..default()
+	}));
+	world
+		.entity_mut(root)
+		.insert_if_new(DocStore::new(TableDocStore::temp()));
 }
 
 /// A harness answering each prompt `done: <its last block>`, the

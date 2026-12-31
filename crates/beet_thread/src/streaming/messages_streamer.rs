@@ -381,22 +381,20 @@ mod test {
 			};
 			let window = app
 				.world_mut()
-				.spawn((TableStore::new(InMemoryTableStore::new()), children![
-					(
-						Thread::default(),
-						MountThreadStore::new(fwd_path!("threads")),
-						children![
-							Participant::SYSTEM,
-							(Actor::PERSON, DocMeta::titled("Ann")),
-							(
-								Actor::AGENT,
-								DocMeta::titled("Claude"),
-								scripted.clone(),
-								children![tools()],
-							),
-						],
-					)
-				]))
+				.spawn((ThreadStore::temp_package(), children![(
+					Thread::default(),
+					MountThreadStore::new(fwd_path!("threads")),
+					children![
+						Participant::SYSTEM,
+						(Actor::PERSON, DocMeta::titled("Ann")),
+						(
+							Actor::AGENT,
+							DocMeta::titled("Claude"),
+							scripted.clone(),
+							children![tools()],
+						),
+					],
+				)]))
 				.id();
 			let window =
 				app.world().entity(window).get::<Children>().unwrap()[0];
