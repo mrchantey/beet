@@ -83,14 +83,14 @@ pub fn ServeRecords() -> impl Bundle {
 			format!(
 				"Change one record, by `POST` with a JSON body of the verbs \
 				 to make as one change, ie `{}`. A `create` holds the fields \
-				 of its `value`, a `set` changes those it names and leaves \
-				 the rest, a `delete` takes none, and an `increment` or a \
+				 of its `value`, its key minted here where no `rkey` is \
+				 given, a `set` changes those it names and leaves the rest, a `delete` takes none, and an `increment` or a \
 				 `decrement` moves the counter `field` by one. It answers the \
 				 record made. {}",
 				ServeRecords::BODY,
 				ServeRecords::ACCOUNT
 			),
-		), RouteParams::new::<RecordQuery>()),
+		), RouteParams::new::<ChangeQuery>()),
 		ServeRecords::method(
 			&RecordsClient::SYNC_RECORDS,
 			"Bring a device of the calling account's together with the \
@@ -168,9 +168,20 @@ struct RecordQuery {
 	/// The collection, one the package keeps for everybody, ie
 	/// `org.example.task`.
 	collection: SmolStr,
-	/// The record's key. A new record is given one by whoever creates it: a
-	/// TID, ie `3lf2a7kq3xc2a`, where the collection is keyed `tid`.
+	/// The record's key.
 	rkey: SmolStr,
+}
+
+/// What a call changing one record names.
+#[derive(Debug, Default, Clone, Reflect)]
+struct ChangeQuery {
+	/// The collection, one the package keeps for everybody, ie
+	/// `org.example.task`.
+	collection: SmolStr,
+	/// The record's key, which a `create` may leave to be minted. One given
+	/// is of the collection's kind: a TID, ie `3lf2a7kq3xc2a`, where it is
+	/// keyed `tid`.
+	rkey: Option<SmolStr>,
 }
 
 /// What a call listing records names.
@@ -467,16 +478,10 @@ impl ServeRecords {
 						})
 					})
 			}
-			(method, Some(key)) if method == RecordsClient::CHANGE_RECORD => {
-				Self::change(route, &records, decl, &key, member, request).await
+			(method, key) if method == RecordsClient::CHANGE_RECORD => {
+				Self::change(route, &records, decl, key, member, request).await
 			}
-			(method, None)
-				if [
-					RecordsClient::GET_RECORD,
-					RecordsClient::CHANGE_RECORD,
-				]
-				.contains(&method) =>
-			{
+			(method, None) if method == RecordsClient::GET_RECORD => {
 				return Err(HttpError::bad_request(format!(
 					"`{method}` names its record's `rkey`"
 				))
@@ -1006,7 +1011,7 @@ impl ServeRecords {
 		route: &AsyncEntity,
 		records: &Records,
 		decl: &CollectionDecl,
-		key: &Rkey,
+		key: Option<Rkey>,
 		member: Option<MemberAccess>,
 		request: Request,
 	) -> Result<Response> {
@@ -1026,8 +1031,19 @@ impl ServeRecords {
 			)
 			.into());
 		}
+		let key = match (key, change.ops.first()) {
+			(Some(key), _) => key,
+			(None, Some(RecordOp::Create { .. })) => decl.mint_key(),
+			(None, _) => {
+				return Err(HttpError::bad_request(format!(
+					"`{}` names its record's `rkey`, but for a `create`",
+					RecordsClient::CHANGE_RECORD
+				))
+				.into());
+			}
+		};
 		let made = records
-			.change_package(collection, key, change.ops, change.token)
+			.change_package(collection, &key, change.ops, change.token)
 			.await?;
 		Self::tell(route, collection.clone()).await?;
 		match (change.page, change.island) {
@@ -1305,6 +1321,28 @@ mod test {
 			.map(|record| record.value)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![value!({ "title": "Sow" })]);
+	}
+
+	/// A create naming no key is given one of the collection's kind, each
+	/// after the last.
+	#[beet_core::test]
+	async fn a_create_is_given_its_key() {
+		let (mut world, router, owner) = site().await;
+		let mut keys = Vec::new();
+		for title in ["Sow", "Water"] {
+			let request = call(&RecordsClient::CHANGE_RECORD, TODO, None)
+				.with_json_body(&value!({
+					"ops": [{ "verb": "create", "value": { "title": title } }],
+				}))
+				.unwrap();
+			let made =
+				record(send(&mut world, router, by(&owner, request)).await)
+					.await
+					.unwrap();
+			Tid::parse(made.key.as_str()).unwrap();
+			keys.push(made.key);
+		}
+		(keys[0] < keys[1]).xpect_true();
 	}
 
 	/// REGRESSION: under `--watch` an edit of the entry stood it up at a fresh

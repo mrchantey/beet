@@ -58,7 +58,8 @@ use bevy::ecs::query::Allow;
 /// Rows are [`Derived`], listed again as the element is built, after a write
 /// of a verb reaching it and as the layers are read again for another
 /// runtime's write, in order, files then records by key, so a collection
-/// keyed by TID lists oldest first, and a row new to a list joins its end.
+/// keyed by TID lists oldest first, or newest first where it is `reversed`,
+/// and a row new to a list joins it in its place.
 /// A source that fails to list (the collection's layer refused or
 /// unreachable) marks the list with its [`RecordFailure`] and leaves its rows
 /// as last listed, until a listing succeeds again.
@@ -80,6 +81,9 @@ pub struct RecordRows {
 	/// not only its own.
 	#[reflect(default)]
 	pub deep: bool,
+	/// List the last first, ie the newest record of a collection keyed by TID.
+	#[reflect(default)]
+	pub reversed: bool,
 	/// The document whose fields each file's value is, read as a value of
 	/// them, a file declaring other fields left out.
 	#[reflect(default)]
@@ -791,6 +795,22 @@ impl RecordRows {
 		records: Option<ListedRecords>,
 		since: &HashMap<Entity, Tick>,
 	) -> Result {
+		// what is listed, in order, a collection that failed to list leaving
+		// its rows where they are
+		let mut order = files
+			.iter()
+			.map(|file| RowEntry::File(file.path.clone()))
+			.chain(records.iter().flat_map(|records| {
+				records.iter().flat_map(|(_, listed)| {
+					listed
+						.iter()
+						.map(|record| RowEntry::Record(record.key.clone()))
+				})
+			}))
+			.collect::<Vec<_>>();
+		if rows.reversed {
+			order.reverse();
+		}
 		// despawning a row runs what is queued, the despawn of the list and
 		// every row of it among them, so that runs first
 		world.flush();
@@ -947,9 +967,34 @@ impl RecordRows {
 				Self::mark(world, row.root, mark);
 			}
 		}
+		Self::place(world, entity, &order);
 		Self::mark_committable(world, entity);
 		Self::bind_open(world, entity);
 		OK
+	}
+
+	/// Put the rows of the list `entity` in `order`, each row kept as it is
+	/// and after whatever else the list holds, one of nothing listed last.
+	fn place(world: &mut World, entity: Entity, order: &[RowEntry]) {
+		let placed = order
+			.iter()
+			.enumerate()
+			.map(|(index, entry)| (entry, index))
+			.collect::<HashMap<_, _>>();
+		let Some(children) = world.get::<Children>(entity) else {
+			return;
+		};
+		let children = children.iter().collect::<Vec<_>>();
+		let mut sorted = children.clone();
+		// stable, so what is no row leads as it stood
+		sorted.sort_by_key(|child| {
+			world.get::<RecordRow>(*child).map(|row| {
+				placed.get(&row.entry).copied().unwrap_or(usize::MAX)
+			})
+		});
+		if sorted != children {
+			world.entity_mut(entity).replace_children(&sorted);
+		}
 	}
 
 	/// Mark each row of the list `entity` a [`CommittableRow`] where its
@@ -2163,6 +2208,37 @@ mod test {
 		SceneLayers::refresh(&mut world);
 		settle(&mut world).await;
 		created(&mut world).xpect_empty();
+	}
+
+	/// A record new to an open list joins it where its key stands, and a
+	/// reversed list reads the other way.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_new_record_joins_in_its_place() {
+		let device = Device::default();
+		let mut world = boot_swatches(&device).await;
+		let created = |world: &mut World| {
+			rows(world)
+				.into_iter()
+				.filter(|(_, mark, _)| *mark == RowMark::Created)
+				.map(|(name, _, _)| name)
+				.collect::<Vec<_>>()
+		};
+		for (name, listed) in [
+			("plum", vec!["plum"]),
+			("apple", vec!["apple", "plum"]),
+			("mint", vec!["apple", "mint", "plum"]),
+		] {
+			plant(&device, name, "purple").await;
+			SceneLayers::refresh(&mut world);
+			settle(&mut world).await;
+			created(&mut world).xpect_eq(listed);
+		}
+		for mut list in world.query::<&mut RecordRows>().iter_mut(&mut world) {
+			list.reversed = true;
+		}
+		SceneLayers::refresh(&mut world);
+		settle(&mut world).await;
+		created(&mut world).xpect_eq(vec!["plum", "mint", "apple"]);
 	}
 
 	/// A row renders as its template's content, so its mark's class lands
