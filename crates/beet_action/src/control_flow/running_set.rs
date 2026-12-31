@@ -333,11 +333,10 @@ where
 	if bypasses::<Out>(entity, RunningError::NONE_STARTED).await {
 		return Ok(());
 	}
-	let labels = labels.join(", ");
 	entity
-		.queue(FailRun::<Out>::new(bevyhow!(
-			"declared facets [{labels}] all declined this start"
-		)))
+		.queue(FailRun::<Out>::new(ControlFlowError::NoneStarted {
+			labels,
+		}))
 		.await?
 }
 

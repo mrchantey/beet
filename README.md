@@ -115,7 +115,7 @@ git clone https://github.com/mrchantey/beet_fork
 cargo install --locked --path beet/crates/beet-cli
 ```
 
-Use `--features` to add capabilities. The [CLI documentation](https://docs.rs/beet-cli) describes how the runtime discovers and loads an entry.
+Use `--features` to add capabilities. The [CLI documentation](https://beet.org/docs/crates/beet-cli) describes how the runtime discovers and loads an entry.
 
 From a Beet checkout, run an example by selecting its entry:
 
