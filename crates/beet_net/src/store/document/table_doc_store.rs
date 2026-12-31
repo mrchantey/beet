@@ -1064,6 +1064,79 @@ mod test {
 		}
 	}
 
+	/// Whoever read a document just before it was written over has the whole
+	/// while to fetch what it spilled, however long ago the blob was first let
+	/// go of.
+	///
+	/// REGRESSION: a blob named again between two sweeps went at the second.
+	#[beet_core::test]
+	async fn the_while_begins_again_with_each_name() {
+		let docs = TableDocStore::temp();
+		let store = DocStore::new(docs.clone());
+		let path = fwd_path!("post");
+		let long = |text: &str| words(text.repeat(80_000));
+		let grace = Duration::from_millis(100);
+		store.create(&path, long("a")).await.unwrap();
+		store.set(&path, long("b")).await.unwrap();
+		docs.sweep_after(grace)
+			.await
+			.unwrap()
+			.unwrap()
+			.unnamed
+			.xpect_eq(1);
+		time_ext::sleep(grace).await;
+		store.set(&path, long("a")).await.unwrap();
+		let held = store.get::<()>(&path).await.unwrap().unwrap();
+		store.set(&path, long("b")).await.unwrap();
+		docs.sweep_after(grace).await.unwrap();
+		store
+			.load::<Words>(&held)
+			.await
+			.unwrap()
+			.0
+			.len()
+			.xpect_eq(80_000);
+		time_ext::sleep(grace).await;
+		docs.sweep_after(grace)
+			.await
+			.unwrap()
+			.unwrap()
+			.removed
+			.len()
+			.xpect_eq(1);
+	}
+
+	/// The same where it is named and let go of as the sweep that would remove
+	/// it begins.
+	#[beet_core::test]
+	async fn the_while_begins_again_as_a_sweep_does() {
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let blobs = BlobStore::temp();
+		let open = |tables: TableStore| {
+			TableDocStore::new(tables, DocBlobs::Store(blobs.clone()))
+		};
+		let store = DocStore::new(open(tables.clone()));
+		let path = fwd_path!("post");
+		let long = |text: &str| words(text.repeat(80_000));
+		store.create(&path, long("a")).await.unwrap();
+		store.set(&path, long("b")).await.unwrap();
+		let faulty = FaultyTableStore::over(tables);
+		let docs = open(TableStore::new(faulty.clone()));
+		docs.sweep_after(Duration::ZERO).await.unwrap();
+
+		faulty.race({
+			let (store, path) = (store.clone(), path.clone());
+			async move {
+				store.set(&path, long("a")).await.unwrap();
+				store.set(&path, long("b")).await.unwrap();
+			}
+		});
+		for removed in [0, 1] {
+			let swept = docs.sweep_after(Duration::ZERO).await.unwrap();
+			swept.unwrap().removed.len().xpect_eq(removed);
+		}
+	}
+
 	/// A repo reclaims its own blobs, and no sweep is had over tables without
 	/// atomic batches.
 	#[beet_core::test]
