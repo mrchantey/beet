@@ -444,6 +444,9 @@ impl ServeRecords {
 					.await?
 					.read(&key)
 					.await
+					.map(|record| {
+						record.map(|record| Self::completed(decl, record))
+					})
 					.and_then(|record| {
 						Response::with_json(&RecordReply { record, member })
 					})
@@ -452,19 +455,20 @@ impl ServeRecords {
 				Self::page(&records, &collection, cursor.as_ref())
 					.await
 					.and_then(|page| {
-						Response::with_json(&RecordsPage { member, ..page })
+						let records = page
+							.records
+							.into_iter()
+							.map(|record| Self::completed(decl, record))
+							.collect();
+						Response::with_json(&RecordsPage {
+							member,
+							records,
+							..page
+						})
 					})
 			}
 			(method, Some(key)) if method == RecordsClient::CHANGE_RECORD => {
-				Self::change(
-					route,
-					&records,
-					&collection,
-					&key,
-					member,
-					request,
-				)
-				.await
+				Self::change(route, &records, decl, &key, member, request).await
 			}
 			(method, None)
 				if [
@@ -500,6 +504,44 @@ impl ServeRecords {
 			},
 		};
 		CacheHeaders::never(response).xok()
+	}
+
+	/// `record` as a caller reads it, each field `decl` declares holding a
+	/// value: a page of the browser's own knows none of their defaults.
+	fn completed(
+		decl: &CollectionDecl,
+		mut record: StoredRecord,
+	) -> StoredRecord {
+		record.value = decl.complete(record.value);
+		record
+	}
+
+	/// Say that `collection` changed ([`CollectionChange`]), where the tables
+	/// of the package of `route` have no holder of their own to: a file's or a
+	/// database's, which a terminal's page over ssh follows as any other does.
+	async fn tell(route: &AsyncEntity, collection: Nsid) -> Result {
+		let route_id = route.id();
+		route
+			.world()
+			.with(move |world: &mut World| -> Result {
+				let unheld = world.with_state::<(
+					PackageTableStoreQuery,
+					Query<(), With<DurableObjectStore>>,
+				), _>(|(tables, held)| -> Result<_> {
+					tables
+						.declaration(route_id)?
+						.xsome()
+						.filter(|tables| !held.contains(*tables))
+						.xok()
+				})?;
+				if let Some(tables) = unheld {
+					world
+						.entity_mut(tables)
+						.trigger_target(CollectionChange { collection });
+				}
+				OK
+			})
+			.await
 	}
 
 	/// Answer `method`, one of the calling account's about its own records
@@ -963,11 +1005,12 @@ impl ServeRecords {
 	async fn change(
 		route: &AsyncEntity,
 		records: &Records,
-		collection: &Nsid,
+		decl: &CollectionDecl,
 		key: &Rkey,
 		member: Option<MemberAccess>,
 		request: Request,
 	) -> Result<Response> {
+		let collection = &decl.name;
 		let (parts, body) = request.into_parts();
 		let change: RecordChange = MediaType::Json
 			.deserialize(&body.into_bytes_within(Self::MAX_BODY).await?)
@@ -986,6 +1029,7 @@ impl ServeRecords {
 		let made = records
 			.change_package(collection, key, change.ops, change.token)
 			.await?;
+		Self::tell(route, collection.clone()).await?;
 		match (change.page, change.island) {
 			(Some(page), Some(island)) => {
 				// the page's own read, carrying the record it committed
@@ -1005,7 +1049,7 @@ impl ServeRecords {
 				ServerIsland::respond(route, path, island, page).await
 			}
 			_ => Response::with_json(&RecordReply {
-				record: made,
+				record: made.map(|record| Self::completed(decl, record)),
 				member,
 			}),
 		}
@@ -1053,6 +1097,18 @@ mod test {
 	<ServeRecords/>
 </Router>"#;
 
+	/// Notes anyone keeps, listed by the entry.
+	const LISTED: &str = r#"<Router>
+	<Collection name="org.beet.beetmania.note" owner="package" key="tid"
+		read="anyone" create="anyone" set="anyone">
+		<StringField name="text"/>
+	</Collection>
+	<InMemoryTableStore {PackageTableStore}/>
+	<ServeRecords/>
+	<ul bx:for="$collection:org.beet.beetmania.note"><li>{$record:text}</li></ul>
+</Router>"#;
+
+	const NOTE: &str = "org.beet.beetmania.note";
 	const TODO: &str = "org.beet.beetmania.todo";
 	const MESSAGE: &str = "org.beet.beetmania.message";
 	const KEY: &str = "3lf2a7kq3xc2a";
@@ -1234,6 +1290,56 @@ mod test {
 			.map(|record| record.value)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![value!({ "title": "Sow" })]);
+	}
+
+	/// REGRESSION: under `--watch` an edit of the entry stood it up at a fresh
+	/// root its declarations were not found by, so every record it kept was
+	/// refused until a restart.
+	#[beet_core::test]
+	async fn an_edited_entry_keeps_its_records() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root =
+			test_package::load_own_files(&mut world, &[("main.bsx", LISTED)])
+				.await;
+		let edited = LISTED.replace("<li>", "<li>a note, ");
+		test_package::edit(&mut world, root, "main.bsx", &edited).await;
+		let fresh =
+			world.query_filtered_once::<Entity, With<PackageStore>>()[0];
+		fresh.xpect_not_eq(root);
+		send(&mut world, fresh, change(NOTE, create("text", "Sow")))
+			.await
+			.xmap(record)
+			.await
+			.unwrap()
+			.value
+			.xpect_eq(value!({ "text": "Sow" }));
+	}
+
+	/// REGRESSION: somebody at a terminal over ssh saw nothing of what a
+	/// visitor added or changed in a browser until they connected again.
+	#[beet_core::test]
+	async fn an_open_list_follows_a_visitors_change() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router =
+			test_package::load_own_files(&mut world, &[("main.bsx", LISTED)])
+				.await;
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		let shown = |world: &mut World| {
+			world
+				.query_filtered_once::<&Record, With<RecordRow>>()
+				.into_iter()
+				.map(|record| record.value["text"].clone())
+				.collect::<Vec<_>>()
+		};
+		shown(&mut world).xpect_empty();
+		for (ops, text) in [
+			(create("text", "Sow"), "Sow"),
+			(set("text", "Reap"), "Reap"),
+		] {
+			send(&mut world, router, change(NOTE, ops)).await;
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			shown(&mut world).xpect_eq(vec![Value::str(text)]);
+		}
 	}
 
 	/// A call at fault is answered `4xx` and what to send instead, and the

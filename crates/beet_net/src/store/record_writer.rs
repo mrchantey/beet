@@ -774,7 +774,9 @@ impl RecordWriter {
 		let Some(fields) = &self.decl.fields else {
 			return OK;
 		};
-		let mut errors = fields.validate(&mut record.value.clone()).await;
+		// a field declared since the record was written reads its default
+		let mut completed = self.decl.complete(record.value.clone());
+		let mut errors = fields.validate(&mut completed).await;
 		errors.retain(|error| {
 			!(error.undeclared
 				&& held.zip(record.value.get_path(&error.path)).is_some_and(
@@ -1000,6 +1002,34 @@ mod test {
 		.await
 		.unwrap();
 		count(&writer(0)).await.xpect_eq(Value::Int(3));
+	}
+
+	/// REGRESSION: a field declared `required` once records were held refused
+	/// every change of those.
+	#[beet_core::test]
+	async fn a_field_required_since_strands_no_record() {
+		let store = store();
+		let mut decl = decl("org.beet.beetmania.task", ["anyone"; 3], &[(
+			"title", "anyone",
+		)]);
+		RecordWriter::new(store.clone(), decl.clone(), Caller::Anonymous)
+			.apply(&key(), vec![create("title", "beets")], None)
+			.await
+			.unwrap();
+		let Some(ValueSchema::Struct(fields)) = &mut decl.fields else {
+			unreachable!()
+		};
+		let mut reporter =
+			NamedFieldSchema::new("reporter", ValueSchema::String(default()));
+		reporter.required = true;
+		fields.fields.push(reporter);
+		RecordWriter::new(store, decl, Caller::Anonymous)
+			.apply(&key(), vec![set("title", "borscht")], None)
+			.await
+			.unwrap()
+			.unwrap()
+			.value["title"]
+			.xpect_eq(Value::str("borscht"));
 	}
 
 	/// A required field left out is the caller's to put right, never stored

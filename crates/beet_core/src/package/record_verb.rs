@@ -833,14 +833,16 @@ impl GrantRefusal {
 			GrantRefusalKind::NotHeld { holders } => {
 				let held = Self::held_by(holders);
 				format!(
-					"{verb} of {target} is held by {held}, and {} holds none \
-					 of it",
+					"{} may not {verb} {target}: its collection grants that to \
+					 {held}",
 					self.caller
 				)
 			}
 			GrantRefusalKind::Unread { holders, why } => format!(
-				"{verb} of {target} is held by {}, and who is in the \
-				 package's space cannot be read just now: {why}",
+				"{} may not {verb} {target}: its collection grants \
+				 that to {}, and who is in the package's space cannot be \
+				 read just now: {why}",
+				self.caller,
 				Self::held_by(holders)
 			),
 		}
@@ -859,7 +861,7 @@ impl GrantRefusal {
 				Grantee::Role(role) => {
 					format!("whoever holds the role `{role}`")
 				}
-				Grantee::Nobody => "nobody but the package".into(),
+				Grantee::Nobody => "the package itself alone".into(),
 				Grantee::Action(path) => {
 					format!("the action `{path}` alone, so call it")
 				}
@@ -944,7 +946,7 @@ mod test {
 		check(RecordOp::decrement("count"), Caller::Anonymous, None)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("held by nobody but the package");
+			.xpect_contains("grants that to the package itself alone");
 		// the package's own process holds every verb
 		check(RecordOp::decrement("count"), Caller::Package, None).unwrap();
 		// a member alone creates
@@ -1090,7 +1092,7 @@ mod test {
 		check_access(RecordOp::Delete, bob, None, &unread)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("held by the record's author, and");
+			.xpect_contains("grants that to the record's author");
 	}
 
 	#[crate::test]

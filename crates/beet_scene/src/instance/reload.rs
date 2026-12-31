@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
@@ -117,6 +118,7 @@ impl Activation {
 			.clone_with_opt_in(fresh, move |builder| {
 				builder.allow_by_ids(launch).move_components(true);
 			});
+		PackageFiles::move_root(world, root, fresh);
 		world.entity_mut(root).despawn();
 		world
 			.entity_mut(fresh)
