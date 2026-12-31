@@ -489,7 +489,7 @@ mod test {
 		let (status, text) =
 			review(&mut app, router, Request::get("lonely")).await;
 		status.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
-		text.xpect_contains("holds no User actor");
+		text.xpect_contains("nobody in the thread has the role `User`");
 	}
 
 	/// The request's params pick the thread: `--new` creates one and

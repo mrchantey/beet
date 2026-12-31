@@ -90,7 +90,7 @@ impl ThreadWindows<'_, '_> {
 	}
 
 	/// Whether the window `entity` holds an agent's behavior, an action on an
-	/// actor of kind Agent in its scene, whose context `records` resolve.
+	/// actor of role Agent in its scene, whose context `records` resolve.
 	#[cfg(feature = "action")]
 	pub fn holds_agent(&self, entity: Entity, records: &ThreadRecords) -> bool {
 		self.children

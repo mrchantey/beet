@@ -664,7 +664,7 @@ impl Thread {
 	///    the canonical window, answer each tool call the thread's last
 	///    runtime left without an output, owing its agent the turn again
 	///    ([`OwedTurn`]). Then post a join for each actor the scene authors
-	///    that is not of kind System and no other window holds
+	///    whose role is not System and no other window holds
 	///    ([`PresentActors`]), then what the entry brings, its
 	///    [`EntryPosts`], else its message, and write them. A thread created
 	///    here records the last post of its seed ([`Thread::seed`]). The

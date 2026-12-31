@@ -4,7 +4,7 @@ use beet_net::exports::bytes::Bytes;
 
 /// A typed view of a [`LoadedPost`] that is not a log, whoever its author, by
 /// its content: what a model reads or writes. A deleted post is
-/// [`Self::Deleted`] whatever its kind, so no reader takes its body.
+/// [`Self::Deleted`] whatever its content, so no reader takes its body.
 pub enum AgentPost<'a> {
 	Text(TextView<'a>),
 	Refusal(TextView<'a>),
@@ -29,7 +29,7 @@ impl std::ops::Deref for AgentPost<'_> {
 }
 
 impl<'a> AgentPost<'a> {
-	/// The view of `post` by its kind, `None` for a log, which is not
+	/// The view of `post` by its content, `None` for a log, which is not
 	/// content.
 	pub fn new(post: &'a LoadedPost) -> Option<Self> {
 		let text = TextView { post };

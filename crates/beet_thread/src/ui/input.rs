@@ -15,7 +15,7 @@ use beet_ui::prelude::material::colors;
 /// posting never requires holding a turn. An empty submit is ignored.
 ///
 /// The post's author is the actor named by [`actor`](Self::actor), else the
-/// thread's first actor of kind User by id; a thread holding none raises
+/// thread's first actor of role User by id; a thread holding none raises
 /// through the error handler. A person's turn ([`UserInput`]) is a wait on the
 /// records, so the post passes it whichever window it came from.
 ///

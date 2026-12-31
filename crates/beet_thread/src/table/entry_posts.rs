@@ -227,7 +227,7 @@ impl EntryPosts {
 		let author = self.author.id().clone();
 		match records.actor(&author) {
 			Ok(held) if held.role() != self.author.role() => bevybail!(
-				"the thread's actor `{author}` is of kind {}, so it cannot speak as {}",
+				"the thread's actor `{author}` has the role {}, so it cannot speak as {}",
 				held.role(),
 				self.author.role()
 			),
@@ -482,7 +482,7 @@ mod test {
 		.await
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("`coach` is of kind agent");
+		.xpect_contains("`coach` has the role agent");
 		apply(
 			&mut app,
 			window,
