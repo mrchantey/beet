@@ -10,7 +10,7 @@ use beet_net::prelude::*;
 /// It is the space the package was loaded from. A package loaded from this
 /// runtime's own store, its author's source or the compiled form a deploy
 /// wrote there, is under a placeholder account
-/// ([`PackageLoader::LOCAL_DID`]), so its space is that of the account it is
+/// ([`PackageRepo::LOCAL_DID`]), so its space is that of the account it is
 /// given, by an `<AtprotoAccount/>` above it or an [`AccountRef`].
 #[derive(SystemParam)]
 pub struct PackageSpaceQuery<'w, 's> {
@@ -26,26 +26,10 @@ impl PackageSpaceQuery<'_, '_> {
 	/// ## Errors
 	/// Errors where no package is linked above `entity`.
 	pub fn of_account(&self, entity: Entity) -> Result<Option<Pds>> {
-		let linked = self.linked.get(entity)?;
-		let name = linked.package().package().name.as_str();
-		let loader = linked.loader().pds();
-		if loader.did().as_str() == PackageLoader::LOCAL_DID {
-			return self
-				.accounts
-				.get(entity)
-				.ok()
-				.filter(|_| !self.accounts.is_user(entity))
-				.map(|account| account.package_space(name))
-				.transpose();
-		}
-		match loader.scope().space_ref() {
-			Some(space) => loader.scoped(RepoScope::space(
-				space.clone(),
-				space.authority.clone(),
-			)),
-			None => loader.package_space(name),
-		}
-		.map(Some)
+		self.linked
+			.get(entity)?
+			.repo()
+			.account_space(self.accounts.declared(entity).as_ref())
 	}
 
 	/// The account `entity`'s package is of, `None` where only the
@@ -58,7 +42,7 @@ impl PackageSpaceQuery<'_, '_> {
 	pub fn authority(&self, entity: Entity) -> Result<Option<Did>> {
 		let linked = self.linked.get(entity)?;
 		let did = linked.package().record().uri.did();
-		if did.as_str() != PackageLoader::LOCAL_DID {
+		if did.as_str() != PackageRepo::LOCAL_DID {
 			return did.clone().xsome().xok();
 		}
 		// the user's own account is who is looking, not whose it is

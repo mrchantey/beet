@@ -1106,12 +1106,13 @@ impl From<Grantee> for SmolStr {
 	fn from(grantee: Grantee) -> Self { grantee.to_string().into() }
 }
 
-/// `org.beet.core.seeded`, a seed's mark in a layer, keyed by the seeded
-/// collection's name: once written, the seed is never read there again, so
+/// `org.beet.core.seeded`, a seed's mark in a layer or a folder's store, keyed
+/// by the seeded collection's name: once written, the seed is never read there again, so
 /// a collection whose every record was deleted stays empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeededMark {
-	/// The content id of the seed file copied.
+	/// The content id of the seed file copied, or for a folder of documents
+	/// of the list of them.
 	pub seed: SmolStr,
 }
 

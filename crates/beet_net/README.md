@@ -118,6 +118,8 @@ Every package has one, landed on its entry's root as it links, and `DocStoreQuer
 <DocFolder path="threads" store=$entity:threads blobs=$entity:files partition="Child"/>
 ```
 
+A new store begins with what its folder had, before anything reads it: the folder's last backup where there is one, else the documents the package authors beneath the path, copied once (`DocSeed`), so a conversation can be written as Markdown and one removed since stays removed. It is then backed up to the package's space as a `TableBackup` (Tables, below), `backup="1d"` unless the folder says otherwise and `0s` for never (`FolderBackup`). That needs a space the runtime may write: its own source directory's, or that of an `<AtprotoAccount/>` above the folder, a warning saying where there is neither. A server whose disk is lost so starts again with an empty store and nothing else to do, and one that cannot tell whether a backup exists leaves the folder shut and says why. `<Route path="backup"><BackupVerbs/></Route>` gives an operator `backup/now`, and `backup/adopt` for a store whose folder was backed up from another.
+
 What backs a folder is a `DocProvider`. `TableDocStore` is one over any table store below, a row of `org.beet.document` a document, its key the path. Under `DocPartition::Child` each folder directly beneath is a partition of its own, one a thread say: `document_partitions` lists them, and the listing above holds a copy of each one's `index` document, so listing them opens none. A backing of its own passes `document/doc_test.rs`, the suite every one runs.
 
 ## AWS

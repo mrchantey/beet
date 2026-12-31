@@ -24,6 +24,8 @@ pub struct BackedUpTables {
 	pds: Pds,
 	#[set_with(skip)]
 	tree: FolderTree,
+	#[set_with(skip)]
+	taken: Option<Timestamp>,
 	/// The tables whose secondary indexes a copy is to keep, for a store
 	/// writing an index entry with each row (`DynamoStore`): any other makes
 	/// its own when the table is next used.
@@ -70,20 +72,24 @@ impl BackedUpTables {
 		folder: &BackupFolder,
 	) -> Result<Option<Self>> {
 		let folders = FolderStore::new(pds.clone());
-		Self::read(&folders, folder)
-			.await?
-			.map(|found| Self {
-				pds: pds.clone(),
-				tree: found.tree,
-				indexed: Vec::new(),
-			})
-			.xok()
+		let Some(found) = Self::read(&folders, folder).await? else {
+			return Ok(None);
+		};
+		Self {
+			pds: pds.clone(),
+			taken: found.body.get::<Provenance>()?.created.xsome(),
+			tree: found.tree,
+			indexed: Vec::new(),
+		}
+		.xsome()
+		.xok()
 	}
 
 	/// The backup whose files are the tree at `root`.
 	pub async fn at(pds: &Pds, root: &Cid) -> Result<Self> {
 		Self {
 			pds: pds.clone(),
+			taken: None,
 			tree: FolderStore::new(pds.clone()).tree(Some(root)).await?,
 			indexed: Vec::new(),
 		}
@@ -116,6 +122,9 @@ impl BackedUpTables {
 
 	/// The tree its files are, `None` for a backup of no rows.
 	pub fn root(&self) -> Option<&Cid> { self.tree.root.as_ref() }
+
+	/// When it was taken, `None` for one opened by its root alone.
+	pub fn taken(&self) -> Option<Timestamp> { self.taken }
 
 	/// Every partition holding a row beside the declaration's own, sorted.
 	pub fn partitions(&self) -> Result<Vec<PartitionId>> {

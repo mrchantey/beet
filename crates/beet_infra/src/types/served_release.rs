@@ -36,10 +36,10 @@ pub struct ServedRelease {
 
 impl ServedRelease {
 	/// The did a package store's repo answers for: the source directory's
-	/// own ([`PackageLoader::LOCAL_DID`]), since its records are the space's
+	/// own ([`PackageRepo::LOCAL_DID`]), since its records are the space's
 	/// bytes copied whole.
 	pub fn did() -> Did {
-		Did::parse(PackageLoader::LOCAL_DID).expect("a valid did")
+		Did::parse(PackageRepo::LOCAL_DID).expect("a valid did")
 	}
 
 	/// The release `latest` names for the home package of `store`, `None`

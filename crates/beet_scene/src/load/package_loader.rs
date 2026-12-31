@@ -67,9 +67,6 @@ pub struct PackageLoader {
 }
 
 impl PackageLoader {
-	/// The did a source directory's PDS answers for before any account syncs
-	/// it, its own repo in each space laid out under `self` all the same.
-	pub const LOCAL_DID: &'static str = "did:web:localhost";
 	/// Where a source directory keeps its compiled form.
 	pub const PDS_FOLDER: FwdPath = fwd_path!(".beet/pds");
 
@@ -115,7 +112,7 @@ impl PackageLoader {
 	/// The emulator a source directory's compiled form is laid out by.
 	fn local_emulator(source: &BlobStore) -> EmulatorPds {
 		EmulatorPds::new(
-			Did::parse(Self::LOCAL_DID).expect("a valid did"),
+			Did::parse(PackageRepo::LOCAL_DID).expect("a valid did"),
 			source.with_subfolder(Self::PDS_FOLDER),
 		)
 	}

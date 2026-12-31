@@ -373,6 +373,13 @@ impl Plugin for StorePlugin {
 		// a folder of the package's documents and the store backing it
 		#[cfg(all(feature = "std", feature = "json", feature = "postcard"))]
 		app.register_type::<DocFolder>();
+		#[cfg(all(
+			feature = "std",
+			feature = "sqlite",
+			feature = "json",
+			feature = "postcard"
+		))]
+		app.install_types::<BackupVerbs>();
 
 		// a user's tables tell the origin's other runtimes what lands, and
 		// the next page what to paint
