@@ -1295,7 +1295,13 @@ impl ThreadFlush {
 			}
 		}
 		// the metadata of posts written, ie a usage landing after its post
-		// flushed, or written now
+		// flushed, or written now, never of one a branch inherits, which is its
+		// parent's to write
+		let is_own = |id| {
+			records
+				.post(id)
+				.is_none_or(|post| post.thread() == thread.id())
+		};
 		let ready = synced
 			.metas
 			.iter()
@@ -1305,7 +1311,7 @@ impl ThreadFlush {
 		let mut metas = Vec::new();
 		for id in ready {
 			synced.metas.remove(&id);
-			if let Some(meta) = records.meta(id) {
+			if let Some(meta) = records.meta(id).filter(|_| is_own(id)) {
 				metas.push(meta.clone());
 			}
 		}
@@ -2030,6 +2036,33 @@ pub(crate) mod thread_store_test {
 			.get(sketch.as_str())
 			.unwrap()
 			.xpect_eq(strokes);
+	}
+
+	/// What is learned of a post a branch inherits is its parent's to write,
+	/// so the branch's own flush leaves it and lands.
+	#[beet_core::test]
+	async fn a_branch_writes_no_metadata_of_its_parents() {
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let actor = ThreadActor::agent();
+		let parent = Thread::new("Parent");
+		let said = post(actor.id(), parent.id(), "said");
+		create(&store, &parent, &actor, vec![said.clone()]).await;
+		let branch = Thread::new("Branch")
+			.with_branch_of(PostRef::new(parent.id(), said.id()));
+		create(&store, &branch, &actor, Vec::new()).await;
+		let mut records = store.open(&branch, Reach::Whole).await.unwrap();
+		records.set_meta(ResponseMeta {
+			post_id: said.id(),
+			..default()
+		});
+		records.upsert_post(post(actor.id(), branch.id(), "mine"));
+		store.append(&branch, &records).await.unwrap();
+		texts(&store.posts(branch.id()).await.unwrap())
+			.xpect_eq(vec!["mine".to_string()]);
 	}
 
 	/// Listing a folder's threads and a thread's actors reads no blob, and
