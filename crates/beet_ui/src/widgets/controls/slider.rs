@@ -78,8 +78,8 @@ impl Plugin for SliderPlugin {
 			.add_observer(press_slider)
 			.add_observer(drag_slider)
 			.add_observer(step_on_intent)
-			.install_types::<(StepUp, StepDown, StepToMin, StepToMax)>();
-		KeyBindings::insert_rule(app.world_mut(), SliderMove::bindings());
+			.install_types::<SliderIntents>();
+		KeyBindings::insert_rule(app.world_mut(), slider_bindings());
 	}
 }
 
@@ -177,64 +177,35 @@ enum SliderMove {
 }
 
 #[cfg(feature = "surface_input")]
-crate::intent!(
-	/// Steps a control's value up.
-	StepUp,
-	"step-up"
-);
-#[cfg(feature = "surface_input")]
-crate::intent!(
-	/// Steps a control's value down.
-	StepDown,
-	"step-down"
-);
-#[cfg(feature = "surface_input")]
-crate::intent!(
-	/// Sets a control to its least value.
-	StepToMin,
-	"step-to-min"
-);
-#[cfg(feature = "surface_input")]
-crate::intent!(
-	/// Sets a control to its greatest value.
-	StepToMax,
-	"step-to-max"
-);
-
-#[cfg(feature = "surface_input")]
-impl SliderMove {
-	/// The move `edge` asks for, `None` where its intent is none.
-	fn of(edge: &IntentEdge) -> Option<Self> {
-		match edge {
-			edge if edge.is::<StepUp>() => Some(Self::Step(1)),
-			edge if edge.is::<StepDown>() => Some(Self::Step(-1)),
-			edge if edge.is::<StepToMin>() => Some(Self::Min),
-			edge if edge.is::<StepToMax>() => Some(Self::Max),
-			_ => None,
-		}
+crate::intent_table! {
+	/// The intents stepping a control's value, bound to what a browser's range
+	/// input answers.
+	SliderIntents: SliderMove {
+		/// Steps a control's value up.
+		StepUp, "step-up", SliderMove::Step(1), "ArrowRight, ArrowUp";
+		/// Steps a control's value down.
+		StepDown, "step-down", SliderMove::Step(-1), "ArrowLeft, ArrowDown";
+		/// Sets a control to its least value.
+		StepToMin, "step-to-min", SliderMove::Min, "Home";
+		/// Sets a control to its greatest value.
+		StepToMax, "step-to-max", SliderMove::Max, "End";
 	}
+}
 
-	/// What a browser's range input binds while it is focused: the arrows step
-	/// it and Home and End jump to its ends.
-	fn bindings() -> Rule {
-		let keys = |keys: &str| Binding::parse(keys).expect("a key's name");
-		Rule::new()
-			.with_selector(Selector::AllOf(vec![
-				Selector::state(ElementState::Focused),
-				Selector::attribute("type", Some(Value::str("range"))),
-			]))
-			.with_value(StepUp, keys("ArrowRight, ArrowUp"))
-			.with_value(StepDown, keys("ArrowLeft, ArrowDown"))
-			.with_value(StepToMin, keys("Home"))
-			.with_value(StepToMax, keys("End"))
-	}
+/// The keys of [`SliderIntents`] on a focused range input.
+#[cfg(feature = "surface_input")]
+fn slider_bindings() -> Rule {
+	SliderIntents::bind(Rule::new().with_selector(Selector::AllOf(vec![
+		Selector::state(ElementState::Focused),
+		Selector::attribute("type", Some(Value::str("range"))),
+	])))
 }
 
 /// Observer: a stepping intent moves the slider claiming it.
 #[cfg(feature = "surface_input")]
 fn step_on_intent(ev: On<IntentEdge>, mut sliders: SliderQuery) {
 	if ev.pressed
-		&& let Some(step) = SliderMove::of(&ev)
+		&& let Some(step) = SliderIntents::asked(&ev)
 	{
 		sliders.step(ev.entity, step);
 	}

@@ -4,7 +4,7 @@ use bevy::math::IVec2;
 use bevy::math::UVec2;
 
 /// How a surface's layout unit maps lengths, borders, rows and media: one
-/// layout engine sizes every surface, a terminal's cells and a panel's pixels
+/// layout engine sizes every surface, a terminal's cells and a display's pixels
 /// alike, reading only these.
 ///
 /// Every surface root carries one, which makes it a surface: the cascade, the
@@ -169,7 +169,7 @@ impl SurfaceMetrics {
 		window_scale: 1.,
 	};
 
-	/// A pixel panel whose rem is `rem_px` device pixels, a css px being one
+	/// A pixel surface whose rem is `rem_px` device pixels, a css px being one
 	/// device pixel: lengths and borders as css resolves them, an empty block
 	/// taking no height.
 	pub const fn pixel(rem_px: f32) -> Self {
@@ -186,7 +186,7 @@ impl SurfaceMetrics {
 		}
 	}
 
-	/// The same panel on a screen of `scale` device pixels to the css px, every
+	/// The same surface on a screen of `scale` device pixels to the css px, every
 	/// length, border, bar and glyph that many times as large and its media
 	/// rules reading the css px they did.
 	pub fn with_scale(mut self, scale: f32) -> Self {
@@ -217,7 +217,7 @@ impl SurfaceMetrics {
 		(position * self.window_scale).floor().as_ivec2()
 	}
 
-	/// Units a pixel of the screen is worth, a pixel of a panel being one of
+	/// Units a pixel of the screen is worth, a pixel of a display being one of
 	/// its own.
 	pub fn units_per_screen_px(&self) -> Vec2 {
 		Vec2::new(self.size.x.per_px, self.size.y.per_px) / self.window_scale
@@ -477,7 +477,7 @@ mod test {
 	}
 
 	/// A border is a cell whatever its width on a terminal, its own width on
-	/// a panel, and a square grid row half a column on cells.
+	/// pixels, and a square grid row half a column on cells.
 	#[beet_core::test]
 	fn borders_and_square_rows() {
 		let viewport = UVec2::new(80, 24);
@@ -492,7 +492,7 @@ mod test {
 		pixels.square_rows(10).xpect_eq(10);
 	}
 
-	/// A panel's px is a device pixel and its rem its own.
+	/// A pixel surface's px is a device pixel and its rem its own.
 	#[beet_core::test]
 	fn pixels_resolve_as_css() {
 		let pixels = SurfaceMetrics::pixel(20.);

@@ -38,7 +38,8 @@
 //! [`PtyViewState`]:
 //!
 //! - **Its place in the history.** The wheel scrolls it, and in the view
-//!   holding the lease `Shift` with `PageUp`, `PageDown`, `Home` and `End`.
+//!   holding the lease `Shift` with `PageUp`, `PageDown`, `Home` and `End`
+//!   ([`PtyScrollIntents`], which a rule may bind to other keys).
 //!   Scrolled back it stays on the rows it shows while the program prints on,
 //!   and typing returns it to the present. The wheel is the program's
 //!   instead where it reads the pointer or covers the screen, ie a pager.
@@ -62,7 +63,7 @@
 //! # When its program ends
 //!
 //! The PTY session stays for a while with its last screen and how it ended, and
-//! `Enter` in the view holding the lease removes it, after which the view shows
+//! `Enter` in the view holding the lease removes it ([`RemoveEnded`]), after which the view shows
 //! its own children, as of any subject gone.
 //!
 //! [`PtyLog`]: beet_net::prelude::PtyLog
@@ -75,6 +76,7 @@
 pub(crate) mod pty_terminal;
 mod pty_view;
 mod pty_view_input;
+pub use pty_view_input::*;
 mod pty_view_plugin;
 #[cfg(all(test, feature = "tui", feature = "pixel"))]
 mod test;

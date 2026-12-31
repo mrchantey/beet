@@ -54,7 +54,7 @@ impl TextMeasure {
 }
 
 /// A monospace bitmap face compiled into the binary, one bit a pixel, drawn
-/// at whole multiples so it stays crisp on a panel.
+/// at whole multiples so it stays crisp on a pixel display.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum BitmapFace {
 	/// X11's misc-fixed 10x20, public domain: its printable ASCII and the

@@ -11,18 +11,18 @@ use beet_core::prelude::*;
 /// [`ScrollPosition`] on every node in a buffer tree (rooted at a `B` component)
 /// that is missing them.
 ///
-/// Walks the tree via [`CharcellTree`], resolving [`Portal`] holders so
+/// Walks the tree via [`LayoutTree`], resolving [`Portal`] holders so
 /// transcluded content is prepared too. Structural mutations are isolated to
 /// this step so the measure, layout, and paint phases can run pure query access
 /// without command buffering.
 ///
 /// A [`Comment`]/[`Doctype`] node is non-visual (the terminal twin of the HTML
 /// renderer skipping comments): it gets no layout box, so it reserves no row and
-/// `CharcellQuery` drops it for lacking an [`IntrinsicSize`].
-pub(crate) fn prepare_charcell_tree(
+/// `LayoutNodeQuery` drops it for lacking an [`IntrinsicSize`].
+pub(crate) fn prepare_layout_tree(
 	mut commands: Commands,
 	roots: Populated<Entity, With<SurfaceMetrics>>,
-	tree: CharcellTree,
+	tree: LayoutTree,
 	has_intrinsic: Query<(), With<IntrinsicSize>>,
 	has_layout: Query<(), With<LayoutRect>>,
 	has_inline: Query<(), With<InlineRects>>,

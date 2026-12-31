@@ -18,7 +18,6 @@ use rquickjs::Function;
 use rquickjs::Runtime;
 use rquickjs::Value as JsValue;
 use rquickjs::function::MutFn;
-use rquickjs::qjs;
 
 /// The globals an engine is built with, what a [`ScriptConfig`] grants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,21 +215,9 @@ impl BoundedRuntime {
 		.xok()
 	}
 
-	/// Enters the engine, its stack measured from here. An engine is built at one
-	/// depth of the host's stack and entered at others, and QuickJS bounds a
-	/// script by how far it is from where it last measured, which the binding
-	/// leaves at where it was built.
+	/// Enters the engine, its stack measured from here.
 	pub(super) fn with<T>(&self, func: impl FnOnce(Ctx) -> T) -> T {
-		self.context.with(|cx| {
-			// SAFETY: the context and so its runtime are alive for `cx`, and
-			// this only reads the stack pointer
-			unsafe {
-				qjs::JS_UpdateStackTop(qjs::JS_GetRuntime(
-					cx.as_raw().as_ptr(),
-				));
-			}
-			func(cx)
-		})
+		self.context.with(func)
 	}
 
 	/// Holds what runs from here on to `limits`, its time counted from now.

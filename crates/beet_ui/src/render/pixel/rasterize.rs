@@ -17,7 +17,7 @@ use zeno::PathBuilder;
 use zeno::Style;
 
 /// The memory a frame's coverage is drawn in, kept between frames so a
-/// panel paints without allocating.
+/// surface paints without allocating.
 #[derive(Default)]
 pub struct PaintScratch {
 	/// zeno's own working memory.

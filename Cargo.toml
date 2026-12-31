@@ -209,6 +209,8 @@ futures-lite = { version = "2", default-features = false, features = ["alloc"] }
 pin-project = "1"
 async-channel = { version = "2", default-features = false }
 async-executor = "1"
+# the one task waiting on a flag, no_std
+atomic-waker = { version = "1", default-features = false }
 async-fs = "2"
 async-io = "2"
 # offload a blocking/CPU-bound call off the async executor; beet runs bevy
@@ -223,6 +225,10 @@ socket2 = { version = "0.6", default-features = false }
 # the `sandbox` environment's engine, linked: namespaces as bubblewrap makes them
 # forked in beet_fork, which names what it changes and when it returns upstream
 hakoniwa = { package = "beet_fork_hakoniwa", version = "1.8.1-beet.1", path = "../beet_fork/hakoniwa", default-features = false }
+# The embedded QuickJS engine, its C bundled: the core of `rquickjs`, whose own
+# crate adds macros beet does not use. Forked in beet_fork, which names what it
+# changes and when it returns upstream
+rquickjs = { package = "beet_fork_rquickjs-core", version = "0.14.0-beet.1", path = "../beet_fork/rquickjs-core", default-features = false }
 
 # default-features off to drop russh's `aws-lc-rs` backend: beet_net selects the
 # pure-rust `ring` one instead (aws-lc-rs needs a C/cmake toolchain, which the
@@ -319,7 +325,7 @@ image = { version = "0.25", default-features = false }
 # (zune-jpeg, gif, png) and duplicates the one `image` already pulls.
 resvg = { version = "0.48" }
 # path coverage for the pixel surface (`beet_ui/pixel`): a no_std rasterizer
-# beet composites into a panel's own pixel format.
+# beet composites into a display's own pixel format.
 zeno = { version = "0.3", default-features = false, features = ["eval", "libm"] }
 # glyph advances, for a social card's text wrap: the font reader `resvg`'s own
 # text layout shapes with, so the version follows the one `usvg` pins
@@ -718,7 +724,7 @@ groups = ["ui", "beet_ui?/groups"]
 formulas = ["ui", "beet_ui?/formulas"]
 # A patch's document drawn as a page of its changes (`beet_ui`'s `unified_diffs`).
 unified_diffs = ["ui", "beet_ui?/unified_diffs"]
-# The pixel surface and the input model without std, a device's panel and
+# The pixel surface and the input model without std, a device's display and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
 pixel = ["dep:beet_ui", "beet_ui?/pixel", "beet_router?/pixel"]
 # `pixel` with every glyph its face has, 0.9 MB, rather than ASCII.

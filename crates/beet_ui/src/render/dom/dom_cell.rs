@@ -35,25 +35,6 @@ impl DomCell {
 		Self::of(&ev.target()?)
 	}
 
-	/// The key `ev` presses that ends or resets the line typed in a cell, but
-	/// one an IME is composing with.
-	pub(super) fn key_of(ev: &web_sys::Event) -> Option<CellKey> {
-		let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
-		if key.is_composing()
-			|| key.ctrl_key()
-			|| key.meta_key()
-			|| key.alt_key()
-		{
-			return None;
-		}
-		Self::of_event(ev)?;
-		match key.key().as_str() {
-			"Enter" => Some(CellKey::Down),
-			"Escape" => Some(CellKey::Reset),
-			_ => None,
-		}
-	}
-
 	/// What the cell reads as, on one line, the no-break spaces a browser
 	/// types at the end of one as the spaces they were.
 	fn text(&self) -> String {
@@ -181,39 +162,6 @@ impl DomCell {
 		}
 	}
 
-	/// A key ending or resetting the line: the focus to the cell below, or
-	/// out of the last row's, the document's focus leading the world's as
-	/// everywhere, or the draft back to what it began as.
-	pub(super) fn press(
-		&self,
-		world: &mut World,
-		entity: Entity,
-		key: CellKey,
-	) {
-		match key {
-			CellKey::Down => {
-				let below = world
-					.with_state::<CellFocusQuery, _>(|cells| {
-						cells.below(entity)
-					})
-					.and_then(|below| world.get::<DomNode>(below))
-					.and_then(DomNode::element)
-					.and_then(|element| {
-						element.dyn_ref::<web_sys::HtmlElement>().cloned()
-					});
-				match below {
-					Some(below) => below.focus().ok(),
-					None => self.0.blur().ok(),
-				};
-			}
-			CellKey::Reset => {
-				world.with_state::<CellDraftQuery, _>(|mut drafts| {
-					drafts.reset(entity);
-				});
-			}
-		}
-	}
-
 	/// What a person typed in this served cell before the world existed, the
 	/// served text put back for the world to adopt.
 	///
@@ -234,14 +182,6 @@ impl DomCell {
 		cell.0.set_text_content(Some(&served));
 		Some(typed)
 	}
-}
-
-/// A key a cell being typed in takes for itself.
-pub(super) enum CellKey {
-	/// Commits the line and moves down a row.
-	Down,
-	/// Puts back what was there.
-	Reset,
 }
 
 /// What a person typed in a cell before the world existed.
@@ -282,17 +222,27 @@ impl TypedCell {
 	}
 }
 
-/// Observer: a cell the focus left holds the one node its text paints as,
-/// whatever the browser put beside it or in its place.
+/// Observer: a cell the focus left has none of the document's either, and holds
+/// the one node its text paints as, whatever the browser put beside it or in
+/// its place.
 pub(super) fn settle_left_cell(
 	ev: On<Remove<CellEdit>>,
 	edits: Query<&CellEdit>,
 	nodes: Query<&DomNode>,
 ) {
-	if let Ok(edit) = edits.get(ev.entity)
-		&& let Ok(cell) = nodes.get(ev.entity)
-		&& let Some(element) = cell.element()
-		&& let Ok(text) = nodes.get(edit.text())
+	let (Ok(edit), Ok(cell)) = (edits.get(ev.entity), nodes.get(ev.entity))
+	else {
+		return;
+	};
+	let Some(element) = cell.element() else {
+		return;
+	};
+	if cell.is_active()
+		&& let Some(element) = element.dyn_ref::<web_sys::HtmlElement>()
+	{
+		element.blur().ok();
+	}
+	if let Ok(text) = nodes.get(edit.text())
 		&& (element.first_child().as_ref() != Some(text.get())
 			|| element.last_child().as_ref() != Some(text.get()))
 	{
@@ -308,13 +258,16 @@ mod test {
 	/// A table of two costs, computed and typed in.
 	fn table() -> (App, Entity) {
 		let mut app = dom_app();
-		app.add_plugins(FormulaPlugin);
+		app.add_plugins((crate::style::StylePlugin, FormulaPlugin));
 		let host = build(&mut app, rsx! {
 			<table {EditableCells}><tbody>
 				<tr><td>"3"</td><td data-formula="A1 * 2"/></tr>
 				<tr><td>"5"</td><td data-formula="A2 * 2"/></tr>
 			</tbody></table>
 		});
+		// its keys are its surface's, which the mount root is
+		let page = element(app.world_mut(), "table");
+		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
 		app.update();
 		(app, host)
 	}
@@ -375,6 +328,21 @@ mod test {
 		let space = keydown(" ");
 		cell(&target, 3).dispatch_event(&space).unwrap();
 		space.default_prevented().xpect_false();
+	}
+
+	/// Enter in the last row leaves the table, the document's focus with it.
+	#[beet_core::test(browser)]
+	fn the_last_row_is_left() {
+		let (mut app, host) = table();
+		let target = paint(&mut app, host);
+		cell(&target, 2).focus().unwrap();
+		app.update();
+		command("insertText", "0");
+		cell(&target, 2).dispatch_event(&keydown("Enter")).unwrap();
+		app.update();
+		app.update();
+		text(&target, 2).xpect_eq("50");
+		is_active(&target, 2).xpect_false();
 	}
 
 	/// A cell emptied and typed in again, whose text node the browser

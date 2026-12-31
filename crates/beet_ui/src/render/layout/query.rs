@@ -1,7 +1,7 @@
 //! Core query types for the layout engine and every surface's paint.
 //!
-//! Provides [`CharcellNodeData`] (a flat per-node style view without children),
-//! and [`CharcellQuery`] (the shared system parameter).
+//! Provides [`LayoutNode`] (a flat per-node style view without children),
+//! and [`LayoutNodeQuery`] (the shared system parameter).
 
 use crate::prelude::*;
 // explicit imports shadow the bevy_ui types of the same name that leak through
@@ -14,9 +14,9 @@ use bevy::math::UVec2;
 
 /// Per-node flat style view, without children.
 ///
-/// Children are traversed separately through the [`CharcellTree`] flow.
+/// Children are traversed separately through the [`LayoutTree`] flow.
 /// A new instance is created per node during each render phase.
-pub(crate) struct CharcellNodeData<'a> {
+pub(crate) struct LayoutNode<'a> {
 	pub entity: Entity,
 	intrinsic_size: &'a IntrinsicSize,
 	layout_rect: &'a LayoutRect,
@@ -45,7 +45,7 @@ fn nothing_typed(value: &Value) -> bool {
 	value.is_null() || value.to_string().is_empty()
 }
 
-impl CharcellNodeData<'_> {
+impl LayoutNode<'_> {
 	/// The node's displayed [`Value`]: a text leaf's content, or a form
 	/// control's bound value. An element's own `Value` is otherwise binding
 	/// state, never painted as text.
@@ -185,7 +185,7 @@ impl CharcellNodeData<'_> {
 
 	/// The box the raster this node is painted as takes within `bounds`, a
 	/// missing axis of `width` and `height` following its aspect: a
-	/// terminal's [`KittyImage`] or a panel's [`picture`](Self::picture),
+	/// terminal's [`KittyImage`] or a pixel surface's [`picture`](Self::picture),
 	/// `None` for any other node.
 	pub fn raster_size(
 		&self,
@@ -232,7 +232,7 @@ impl CharcellNodeData<'_> {
 
 	/// The size this node asks of a scroll container around it past the rect
 	/// it was given: none for a view, which clips or scrolls its own content,
-	/// nor for a panel's picture narrowed to its column, whose rect is as
+	/// nor for a pixel surface's picture narrowed to its column, whose rect is as
 	/// tall as it draws.
 	pub fn overflow_size(&self) -> UVec2 {
 		match self.subject.is_some()
@@ -265,8 +265,8 @@ impl CharcellNodeData<'_> {
 
 	pub(crate) fn child_nodes<'a>(
 		&'a self,
-		query: &'a CharcellQuery,
-	) -> impl 'a + Iterator<Item = CharcellNodeData<'a>> {
+		query: &'a LayoutNodeQuery,
+	) -> impl 'a + Iterator<Item = LayoutNode<'a>> {
 		// `display: none` children are removed from layout: skipping them here
 		// means they reserve no space (measure) and are never assigned a rect
 		// (layout), so the subtree is neither sized nor painted. A child that is a
@@ -287,14 +287,14 @@ impl CharcellNodeData<'_> {
 	/// their containing block in the positioning pass.
 	pub(crate) fn flow_child_nodes<'a>(
 		&'a self,
-		query: &'a CharcellQuery,
-	) -> impl 'a + Iterator<Item = CharcellNodeData<'a>> {
+		query: &'a LayoutNodeQuery,
+	) -> impl 'a + Iterator<Item = LayoutNode<'a>> {
 		self.child_nodes(query)
 			.filter(|node| !node.position_style().position.is_out_of_flow())
 	}
 
 	/// Whether this node has any renderable child nodes.
-	pub(crate) fn has_child_nodes(&self, query: &CharcellQuery) -> bool {
+	pub(crate) fn has_child_nodes(&self, query: &LayoutNodeQuery) -> bool {
 		self.child_nodes(query).next().is_some()
 	}
 }
@@ -376,15 +376,15 @@ impl WrapperQuery<'_, '_> {
 	}
 }
 
-/// The charcell flow over [`RenderTreeQuery`]: a [`Portal`] holder is
+/// The layout flow over [`RenderTreeQuery`]: a [`Portal`] holder is
 /// replaced by the entity it renders in place, and a transparent grouping
 /// wrapper is spliced out so its children lay out as its parent's.
 ///
 /// Every phase (prepare, measure, layout, paint) walks the tree through this,
-/// and [`CharcellNodeData::child_nodes`] reads the same flow, so the per-entity
+/// and [`LayoutNode::child_nodes`] reads the same flow, so the per-entity
 /// rect map keys line up.
 #[derive(SystemParam)]
-pub(crate) struct CharcellTree<'w, 's> {
+pub(crate) struct LayoutTree<'w, 's> {
 	tree: RenderTreeQuery<'w, 's>,
 	// transparent grouping wrappers spliced out of the flow (see
 	// [`WrapperQuery`]).
@@ -405,7 +405,7 @@ pub(crate) struct CharcellTree<'w, 's> {
 	>,
 }
 
-impl CharcellTree<'_, '_> {
+impl LayoutTree<'_, '_> {
 	/// Resolved children of `entity`: holders replaced by their referents and
 	/// tag-less grouping wrappers spliced out so their children are hoisted.
 	/// A box painted as a picture has none, ie an `<svg>`'s shapes and text,
@@ -438,7 +438,7 @@ impl CharcellTree<'_, '_> {
 
 	/// Resolved direct children of `entity`, holders replaced by their referents.
 	///
-	/// Same ordering as [`CharcellNodeData::child_nodes`], so the per-entity rect
+	/// Same ordering as [`LayoutNode::child_nodes`], so the per-entity rect
 	/// and clip maps key consistently with paint.
 	pub fn children_of(&self, entity: Entity) -> Vec<Entity> {
 		self.children(entity).collect()
@@ -486,7 +486,7 @@ impl CharcellTree<'_, '_> {
 
 /// System parameter shared by the layout and every surface's paint.
 #[derive(SystemParam)]
-pub(crate) struct CharcellQuery<'w, 's> {
+pub(crate) struct LayoutNodeQuery<'w, 's> {
 	nodes: Query<
 		'w,
 		's,
@@ -518,7 +518,7 @@ pub(crate) struct CharcellQuery<'w, 's> {
 	// of its own
 	subjects: Query<'w, 's, SubjectContent>,
 	// the flow `child_nodes` reads, shared with every phase's traversal.
-	tree: CharcellTree<'w, 's>,
+	tree: LayoutTree<'w, 's>,
 	// the focused entity, so a control can paint its caret. Gated with [`Focus`]
 	// itself: a build without a keyboard has nothing to focus.
 	#[cfg(feature = "keyboard")]
@@ -530,7 +530,7 @@ pub(crate) struct CharcellQuery<'w, 's> {
 	elements: ElementQuery<'w, 's>,
 }
 
-impl CharcellQuery<'_, '_> {
+impl LayoutNodeQuery<'_, '_> {
 	/// The columns the table cell `entity` spans, one at least.
 	pub fn colspan(&self, entity: Entity) -> u32 {
 		self.elements
@@ -578,7 +578,7 @@ impl CharcellQuery<'_, '_> {
 	pub(crate) fn unresolved_node(
 		&self,
 		entity: Entity,
-	) -> Result<CharcellNodeData<'_>> {
+	) -> Result<LayoutNode<'_>> {
 		let (
 			intrinsic_size,
 			layout_rect,
@@ -604,7 +604,7 @@ impl CharcellQuery<'_, '_> {
 			let view = self.elements.get(entity).ok()?;
 			view.attribute("value").map(|attribute| attribute.value)
 		});
-		Ok(CharcellNodeData {
+		Ok(LayoutNode {
 			intrinsic_size,
 			layout_rect,
 			entity,

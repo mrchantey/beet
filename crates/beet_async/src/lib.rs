@@ -565,6 +565,43 @@ mod tests {
 		assert!(app.world().get_entity(entity).is_ok());
 	}
 
+	/// A task looping on the world, each request answered at once, ends no
+	/// loop of its own, yet the update it runs in ends and the next goes on
+	/// with it.
+	///
+	/// REGRESSION: the poll never returned, so nor did the update, and a
+	/// firmware waiting so for its network hung.
+	#[test]
+	fn a_loop_of_requests_yields_the_frame() {
+		struct ExampleSyncPoint;
+		static RUNS: AtomicI32 = AtomicI32::new(0);
+
+		let mut app = App::new();
+		app.add_plugins((
+			AsyncPlugin::default(),
+			ScheduleRunnerPlugin::default(),
+			TaskPoolPlugin::default(),
+		));
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
+		let world = app.world().resource::<AsyncWorld>().clone();
+		AsyncComputeTaskPool::get()
+			.spawn_local(async move {
+				while world
+					.exclusive(ExampleSyncPoint, |_: &mut World| {
+						RUNS.fetch_add(1, Ordering::Relaxed);
+					})
+					.await
+					.is_ok()
+				{}
+			})
+			.detach();
+		update_until(&mut app, || RUNS.load(Ordering::Relaxed) > 0);
+		let first = RUNS.load(Ordering::Relaxed);
+		assert!(first > 0);
+		update_until(&mut app, || RUNS.load(Ordering::Relaxed) > first);
+		assert!(RUNS.load(Ordering::Relaxed) > first);
+	}
+
 	/// Work whose future was dropped is never run, and a panic in work the
 	/// driver ran is raised by its future rather than by the update.
 	#[test]

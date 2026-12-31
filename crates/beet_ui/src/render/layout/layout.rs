@@ -13,8 +13,8 @@ use bevy::math::IRect;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 
-use super::query::CharcellNodeData;
-use super::query::CharcellQuery;
+use super::query::LayoutNode;
+use super::query::LayoutNodeQuery;
 
 /// The definite screen rect a node occupies, including margin, in signed cell
 /// space.
@@ -29,11 +29,11 @@ pub struct LayoutRect(pub IRect);
 /// ECS system: assign [`LayoutRect`] to all nodes top-down.
 pub(crate) fn layout_nodes(
 	mut params: ParamSet<(
-		CharcellQuery,
+		LayoutNodeQuery,
 		Query<&mut LayoutRect>,
 		Query<&mut InlineRects>,
 	)>,
-	tree: CharcellTree,
+	tree: LayoutTree,
 	surfaces: SurfaceContexts,
 ) -> Result {
 	for (root, surface) in surfaces.iter() {
@@ -56,13 +56,13 @@ pub(crate) fn layout_nodes(
 		// each inline formatting context's spans, where they paint
 		let mut inline_rects = HashMap::<Entity, Vec<(Entity, IRect)>>::new();
 
-		// Read phase: use CharcellQuery to distribute rects to children.
+		// Read phase: use LayoutNodeQuery to distribute rects to children.
 		// `managed` holds the structural rows/wrappers a table laid out itself, so
 		// the loop doesn't re-flow them as plain blocks.
 		{
-			let charcell = params.p0();
+			let nodes = params.p0();
 			// child -> parent, for resolving an absolute element's containing block.
-			let parents = parent_map(root, &charcell, &tree);
+			let parents = parent_map(root, &nodes, &tree);
 			let mut managed = HashSet::<Entity>::default();
 			// `display: none` subtrees, grown top-down (pre-order visits a parent
 			// before its children). An in-flow hidden node is already dropped by its
@@ -71,7 +71,7 @@ pub(crate) fn layout_nodes(
 			// without this the hidden node still earns a rect.
 			let mut hidden = HashSet::<Entity>::default();
 			for &entity in &ordered {
-				let Ok(node) = charcell.unresolved_node(entity) else {
+				let Ok(node) = nodes.unresolved_node(entity) else {
 					continue;
 				};
 				// removed from layout, along with everything beneath it: no rect, so
@@ -98,7 +98,7 @@ pub(crate) fn layout_nodes(
 				position_node(
 					entity,
 					&node,
-					&charcell,
+					&nodes,
 					&parents,
 					surface,
 					port,
@@ -133,7 +133,7 @@ pub(crate) fn layout_nodes(
 					match node.layout_style().display {
 						Display::Flex => flex_layout_rects(
 							&node,
-							&charcell,
+							&nodes,
 							flow,
 							surface,
 							&mut layout_rects,
@@ -141,14 +141,14 @@ pub(crate) fn layout_nodes(
 						)?,
 						Display::Grid => grid_layout_rects(
 							&node,
-							&charcell,
+							&nodes,
 							flow,
 							surface,
 							&mut layout_rects,
 						)?,
 						Display::Table => table_layout_rects(
 							&node,
-							&charcell,
+							&nodes,
 							flow,
 							surface,
 							&mut layout_rects,
@@ -163,7 +163,7 @@ pub(crate) fn layout_nodes(
 						| Display::ListItem
 						| Display::TableCell => block_layout_rects(
 							&node,
-							&charcell,
+							&nodes,
 							flow,
 							surface,
 							&mut layout_rects,
@@ -171,7 +171,7 @@ pub(crate) fn layout_nodes(
 						)?,
 						Display::Inline => inline_layout_rects(
 							&node,
-							&charcell,
+							&nodes,
 							flow,
 							surface,
 							&mut layout_rects,
@@ -181,7 +181,7 @@ pub(crate) fn layout_nodes(
 					}
 					let needed = gutters.union(node_gutters(
 						&node,
-						&charcell,
+						&nodes,
 						content_rect,
 						surface,
 						Some(&layout_rects),
@@ -191,7 +191,7 @@ pub(crate) fn layout_nodes(
 					}
 					gutters = needed;
 				}
-				if establishes_inline_flow(&node, &charcell) {
+				if establishes_inline_flow(&node, &nodes) {
 					// the content scrolls with its owner's own offset, as paint
 					// shifts it
 					let content = translate_rect(
@@ -200,7 +200,7 @@ pub(crate) fn layout_nodes(
 						-node.scroll_offset(),
 					);
 					let (_, spans) =
-						place_inline_spans(&node, &charcell, content, surface);
+						place_inline_spans(&node, &nodes, content, surface);
 					inline_rects.insert(
 						entity,
 						spans
@@ -241,7 +241,7 @@ pub(crate) fn layout_nodes(
 /// contained by the port it scrolls in — a nested pane or sidebar just as much
 /// as the window — and its rect is what a flipping box ([`PositionTry`]) must
 /// fit in.
-fn child_port(node: &CharcellNodeData, flow: IRect, inherited: IRect) -> IRect {
+fn child_port(node: &LayoutNode, flow: IRect, inherited: IRect) -> IRect {
 	match node.is_scroll_container() || node.layout_style().clips() {
 		true => translate_rect(flow, node.scroll_offset()),
 		false => inherited,
@@ -254,8 +254,8 @@ fn child_port(node: &CharcellNodeData, flow: IRect, inherited: IRect) -> IRect {
 /// `port_rows` is the scroll port height bounding the children laid out here
 /// (see [`resolve_height`]).
 pub(crate) fn block_layout_rects(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
@@ -335,8 +335,8 @@ pub(crate) fn block_layout_rects(
 ///
 /// Each row's height equals the tallest child in that row.
 pub(crate) fn inline_layout_rects(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
@@ -390,8 +390,8 @@ pub(crate) fn inline_layout_rects(
 /// element's containing block by walking ancestors.
 fn parent_map(
 	root: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 ) -> HashMap<Entity, Entity> {
 	let mut parents = HashMap::<Entity, Entity>::default();
 	for entity in tree.pre_order(root) {
@@ -413,8 +413,8 @@ fn parent_map(
 /// and `flows` the rects its ancestors' children flow in.
 fn position_node(
 	entity: Entity,
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	parents: &HashMap<Entity, Entity>,
 	surface: SurfaceContext,
 	port: IRect,
@@ -493,7 +493,7 @@ fn position_node(
 /// already-positioned rect from `layout_rects` via its box model padding box.
 fn containing_block(
 	entity: Entity,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	parents: &HashMap<Entity, Entity>,
 	layout_rects: &HashMap<Entity, IRect>,
 	surface: SurfaceContext,
@@ -527,7 +527,7 @@ fn containing_block(
 /// `min-width`/`max-width` bounds like every other sized box (eg the narrow
 /// sidebar drawer's `max-width: 100%` capping its rail width to the surface).
 fn absolute_rect(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	style: &PositionStyle,
 	block: IRect,
 	surface: SurfaceContext,
@@ -600,7 +600,7 @@ fn absolute_rect(
 /// decided here because only the layout pass knows both the anchor's rect and
 /// the port's, the same resolution a raster's sizing makes against its port.
 fn flip_block_to_fit(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	style: &PositionStyle,
 	block: IRect,
 	surface: SurfaceContext,
@@ -703,8 +703,8 @@ fn axis_extent(
 /// un-pins again at the container's far edge.
 fn sticky_clamp(
 	entity: Entity,
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	parents: &HashMap<Entity, Entity>,
 	surface: SurfaceContext,
 	flows: &HashMap<Entity, IRect>,

@@ -5,6 +5,7 @@
 //!
 //! What a browser does itself is left to it: stepping focus, and activating the
 //! focused element, whose claims are its [`KeyShortcuts`].
+use super::dom_cell::DomCell;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
@@ -83,24 +84,31 @@ fn control_of(key: &web_sys::KeyboardEvent) -> SmolStr {
 
 /// Whether a person types into `element`, so its editing keys are its own.
 fn is_typed_in(element: &web_sys::Element) -> bool {
-	element.matches("input,textarea").unwrap_or_default()
-		|| element
+	match element.local_name().as_str() {
+		"input" => {
+			is_typed_input(&element.get_attribute("type").unwrap_or_default())
+		}
+		"textarea" => true,
+		_ => element
 			.dyn_ref::<web_sys::HtmlElement>()
-			.is_some_and(web_sys::HtmlElement::is_content_editable)
+			.is_some_and(web_sys::HtmlElement::is_content_editable),
+	}
 }
 
 /// The nearest element around where `ev` was pressed claiming its key, else the
 /// first of the page. A bare key pressed in a control typing it, or activated
-/// by it, is the control's, as is one pressed with ctrl or meta in a text
-/// control, ie the browser's own undo, unless an element around it claims it.
+/// by it, is the control's, but one a table's cell claims itself, ie to end the
+/// line typed in it. So is one pressed with ctrl or meta in a text control, ie
+/// the browser's own undo, unless an element around it claims it. An IME
+/// composing with a key has it whole.
 pub(super) fn key_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
 	let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
+	if key.is_composing() {
+		return None;
+	}
 	let target = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
 	let held = held_by(key);
 	let is_bare = held.iter().all(|modifier| *modifier == "Shift");
-	if is_bare && super::dom_input::owns_its_keys(&target) {
-		return None;
-	}
 	let keys = KeyIntents::spell(
 		|modifier| held.contains(&modifier),
 		&control_of(key),
@@ -110,6 +118,11 @@ pub(super) fn key_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
 		return None;
 	}
 	let claims = format!("[{}~=\"{keys}\"]", KeyIntents::ATTRIBUTE);
+	if is_bare && super::dom_input::owns_its_keys(&target) {
+		let claims_itself =
+			DomCell::of(&target).is_some() && target.matches(&claims).ok()?;
+		return claims_itself.then_some(target);
+	}
 	if let Some(around) = target.closest(&claims).ok().flatten() {
 		return Some(around);
 	}
@@ -220,6 +233,27 @@ mod test {
 		app.update();
 		app.update();
 		app.world().resource::<Peeled>().0.xpect_eq(2);
+	}
+
+	/// REGRESSION: a page's undo was the browser's own while a checkbox had the
+	/// focus, which has nothing typed to undo.
+	#[beet_core::test(browser)]
+	fn only_what_is_typed_in_keeps_its_editing_keys() {
+		let target = container();
+		for (markup, typed_in) in [
+			("<input>", true),
+			("<input type='text'>", true),
+			("<textarea></textarea>", true),
+			("<p contenteditable='true'></p>", true),
+			("<input type='checkbox'>", false),
+			("<input type='RANGE'>", false),
+			("<button></button>", false),
+		] {
+			target.set_inner_html(markup);
+			is_typed_in(&target.first_element_child().unwrap())
+				.xpect_eq(typed_in);
+		}
+		target.remove();
 	}
 
 	/// A page that lands on its surface and is painted within one frame hears

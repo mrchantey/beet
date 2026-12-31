@@ -81,7 +81,10 @@ impl KeyIntents {
 					let keys = intents
 						.iter()
 						.filter_map(|intent| {
-							Self::declared(&rules, entity, intent, &mut memo)
+							let value = rules
+								.cascade(entity, intent, &mut memo)?
+								.clone();
+							Binding::declared(&rules, entity, &value, &mut memo)
 						})
 						.flat_map(|binding| {
 							binding
@@ -94,22 +97,6 @@ impl KeyIntents {
 				})
 				.collect()
 		})
-	}
-
-	/// The binding a declaration matching `entity` claims `intent` with.
-	fn declared(
-		rules: &RuleSetQuery,
-		entity: Entity,
-		intent: &Token,
-		memo: &mut CascadeMemo,
-	) -> Option<Binding> {
-		let value = match rules.cascade(entity, intent, memo)?.clone() {
-			TokenValue::Value(value) => value.value().clone(),
-			TokenValue::Token(alias) => {
-				rules.resolve_untyped(entity, &alias, memo)?
-			}
-		};
-		value.into_serde().ok()
 	}
 
 	/// `binding` as [`ATTRIBUTE`](Self::ATTRIBUTE) spells it.

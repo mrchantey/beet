@@ -3,6 +3,7 @@ use super::pty_terminal::PtyUnseen;
 use super::pty_terminal::cell_grid;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::PtySessionState;
 use core::ops::Range;
 
 /// A view of a [`PtySession`](beet_net::prelude::PtySession), named by its
@@ -12,6 +13,16 @@ use core::ops::Range;
 #[reflect(Component, Default, ElementAttributes)]
 #[require(View, PtyViewState)]
 pub struct PtyView;
+
+impl PtyView {
+	/// The state of a view its keys scroll: its program runs and leaves the
+	/// history uncovered.
+	pub const SCROLLS: ElementState =
+		ElementState::Custom(SmolStr::new_static("scrolls"));
+	/// The state of a view whose program has ended.
+	pub const ENDED: ElementState =
+		ElementState::Custom(SmolStr::new_static("ended"));
+}
 
 impl ElementAttributes for PtyView {
 	const ATTRIBUTES: &'static [&'static str] = View::ATTRIBUTES;
@@ -188,6 +199,39 @@ pub(super) fn keep_places(
 			&& !screen.modes.contains(TerminalModes::ALTERNATE_SCREEN)
 		{
 			**unseen = emulator.cursor_row() + 1;
+		}
+	}
+}
+
+/// System: each view says which keys are its own, [`PtyView::SCROLLS`] and
+/// [`PtyView::ENDED`].
+pub(super) fn show_states(
+	views: Query<
+		(Entity, Option<&SubjectRef>, Option<&ElementStateMap>),
+		With<PtyView>,
+	>,
+	sessions: Query<(&PtySessionState, &TerminalScreen)>,
+	mut commands: Commands,
+) {
+	for (view, subject, states) in views.iter() {
+		let session =
+			subject.and_then(|subject| sessions.get(subject.subject()).ok());
+		let is_ended = session
+			.is_some_and(|(running, _)| *running != PtySessionState::Running);
+		let scrolls = !is_ended
+			&& session.is_some_and(|(_, screen)| {
+				!screen.modes.contains(TerminalModes::ALTERNATE_SCREEN)
+			});
+		for (state, carried) in
+			[(PtyView::SCROLLS, scrolls), (PtyView::ENDED, is_ended)]
+		{
+			if states.is_some_and(|states| states.contains(&state)) != carried {
+				ElementStateMap::queue_set(
+					&mut commands.entity(view),
+					state,
+					carried,
+				);
+			}
 		}
 	}
 }

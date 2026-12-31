@@ -11,6 +11,7 @@ use bevy::ecs::schedule::InternedSystemSet;
 use bevy::platform::prelude::vec;
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::atomic::AtomicBool;
+use bevy::platform::sync::atomic::AtomicUsize;
 use bevy::platform::sync::atomic::Ordering;
 use core::task::Context;
 
@@ -50,6 +51,7 @@ pub fn async_world_sync_point<SyncPoint: 'static>(world: &mut World) {
 	// Read the configured maximum number of internal attempts we are willing to
 	// perform during this `SyncPoint`.
 	let max_ticks = world.get_resource::<AsyncTickBudget>().unwrap().0;
+	async_world.0.answered.store(0, Ordering::Release);
 	// the executor serving *this* world, resolved once and reused for every tick
 	// below (see `BridgeTicker`).
 	let ticker = BridgeTicker::resolve(world);
@@ -83,6 +85,8 @@ pub(crate) struct AsyncWorldInner {
 	/// unpublished world; this flag, held for a superset of the pointer's
 	/// lifetime, answers that in [`park`](Self::park).
 	published: AtomicBool,
+	/// The requests the running sync point has answered in their own polls.
+	answered: AtomicUsize,
 	/// Called whenever a request is queued, set by [`AsyncWorld::on_request`].
 	on_request: bevy::platform::sync::OnceLock<OnRequest>,
 }
@@ -101,6 +105,25 @@ std::thread_local! {
 }
 
 impl AsyncWorldInner {
+	/// The requests a sync point answers in their own polls. A task awaiting
+	/// one after another never yields while each is answered at once, so one
+	/// that loops on the world would otherwise hold the sync point for ever.
+	/// Those past it are queued, [`AsyncTickBudget`] bounding how many of them
+	/// the driver takes up.
+	const MAX_ANSWERS: usize = 1_000;
+
+	/// Whether the sync point has answered all the requests it will in their own
+	/// polls.
+	pub(crate) fn is_spent(&self) -> bool {
+		self.answered.load(Ordering::Acquire) >= Self::MAX_ANSWERS
+	}
+
+	/// Count a request answered in its own poll. One that polled and found the
+	/// world held is none, however often it asks again.
+	pub(crate) fn count_answer(&self) {
+		self.answered.fetch_add(1, Ordering::AcqRel);
+	}
+
 	/// Run `func` against the published world, `None` if none is published or
 	/// another closure holds it.
 	pub(crate) fn try_with<R>(
@@ -122,7 +145,8 @@ impl AsyncWorldInner {
 	/// lock was merely contended. A queued request only drains once the scope
 	/// ends, and a driver ticking nested work (a test suite's sibling futures,
 	/// each driving its own world) can hold the scope open for seconds, so
-	/// queueing under it starves the future.
+	/// queueing under it starves the future. One the sync point is too
+	/// [spent](Self::is_spent) to answer is always queued.
 	///
 	/// Returns the wake signal to hold until the next poll, `None` on a re-poll.
 	pub(crate) fn park(
@@ -130,9 +154,10 @@ impl AsyncWorldInner {
 		system_set: InternedSystemSet,
 		work: Arc<dyn DriverWork>,
 		system_state: Option<Arc<dyn ErasedSystemStateCell>>,
+		is_spent: bool,
 		cx: &Context<'_>,
 	) -> Option<WakeSignaler> {
-		if self.contended() {
+		if !is_spent && self.contended() {
 			cx.waker().wake_by_ref();
 			return None;
 		}
@@ -153,7 +178,7 @@ impl AsyncWorldInner {
 		// and the push, leaving the request unseen until the scope ends: re-poll
 		// to take the direct path instead. The stale entry costs one spurious
 		// wake, its signal released by the next poll.
-		if self.contended() {
+		if !is_spent && self.contended() {
 			cx.waker().wake_by_ref();
 		}
 		Some(wake_signal)

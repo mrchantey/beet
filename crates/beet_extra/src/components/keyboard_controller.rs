@@ -1,8 +1,14 @@
 use beet_core::prelude::*;
 
+/// Moves an entity of a scene through space while its keys are held: `W`, `A`,
+/// `S` and `D` over the ground, `R` and `F` up and down.
+///
+/// The keys are read as they are, being no `Intent` of `beet_ui`:
+/// those are claimed by a page's elements, and a scene's entity is on none.
 #[derive(Component, Reflect)]
 #[reflect(Default, Component)]
 pub struct KeyboardController {
+	/// How far it moves in a second.
 	pub speed: f32,
 }
 

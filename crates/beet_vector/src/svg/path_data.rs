@@ -1,5 +1,4 @@
 use crate::prelude::*;
-use crate::svg::Scanner;
 use bevy::math::StableInterpolate;
 
 /// The commands of a path's `d`, each made absolute, so two paths drawn with
@@ -99,7 +98,7 @@ impl PathData {
 		if !text.starts_with(['M', 'm']) {
 			return None;
 		}
-		let mut scanner = Scanner::new(text);
+		let mut scanner = SvgScanner::new(text);
 		let mut commands = Vec::new();
 		// where the pen is, and where its subpath began
 		let (mut pen, mut start) = (Vec2::ZERO, Vec2::ZERO);

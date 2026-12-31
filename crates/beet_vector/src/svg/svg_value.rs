@@ -1,6 +1,5 @@
 use crate::prelude::*;
 use crate::svg::PathData;
-use crate::svg::Scanner;
 use crate::svg::TransformList;
 use beet_scene::prelude::AttributeInterpolation;
 use bevy::math::MismatchedUnitsError;
@@ -143,7 +142,7 @@ impl SvgKind {
 			.or_else(|| TransformList::read(text).map(Self::Transform))
 			.or_else(|| PathData::read(text).map(Self::Path))
 			.or_else(|| {
-				Scanner::numbers(text)
+				SvgScanner::numbers(text)
 					.filter(|numbers| numbers.len() > 1)
 					.map(Self::Numbers)
 			})
@@ -164,7 +163,7 @@ impl SvgKind {
 
 	/// One number and its unit, if any.
 	fn read_number(text: &str) -> Option<Self> {
-		let mut scanner = Scanner::new(text);
+		let mut scanner = SvgScanner::new(text);
 		scanner.number()?;
 		let unit = scanner.rest();
 		let number = text[..text.len() - unit.len()].parse::<f64>().ok()?;
@@ -179,7 +178,7 @@ impl SvgKind {
 	/// Declarations, each a property and its value. A url or a sentence with
 	/// a colon in it is no declaration.
 	fn read_style(text: &str) -> Option<Self> {
-		let declarations = Scanner::split(text, ';')
+		let declarations = SvgScanner::split(text, ';')
 			.into_iter()
 			.filter(|declaration| !declaration.is_empty())
 			.map(|declaration| {

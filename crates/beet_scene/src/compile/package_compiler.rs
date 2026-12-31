@@ -238,11 +238,14 @@ impl PackageCompiler {
 		self
 	}
 
-	/// Whether this compile reads `runtime`'s build. One that runs in a
-	/// browser leaves a native one out, where a tab would fetch a whole
-	/// server binary to hash it.
+	/// Whether this compile reads `runtime`'s build. Firmware is flashed and
+	/// never served, so no compile does, and one that runs in a browser leaves
+	/// a native one out, where a tab would fetch a whole server binary to hash
+	/// it.
 	fn reads_build(&self, runtime: &Runtime) -> bool {
-		self.runs_on != Some(Platform::Browser) || !runtime.platform.is_native()
+		!runtime.platform.is_bare_metal()
+			&& (self.runs_on != Some(Platform::Browser)
+				|| !runtime.platform.is_native())
 	}
 
 	/// Read another account's repos, a dependency's, through `directory`.
@@ -4539,6 +4542,26 @@ pub(super) mod test {
 			.to_string()
 			.xpect_contains("`web` for `browser` is declared but not built")
 			.xpect_contains("runtime/web/browser/main.wasm");
+	}
+
+	/// Firmware is built by its own toolchain and flashed, so a package
+	/// declaring one compiles with nothing said of its build.
+	#[beet_core::test]
+	async fn firmware_is_no_file_of_its_package() {
+		let (_, package) = compile_registered(&[(
+			"todos/main.bsx",
+			r#"<Package name="todos" version="0.1.0">
+	<Runtime name="lamp" platform="esp32-s3" features=["led"]/>
+</Package>"#,
+		)])
+		.await
+		.unwrap();
+		package
+			.body()
+			.get::<CompileWarnings>()
+			.map(|warnings| warnings.0.len())
+			.unwrap_or_default()
+			.xpect_eq(0);
 	}
 
 	/// A compile names the commit its sources are at where git answers,

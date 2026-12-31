@@ -831,6 +831,22 @@ mod test {
 		table_test::run(TableStore::new(host.client().await.unwrap())).await;
 	}
 
+	/// Documents over the wire, each folder of them a partition of the host:
+	/// what a Durable Object holds.
+	#[cfg(feature = "postcard")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn documents() {
+		let host = PartitionHost::memory("documents-host");
+		crate::store::document::doc_test::run_all(DocStore::new(
+			TableDocStore::new(
+				TableStore::new(host.client().await.unwrap()),
+				DocBlobs::Store(BlobStore::temp()),
+			)
+			.with_partition(DocPartition::Child),
+		))
+		.await;
+	}
+
 	/// Each partition is its own file beside the declaration's.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]

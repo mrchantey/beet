@@ -1,4 +1,5 @@
 use crate::commands::PackagePath;
+use crate::commands::Runtimes;
 use beet::prelude::*;
 
 /// Builds the runtimes a package declares into the package, each at
@@ -24,18 +25,8 @@ pub async fn BuildRuntimes(
 ) -> Result<String> {
 	let world = cx.world();
 	let source = world.with(PackageStore::get).await?;
-	let (entry, mut runtimes) =
-		PackageCompiler::buildable_runtimes(&world, &source, &package).await?;
-	runtimes.0.retain(|runtime| {
-		name.as_ref().is_none_or(|name| &runtime.name == name)
-	});
-	if runtimes.0.is_empty() {
-		bevybail!(
-			"`{entry}` declares no runtime{} to build",
-			name.map(|name| format!(" named `{name}`"))
-				.unwrap_or_default()
-		);
-	}
+	let (entry, runtimes) =
+		Runtimes::declared(&world, &package, name.as_ref()).await?;
 	let package = source
 		.base_dir()
 		.ok_or_else(|| {

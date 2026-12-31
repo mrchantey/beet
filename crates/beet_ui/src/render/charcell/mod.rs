@@ -54,6 +54,10 @@ pub use flex_buffer::*;
 #[cfg(feature = "tui")]
 pub use input::*;
 #[cfg(feature = "tui")]
+pub use input_bridge::TerminalInterrupt;
+#[cfg(feature = "tui")]
+pub use input_bridge::TerminalInterruptPlugin;
+#[cfg(feature = "tui")]
 pub(crate) use input_bridge::*;
 pub(crate) use paint::*;
 pub(self) use paint_text::*;

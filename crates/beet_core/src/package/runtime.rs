@@ -41,7 +41,7 @@ use bevy::reflect::CreateTypeData;
 /// runtime/beet-ui/browser/main.js     its wasm-bindgen glue
 /// runtime/beet-thin/thin-web/main.js  the thin runtime's script
 /// runtime/beet/linux-x64/main         a native binary
-/// runtime/beet-esp/esp32/main.bin     firmware
+/// runtime/m5-stick-s3/esp32-s3/main.bin  firmware
 /// ```
 ///
 /// `features` are the cargo features of the binary crate the runtime is
@@ -267,7 +267,7 @@ impl RuntimeCrate {
 /// What a [`Runtime`] runs on: one variant per target, so an arm64 and an
 /// x64 linux are two runtimes, as they are two binaries. Written as its
 /// folder is named, `browser`, `thin-web`, `linux-x64`, `linux-arm64`,
-/// `macos-arm64` or `esp32`.
+/// `macos-arm64` or `esp32-s3`.
 #[derive(
 	Debug,
 	Clone,
@@ -296,8 +296,8 @@ pub enum Platform {
 	LinuxArm64,
 	/// `aarch64-apple-darwin`.
 	MacosArm64,
-	/// `xtensa-esp32-none-elf`.
-	Esp32,
+	/// `xtensa-esp32s3-none-elf`.
+	Esp32S3,
 }
 
 impl Platform {
@@ -308,7 +308,7 @@ impl Platform {
 		Self::LinuxX64,
 		Self::LinuxArm64,
 		Self::MacosArm64,
-		Self::Esp32,
+		Self::Esp32S3,
 	];
 	/// A browser runtime's wasm module.
 	pub const WASM: &'static str = "main.wasm";
@@ -328,6 +328,10 @@ impl Platform {
 	pub fn is_native(&self) -> bool {
 		matches!(self, Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64)
 	}
+
+	/// Whether a build for this platform is firmware, a crate built by its own
+	/// toolchain and flashed to a board, never by a compile or a deploy.
+	pub fn is_bare_metal(&self) -> bool { matches!(self, Self::Esp32S3) }
 
 	/// Whether a runtime for this platform is a build of a crate, with cargo
 	/// features and a registration to check a requirement against.
@@ -365,7 +369,7 @@ impl Platform {
 			Self::LinuxX64 => Some("x86_64-unknown-linux-gnu"),
 			Self::LinuxArm64 => Some("aarch64-unknown-linux-gnu"),
 			Self::MacosArm64 => Some("aarch64-apple-darwin"),
-			Self::Esp32 => Some("xtensa-esp32-none-elf"),
+			Self::Esp32S3 => Some("xtensa-esp32s3-none-elf"),
 		}
 	}
 
@@ -386,7 +390,7 @@ impl Platform {
 			Self::LinuxX64 => "linux-x64",
 			Self::LinuxArm64 => "linux-arm64",
 			Self::MacosArm64 => "macos-arm64",
-			Self::Esp32 => "esp32",
+			Self::Esp32S3 => "esp32-s3",
 		}
 	}
 
@@ -397,7 +401,7 @@ impl Platform {
 		match self {
 			Self::Browser => &[Self::WASM, Self::JS],
 			Self::ThinWebRuntime => &[Self::JS],
-			Self::Esp32 => &["main.bin"],
+			Self::Esp32S3 => &["main.bin"],
 			Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64 => &["main"],
 		}
 	}

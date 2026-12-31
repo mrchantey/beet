@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 #[template(system)]
 pub fn PaneKeys(entity: Entity, style: StyleQuery) -> impl Bundle {
 	let rules = style.rule_set(entity);
-	let rows = PaneIntentPlugin::described()
+	let rows = PaneIntents::described()
 		.into_iter()
 		.filter_map(|(intent, does)| {
 			let keys = bound_keys(&rules, &intent)?;

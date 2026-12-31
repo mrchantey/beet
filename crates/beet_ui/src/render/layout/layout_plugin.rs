@@ -10,7 +10,7 @@ use beet_core::prelude::PostParseTree;
 use beet_core::prelude::*;
 
 /// The cascade, decorations and layout every surface runs, a terminal's
-/// cells or a panel's pixels: each root carrying [`SurfaceMetrics`] has its
+/// cells or a display's pixels: each root carrying [`SurfaceMetrics`] has its
 /// size synced in [`SyncSurfaceSet`], its tree styled and decorated, then
 /// measured and laid out in [`SurfaceLayoutSet`] before its own paint. A frame
 /// in which nothing it shows moved does none of it ([`SurfaceChanges`]).
@@ -134,7 +134,7 @@ fn layout_plugin(app: &mut App) {
 	app.add_systems(
 		PostParseTree,
 		(
-			(prepare_charcell_tree, measure_nodes, layout_nodes)
+			(prepare_layout_tree, measure_nodes, layout_nodes)
 				.chain()
 				.run_if(surfaces_changed),
 			// the rects settle again beneath content that took other rows

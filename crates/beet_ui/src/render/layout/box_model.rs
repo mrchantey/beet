@@ -15,7 +15,7 @@ use bevy::math::URect;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
 
-use super::query::CharcellNodeData;
+use super::query::LayoutNode;
 
 // ── BoxModel ─────────────────────────────────────────────────────────────────
 
@@ -79,7 +79,7 @@ impl BoxModel {
 	/// (the measure context, where a node's containing block is not yet known).
 	/// Percentage `width`/`height` stay content-sized; absolute and
 	/// viewport-relative lengths resolve.
-	pub fn from_node(node: &CharcellNodeData, surface: SurfaceContext) -> Self {
+	pub fn from_node(node: &LayoutNode, surface: SurfaceContext) -> Self {
 		Self::from_box_style(node.box_style(), surface, None)
 	}
 
@@ -87,7 +87,7 @@ impl BoxModel {
 	/// known (the layout context), so a percentage `width`/`height` resolves
 	/// against the containing block as CSS requires.
 	pub fn from_node_in(
-		node: &CharcellNodeData,
+		node: &LayoutNode,
 		surface: SurfaceContext,
 		containing: UVec2,
 	) -> Self {
@@ -210,7 +210,7 @@ impl BoxModel {
 /// rect — consistent with how [`measure_node`](super::measure_node) builds the
 /// intrinsic size from an explicit content size.
 pub(crate) fn explicit_box_size(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	surface: SurfaceContext,
 	containing: UVec2,
 ) -> (Option<u32>, Option<u32>) {
@@ -233,7 +233,7 @@ pub(crate) fn explicit_box_size(
 /// container's bottom edge — the cross-target equivalent of the web
 /// `:last-child { margin-bottom: 0 }` reset (blockquotes, cards, nested lists).
 pub(crate) fn node_bottom_margin(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	surface: SurfaceContext,
 ) -> u32 {
 	BoxModel::from_node(node, surface).margin_bottom()

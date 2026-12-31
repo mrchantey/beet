@@ -31,6 +31,7 @@ impl Plugin for CharcellTuiPlugin {
 			RealtimeParsePlugin,
 			crate::prelude::DocumentUiPlugin,
 			crate::prelude::SurfaceInputPlugin,
+			TerminalInterruptPlugin,
 		)>()
 		// terminal bytes to bevy input
 		.add_systems(
@@ -39,7 +40,7 @@ impl Plugin for CharcellTuiPlugin {
 		)
 		// SIGWINCH-equivalent: poll the real tty size and resize stdio buffers.
 		.add_systems(PreUpdate, resize_stdio_buffers)
-		.add_systems(Update, exit_on_ctrl_c);
+		.add_observer(exit_on_interrupt);
 	}
 }
 

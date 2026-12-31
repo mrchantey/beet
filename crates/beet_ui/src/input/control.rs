@@ -80,6 +80,26 @@ impl ControlInput {
 	}
 }
 
+/// Finds a surface's [`Control`] by its name, for a driver to write
+/// ([`ControlInput`]).
+#[derive(SystemParam)]
+pub struct NamedControls<'w, 's> {
+	surfaces: Query<'w, 's, &'static Controls>,
+	controls: Query<'w, 's, &'static Control>,
+}
+
+impl NamedControls<'_, '_> {
+	/// The control of `surface` named `name`, `None` where no claim names it,
+	/// so nothing hears its press.
+	pub fn get(&self, surface: Entity, name: &str) -> Option<Entity> {
+		self.surfaces.get(surface).ok()?.iter().find(|control| {
+			self.controls
+				.get(*control)
+				.is_ok_and(|control| control.name().as_str() == name)
+		})
+	}
+}
+
 /// The controls and the claims on them: which control a name is, and which
 /// claim an edge goes to.
 #[derive(SystemParam)]
@@ -98,12 +118,7 @@ pub(crate) struct ControlRouter<'w, 's> {
 		feature = "keyboard",
 		all(target_arch = "wasm32", feature = "style", feature = "serde")
 	))]
-	names: Query<'w, 's, &'static Control>,
-	#[cfg(any(
-		feature = "keyboard",
-		all(target_arch = "wasm32", feature = "style", feature = "serde")
-	))]
-	boards: Query<'w, 's, &'static Controls>,
+	names: NamedControls<'w, 's>,
 	claims: Query<'w, 's, &'static Claims>,
 	#[cfg(all(feature = "views", feature = "keyboard"))]
 	keepers: Query<'w, 's, (), With<KeepsClaims>>,
@@ -121,11 +136,7 @@ impl ControlRouter<'_, '_> {
 		all(target_arch = "wasm32", feature = "style", feature = "serde")
 	))]
 	pub fn named(&self, surface: Entity, name: &str) -> Option<Entity> {
-		self.boards.get(surface).ok()?.iter().find(|control| {
-			self.names
-				.get(*control)
-				.is_ok_and(|control| control.name().as_str() == name)
-		})
+		self.names.get(surface, name)
 	}
 
 	/// The live value of `control`.

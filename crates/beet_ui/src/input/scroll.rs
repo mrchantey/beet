@@ -12,7 +12,7 @@ use beet_core::prelude::*;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 
-/// The scroll offset of an overflow container, in cells, or in CSS pixels where
+/// The scroll offset of an overflow container, in its surface's units, or in CSS pixels where
 /// a browser's document scrolls it, persisted across frames.
 ///
 /// `offset` is how far the content has scrolled: a positive `y` moves content up
@@ -24,7 +24,7 @@ use bevy::math::UVec2;
 )]
 #[reflect(Component)]
 pub struct ScrollPosition {
-	/// Scrolled distance in cells from the content origin, per axis.
+	/// Scrolled distance in units from the content origin, per axis.
 	pub offset: IVec2,
 	/// The maximum scrollable offset (`content - scrollport`, per axis), written
 	/// by the renderer's clamp pass. Lets a consumer tell whether the view is at
@@ -43,7 +43,7 @@ impl ScrollPosition {
 	/// The [`END`](Self::END) twin for the start, settled to zero.
 	pub const START: i32 = i32::MIN / 2;
 
-	/// A scroll position at the given cell offset.
+	/// A scroll position at the given offset.
 	pub fn new(offset: IVec2) -> Self {
 		Self {
 			offset,
@@ -64,7 +64,7 @@ impl ScrollPosition {
 		changed
 	}
 
-	/// Scroll by `delta` cells, clamped to `state`. Returns whether it changed.
+	/// Scroll by `delta` units, clamped to `state`. Returns whether it changed.
 	pub fn scroll_by(&mut self, delta: IVec2, state: &ScrollState) -> bool {
 		let next = state.clamp_offset(self.offset + delta);
 		let changed = next != self.offset;

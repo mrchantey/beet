@@ -23,7 +23,7 @@ struct GridGeometry {
 
 impl GridGeometry {
 	fn new(
-		node: &CharcellNodeData,
+		node: &LayoutNode,
 		content_width: u32,
 		surface: SurfaceContext,
 	) -> Self {
@@ -57,8 +57,8 @@ impl GridGeometry {
 /// Measure a grid container: full available width, rows sized by the track
 /// height and the row-major child count.
 pub(crate) fn measure_grid(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	available: UVec2,
 	surface: SurfaceContext,
 ) -> UVec2 {
@@ -72,8 +72,8 @@ pub(crate) fn measure_grid(
 
 /// Grid flow: assign each in-flow child its row-major track cell.
 pub(crate) fn grid_layout_rects(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,

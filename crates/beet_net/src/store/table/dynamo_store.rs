@@ -905,6 +905,27 @@ mod test {
 		.await;
 	}
 
+	/// The document suite against DynamoDB Local, each folder a partition.
+	#[cfg(feature = "postcard")]
+	#[beet_core::test(timeout_ms = 120_000)]
+	#[ignore = "needs DynamoDB Local on 127.0.0.1:8000"]
+	async fn local_documents() {
+		let tables = TableStore::new(
+			DynamoStore::new("beet-local-documents", "us-west-2")
+				.with_endpoint("http://127.0.0.1:8000"),
+		);
+		tables.store_try_create().await.unwrap();
+		crate::store::document::doc_test::run_all(DocStore::new(
+			TableDocStore::new(
+				tables.clone(),
+				DocBlobs::Store(BlobStore::temp()),
+			)
+			.with_partition(DocPartition::Child),
+		))
+		.await;
+		tables.store_remove().await.unwrap();
+	}
+
 	/// A configured region wins over the environment, and an unconfigured one
 	/// takes the launch's.
 	///

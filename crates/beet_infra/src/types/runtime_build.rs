@@ -195,7 +195,8 @@ impl RuntimeBuild {
 				}
 				platform => bevybail!(
 					"the runtime `{}` runs on `{platform}`, which nothing here \
-					 builds: build it with its own toolchain",
+					 builds: build it with its own toolchain, at the features \
+					 `beet runtimes` lists",
 					runtime.name
 				),
 			}

@@ -2,7 +2,7 @@
 //! resolved to the entity under them, fired as the renderer-agnostic
 //! [`Pointer*`](PointerDown) events.
 //!
-//! A driver, the terminal's bridge, a window or a panel's touch controller,
+//! A driver, the terminal's bridge, a window or a display's touch controller,
 //! writes bevy's [`WindowEvent`] with the surface as its `window`
 //! ([`PointerWriter`]), and nothing past it knows which it was. That stream
 //! alone keeps a move and a press in the order they happened, so a press lands
@@ -31,7 +31,7 @@ use bevy_window::WindowEvent;
 
 /// How far in css px a pointer may stray from where it pressed and still
 /// complete the press where it landed, as a hand on a mouse or a finger on
-/// glass does: within a terminal's cell, a few pixels on a panel.
+/// glass does: within a terminal's cell, a few pixels on a display.
 const PRESS_SLOP_PX: f32 = 4.;
 
 /// Writes what a surface's pointer did as a window does: each message in the

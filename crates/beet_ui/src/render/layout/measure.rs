@@ -54,22 +54,22 @@ impl IntrinsicAspect {
 
 /// ECS system: compute [`IntrinsicSize`] for all nodes bottom-up.
 pub(crate) fn measure_nodes(
-	mut params: ParamSet<(CharcellQuery, Query<&mut IntrinsicSize>)>,
-	tree: CharcellTree,
+	mut params: ParamSet<(LayoutNodeQuery, Query<&mut IntrinsicSize>)>,
+	tree: LayoutTree,
 	surfaces: SurfaceContexts,
 ) -> Result {
 	for (root, surface) in surfaces.iter() {
 		let ordered = tree.post_order(root);
 		let mut sizes = HashMap::<Entity, UVec2>::new();
 
-		// Read phase: use CharcellQuery to measure each node bottom-up
+		// Read phase: use LayoutNodeQuery to measure each node bottom-up
 		{
-			let charcell = params.p0();
+			let nodes = params.p0();
 			for &entity in &ordered {
-				let Ok(node) = charcell.unresolved_node(entity) else {
+				let Ok(node) = nodes.unresolved_node(entity) else {
 					continue;
 				};
-				let size = measure_node(&node, &charcell, surface, &sizes)?;
+				let size = measure_node(&node, &nodes, surface, &sizes)?;
 				sizes.insert(entity, size);
 			}
 		}
@@ -88,8 +88,8 @@ pub(crate) fn measure_nodes(
 ///
 /// Uses the surface's extent as the unconstrained available space.
 pub(crate) fn measure_node(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	sizes: &HashMap<Entity, UVec2>,
 ) -> Result<UVec2> {
@@ -192,8 +192,8 @@ pub(crate) fn measure_node(
 ///
 /// Children must already be measured (post-order traversal ensures this).
 fn measure_block(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	available: UVec2,
 	surface: SurfaceContext,
 	sizes: &HashMap<Entity, UVec2>,
@@ -242,8 +242,8 @@ pub(crate) enum LongWord {
 /// consulted (a flex item's automatic minimum weighs it separately), its
 /// children's are (see [`min_content_contribution`]).
 pub(crate) fn min_content_width(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	long_word: LongWord,
 ) -> u32 {
@@ -263,7 +263,7 @@ pub(crate) fn min_content_width(
 		true => LongWord::Whole,
 		false => long_word,
 	};
-	let asks = |child: CharcellNodeData| {
+	let asks = |child: LayoutNode| {
 		min_content_contribution(&child, query, surface, long_word)
 	};
 	let content = match text {
@@ -310,8 +310,8 @@ pub(crate) fn min_content_width(
 /// contribution): its [`min_content_width`], or its `width` when set, clamped
 /// into its `min-width`/`max-width`.
 pub(crate) fn min_content_contribution(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	long_word: LongWord,
 ) -> u32 {

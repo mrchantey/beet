@@ -421,22 +421,59 @@ mod test {
 		.xpect_contains("out of memory");
 	}
 
-	/// Runaway recursion exhausts the capped interpreter stack as a `RangeError`
-	/// the script itself can catch, rather than overflowing the host stack.
-	#[beet_core::test]
-	async fn deep_recursion_is_a_catchable_range_error() {
-		run_script::<(), bool>(
-			r#"{
-			try {
-				(function recurse() { return 1 + recurse() })();
-				return false;
-			} catch (err) { return err instanceof RangeError }
-			}"#,
+	/// Recurses without end under the default [`ScriptLimits::stack`], by a plain
+	/// call and by a callback a level of a tree. Each must go deep enough for an
+	/// ordinary script, then raise a `RangeError` the script itself can catch,
+	/// rather than overflowing the host stack.
+	async fn assert_recursion_is_deep_then_raises() {
+		run_script::<(), u32>(
+			"{ let count = 0; const recurse = () => { count++; recurse() }; \
+			 try { recurse() } catch (err) { \
+			 if (!(err instanceof RangeError)) throw err } return count }",
 			(),
 		)
 		.await
 		.unwrap()
-		.xpect_true();
+		.xpect_greater_or_equal_to(100);
+		run_script::<(), u32>(
+			"{ let tree = { children: [] }; \
+			 for (let i = 0; i < 5000; i++) tree = { children: [tree] }; \
+			 let deepest = 0; const walk = (node, depth) => { \
+			 deepest = Math.max(deepest, depth); \
+			 node.children.forEach(child => walk(child, depth + 1)) }; \
+			 try { walk(tree, 1) } catch (err) { \
+			 if (!(err instanceof RangeError)) throw err } return deepest }",
+			(),
+		)
+		.await
+		.unwrap()
+		.xpect_greater_or_equal_to(30);
+	}
+
+	/// On a thread of 1MB, the smallest a desktop gives.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	fn recursion_is_deep_then_raises() {
+		std::thread::Builder::new()
+			.stack_size(1024 * 1024)
+			.spawn(|| {
+				async_ext::block_on(assert_recursion_is_deep_then_raises())
+			})
+			.unwrap()
+			.join()
+			.unwrap();
+	}
+
+	#[cfg(target_arch = "wasm32")]
+	#[beet_core::test]
+	async fn recursion_is_deep_then_raises() {
+		assert_recursion_is_deep_then_raises().await;
+	}
+
+	#[cfg(target_arch = "wasm32")]
+	#[beet_core::test(browser)]
+	async fn recursion_is_deep_then_raises_in_a_page() {
+		assert_recursion_is_deep_then_raises().await;
 	}
 
 	/// Collects the streamed console output into buffers for assertions.

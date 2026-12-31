@@ -8,7 +8,7 @@ use super::FontScale;
 use super::SurfaceContext;
 use super::TextMeasure;
 use super::measure_block_text;
-use super::query::CharcellNodeData;
+use super::query::LayoutNode;
 use super::to_fullwidth;
 
 /// Compute the intrinsic size of a text node.
@@ -23,7 +23,7 @@ use super::to_fullwidth;
 /// through its marker: the empty value is submission state, but the marker label
 /// is what paints.
 pub(crate) fn measure_text(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	max_width: u32,
 	surface: SurfaceContext,
 ) -> UVec2 {
@@ -43,7 +43,7 @@ pub(crate) fn measure_text(
 }
 
 /// How text at one style sets on a surface: the terminal's glyph scaling, or
-/// a whole multiple of a pixel panel's bitmap face. Lines wrap in columns
+/// a whole multiple of a pixel surface's bitmap face. Lines wrap in columns
 /// either way, which this converts to and from the surface's units.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TextSetting {
@@ -107,7 +107,7 @@ fn measure_str_spaced(text: &str, max_width: u32, space: char) -> UVec2 {
 
 /// Measure `text` at `style` on `surface`, wrapped to `max_width` units: in
 /// a terminal the multi-row box-drawing block font above 2em, fullwidth
-/// glyphs above 1em, else the plain single-cell measure, on a panel its face
+/// glyphs above 1em, else the plain single-cell measure, on pixels its face
 /// at the style's multiple ([`TextSetting`]).
 pub(crate) fn measure_scaled(
 	style: &VisualStyle,

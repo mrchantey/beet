@@ -63,7 +63,7 @@ std = ["css", "views", "beet_core/std", "beet_core/toml", "beet_net/std", "beet_
 # controls own their keys.
 keyboard = ["style", "serde", "beet_core/bevy_keyboard"]
 # What a surface Beet paints needs to be used, a terminal's cells or a
-# window's or panel's pixels (`SurfaceInputPlugin`): its keyboard, pointer,
+# window's or display's pixels (`SurfaceInputPlugin`): its keyboard, pointer,
 # wheel and scrollbars, and what a browser gives a page by itself, a form's
 # submit, a select's options, a slider's track, a disclosure's fold. A driver
 # writes bevy's input messages with the surface as their window. no_std.
@@ -129,16 +129,16 @@ serde = ["dep:serde"]
 # rasters of one scene are compared by.
 raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
 # An `<img>` fetched and decoded into what its surface draws, a terminal's kitty
-# image or a panel's frame of pixels (`render/raster/image_loader.rs`). A build
+# image or a pixel surface's frame (`render/raster/image_loader.rs`). A build
 # without it, ie a board's, keeps an `<img>`'s alt text.
 images = ["raster", "template", "dep:image", "dep:blocking"]
 # A surface of pixels (`PixelBuffer`) laid out by the one layout engine and
 # painted through zeno's path coverage: backgrounds, borders and rounded
-# corners, text in a bitmap face and inline svg shapes, into a panel's own
+# corners, text in a bitmap face and inline svg shapes, into a display's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
 # The rest of the pixel surface's bitmap face, 0.9 MB compiled in: accents, box
-# drawing, braille and the characters two columns wide. A panel without it draws
+# drawing, braille and the characters two columns wide. A surface without it draws
 # ASCII, and a box for what it lacks.
 pixel_unicode = ["pixel"]
 # A terminal emulator (`TerminalEmulator`): a program's output read into cells

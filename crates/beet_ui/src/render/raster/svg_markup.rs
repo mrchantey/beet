@@ -99,11 +99,8 @@ impl SvgRasterMarkup<'_, '_> {
 		if element.attribute("xmlns").is_none() {
 			root.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
 		}
-		let view = element
-			.attribute_string("viewBox")
-			.split(|ch: char| ch.is_whitespace() || ch == ',')
-			.filter_map(|number| number.parse::<f32>().ok())
-			.collect::<Vec<_>>();
+		let view = SvgScanner::numbers(&element.attribute_string("viewBox"))
+			.unwrap_or_default();
 		let unsized_ = element.attribute("width").is_none()
 			&& element.attribute("height").is_none();
 		if let ([.., width, height], true) = (view.as_slice(), unsized_)

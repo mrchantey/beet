@@ -18,6 +18,10 @@ impl Plugin for PtyViewPlugin {
 			.add_observer(pty_terminal::end_session)
 			.add_observer(pty_view::follow_rewrapped_rows)
 			.add_observer(pty_view::tell_rows_gone)
+			.install_types::<(IntentTokensPlugin, PtyScrollIntents, RemoveEnded)>(
+			)
+			.add_observer(pty_view_input::scroll_by_intent)
+			.add_observer(pty_view_input::remove_by_intent)
 			.add_observer(pty_view_input::take_input)
 			.add_observer(pty_view_input::take_pointer)
 			.add_systems(
@@ -29,6 +33,7 @@ impl Plugin for PtyViewPlugin {
 					(
 						pty_terminal::show_screens,
 						pty_view::keep_places,
+						pty_view::show_states,
 						pty_view::paint_own_grids,
 						pty_terminal::tell_focus,
 					)
@@ -36,5 +41,6 @@ impl Plugin for PtyViewPlugin {
 						.after(FeedEmulatorsSet),
 				),
 			);
+		pty_view_input::install_pty_bindings(app.world_mut());
 	}
 }

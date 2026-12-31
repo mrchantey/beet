@@ -16,7 +16,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Get, SetWith, Component)]
 #[component(on_add=Self::on_add)]
 pub struct StdioTerminal {
-	/// Whether ctrl+c exits the process. Read by [`exit_on_ctrl_c`], which turns
+	/// Whether ctrl+c exits the process. Read by [`exit_on_interrupt`], which turns
 	/// the raw-mode ctrl+c keystroke (a `0x03` byte, never an OS `SIGINT` in raw
 	/// mode) into an [`AppExit`]. Set `false` for a local surface that handles
 	/// ctrl+c itself; in cooked mode the keystroke is the kernel's `SIGINT` and

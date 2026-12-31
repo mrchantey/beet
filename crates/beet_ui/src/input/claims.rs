@@ -233,13 +233,5 @@ fn claimed(
 			.map(|(_, value)| (CascadeRank::ROOT, value))?,
 		None => return None,
 	};
-	let value = match value {
-		TokenValue::Value(value) => value.value().clone(),
-		TokenValue::Token(alias) => {
-			rules.resolve_untyped(entity, &alias, memo)?
-		}
-	};
-	// like an invalid css declaration, a value that is no binding claims
-	// nothing
-	(rank, value.into_serde::<Binding>().ok()?).xsome()
+	(rank, Binding::declared(rules, entity, &value, memo)?).xsome()
 }

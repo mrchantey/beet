@@ -99,6 +99,18 @@ Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobPr
 | `TableWireClient` | the server's | the server's | no | the server's | the `@<id>` path prefix | the server's |
 | a PDS (`PdsTableStore`, `beet_scene`'s `<PackageSpaceStore/>`) | yes, one `applyWrites`, each precondition checked before it | no | no | no | an atproto repo | record tables only, 200 writes a batch |
 
+## Documents
+
+A `DocStore` (`src/store/document`) is a package's documents as one tree of paths. A page, a board and an agent's context read and write through it by a path, and never learn what backs it: `get`, `list` a folder a page at a time, `find` by an index, `set`, `remove`, `edit` and an atomic `apply`.
+
+- **A document** is a `DocumentRecord`, its components keyed by def id. A read answers a `LoadedDocument<T>`, `T` the components wanted (`Words`, `(Words, Option<Progress>)`, `()` for none), and `edit` writes back what it does not touch as it was, a component no type here reads among it.
+- **A write** names the version it replaces by its `Precondition`, a failed one a `TableError::Conflict`, and `edit` runs again on what the other writer left.
+- **A folder with a store of its own** is `DocStore::with_folder(path, store)`. It answers under its path as any folder does, is opaque to a listing of the folder above it, and no batch spans two stores.
+- **A large component spills.** Past 64KiB a row moves its largest components to blobs it names, each kept before the row is, so a listing stays small and a write cut short leaves the last version whole. A read naming a spilled component fetches it, `DocStore::load` any other, and a component an index reads never spills.
+- **Who may** is one function, `DocRequest::check`, asked by every read and write with the `DocCaller` the store acts for. No rule is in it yet.
+
+What backs a folder is a `DocProvider`. `TableDocStore` is one over any table store below, a row of `org.beet.document` a document, its key the path. Under `DocPartition::Child` each folder directly beneath is a partition of its own, one a thread say: `document_partitions` lists them, and the listing above holds a copy of each one's `index` document, so listing them opens none. A backing of its own passes `document/doc_test.rs`, the suite every one runs.
+
 ## AWS
 
 The `aws` feature is AWS as Signature Version 4 requests through this crate's own client (`src/client/aws/mod.rs`): `AwsClient` over every protocol beet speaks, the credential chain, STS, the S3 and DynamoDB stores, the Lambda runtime loop (`lambda`), and IAM Identity Center's sign in (`IdentityCenterClient`). No SDK, no async runtime and no `aws` cli, so the same code signs from a native binary, a Lambda and a Cloudflare Worker. Where each piece runs:

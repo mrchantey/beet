@@ -31,6 +31,7 @@ mod redirect_package;
 mod render_package;
 mod run_wasm;
 mod run_wasm_browser;
+mod runtimes;
 mod schema;
 mod screenshot;
 mod store_sync;
@@ -73,6 +74,7 @@ pub use qrcode::*;
 pub use redirect_package::*;
 pub use render_package::*;
 pub use run_wasm::*;
+pub use runtimes::*;
 pub use schema::*;
 pub use screenshot::*;
 pub use store_sync::*;
@@ -88,6 +90,7 @@ impl Plugin for CliCommandsPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<AnalyticsReport>()
 			.register_type::<BuildRuntimes>()
+			.register_type::<Runtimes>()
 			.register_type::<Check>()
 			.register_type::<RenderPackage>()
 			.register_type::<Schema>()

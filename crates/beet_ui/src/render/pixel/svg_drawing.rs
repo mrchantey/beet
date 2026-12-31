@@ -92,21 +92,7 @@ impl SvgDrawing {
 
 /// Run condition: whether anything an svg's drawing reads may have changed.
 pub(crate) fn svg_drawings_may_have_changed(
-	changed: Query<
-		(),
-		Or<(
-			Changed<Element>,
-			Changed<Value>,
-			Changed<Children>,
-			Changed<InlineTokens>,
-			Changed<Classes>,
-			Changed<ElementStateMap>,
-			Changed<RuleSet>,
-			Changed<ThemeTones>,
-			Changed<UserDefaults>,
-			Added<PixelBuffer>,
-		)>,
-	>,
+	changed: Query<(), svg_source_changed!(Added<PixelBuffer>)>,
 ) -> bool {
 	!changed.is_empty()
 }
@@ -145,7 +131,7 @@ pub(crate) fn attach_svg_drawings(
 		}
 		let attributes = markup.attributes(entity, true, SvgPaints::Hex);
 		let view = attribute(&attributes, "viewBox")
-			.map(numbers)
+			.and_then(SvgScanner::numbers)
 			.and_then(|numbers| match numbers.as_slice() {
 				[x, y, width, height] => Some(Rect::from_corners(
 					Vec2::new(*x, *y),
@@ -241,7 +227,7 @@ fn collect_shapes(
 		}
 		tag @ ("polyline" | "polygon") => {
 			let points = attribute(&attributes, "points")
-				.map(numbers)
+				.and_then(SvgScanner::numbers)
 				.unwrap_or_default();
 			for (index, point) in points.chunks_exact(2).enumerate() {
 				match index {
@@ -418,28 +404,16 @@ fn number(value: &str) -> f32 {
 		.unwrap_or_default()
 }
 
-/// The numbers in a list separated by spaces or commas.
-fn numbers(value: &str) -> Vec<f32> {
-	value
-		.split(|ch: char| ch.is_whitespace() || ch == ',')
-		.filter(|number| !number.is_empty())
-		.filter_map(|number| number.parse::<f32>().ok())
-		.collect()
-}
-
 /// An svg `transform` list, each function applied after the one to its
-/// right, as svg composes them.
+/// right, as svg composes them. One written wrong moves nothing.
 fn transform(value: &str) -> Transform {
 	let mut total = Transform::IDENTITY;
-	for function in value.split_inclusive(')') {
-		let Some((name, args)) = function.split_once('(') else {
-			continue;
-		};
-		let args = numbers(args.trim_end_matches(')'));
+	for (name, args) in SvgScanner::functions(value).unwrap_or_default() {
+		let args = args.into_iter().map(|(arg, _)| arg).collect::<Vec<_>>();
 		let arg = |index: usize, default: f32| {
 			args.get(index).copied().unwrap_or(default)
 		};
-		let step = match name.trim().trim_start_matches(',').trim() {
+		let step = match name {
 			"translate" => Transform::translation(arg(0, 0.), arg(1, 0.)),
 			"scale" => Transform::scale(arg(0, 1.), arg(1, arg(0, 1.))),
 			// about its center, `translate(c) rotate(a) translate(-c)`
@@ -482,5 +456,8 @@ mod test {
 		apply(transform("rotate(90)"), [1., 0.])
 			.map(|value| ops::round(value))
 			.xpect_eq([0., 1.]);
+		// a sign separates numbers as a comma does
+		apply(transform("translate(10-5)"), [1., 1.]).xpect_eq([11., -4.]);
+		apply(transform("translate(10 five)"), [1., 1.]).xpect_eq([1., 1.]);
 	}
 }

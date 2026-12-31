@@ -277,19 +277,7 @@ pub struct SvgRasterSet;
 pub(crate) fn svgs_may_have_changed(
 	changed: Query<
 		(),
-		Or<(
-			Changed<Element>,
-			Changed<Value>,
-			Changed<Children>,
-			Changed<InlineTokens>,
-			Changed<Classes>,
-			Changed<ElementStateMap>,
-			Changed<RuleSet>,
-			Changed<ThemeTones>,
-			Changed<UserDefaults>,
-			Changed<KittyGraphicsSupport>,
-			Changed<KittyImage>,
-		)>,
+		svg_source_changed!(Changed<KittyGraphicsSupport>, Changed<KittyImage>),
 	>,
 ) -> bool {
 	!changed.is_empty()
@@ -546,8 +534,8 @@ pub(crate) fn place_kitty_images(
 	mut terminals: Query<(Entity, &mut Terminal, &DoubleBuffer)>,
 	graphics: GraphicsQuery,
 	surfaces: SurfaceContexts,
-	charcell: CharcellQuery,
-	tree: CharcellTree,
+	charcell: LayoutNodeQuery,
+	tree: LayoutTree,
 	images: Query<&KittyImage>,
 ) -> Result {
 	let placements = &mut *placements;
@@ -645,7 +633,7 @@ fn place_view_frames(
 	ordered: &[Entity],
 	contexts: &HashMap<Entity, PaintContext>,
 	surface: SurfaceContext,
-	charcell: &CharcellQuery,
+	charcell: &LayoutNodeQuery,
 	next_id: &mut u32,
 	state: &mut TerminalPlacements,
 	writer: &mut (impl Write + ?Sized),
@@ -723,7 +711,7 @@ fn desired_placements(
 	ordered: &[Entity],
 	contexts: &HashMap<Entity, PaintContext>,
 	surface: SurfaceContext,
-	charcell: &CharcellQuery,
+	charcell: &LayoutNodeQuery,
 	images: &Query<&KittyImage>,
 ) -> HashMap<Entity, PlacedImage> {
 	let screen = IRect::new(0, 0, surface.size.x as i32, surface.size.y as i32);

@@ -450,6 +450,45 @@ async fn keeps_its_place_in_history() {
 	bench.rows(scrolled).xpect_eq(present);
 }
 
+/// A document gives a view's history other keys, and those it had are the
+/// program's again.
+#[beet_core::test]
+async fn its_history_is_scrolled_by_other_keys() {
+	let mut bench = Bench::new(size(20, 4), 10);
+	let terminal = bench.host.host;
+	bench
+		.world()
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.extend_rules([Rule::new()
+			.with_selector(Selector::state(PtyView::SCROLLS))
+			.with_value(PtyPageUp, Binding::parse("Alt+KeyK").unwrap())]);
+	let (_, view) = bench.open(terminal).await;
+	bench.print(&numbered(0..20)).await;
+	bench.click(terminal).await;
+	let present = bench.rows(view);
+	bench
+		.chord(
+			terminal,
+			&[KeyCode::ShiftLeft],
+			Key::PageUp,
+			KeyCode::PageUp,
+		)
+		.await;
+	bench.rows(view).xpect_eq(present.clone());
+	bench.typed().await.xpect_eq("\x1b[5;2~");
+	bench
+		.chord(
+			terminal,
+			&[KeyCode::AltLeft],
+			Key::Character("k".into()),
+			KeyCode::KeyK,
+		)
+		.await;
+	(bench.rows(view) == present).xpect_false();
+	bench.typed().await.xpect_eq("");
+}
+
 /// A drag selects in the view it is on alone, of the present or of history,
 /// and copies it where whoever is there has a clipboard.
 #[beet_core::test]

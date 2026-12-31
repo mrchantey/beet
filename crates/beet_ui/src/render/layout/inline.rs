@@ -60,8 +60,8 @@ pub(crate) struct PlacedSpan {
 /// and a [`TextSetting`] cell tall. The block font's multi-row glyphs place
 /// no spans, painted whole by their owner.
 pub(crate) fn place_inline_spans(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	surface: SurfaceContext,
 ) -> (TextSetting, Vec<PlacedSpan>) {
@@ -95,7 +95,7 @@ pub(crate) fn place_inline_spans(
 
 /// Whether `node` establishes an inline formatting context: a non-flex,
 /// non-grid container all of whose in-flow children are
-/// [inline-level](CharcellNodeData::is_inline_level) and none of which is a form
+/// [inline-level](LayoutNode::is_inline_level) and none of which is a form
 /// control (flex/grid items are blockified, never flowed as text).
 ///
 /// A control is excluded because it is an *atomic* inline box, the terminal's
@@ -111,8 +111,8 @@ pub(crate) fn place_inline_spans(
 /// positioned child (a dropdown, a tooltip) is not part of its parent's flow, so
 /// it can neither make a container inline nor prevent it from being one.
 pub(crate) fn establishes_inline_flow(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 ) -> bool {
 	if matches!(node.layout_style().display, Display::Flex | Display::Grid) {
 		return false;
@@ -134,7 +134,7 @@ pub(crate) fn establishes_inline_flow(
 }
 
 /// Whether the container preserves whitespace and newlines (`white-space: pre`).
-pub(crate) fn is_preformatted(node: &CharcellNodeData) -> bool {
+pub(crate) fn is_preformatted(node: &LayoutNode) -> bool {
 	node.layout_style().white_space == WhiteSpace::Pre
 }
 
@@ -147,8 +147,8 @@ pub(crate) fn is_preformatted(node: &CharcellNodeData) -> bool {
 /// marker through the inline flow instead, and generated leaves like `<hr>`
 /// paint it as their whole content, so both return `0`.
 pub(crate) fn marker_gutter(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 ) -> u32 {
 	if establishes_inline_flow(node, query) {
@@ -167,8 +167,8 @@ pub(crate) fn marker_gutter(
 /// Measure an inline formatting context on `surface`: its widest line and
 /// its lines, in units. Every run sets at the container's [`TextSetting`].
 pub(crate) fn measure_inline_flow(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	available_width: u32,
 	surface: SurfaceContext,
 ) -> UVec2 {
@@ -193,8 +193,8 @@ pub(crate) fn measure_inline_flow(
 /// Depth-first collect every descendant text [`Value`] as a styled run, in
 /// document order. Each run carries its own resolved style and source entity.
 pub(crate) fn collect_inline_runs(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 ) -> Vec<InlineRun> {
 	let mut runs = Vec::new();
 	collect_runs_inner(node, query, None, &mut runs);
@@ -210,8 +210,8 @@ pub(crate) fn collect_inline_runs(
 }
 
 fn collect_runs_inner(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	link: Option<&str>,
 	runs: &mut Vec<InlineRun>,
 ) {

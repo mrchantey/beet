@@ -27,8 +27,8 @@ use super::measure_scaled;
 use super::measure_text;
 use super::min_content_width;
 use super::node_bottom_margin;
-use super::query::CharcellNodeData;
-use super::query::CharcellQuery;
+use super::query::LayoutNode;
+use super::query::LayoutNodeQuery;
 use super::resolve_table_height;
 
 // ── Helper functions ──────────────────────────────────────────────────────────
@@ -37,7 +37,7 @@ use super::resolve_table_height;
 /// `available` container, `None` on an axis it sizes automatically.
 fn explicit_cross(
 	entity: Entity,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	available: UVec2,
 ) -> (Option<u32>, Option<u32>) {
@@ -120,7 +120,7 @@ fn line_gaps(
 
 /// The flex container an item is sized against.
 struct FlexFrame<'a, 'w, 's> {
-	query: &'a CharcellQuery<'w, 's>,
+	query: &'a LayoutNodeQuery<'w, 's>,
 	surface: SurfaceContext,
 	/// Whether the main axis runs vertically (a column).
 	vertical: bool,
@@ -193,7 +193,7 @@ impl FlexItem {
 	/// Lengths resolve to cells the way the box model resolves a `width` or
 	/// `height` (1rem ≈ 1 cell), and CSS sizes are content-box here, so the
 	/// item's overhead is added back, as [`explicit_box_size`] does.
-	fn new(child: &CharcellNodeData, size: UVec2, frame: &FlexFrame) -> Self {
+	fn new(child: &LayoutNode, size: UVec2, frame: &FlexFrame) -> Self {
 		let vertical = frame.vertical;
 		let layout = child.layout_style();
 		let overhead = main_of(
@@ -241,11 +241,7 @@ impl FlexItem {
 	}
 
 	/// Settle an `auto` min main size to the automatic minimum, once.
-	fn resolve_auto_min(
-		&mut self,
-		child: &CharcellNodeData,
-		frame: &FlexFrame,
-	) {
+	fn resolve_auto_min(&mut self, child: &LayoutNode, frame: &FlexFrame) {
 		if core::mem::take(&mut self.auto_min) {
 			self.main.min = self.automatic_min(child, frame);
 		}
@@ -257,11 +253,7 @@ impl FlexItem {
 	/// specified size and the min-content size capped by the max, so an item
 	/// never shrinks into breaking a word (a row) or clipping its rows (a
 	/// column).
-	fn automatic_min(
-		&self,
-		child: &CharcellNodeData,
-		frame: &FlexFrame,
-	) -> u32 {
+	fn automatic_min(&self, child: &LayoutNode, frame: &FlexFrame) -> u32 {
 		if child.layout_style().clips() || child.is_scroll_container() {
 			return self.main.overhead;
 		}
@@ -295,9 +287,9 @@ impl FlexItem {
 /// The in-flow children of `node` as flex items in `order`, each sized before
 /// flexing by `size_of` (see [`FlexItem::size`]).
 fn flex_items(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	frame: &FlexFrame,
-	size_of: impl Fn(&CharcellNodeData) -> UVec2,
+	size_of: impl Fn(&LayoutNode) -> UVec2,
 ) -> Vec<FlexItem> {
 	let mut items = node
 		.flow_child_nodes(frame.query)
@@ -315,8 +307,8 @@ fn flex_items(
 /// Each item contributes its hypothetical main size, so a `flex-basis` sizes
 /// the container as it sizes the item.
 pub(crate) fn measure_flex(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	sizes: &HashMap<Entity, UVec2>,
 	available: UVec2,
 	surface: SurfaceContext,
@@ -382,8 +374,8 @@ pub(crate) fn measure_flex(
 /// (the viewport when nothing clips), bounding a raster to a box its port can
 /// actually show.
 pub(crate) fn resolve_height(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	width: u32,
 	surface: SurfaceContext,
 	port_rows: u32,
@@ -409,8 +401,8 @@ pub(crate) fn resolve_height(
 /// before its own `box_model` overhead and its `height`, `min-height` and
 /// `max-height` apply (see [`resolve_height`]).
 fn resolve_content_height(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	box_model: &BoxModel,
 	width: u32,
 	surface: SurfaceContext,
@@ -506,8 +498,8 @@ fn resolve_content_height(
 /// Block flow height: children stack, each laid out at the content width (less
 /// any marker gutter), mirroring [`block_layout_rects`].
 fn resolve_block_height(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_width: u32,
 	surface: SurfaceContext,
 	port_rows: u32,
@@ -538,8 +530,8 @@ fn resolve_block_height(
 /// Flex height: form lines at the constrained main width, then sum line heights
 /// (row) or take the tallest column (column), recursing through each item.
 fn resolve_flex_height(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_width: u32,
 	surface: SurfaceContext,
 	port_rows: u32,
@@ -627,8 +619,8 @@ fn resolve_flex_height(
 /// laid out full width, wraps into rows a height resolved at the narrow width
 /// never reserved, so the next item painted over them.
 fn column_item_width(
-	child: &CharcellNodeData,
-	query: &CharcellQuery,
+	child: &LayoutNode,
+	query: &LayoutNodeQuery,
 	flexbox: &FlexBox,
 	explicit: Option<u32>,
 	intrinsic: u32,
@@ -694,8 +686,8 @@ fn resolve_line_sizes(
 /// `port_rows` is the scroll port height bounding the children laid out here
 /// (see [`resolve_height`]).
 pub(crate) fn flex_layout_rects(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
@@ -971,7 +963,7 @@ fn line_cross_size(sizes: &[UVec2], vertical: bool) -> u32 {
 
 fn resolve_align(
 	entity: Entity,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	default_align: AlignItems,
 ) -> AlignItems {
 	let align_self = query
@@ -990,7 +982,7 @@ fn resolve_align(
 
 fn cross_offset(
 	entity: Entity,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	flexbox: &FlexBox,
 	child_cross: u32,
 	line_cross: u32,

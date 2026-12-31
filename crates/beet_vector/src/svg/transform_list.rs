@@ -1,5 +1,4 @@
 use crate::prelude::*;
-use crate::svg::Scanner;
 
 /// The functions of a `transform`, in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,29 +29,18 @@ impl TransformList {
 
 	/// The functions `text` writes, `None` where it is no transform.
 	pub fn read(text: &str) -> Option<Self> {
-		let mut scanner = Scanner::new(text);
-		let mut functions = Vec::new();
-		while !scanner.is_done() {
-			let name = scanner.take(|ch| ch.is_ascii_alphabetic());
-			scanner.skip_space();
-			if !Self::NAMES.contains(&name) || !scanner.eat('(') {
-				return None;
-			}
-			scanner.skip_space();
-			let mut arguments = Vec::new();
-			while !scanner.eat(')') {
-				let number = scanner.number()?;
-				let unit =
-					scanner.take(|ch| ch.is_ascii_alphabetic() || ch == '%');
-				arguments.push((number, unit.into()));
-				scanner.skip_separator();
-			}
-			functions.push(TransformFunction {
-				name: name.into(),
-				arguments,
-			});
-			scanner.skip_separator();
-		}
+		let functions = SvgScanner::functions(text)?
+			.into_iter()
+			.map(|(name, arguments)| {
+				Self::NAMES.contains(&name).then(|| TransformFunction {
+					name: name.into(),
+					arguments: arguments
+						.into_iter()
+						.map(|(number, unit)| (number, unit.into()))
+						.collect(),
+				})
+			})
+			.collect::<Option<Vec<_>>>()?;
 		(!functions.is_empty()).then_some(Self(functions))
 	}
 

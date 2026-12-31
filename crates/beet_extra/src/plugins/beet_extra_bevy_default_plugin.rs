@@ -20,7 +20,7 @@ pub(crate) fn beet_extra_bevy_default_plugin(app: &mut App) {
 			plugin_3d,
 			UiTerminalPlugin,
 		))
-		.add_systems(Update, (close_on_esc, toggle_fullscreen))
+		.add_systems(Update, toggle_fullscreen)
 		.init_resource::<FastRandom>()
 		.register_type::<Collectable>();
 }
@@ -83,7 +83,9 @@ fn plugin_3d(app: &mut App) {
 		.install_types::<(UiTerminal, Foxie, IkTarget)>()
 		/*-*/;
 }
-/// Toggles fullscreen mode when F11 is pressed.
+
+/// System: `F11` fills the screen with every window, or gives it back. The
+/// window's own key, whatever page or scene it shows, so claimed by neither.
 fn toggle_fullscreen(
 	input: When<Res<ButtonInput<KeyCode>>>,
 	mut windows: Populated<&mut Window>,
