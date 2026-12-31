@@ -14,10 +14,10 @@ holds it until Ctrl+C; process lifetime belongs to the servers, not the thread.
 			<ThreadView {ThreadRef($entity:thread)}/>
 		</Route>
 		<Thread bx:ref="thread" {(Sequence, RunThread)}>
-			<CreateActor name="System" kind="System">
+			<Participant role="System">
 				<PostText text="make like a duck and quack"/>
-			</CreateActor>
-			<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}/>
+			</Participant>
+			<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}/>
 		</Thread>
 	</Router>
 </CallOnReady>

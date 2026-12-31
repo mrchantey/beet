@@ -4,12 +4,12 @@
 //! ```bsx
 //! <RepeatWhileFunctionCallOutput {RunThread}>
 //!   <Thread {Sequence}>
-//!     <CreateActor name="System" kind="System">
+//!     <Participant role="System">
 //!       <PostText text="You are great at using a calculator.."/>
-//!     </CreateActor>
-//!     <CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama, size:Large}}>
+//!     </Participant>
+//!     <Actor kind="Agent" {ModelStreamer{provider:Ollama, size:Large}}>
 //!       <Router><CalculatorToolset/></Router>
-//!     </CreateActor>
+//!     </Actor>
 //!   </Thread>
 //! </RepeatWhileFunctionCallOutput>
 //! ```

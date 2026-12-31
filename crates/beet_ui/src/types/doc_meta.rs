@@ -195,6 +195,14 @@ pub enum DocMetaViolation {
 }
 
 impl DocMeta {
+	/// A document saying only what it is called.
+	pub fn titled(title: impl Into<String>) -> Self {
+		Self {
+			title: Some(title.into()),
+			..default()
+		}
+	}
+
 	/// Every way this page breaks `rules`, empty when it satisfies them.
 	pub fn validate(&self, rules: &DocMetaRules) -> Vec<DocMetaViolation> {
 		let too_long = |field: &'static str, limit: TextLimit, text: &str| {

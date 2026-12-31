@@ -177,8 +177,8 @@
 //! ```bsx
 //! <Thread {(Race, MountThreadStore{path:"calls"})}>
 //! 	<Parallel>
-//! 		<CreateActor name="Ann" kind="User" {UserInput}/>
-//! 		<CreateActor name="Coach" kind="Agent" {(ModelStreamer{provider:OpenAi}, RealtimeStreamer{respond:Provider})}/>
+//! 		<Actor kind="Person" {DocMeta{title:"Ann"}} {UserInput}/>
+//! 		<Actor kind="Agent" {DocMeta{title:"Coach"}} {(ModelStreamer{provider:OpenAi}, RealtimeStreamer{respond:Provider})}/>
 //! 	</Parallel>
 //! 	..the call's end, a condition passing once it is over..
 //! </Thread>

@@ -26,10 +26,10 @@ fn setup(mut commands: Commands) {
 			BypassErrors(ChildError::NO_ACTION),
 			Sequence::new(),
 			children![
-				(ThreadActor::system(), children![PostText::new(
+				(Participant::SYSTEM, children![PostText::new(
 					"you are robot, make beep boop noises"
 				)]),
-				(ThreadActor::agent(), OllamaProvider::default_12gb()),
+				(Actor::AGENT, OllamaProvider::default_12gb()),
 				(Action::<(), Outcome>::new_system(assert_and_exit))
 			],
 		))

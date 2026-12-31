@@ -10,12 +10,12 @@ use beet_router::prelude::*;
 /// the tool's name is the verb a person runs.
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {ModelStreamer{provider:OpenAi}}>
 ///     <Router>
 ///         <RouteTool path="eval/rows"/>
 ///         <RouteTool path="eval/put" params="table=claims"/>
 ///     </Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// Its definition is the target route's ([`RouteToolCall::definition`]): its
@@ -376,8 +376,8 @@ mod test {
 		let source = format!(
 			r#"
 <Thread {{Sequence}}>
-	<CreateActor name="User" kind="User"><PostText text="go"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{script:[{script}]}}}}>
+	<Actor kind="Person"><PostText text="go"/></Actor>
+	<Actor kind="Agent" {{MockPostStreamer{{script:[{script}]}}}}>
 		<Router>
 			<RouteTool path="eval/grade"/>
 			<RouteTool path="eval/put" params="table=claims"/>
@@ -385,7 +385,7 @@ mod test {
 			<RouteTool path="eval/build"/>
 			<RouteTool path="eval/forward"/>
 		</Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#
 		);

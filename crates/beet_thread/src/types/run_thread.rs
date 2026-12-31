@@ -119,7 +119,7 @@ impl RunThread {
 	/// Enter every [`Thread`] at or under `root` with `entry`, in tree order
 	/// ([`Thread::enter`]), answering them. Each entry reduces its thread
 	/// first, ahead of the scheduled `First` reduce, so the behavior never
-	/// receives raw, action-less `<CreateActor>` spans.
+	/// receives raw, action-less `<Actor>` entities.
 	pub(crate) async fn enter_all(
 		root: &AsyncEntity,
 		entry: &ThreadEntry,
@@ -184,6 +184,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::DocMeta;
 
 	/// The folder every scene keeps its thread records under.
 	const RECORDS: FwdPath = fwd_path!("threads");
@@ -197,22 +198,10 @@ mod test {
 			RunThread,
 			MountThreadStore::new(RECORDS),
 			children![
-				(
-					ThreadActor::new_with_id(
-						system,
-						"System",
-						ThreadActorKind::System
-					),
-					children![PostText::new("be brief")],
-				),
-				(
-					ThreadActor::new_with_id(
-						agent,
-						"Agent",
-						ThreadActorKind::Agent
-					),
-					MockPostStreamer::default(),
-				),
+				(Participant::SYSTEM, ActorRef(system), children![
+					PostText::new("be brief")
+				],),
+				(Actor::AGENT, ActorRef(agent), MockPostStreamer::default(),),
 			],
 		)
 	}
@@ -260,10 +249,10 @@ mod test {
 			(
 				Thread::default(),
 				MountThreadStore::new(RECORDS),
-				children![ThreadActor::new_with_id(
-					ActorId::parse(id).unwrap(),
-					name,
-					ThreadActorKind::User,
+				children![(
+					Actor::PERSON,
+					DocMeta::titled(name),
+					ActorRef(ActorId::parse(id).unwrap())
 				)],
 			)
 		};
@@ -388,8 +377,8 @@ mod test {
 		let mut app = app();
 		let ephemeral = || {
 			(Thread::default(), Sequence::new(), RunThread, children![
-				(ThreadActor::user(), children![PostText::new("hello")]),
-				(ThreadActor::agent(), MockPostStreamer::default()),
+				(Actor::PERSON, children![PostText::new("hello")]),
+				(Actor::AGENT, MockPostStreamer::default()),
 			])
 		};
 		let booted = app

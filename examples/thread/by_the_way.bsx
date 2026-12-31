@@ -33,14 +33,14 @@ answers it.
 		</Route>
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>
-				<CreateActor name="System" kind="System">
+				<Participant role="System">
 					<PostText text="You look after a beet field. Survey it with your survey tool only when asked to. Text posted while you were working is a note: answer the newest one."/>
-				</CreateActor>
-				<CreateActor name="Farmer" kind="User" {UserInput}/>
+				</Participant>
+				<Actor kind="Person" {DocMeta{title:"Farmer"}} {UserInput}/>
 				<RepeatWhileFunctionCallOutput>
-					<CreateActor name="Agent" kind="Agent" {(ModelStreamer{provider:OpenAi}, InterruptOnPost)}>
+					<Actor kind="Agent" {(ModelStreamer{provider:OpenAi}, InterruptOnPost)}>
 						<Router><RouteTool path="survey"/></Router>
-					</CreateActor>
+					</Actor>
 				</RepeatWhileFunctionCallOutput>
 			</Thread>
 		</Repeat>

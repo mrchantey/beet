@@ -30,6 +30,7 @@ use beet_action::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::OperatorOnly;
 use beet_thread::prelude::*;
+use beet_ui::prelude::DocMeta;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -330,19 +331,15 @@ impl RunnerSessions {
 			MountThreadStore::new(FwdPath::new(path).unwrap_or_default()),
 			children![
 				(
-					ThreadActor::new_with_id(
-						OPERATOR,
-						"Operator",
-						ThreadActorKind::User
-					),
+					Actor::PERSON,
+					DocMeta::titled("Operator"),
+					ActorRef(OPERATOR),
 					UserInput,
 				),
 				(
-					ThreadActor::new_with_id(
-						HARNESS,
-						"Harness",
-						ThreadActorKind::Agent
-					),
+					Actor::AGENT,
+					DocMeta::titled("Harness"),
+					ActorRef(HARNESS),
 					harness
 				),
 			]

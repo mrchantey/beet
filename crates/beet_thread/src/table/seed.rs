@@ -19,11 +19,11 @@ use core::any::TypeId;
 /// component alone being its post's:
 ///
 /// ```bsx
-/// <CreateActor name="System" kind="System">
+/// <Participant role="System">
 /// 	<PostText text="be brief"/>
 /// 	<RoutePost path="notes?about={topic}"/>
 /// 	<Instance document="seeds/procedure.md"/>
-/// </CreateActor>
+/// </Participant>
 /// ```
 ///
 /// The text of one that holds no content yet is written by the entry creating

@@ -296,6 +296,7 @@ mod test {
 	use crate::streaming::request_test;
 	use beet_net::exports::eventsource_stream::Event;
 	use beet_router::prelude::*;
+	use beet_ui::prelude::DocMeta;
 	use std::collections::VecDeque;
 	use std::sync::Arc;
 	use std::sync::Mutex;
@@ -389,15 +390,11 @@ mod test {
 						Thread::default(),
 						MountThreadStore::new(fwd_path!("threads")),
 						children![
-							ThreadActor::system(),
-							ThreadActor::new("Ann", ThreadActorKind::User)
-								.unwrap(),
+							Participant::SYSTEM,
+							(Actor::PERSON, DocMeta::titled("Ann")),
 							(
-								ThreadActor::new(
-									"Claude",
-									ThreadActorKind::Agent
-								)
-								.unwrap(),
+								Actor::AGENT,
+								DocMeta::titled("Claude"),
 								scripted.clone(),
 								children![tools()],
 							),

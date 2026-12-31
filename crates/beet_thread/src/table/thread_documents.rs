@@ -35,16 +35,44 @@ pub struct Participants {
 	pub actors: Vec<Participant>,
 }
 
-/// An actor of a thread, see [`Participants`].
+/// An actor of a thread, a row of its [`Participants`].
+///
+/// As a component it is the role somebody a scene writes plays in the thread
+/// they are written in. An [`Actor`] needs none, a person read as a user and an
+/// agent as an agent, so it is for a voice that is neither, ie the rules a
+/// thread opens with, `<Participant role="System">`, and for an actor read as
+/// something other than what they are.
 #[derive(
-	Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect,
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	Reflect,
+	Component,
 )]
-#[reflect(Default, Serialize, Deserialize)]
+#[reflect(Default, Serialize, Deserialize, Component)]
 pub struct Participant {
-	/// The path of the actor's document from the thread's folder.
+	/// The path of the actor's document from the thread's folder, blank in a
+	/// scene, where it is whoever this is on.
 	pub actor: SmolStr,
 	/// What it is to a model reading the thread.
 	pub role: ThreadActorKind,
+}
+
+impl Participant {
+	/// The rules a thread opens with.
+	pub const SYSTEM: Self = Self {
+		actor: SmolStr::new_static(""),
+		role: ThreadActorKind::System,
+	};
+	/// Rules a provider ranks beneath the system's.
+	pub const DEVELOPER: Self = Self {
+		actor: SmolStr::new_static(""),
+		role: ThreadActorKind::Developer,
+	};
 }
 
 impl Participants {

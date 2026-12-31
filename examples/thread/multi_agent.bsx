@@ -17,11 +17,11 @@ process runs until Ctrl+C.
 		</Route>
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>
-				<CreateActor name="System" kind="System">
+				<Participant role="System">
 					<PostText text="this is a roleplay, keep responses under 50 words."/>
-				</CreateActor>
-				<CreateActor name="Beet lover" kind="Agent" {ModelStreamer{provider:OpenAi, instructions:"You love beets"}}/>
-				<CreateActor name="Beet disliker" kind="Agent" {ModelStreamer{provider:OpenAi, instructions:"You think beets are bad but dont want to hurt feelings"}}/>
+				</Participant>
+				<Actor kind="Agent" {DocMeta{title:"Beet lover"}} {ModelStreamer{provider:OpenAi, instructions:"You love beets"}}/>
+				<Actor kind="Agent" {DocMeta{title:"Beet disliker"}} {ModelStreamer{provider:OpenAi, instructions:"You think beets are bad but dont want to hurt feelings"}}/>
 			</Thread>
 		</Repeat>
 	</Router>

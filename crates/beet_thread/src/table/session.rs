@@ -145,6 +145,7 @@ mod test {
 	use crate::streaming::request_test::model;
 	use crate::streaming::request_test::responses_request;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::DocMeta;
 
 	const MINUTE: i64 = 60_000;
 	const HOUR: i64 = 60 * MINUTE;
@@ -250,11 +251,14 @@ mod test {
 			MountThreadStore::new(fwd_path!("threads")),
 		));
 		for actor in actors.iter().cloned().map(actor) {
+			let meta = DocMeta::titled(actor.name());
 			match actor.kind() {
-				ThreadActorKind::Agent => {
-					window.with_child((actor, MockPostStreamer::default()))
-				}
-				_ => window.with_child(actor),
+				ThreadActorKind::Agent => window.with_child((
+					Actor::AGENT,
+					meta,
+					MockPostStreamer::default(),
+				)),
+				_ => window.with_child((Actor::PERSON, meta)),
 			};
 		}
 		let window = window.id();

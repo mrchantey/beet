@@ -17,7 +17,7 @@ use std::sync::Arc;
 /// Text somebody wrote is no document and is sent as it is.
 ///
 /// ```rsx
-/// <CreateActor name="Analyst" kind="Agent" {(ModelStreamer{provider:OpenAi}, ReadDocuments{media_type:Json})}/>
+/// <Actor kind="Agent" {DocMeta{title:"Analyst"}} {(ModelStreamer{provider:OpenAi}, ReadDocuments{media_type:Json})}/>
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -539,9 +539,9 @@ pub(crate) mod test {
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread {Sequence}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Reader" kind="Agent" {MockPostStreamer}/>
-	<CreateActor name="Analyst" kind="Agent" {(MockPostStreamer, ReadDocuments{media_type:Json})}/>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Reader"}} {MockPostStreamer}/>
+	<Actor kind="Agent" {DocMeta{title:"Analyst"}} {(MockPostStreamer, ReadDocuments{media_type:Json})}/>
 </Thread>
 "#;
 		let window = BsxParser::spawn(app.world_mut(), source).unwrap();

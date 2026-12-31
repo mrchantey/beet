@@ -3,6 +3,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
 use beet_thread::prelude::*;
+use beet_ui::prelude::DocMeta;
 
 const PROMPT: &str = r#"
 You are a testing agent. Perform these steps in order using the provided tools:
@@ -37,12 +38,10 @@ fn main() {
 					Sequence::new(),
 					BypassErrors(ChildError::NO_ACTION),
 					children![
-						(ThreadActor::system(), children![PostText::new(
-							PROMPT
-						)]),
+						(Participant::SYSTEM, children![PostText::new(PROMPT)]),
 						(
-							ThreadActor::new("Tester", ThreadActorKind::Agent)
-								.unwrap(),
+							Actor::AGENT,
+							DocMeta::titled("Tester"),
 							OpenAiProvider::gpt_5_4_mini(),
 							// the agent's tools: the routes of its own url space
 							children![(Router, children![

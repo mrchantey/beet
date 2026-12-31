@@ -64,7 +64,7 @@ pub struct Activation {
 	pub(crate) entry: bool,
 }
 
-/// Finds the instance whose document an entity is the root of.
+/// Finds the instance an entity is, or whose document it is the root of.
 #[derive(SystemParam)]
 pub struct ActivationQuery<'w, 's> {
 	parents: Query<'w, 's, &'static ChildOf>,
@@ -80,9 +80,13 @@ impl ActivationQuery<'_, '_> {
 		(activation.root == root).then_some((site, activation))
 	}
 
-	/// The instance `entity` is, with what it recorded.
-	pub fn get(&self, entity: Entity) -> Option<&Activation> {
-		self.activations.get(entity).ok()
+	/// The instance `entity` is or is the document root of, with what it
+	/// recorded, `None` for one written in place.
+	pub fn of(&self, entity: Entity) -> Option<(Entity, &Activation)> {
+		match self.activations.get(entity) {
+			Ok(activation) => Some((entity, activation)),
+			Err(_) => self.of_root(entity),
+		}
 	}
 }
 

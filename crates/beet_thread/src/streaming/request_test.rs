@@ -132,10 +132,10 @@ async fn every_content_as_each_protocol_sends_it() {
 		app.world_mut(),
 		r#"
 <Thread>
-	<CreateActor name="System" kind="System"/>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Helper" kind="Agent"/>
-	<CreateActor name="Coach" kind="Agent" {MockPostStreamer}/>
+	<Participant role="System"/>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Helper"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Coach"}} {MockPostStreamer}/>
 </Thread>
 "#,
 	)

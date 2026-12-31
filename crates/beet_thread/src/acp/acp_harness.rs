@@ -45,7 +45,7 @@ use std::sync::Mutex;
 /// agent's posts.
 ///
 /// ```bsx
-/// <CreateActor name="Claude" kind="Agent" {AcpHarness{command:"claude-agent-acp", mode:Some("bypassPermissions")}}/>
+/// <Actor kind="Agent" {DocMeta{title:"Claude"}} {AcpHarness{command:"claude-agent-acp", mode:Some("bypassPermissions")}}/>
 /// ```
 ///
 /// The adapter is started as the agent's child process on its first turn

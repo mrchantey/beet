@@ -47,7 +47,7 @@ use bevy::ecs::world::DeferredWorld;
 /// others, each with its own view and composer. A [`ScenePage`] document
 /// holding one works the same way. A route mounting a store and holding no
 /// behavior is a navigated group chat, each page's window declaring its own
-/// actor, ie `<Thread {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>`.
+/// actor, ie `<Thread {PageWindow}><Actor kind="Person" {DocMeta{title:"Ann"}}/></Thread>`.
 /// A window mounting its own store joins it as such a chat, whatever its
 /// route holds.
 ///
@@ -273,10 +273,10 @@ pub(crate) mod page_test {
 	/// A person and an agent echoing each of their posts, the person first.
 	const ECHO: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
+	<Participant role="System"><PostText text="be brief"/></Participant>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -284,8 +284,8 @@ pub(crate) mod page_test {
 	/// An agent streaming a reply held until its gate is released.
 	const STREAM: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+	<Participant role="System"><PostText text="be brief"/></Participant>
+	<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;
 
@@ -293,18 +293,18 @@ pub(crate) mod page_test {
 	/// as long as the test holds the route.
 	const SEEDED: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><RoutePost path="slow"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+	<Participant role="System"><RoutePost path="slow"/></Participant>
+	<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;
 
 	/// A spoken chat, the person first, its agent carrying a voice.
 	const SPOKEN: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
+	<Participant role="System"><PostText text="be brief"/></Participant>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {(MockPostStreamer, RealtimeStreamer)}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {(MockPostStreamer, RealtimeStreamer)}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -312,7 +312,7 @@ pub(crate) mod page_test {
 	/// A document page holding a window of its own person.
 	const WINDOW: &str = r#"
 <Entity>
-	<Thread bx:ref="window" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
+	<Thread bx:ref="window" {PageWindow}><Actor kind="Person" {DocMeta{title:"Ann"}}/></Thread>
 	<ThreadView {ThreadRef($entity:window)}/>
 </Entity>
 "#;
@@ -383,7 +383,7 @@ pub(crate) mod page_test {
 			"people",
 			"",
 			&format!(
-				r#"<Thread bx:ref="window" {{PageWindow}}><CreateActor name="{name}" kind="User"/></Thread>"#
+				r#"<Thread bx:ref="window" {{PageWindow}}><Actor kind="Person" {{DocMeta{{title:"{name}"}}}}/></Thread>"#
 			),
 			false,
 		)
@@ -408,7 +408,7 @@ pub(crate) mod page_test {
 				"behaving",
 				"behaving",
 				"",
-				r#"<Thread bx:ref="window" {PageWindow}><CreateActor name="P" kind="User" {UserInput}/></Thread>"#,
+				r#"<Thread bx:ref="window" {PageWindow}><Actor kind="Person" {DocMeta{title:"P"}} {UserInput}/></Thread>"#,
 				false,
 			),
 			page(
@@ -671,7 +671,7 @@ mod test {
 			&[],
 			r#"<Route path="ann" {(PrefabPage, MountThreadStore{path:"people"})}>
 				<template>
-					<Thread bx:ref="ann" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
+					<Thread bx:ref="ann" {PageWindow}><Actor kind="Person" {DocMeta{title:"Ann"}}/></Thread>
 					<CreatePostForm {ThreadRef($entity:ann)}/>
 					<p {ParkPage}/>
 				</template>
@@ -892,7 +892,7 @@ mod test {
 			&[],
 			r#"<Route path="ann" {(PrefabPage, MountThreadStore{path:"people"})}>
 				<template>
-					<Thread bx:ref="ann" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
+					<Thread bx:ref="ann" {PageWindow}><Actor kind="Person" {DocMeta{title:"Ann"}}/></Thread>
 					<p {ReduceAtBuild}/>
 				</template>
 			</Route>"#,
@@ -930,16 +930,16 @@ mod test {
 			&[(
 				"HeldChat.bsx",
 				r#"<Thread {Sequence}>
-					<CreateActor name="System" kind="System">
+					<Participant role="System">
 						<PostText text="You are a friendly expert. Discuss the topic the person names, briefly."/>
-					</CreateActor>
+					</Participant>
 					<Repeat>
 						<Sequence>
 							<Fallback>
 								<LastWord actor="agent"/>
-								<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+								<Actor kind="Agent" {MockPostStreamer}/>
 							</Fallback>
-							<CreateActor name="User" kind="User" {UserInput}/>
+							<Actor kind="Person" {UserInput}/>
 						</Sequence>
 					</Repeat>
 				</Thread>"#,

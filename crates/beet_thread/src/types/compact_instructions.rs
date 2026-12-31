@@ -11,10 +11,10 @@ use beet_core::prelude::*;
 /// ```bsx
 /// <Thread {Sequence}>
 /// 	<CompactInstructions lines="Keep every measurement."/>
-/// 	<CreateActor name="Reader" kind="User"/>
-/// 	<CreateActor name="Compactor" kind="Agent" {ModelStreamer{provider:Gemini, size:Small}}>
+/// 	<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+/// 	<Actor kind="Agent" {DocMeta{title:"Compactor"}} {ModelStreamer{provider:Gemini, size:Small}}>
 /// 		<Router><ReadPosts/></Router>
-/// 	</CreateActor>
+/// 	</Actor>
 /// </Thread>
 /// ```
 ///
@@ -30,7 +30,7 @@ pub fn CompactInstructions(
 		true => CompactInstructions::RULE.to_string(),
 		false => format!("{}\n\n{}", CompactInstructions::RULE, lines.trim()),
 	};
-	(ThreadActor::system(), children![PostText::new(text)])
+	(Participant::SYSTEM, children![PostText::new(text)])
 }
 
 impl CompactInstructions {

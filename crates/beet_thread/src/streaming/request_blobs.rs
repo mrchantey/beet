@@ -223,10 +223,10 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread {Sequence}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Looker" kind="Agent" {(MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"{path}"}}]}, KeepBlobs{count:1})}>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Looker"}} {(MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"{path}"}}]}, KeepBlobs{count:1})}>
 		<Router><StoreToolset read_only=true/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#
 		.replace("{path}", path);

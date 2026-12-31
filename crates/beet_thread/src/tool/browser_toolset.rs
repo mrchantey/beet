@@ -15,9 +15,9 @@ use serde::Serialize;
 /// ```bsx
 /// <WebDriverBrowser>
 /// 	<Thread>
-/// 		<CreateActor name="Clerk" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// 		<Actor kind="Agent" {DocMeta{title:"Clerk"}} {ModelStreamer{provider:OpenAi}}>
 /// 			<Router><BrowserToolset/></Router>
-/// 		</CreateActor>
+/// 		</Actor>
 /// 	</Thread>
 /// </WebDriverBrowser>
 /// ```
@@ -808,10 +808,10 @@ mod test {
 			&format!(
 				r#"
 <Thread {{Sequence}}>
-	<CreateActor name="Owner" kind="User"><PostText text="go"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{script:[{}]}}}}>
+	<Actor kind="Person" {{DocMeta{{title:"Owner"}}}}><PostText text="go"/></Actor>
+	<Actor kind="Agent" {{MockPostStreamer{{script:[{}]}}}}>
 		<Router>{toolset}</Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#,
 				script

@@ -8,9 +8,9 @@ conversation's. It holds no other tool: it is the one agent reading the original
 <RepeatWhileFunctionCallOutput>
 	<Thread {Sequence}>
 		<CompactInstructions/>
-		<CreateActor name="Reader" kind="User"/>
-		<CreateActor name="Compactor" kind="Agent" {ModelStreamer{provider:OpenAi, size:Small}}>
+		<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+		<Actor kind="Agent" {DocMeta{title:"Compactor"}} {ModelStreamer{provider:OpenAi, size:Small}}>
 			<Router><ReadPosts/></Router>
-		</CreateActor>
+		</Actor>
 	</Thread>
 </RepeatWhileFunctionCallOutput>

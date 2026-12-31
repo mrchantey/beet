@@ -287,6 +287,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::DocMeta;
 
 	/// Two windows on one thread, a person and the agent `Coach` in each, the
 	/// second opened on the newest post alone.
@@ -303,8 +304,8 @@ mod test {
 			mount.load = load;
 			app.world_mut()
 				.spawn((ChildOf(root), Thread::default(), mount, children![
-					ThreadActor::new("Owner", ThreadActorKind::User).unwrap(),
-					ThreadActor::new("Coach", ThreadActorKind::Agent).unwrap(),
+					(Actor::PERSON, DocMeta::titled("Owner")),
+					(Actor::AGENT, DocMeta::titled("Coach")),
 				]))
 				.id()
 		});

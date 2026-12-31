@@ -12,11 +12,11 @@ use beet_core::prelude::*;
 /// words are the [`realtime`](crate::realtime) module's.
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {(ModelStreamer{provider:OpenAi}, RealtimeStreamer{voice:"marin", delegate:"work"})}>
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {(ModelStreamer{provider:OpenAi}, RealtimeStreamer{voice:"marin", delegate:"work"})}>
 /// 	<Router>
 /// 		<Route path="work" {ThreadRoute{source:Document("templates/Worker.bsx"), message:"{prompt}"}}/>
 /// 	</Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// A template naming nothing else about voice runs typed or spoken.
@@ -354,9 +354,9 @@ pub(crate) mod voice_test {
 		format!(
 			r#"<RepeatTimes total_times={times} {{RunThread}}>
 	<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-		<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
-		<CreateActor name="Person" kind="User" {{UserInput}}/>
-		<CreateActor name="Agent" kind="Agent" {{{agent}}}>{children}</CreateActor>
+		<Participant role="System"><PostText text="be brief"/></Participant>
+		<Actor kind="Person" {{DocMeta{{title:"Person"}}}} {{UserInput}}/>
+		<Actor kind="Agent" {{{agent}}}>{children}</Actor>
 	</Thread>
 </RepeatTimes>"#
 		)
@@ -367,10 +367,10 @@ pub(crate) mod voice_test {
 	pub fn call() -> String {
 		r#"<RepeatTimes total_times=1 {RunThread}>
 	<Thread {(Race, MountThreadStore{path:"chat"})}>
-		<CreateActor name="System" kind="System"><PostText text="be brief"/></CreateActor>
+		<Participant role="System"><PostText text="be brief"/></Participant>
 		<Parallel>
-			<CreateActor name="Person" kind="User" {UserInput}/>
-			<CreateActor name="Agent" kind="Agent" {(MockPostStreamer, RealtimeStreamer{respond:Provider})}/>
+			<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+			<Actor kind="Agent" {(MockPostStreamer, RealtimeStreamer{respond:Provider})}/>
 		</Parallel>
 		<HangUpOnBye/>
 	</Thread>

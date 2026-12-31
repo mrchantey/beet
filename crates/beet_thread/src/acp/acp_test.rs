@@ -47,8 +47,8 @@ use std::path::PathBuf;
 const CHUNKS: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Chunks(["Hello", ", world"])]}}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer{script:[Chunks(["Hello", ", world"])]}}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -57,8 +57,8 @@ const CHUNKS: &str = r#"
 const ECHO: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -67,8 +67,8 @@ const ECHO: &str = r#"
 const HOLD: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -77,9 +77,9 @@ const HOLD: &str = r#"
 const RELAY: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="First" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
-		<CreateActor name="Second" kind="Agent" {MockPostStreamer{script:[Hold("also thinking")]}}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {DocMeta{title:"First"}} {MockPostStreamer{script:[Hold("thinking")]}}/>
+		<Actor kind="Agent" {DocMeta{title:"Second"}} {MockPostStreamer{script:[Hold("also thinking")]}}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -88,8 +88,8 @@ const RELAY: &str = r#"
 const SILENT: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Silent("late")]}}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
+		<Actor kind="Agent" {MockPostStreamer{script:[Silent("late")]}}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -98,11 +98,11 @@ const SILENT: &str = r#"
 const TOOL: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
 		<RepeatWhileFunctionCallOutput>
-			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
+			<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
 				<Router><StoreToolset read_only=true/></Router>
-			</CreateActor>
+			</Actor>
 		</RepeatWhileFunctionCallOutput>
 	</Sequence></Repeat>
 </Thread>
@@ -112,11 +112,11 @@ const TOOL: &str = r#"
 const PERMISSION: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
 		<RepeatWhileFunctionCallOutput>
-			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
+			<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"notes.md"}}, Text("read it")]}}>
 				<Router {AskPermission}><StoreToolset read_only=true/></Router>
-			</CreateActor>
+			</Actor>
 		</RepeatWhileFunctionCallOutput>
 	</Sequence></Repeat>
 </Thread>
@@ -126,11 +126,11 @@ const PERMISSION: &str = r#"
 const CHOICE: &str = r#"
 <Thread {Sequence}>
 	<Repeat><Sequence>
-		<CreateActor name="Person" kind="User" {UserInput}/>
+		<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}/>
 		<RepeatWhileFunctionCallOutput>
-			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"ask-choice", arguments:{question:"Which color?", options:["red", "blue"]}}, Text("chosen")]}}>
+			<Actor kind="Agent" {MockPostStreamer{script:[Call{tool:"ask-choice", arguments:{question:"Which color?", options:["red", "blue"]}}, Text("chosen")]}}>
 				<Router><Route path="ask-choice" {AskChoice}/></Router>
-			</CreateActor>
+			</Actor>
 		</RepeatWhileFunctionCallOutput>
 	</Sequence></Repeat>
 </Thread>

@@ -11,9 +11,9 @@ use beet_router::prelude::*;
 /// [`table`](crate::table) module docs, "Choices".
 ///
 /// ```bsx
-/// <CreateActor name="Coder" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {DocMeta{title:"Coder"}} {ModelStreamer{provider:OpenAi}}>
 /// 	<Router {AskPermission}><StoreToolset/></Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// On an agent's own `<Router>` it gates each of its tools, and on a route
@@ -214,13 +214,13 @@ mod test {
 			app.world_mut(),
 			r#"
 <Thread {Sequence}>
-	<CreateActor name="Owner" kind="User"><PostText text="go"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[
+	<Actor kind="Person" {DocMeta{title:"Owner"}}><PostText text="go"/></Actor>
+	<Actor kind="Agent" {MockPostStreamer{script:[
 		Call{tool:"refund", arguments:{order:"42"}},
 		Call{tool:"refund", arguments:{order:"43"}},
 	]}}>
 		<Router><RouteTool path="refund"/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#,
 		)

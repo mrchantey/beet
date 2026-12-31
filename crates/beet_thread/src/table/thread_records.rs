@@ -1263,11 +1263,15 @@ impl ThreadRecords {
 		actor: Entity,
 		id: ActorId,
 	) {
-		let Some(definition) = world.entity_mut(actor).take::<ThreadActor>()
+		let Ok(definition) = world
+			.with_state::<AuthoredActorQuery, _>(|actors| actors.read(actor))
 		else {
 			return;
 		};
-		world.entity_mut(actor).insert(ActorRef(id.clone()));
+		world
+			.entity_mut(actor)
+			.remove::<AuthoredActor>()
+			.insert(ActorRef(id.clone()));
 		let seeds = world.with_state::<SeedQuery, _>(|seeds| {
 			seeds
 				.iter(actor)
@@ -1328,7 +1332,7 @@ impl ThreadRecords {
 #[derive(SystemParam)]
 pub struct Reduction<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
-	actors: Query<'w, 's, &'static ThreadActor>,
+	actors: AuthoredActorQuery<'w, 's>,
 	seeds: SeedQuery<'w, 's>,
 	#[cfg(feature = "action")]
 	behaviors: Query<'w, 's, (), With<ActionMeta>>,
@@ -1367,11 +1371,11 @@ impl Reduction<'_, '_> {
 		let mut instanced = HashSet::new();
 
 		for actor_entity in actor_entities {
-			let actor = self.actors.get(actor_entity)?.clone();
+			let actor = self.actors.read(actor_entity)?;
 			// one document in two places of a thread is one actor, its seed
 			// read once, and two actors of one id would share every post
 			#[cfg(feature = "action")]
-			let instance = self.instance_of(actor_entity);
+			let instance = self.documents.of(actor_entity);
 			#[cfg(feature = "action")]
 			let is_again = instance.is_some_and(|(_, activation)| {
 				!instanced.insert((
@@ -1383,11 +1387,11 @@ impl Reduction<'_, '_> {
 			let is_again = false;
 			if !is_again && let Ok(existing) = records.actor(actor.id()) {
 				bevybail!(
-					"the actors `{}` and `{}` share the id `{}`: give one an id of its own, ie `<CreateActor name=\"{}\" id=\"..\"/>`",
+					"the actors `{}` and `{}` share the id `{}`: give one an id of its own, ie `{{ActorRef(\"{}-2\")}}`",
 					existing.name(),
 					actor.name(),
 					actor.id(),
-					actor.name()
+					actor.id()
 				);
 			}
 			let actor_id = records.insert_actor(actor);
@@ -1413,7 +1417,7 @@ impl Reduction<'_, '_> {
 			if has_behavior {
 				commands
 					.entity(actor_entity)
-					.remove::<ThreadActor>()
+					.remove::<AuthoredActor>()
 					.insert(ActorRef(actor_id.clone()));
 				#[cfg(feature = "action")]
 				if let Some((site, _)) = instance
@@ -1450,16 +1454,6 @@ impl Reduction<'_, '_> {
 					.filter_map(|entity| self.pending.get(entity).ok())
 					.any(|pending| !pending.is_empty())
 			})
-	}
-
-	/// The instance the actor at `actor` is of, itself where the actor's
-	/// action is the instance's own, `None` for one written in place.
-	#[cfg(feature = "action")]
-	fn instance_of(&self, actor: Entity) -> Option<(Entity, &Activation)> {
-		match self.documents.get(actor) {
-			Some(activation) => Some((actor, activation)),
-			None => self.documents.of_root(actor),
-		}
 	}
 }
 
@@ -1553,6 +1547,7 @@ impl ThreadRecordsQuery<'_, '_> {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use beet_ui::prelude::DocMeta;
 
 	/// The reduction hoists every actor and seed post into the records, despawns
 	/// seed-only actors, and rewrites behavior actors to id-referencing entities.
@@ -1562,11 +1557,9 @@ mod test {
 		let thread = world
 			.spawn((Thread::default(), children![
 				// seed-only actor: hoisted then despawned
-				(ThreadActor::system(), children![PostText::new(
-					"sys prompt"
-				)]),
+				(Participant::SYSTEM, children![PostText::new("sys prompt")]),
 				// behavior actor: kept as an ActorRef
-				(ThreadActor::agent(), MockPostStreamer::default()),
+				(Actor::AGENT, MockPostStreamer::default()),
 			]))
 			.id();
 		world.flush();
@@ -1586,11 +1579,11 @@ mod test {
 			.kind()
 			.xpect_eq(ThreadActorKind::System);
 
-		// behavior scene: exactly one ActorRef (the agent), no ThreadActor or seed
-		// entities survive, and the survivor keeps its streamer behavior
+		// behavior scene: exactly one ActorRef (the agent), no authored actor or
+		// seed survives, and the survivor keeps its streamer behavior
 		world.query::<&ActorRef>().iter(&world).count().xpect_eq(1);
 		world
-			.query::<&ThreadActor>()
+			.query_filtered::<Entity, Or<(With<Actor>, With<Participant>)>>()
 			.iter(&world)
 			.count()
 			.xpect_eq(0);
@@ -1608,11 +1601,11 @@ mod test {
 	fn refuses_two_actors_of_one_id() {
 		let mut world = World::new();
 		world.spawn((Thread::default(), children![
-			ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
-			ThreadActor::new_with_id(
-				actor_id!("ann"),
-				"Annie",
-				ThreadActorKind::User,
+			(Actor::PERSON, DocMeta::titled("Ann")),
+			(
+				Actor::PERSON,
+				DocMeta::titled("Annie"),
+				ActorRef(actor_id!("ann"))
 			),
 		]));
 		world

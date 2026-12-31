@@ -17,7 +17,7 @@ run is finite, so the transcript settles and the terminal holds it until Ctrl+C.
 		</Route>
 		<RepeatTimes total_times=10 {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, FsStore{path:"target/examples/self_evolving"})}>
-				<CreateActor name="System" kind="System">
+				<Participant role="System">
 					<PostText text="
 You are a self-evolving agent whose only memory is a persistent blob store.
 Each turn, evolve your own knowledge base in small, concrete steps:
@@ -31,10 +31,10 @@ Each turn, evolve your own knowledge base in small, concrete steps:
 Keep `notes.md` under twenty lines. Make exactly one improvement per turn and
 state in one sentence what you changed.
 "/>
-				</CreateActor>
-				<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+				</Participant>
+				<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}>
 					<Router><StoreToolset/></Router>
-				</CreateActor>
+				</Actor>
 			</Thread>
 		</RepeatTimes>
 	</Router>

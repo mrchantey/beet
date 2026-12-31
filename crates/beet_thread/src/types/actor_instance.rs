@@ -3,6 +3,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
+use beet_ui::prelude::*;
 
 /// The turn of an actor another document defines, on the [`Instance`] naming
 /// it: that document's root is the actor, its action the turn.
@@ -13,9 +14,9 @@ use beet_scene::prelude::*;
 ///
 /// ```bsx
 /// <!-- actors/warrior.bsx -->
-/// <CreateActor name="Fearless Warrior" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {(DocMeta{title:"Fearless Warrior"}, ModelStreamer{provider:OpenAi})}>
 /// 	<Router><Route path="make-choice" {AgentChoiceAction}/></Router>
-/// </CreateActor>
+/// </Actor>
 /// <!-- in a thread -->
 /// <Thread {Sequence}><Instance document="actors/warrior.bsx"/></Thread>
 /// ```
@@ -114,17 +115,22 @@ impl ActorInstance {
 /// own, the actor. As its document reloads in a thread already entered, it
 /// takes the place of the one before it.
 pub(crate) fn link_actor_instance(
-	ev: On<Insert<ThreadActor>>,
+	ev: On<Insert<(Actor, Participant)>>,
 	mut commands: Commands,
 ) {
 	let actor = ev.entity;
 	commands.queue(move |world: &mut World| {
 		// its action lands beside it
 		EntityBuild::when_whole(world, actor, move |world| {
-			let Some(site) =
-				world.with_state::<ActivationQuery, _>(|documents| {
-					documents.of_root(actor).map(|(site, _)| site)
-				})
+			let Some(site) = world
+				.with_state::<(ActivationQuery, AncestorQuery<&Thread>), _>(
+					|(documents, threads)| {
+						documents
+							.of_root(actor)
+							.map(|(site, _)| site)
+							.filter(|site| threads.get(*site).is_ok())
+					},
+				)
 			else {
 				return;
 			};
@@ -135,12 +141,7 @@ pub(crate) fn link_actor_instance(
 			// who it is in a thread already entered
 			let (speaker, entered) = if instance.is_none() && acts(world, site)
 			{
-				let Some(definition) =
-					world.entity_mut(actor).take::<ThreadActor>()
-				else {
-					return;
-				};
-				world.entity_mut(site).insert(definition);
+				move_definition(world, actor, site);
 				let entered =
 					world.get::<ActorRef>(site).map(|actor| actor.0.clone());
 				(site, entered)
@@ -155,6 +156,24 @@ pub(crate) fn link_actor_instance(
 			}
 		});
 	});
+}
+
+/// Move who the document's root `actor` is onto its instance `site`.
+fn move_definition(world: &mut World, actor: Entity, site: Entity) {
+	let mut actor = world.entity_mut(actor);
+	let meta = actor.take::<DocMeta>();
+	let participant = actor.take::<Participant>();
+	let kind = actor.take::<Actor>();
+	let mut site = world.entity_mut(site);
+	if let Some(meta) = meta {
+		site.insert(meta);
+	}
+	if let Some(participant) = participant {
+		site.insert(participant);
+	}
+	if let Some(kind) = kind {
+		site.insert(kind);
+	}
 }
 
 #[cfg(test)]
@@ -325,7 +344,7 @@ mod test {
 		}
 	}
 
-	const WARRIOR: &str = r#"<CreateActor name="Warrior" kind="Agent" {MockPostStreamer{script:[Hold("I draw my sword")]}}/>"#;
+	const WARRIOR: &str = r#"<Actor kind="Agent" {DocMeta{title:"Warrior"}} {MockPostStreamer{script:[Hold("I draw my sword")]}}/>"#;
 
 	/// Two threads run one definition, a turn of each open at once, and
 	/// neither agent reads a word of the other's thread.
@@ -334,7 +353,7 @@ mod test {
 		let thread = |name: &str, text: &str| {
 			format!(
 				r#"<Thread name="{name}" {{Sequence}}>
-	<CreateActor name="Ann" kind="User"><PostText text="{text}"/></CreateActor>
+	<Actor kind="Person" {{DocMeta{{title:"Ann"}}}}><PostText text="{text}"/></Actor>
 	<Instance document="actors/echo.bsx"/>
 	<Instance document="actors/warrior.bsx"/>
 </Thread>"#
@@ -348,7 +367,7 @@ mod test {
 			("actors/warrior.bsx", WARRIOR),
 			(
 				"actors/echo.bsx",
-				r#"<CreateActor name="Echo" kind="Agent" {MockPostStreamer}/>"#,
+				r#"<Actor kind="Agent" {DocMeta{title:"Echo"}} {MockPostStreamer}/>"#,
 			),
 		])
 		.await;
@@ -400,7 +419,7 @@ mod test {
 		launched
 			.edit(
 				"actors/warrior.bsx",
-				r#"<CreateActor id="warrior" name="Bard" kind="Agent" {MockPostStreamer{script:[Text("I sing")]}}/>"#,
+				r#"<Actor kind="Agent" {DocMeta{title:"Bard"}} {MockPostStreamer{script:[Text("I sing")]}}/>"#,
 			)
 			.await;
 		launched
@@ -436,9 +455,9 @@ mod test {
 	async fn a_turn_lasts_until_its_tools_are_read() {
 		let warrior = |text: &str| {
 			format!(
-				r#"<CreateActor name="Warrior" kind="Agent" {{MockPostStreamer{{script:[Call{{tool:"look", arguments:"up"}}, Text("{text}")]}}}}>
+				r#"<Actor kind="Agent" {{DocMeta{{title:"Warrior"}}}} {{MockPostStreamer{{script:[Call{{tool:"look", arguments:"up"}}, Text("{text}")]}}}}>
 	<Router><Route path="look" {{ProbeTool}}/></Router>
-</CreateActor>"#
+</Actor>"#
 			)
 		};
 		let mut launched = Launched::new(&[
@@ -485,9 +504,12 @@ mod test {
 			),
 			(
 				"actors/echo.bsx",
-				r#"<CreateActor name="Echo" kind="Agent" {MockPostStreamer}/>"#,
+				r#"<Actor kind="Agent" {DocMeta{title:"Echo"}} {MockPostStreamer}/>"#,
 			),
-			("actors/ann.bsx", r#"<CreateActor name="Ann" kind="User"/>"#),
+			(
+				"actors/ann.bsx",
+				r#"<Actor kind="Person" {DocMeta{title:"Ann"}}/>"#,
+			),
 		])
 		.await;
 		let ended = launched.run("cave");
@@ -537,6 +559,24 @@ mod test {
 			.xpect_eq(vec!["Warrior".to_string()]);
 	}
 
+	/// Naming an agent's document runs nothing, nor does an instance of it
+	/// outside a thread, which is that document and nobody's turn.
+	#[beet_core::test]
+	async fn an_agent_outside_a_thread_takes_no_turn() {
+		let mut launched = Launched::new(&[
+			(
+				"main.bsx",
+				r#"<main><Instance document="actors/warrior.bsx"/><Thread name="cave" {Sequence}><Participant role="System"><PostText text="by actors/warrior.bsx"/></Participant></Thread></main>"#,
+			),
+			("actors/warrior.bsx", WARRIOR),
+		])
+		.await;
+		let world = launched.app.world_mut();
+		world.query_once::<&ActorInstance>().len().xpect_eq(0);
+		world.query_once::<&Actor>().len().xpect_eq(1);
+		launched.actors("cave").xpect_eq(vec!["System".to_string()]);
+	}
+
 	/// A document declaring `[Post]` is a seed beneath the actor it is
 	/// instanced under, its text its Markdown as written.
 	#[beet_core::test]
@@ -545,11 +585,11 @@ mod test {
 			(
 				"main.bsx",
 				r#"<Thread name="cave" {Sequence}>
-	<CreateActor name="System" kind="System">
+	<Participant role="System">
 		<PostText text="be brief"/>
 		<Instance document="seeds/procedure.md"/>
 		<PostText text="be kind"/>
-	</CreateActor>
+	</Participant>
 </Thread>"#,
 			),
 			(

@@ -358,6 +358,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::DocMeta;
 	use std::sync::Arc;
 
 	const ANN: ActorId = actor_id!("ann");
@@ -389,8 +390,8 @@ mod test {
 				Thread::default(),
 				MountThreadStore::new(fwd_path!("threads")),
 				children![
-					ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
-					ThreadActor::new("Bob", ThreadActorKind::User).unwrap(),
+					(Actor::PERSON, DocMeta::titled("Ann")),
+					(Actor::PERSON, DocMeta::titled("Bob")),
 				],
 			))
 			.id();
@@ -706,9 +707,10 @@ mod test {
 		// with no store
 		let storeless = app
 			.world_mut()
-			.spawn((Thread::default(), children![
-				ThreadActor::new("Ann", ThreadActorKind::User).unwrap()
-			]))
+			.spawn((Thread::default(), children![(
+				Actor::PERSON,
+				DocMeta::titled("Ann")
+			)]))
 			.id();
 		app.update();
 		let said = say(&mut app, storeless, ANN, "helo");
@@ -782,10 +784,10 @@ mod test {
 				Thread::default(),
 				MountThreadStore::new(fwd_path!("threads")),
 				children![
-					ThreadActor::new("Ann", ThreadActorKind::User).unwrap(),
+					(Actor::PERSON, DocMeta::titled("Ann")),
 					(
-						ThreadActor::new("Coach", ThreadActorKind::Agent)
-							.unwrap(),
+						Actor::AGENT,
+						DocMeta::titled("Coach"),
 						MockPostStreamer::default()
 					),
 				],

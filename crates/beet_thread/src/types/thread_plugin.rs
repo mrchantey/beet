@@ -4,6 +4,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
+use beet_ui::prelude::*;
 
 #[cfg(feature = "action")]
 use crate::realtime::*;
@@ -141,6 +142,10 @@ impl Plugin for ThreadPlugin {
 			// ── Table types ───────────────────────────────────────────────
 			.register_type::<Thread>()
 			.register_type::<Participants>()
+			// ── Who a scene writes ────────────────────────────────────────
+			.register_type::<Actor>()
+			.register_type::<DocMeta>()
+			.register_type::<Participant>()
 			.register_type::<ThreadActor>()
 			.register_type::<ThreadActorKind>()
 			.register_type::<Post>()
@@ -190,8 +195,6 @@ impl Plugin for ThreadPlugin {
 			.register_type::<KeepBlobs>()
 			// the media type an agent reads documents as
 			.register_type::<ReadDocuments>()
-			// ── Markup templates ──────────────────────────────────────────
-			.install_types::<CreateActor>()
 			.add_observer(reapply_string_enum_options)
 			// _
 			;

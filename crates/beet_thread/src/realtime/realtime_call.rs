@@ -1515,8 +1515,8 @@ mod test {
 	/// A tool answering once its writer's gate is released, ie slow work.
 	const SLOW: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"slow"})}>
-	<CreateActor name="Asker" kind="User"/>
-	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Hold("checked")]}}/>
+	<Actor kind="Person" {DocMeta{title:"Asker"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Writer"}} {MockPostStreamer{script:[Hold("checked")]}}/>
 </Thread>
 "#;
 
@@ -1524,9 +1524,9 @@ mod test {
 	/// once its gate is released.
 	const WORKER: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"work"})}>
-	<CreateActor name="Asker" kind="User"/>
-	<CreateActor name="Researcher" kind="Agent" {MockPostStreamer{script:[Text("found it")]}}/>
-	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Hold("all done")]}}/>
+	<Actor kind="Person" {DocMeta{title:"Asker"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Researcher"}} {MockPostStreamer{script:[Text("found it")]}}/>
+	<Actor kind="Agent" {DocMeta{title:"Writer"}} {MockPostStreamer{script:[Hold("all done")]}}/>
 </Thread>
 "#;
 

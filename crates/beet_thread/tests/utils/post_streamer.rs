@@ -12,10 +12,10 @@ pub async fn basic_text_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(ThreadActor::user(), children![PostText::new(
+		(Actor::PERSON, children![PostText::new(
 			"complete the sequence: one, two, three, ____"
 		)]),
-		(ThreadActor::agent(), streamer),
+		(Actor::AGENT, streamer),
 	])
 	.await
 	.into_iter()
@@ -30,10 +30,10 @@ pub async fn streaming_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
 	oneshot(children![
-		(ThreadActor::user(), children![PostText::new(
+		(Actor::PERSON, children![PostText::new(
 			"Count from 1 to 5."
 		)]),
-		(ThreadActor::agent(), streamer),
+		(Actor::AGENT, streamer),
 	])
 	.await
 	.into_iter()
@@ -47,13 +47,13 @@ pub async fn streaming_response(
 /// Use a system prompt and verify the response follows it.
 pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 	oneshot(children![
-		(ThreadActor::system(), children![PostText::new(
+		(Participant::SYSTEM, children![PostText::new(
 			"You are a pirate. Always respond in pirate speak, beginning with 'ahoy'."
 		)]),
-		(ThreadActor::user(), children![PostText::new(
+		(Actor::PERSON, children![PostText::new(
 			"Say hello in exactly 5 words."
 		)]),
-		(ThreadActor::agent(), streamer),
+		(Actor::AGENT, streamer),
 	])
 	.await
 	.into_iter()
@@ -83,13 +83,10 @@ pub async fn tool_calling(streamer: impl Component + PostStreamer + Clone) {
 	.into();
 
 	let (name, args) = oneshot(children![
-		(ThreadActor::user(), children![PostText::new(
+		(Actor::PERSON, children![PostText::new(
 			"What's the weather like in San Francisco?"
 		)]),
-		(ThreadActor::agent(), streamer, children![(
-			Router,
-			children![tool]
-		)]),
+		(Actor::AGENT, streamer, children![(Router, children![tool])]),
 	])
 	.await
 	.into_iter()
@@ -154,10 +151,10 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 
 	// Step 1: ask the agent to generate a blue image
 	let posts = oneshot(children![
-		(ThreadActor::user(), children![PostText::new(
+		(Actor::PERSON, children![PostText::new(
 			"Create a solid blue 1x1 pixel image. Return only the image."
 		)]),
-		(ThreadActor::agent(), streamer.clone()),
+		(Actor::AGENT, streamer.clone()),
 	])
 	.await;
 
@@ -428,15 +425,13 @@ impl JoinedThread {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
-		let (person, agent) = (ThreadActor::user(), ThreadActor::agent());
-		let (person_id, agent_id) = (person.id().clone(), agent.id().clone());
 		let window = app
 			.world_mut()
 			.spawn((
 				Thread::default(),
 				Sequence::new(),
 				BypassErrors(ChildError::NO_ACTION),
-				children![person, (agent, streamer, tools)],
+				children![Actor::PERSON, (Actor::AGENT, streamer, tools)],
 			))
 			.id();
 		app.world_mut()
@@ -455,8 +450,8 @@ impl JoinedThread {
 			app,
 			window,
 			thread,
-			person: person_id,
-			agent: agent_id,
+			person: ActorId::USER,
+			agent: ActorId::AGENT,
 		}
 	}
 

@@ -291,16 +291,16 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread {Sequence}>
-	<CreateActor name="User" kind="User"><PostText text="go"/></CreateActor>
-	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Call{tool:"write-text", arguments:{path:"a.txt", text:"hi"}}]}}>
+	<Actor kind="Person"><PostText text="go"/></Actor>
+	<Actor kind="Agent" {DocMeta{title:"Writer"}} {MockPostStreamer{script:[Call{tool:"write-text", arguments:{path:"a.txt", text:"hi"}}]}}>
 		<Router><StoreToolset/></Router>
-	</CreateActor>
-	<CreateActor name="Reader" kind="Agent" {MockPostStreamer{script:[
+	</Actor>
+	<Actor kind="Agent" {DocMeta{title:"Reader"}} {MockPostStreamer{script:[
 		Call{tool:"write-text", arguments:{path:"b.txt", text:"h"}},
 		Call{tool:"read-blob", arguments:{path:"a.txt"}},
 	]}}>
 		<Router><StoreToolset read_only=true/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>
 "#;
 		let store = BlobStore::temp();
@@ -385,8 +385,8 @@ mod test {
 		let source = r#"
 <Router>
 	<Thread {Sequence}>
-		<CreateActor name="User" kind="User"><PostText text="go"/></CreateActor>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}><StoreToolset/></CreateActor>
+		<Actor kind="Person"><PostText text="go"/></Actor>
+		<Actor kind="Agent" {MockPostStreamer}><StoreToolset/></Actor>
 	</Thread>
 </Router>
 "#;

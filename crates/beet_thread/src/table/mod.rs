@@ -11,14 +11,15 @@
 //!
 //! - **Thread.** A conversation: a folder of documents, its posts in the
 //!   order they were made ([`Thread`], its folder named by its [`ThreadId`]).
-//! - **ThreadActor.** A participant, a person, an agent or the system, all on equal
+//! - **Actor.** A participant, a person, an agent or the system, all on equal
 //!   footing ([`ThreadActor`], its [`ThreadActorKind`]). People and agents post, take
 //!   turns, are interrupted, join and answer choices the same way, so actor
 //!   is the word for almost everything here; person or agent names only
 //!   what is truly one's alone, ie a person's typing and voice, an agent's
 //!   model and its tool calls. An actor is a document; it is an entity only
 //!   as behavior, the action that takes its turn, written in place or an
-//!   instance of a document of its own (`ActorInstance`).
+//!   instance of a document of its own (`ActorInstance`), and one a scene
+//!   writes is an [`Actor`] or a [`Participant`] until its thread is entered.
 //! - **Participant.** An actor listed on a thread's own document with the
 //!   part it plays to a model ([`Participants`]): written as it is added or
 //!   first speaks, so a window knows the cast without reading the posts.
@@ -65,7 +66,7 @@
 //! | document | holds |
 //! | --- | --- |
 //! | `<thread>/index` | the [`Thread`], its name the title, and its [`Participants`] |
-//! | `<thread>/actors/<actor>` | an [`ThreadActor`], its name the title |
+//! | `<thread>/actors/<actor>` | a [`ThreadActor`], its name the title |
 //! | `<thread>/posts/<post>` | a [`Post`], its content, its author and, where a model wrote it, its [`ResponseMeta`] |
 //!
 //! Every document names who it is by and what it is called in the
@@ -622,8 +623,8 @@
 //! - a `JsonTableStore` rewrites its partition on each write, and a browser's
 //!   local storage holds about 5 MB in all.
 mod actor;
-mod create_actor;
-pub use create_actor::*;
+mod authored_actor;
+pub use authored_actor::*;
 mod record_id;
 pub use record_id::*;
 mod load_thread;

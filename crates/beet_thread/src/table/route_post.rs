@@ -11,9 +11,9 @@ use beet_net::prelude::*;
 /// ```bsx
 /// <Route path="coach/:claim" {ThreadRoute{source:Document("templates/CoachThread.bsx")}}/>
 /// <!-- CoachThread.bsx -->
-/// <CreateActor name="System" kind="System">
+/// <Participant role="System">
 ///     <RoutePost path="eval/rows?table=claims&key={claim}"/>
-/// </CreateActor>
+/// </Participant>
 /// ```
 ///
 /// The route is called by the entry creating the thread and by nothing else,
@@ -97,8 +97,8 @@ mod test {
 				format!(
 					r#"
 <Thread {{(Sequence, MountThreadStore{{path:"threads"}})}}>
-	<CreateActor name="System" kind="System"><RoutePost path="{path}"/></CreateActor>
-	<CreateActor name="Agent" kind="Agent" {{MockPostStreamer{{custom_response:"ok"}}}}/>
+	<Participant role="System"><RoutePost path="{path}"/></Participant>
+	<Actor kind="Agent" {{MockPostStreamer{{custom_response:"ok"}}}}/>
 </Thread>
 "#
 				),

@@ -8,9 +8,9 @@ use beet_router::prelude::*;
 /// each file a post holds answered with its bytes.
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {ModelStreamer{provider:OpenAi}}>
 /// 	<Router><ReadPosts/></Router>
-/// </CreateActor>
+/// </Actor>
 /// ```
 ///
 /// What it reads is decided by where it sits, never by a flag an author
@@ -185,10 +185,10 @@ mod test {
 
 	/// A conversation whose coach reads posts, keeping `keep` files.
 	const READER: &str = r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {MockPostStreamer}>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Coach"}} {MockPostStreamer}>
 		<Router><ReadPosts/></Router>
-	</CreateActor>
+	</Actor>
 </Thread>"#;
 
 	/// The text of `router`'s answer to reading from `from`.

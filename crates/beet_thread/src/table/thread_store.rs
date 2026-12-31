@@ -2223,7 +2223,7 @@ pub(crate) mod thread_store_test {
 				TableStore::new(faulty.clone()),
 				Thread::default(),
 				MountThreadStore::new(fwd_path!("threads")),
-				children![ThreadActor::user()],
+				children![Actor::PERSON],
 			))
 			.id();
 		app.world_mut()

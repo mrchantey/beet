@@ -14,15 +14,15 @@ use std::sync::Arc;
 /// compaction").
 ///
 /// ```bsx
-/// <CreateActor name="Coach" kind="Agent" {(ModelStreamer{provider:OpenAi, size:Large}, Compact{template:Document("templates/Compactor.bsx")})}/>
+/// <Actor kind="Agent" {DocMeta{title:"Coach"}} {(ModelStreamer{provider:OpenAi, size:Large}, Compact{template:Document("templates/Compactor.bsx")})}/>
 /// <!-- templates/Compactor.bsx -->
 /// <RepeatWhileFunctionCallOutput>
 /// 	<Thread {Sequence}>
 /// 		<CompactInstructions/>
-/// 		<CreateActor name="Reader" kind="User"/>
-/// 		<CreateActor name="Compactor" kind="Agent" {ModelStreamer{provider:Gemini, size:Small}}>
+/// 		<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+/// 		<Actor kind="Agent" {DocMeta{title:"Compactor"}} {ModelStreamer{provider:Gemini, size:Small}}>
 /// 			<Router><ReadPosts/></Router>
-/// 		</CreateActor>
+/// 		</Actor>
 /// 	</Thread>
 /// </RepeatWhileFunctionCallOutput>
 /// ```
@@ -764,8 +764,8 @@ pub(crate) mod test {
 	pub(crate) const ECHO: &str = r#"
 <Thread {Sequence}>
 	<CompactInstructions/>
-	<CreateActor name="Reader" kind="User"/>
-	<CreateActor name="Compactor" kind="Agent" {MockPostStreamer}/>
+	<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Compactor"}} {MockPostStreamer}/>
 </Thread>
 "#;
 
@@ -774,24 +774,24 @@ pub(crate) mod test {
 	pub(crate) const FIXED: &str = r#"
 <Thread {Sequence}>
 	<CompactInstructions/>
-	<CreateActor name="Reader" kind="User"/>
-	<CreateActor name="Compactor" kind="Agent" {MockPostStreamer{custom_response:"FIXED-SUMMARY"}}/>
+	<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Compactor"}} {MockPostStreamer{custom_response:"FIXED-SUMMARY"}}/>
 </Thread>
 "#;
 
 	/// A compactor whose model fails.
 	pub(crate) const FAILING: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Reader" kind="User"/>
-	<CreateActor name="Compactor" kind="Agent" {Bail}/>
+	<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Compactor"}} {Bail}/>
 </Thread>
 "#;
 
 	/// A compactor held until its gate is released.
 	pub(crate) const HELD: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Reader" kind="User"/>
-	<CreateActor name="Compactor" kind="Agent" {MockPostStreamer{script:[Hold("HELD-SUMMARY")]}}/>
+	<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Compactor"}} {MockPostStreamer{script:[Hold("HELD-SUMMARY")]}}/>
 </Thread>
 "#;
 
@@ -799,8 +799,8 @@ pub(crate) mod test {
 	/// every original it was told of, with what now stands in its place.
 	pub(crate) const SCRUB: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="Reader" kind="User"/>
-	<CreateActor name="Compactor" kind="Agent" {Scrub}/>
+	<Actor kind="Person" {DocMeta{title:"Reader"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Compactor"}} {Scrub}/>
 </Thread>
 "#;
 
@@ -904,9 +904,9 @@ pub(crate) mod test {
 		fn scene(compact: &str) -> String {
 			format!(
 				r#"<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-	<CreateActor name="System" kind="System"><PostText text="SEED-RULE"/></CreateActor>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {{(MockPostStreamer{{custom_response:"ok"}}, {compact})}}/>
+	<Participant role="System"><PostText text="SEED-RULE"/></Participant>
+	<Actor kind="Person" {{DocMeta{{title:"Ann"}}}}/>
+	<Actor kind="Agent" {{DocMeta{{title:"Coach"}}}} {{(MockPostStreamer{{custom_response:"ok"}}, {compact})}}/>
 </Thread>"#
 			)
 		}
@@ -1650,9 +1650,9 @@ pub(crate) mod test {
 	async fn two_agents_compact_apart() {
 		let mentor = actor_id!("mentor");
 		let mut chat = Chat::of(r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Fixed.bsx"), threshold:200, keep:60})}/>
-	<CreateActor name="Mentor" kind="Agent" {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Echo.bsx"), threshold:100000})}/>
+	<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+	<Actor kind="Agent" {DocMeta{title:"Coach"}} {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Fixed.bsx"), threshold:200, keep:60})}/>
+	<Actor kind="Agent" {DocMeta{title:"Mentor"}} {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Echo.bsx"), threshold:100000})}/>
 </Thread>"#)
 		.await;
 		chat.said(posts(0..12));
@@ -1680,9 +1680,9 @@ pub(crate) mod test {
 	fn scene(template: &str) -> String {
 		format!(
 			r#"<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-	<CreateActor name="System" kind="System"><PostText text="SEED-RULE"/></CreateActor>
-	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {{(MockPostStreamer{{custom_response:"ok"}}, Compact{{template:Document("{template}"), threshold:200, keep:60}})}}/>
+	<Participant role="System"><PostText text="SEED-RULE"/></Participant>
+	<Actor kind="Person" {{DocMeta{{title:"Ann"}}}}/>
+	<Actor kind="Agent" {{DocMeta{{title:"Coach"}}}} {{(MockPostStreamer{{custom_response:"ok"}}, Compact{{template:Document("{template}"), threshold:200, keep:60}})}}/>
 </Thread>"#
 		)
 	}

@@ -44,7 +44,7 @@ pub struct InterruptOnPost;
 /// in, so one made while another actor works passes it the moment it comes
 /// round. Whose words it waits for is where it is put:
 ///
-/// - on a User actor, `<CreateActor name=".." kind="User" {UserInput}/>`,
+/// - on a User actor, `<Actor kind="Person" {DocMeta{title:".."}} {UserInput}/>`,
 ///   that actor's: it passes once the last word
 ///   ([`ThreadRecords::last_word`]) is theirs and no longer in progress, ie
 ///   an utterance transcribed whole;
@@ -499,16 +499,15 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
+	use beet_ui::prelude::DocMeta;
 
 	/// A person, posting `seed` first if given, taking turns when `typing`.
 	fn person(seed: Option<&str>, typing: bool) -> impl Bundle {
 		let seed = seed.map(String::from);
 		(
-			ThreadActor::new_with_id(
-				actor_id!("actor-1"),
-				"Person",
-				ThreadActorKind::User,
-			),
+			Actor::PERSON,
+			DocMeta::titled("Person"),
+			ActorRef(actor_id!("actor-1")),
 			OnSpawn::new(move |entity| {
 				if typing {
 					entity.insert(UserInput);
@@ -527,11 +526,8 @@ mod test {
 		script: impl IntoIterator<Item = MockTurn>,
 	) -> impl Bundle {
 		(
-			ThreadActor::new_with_id(
-				ActorId::parse(id).unwrap(),
-				"Agent",
-				ThreadActorKind::Agent,
-			),
+			Actor::AGENT,
+			ActorRef(ActorId::parse(id).unwrap()),
 			MockPostStreamer::with_script(script).with_gate(gate.clone()),
 		)
 	}
@@ -1071,9 +1067,9 @@ mod test {
 <Thread {Sequence}>
 	<Fallback>
 		<LastWord actor="agent"/>
-		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+		<Actor kind="Agent" {MockPostStreamer}/>
 	</Fallback>
-	<CreateActor name="Person" kind="User" {UserInput}><PostText text="hi"/></CreateActor>
+	<Actor kind="Person" {DocMeta{title:"Person"}} {UserInput}><PostText text="hi"/></Actor>
 </Thread>
 "#;
 
