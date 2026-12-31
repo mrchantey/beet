@@ -46,6 +46,8 @@ impl CliArgs {
 				}
 			} else if let Some(entry) = RequestParams::parse_cli_token(&token) {
 				params.push(entry.key, entry.input);
+			} else if token == "/" {
+				// the root route, as `--help` lists it, is no segment
 			} else if token.starts_with('/') || token.contains("://") {
 				// an absolute path (`beet load /abs/x.json`) or a url
 				// (`pretty_curl https://example.com`) is one value, never a
@@ -217,6 +219,16 @@ mod tests {
 			"path3".into(),
 		]);
 		tokens("path1 --key path2").xpect_eq(vec!["--key".to_string()]);
+	}
+
+	/// The root route may be written as it is listed, where a longer rooted
+	/// path is a file's.
+	#[crate::test]
+	fn the_root_is_no_segment() {
+		CliArgs::parse("/ --stage=dev").path.xpect_empty();
+		CliArgs::parse("load /abs/x.json")
+			.path
+			.xpect_eq(vec!["load".to_string(), "/abs/x.json".into()]);
 	}
 
 	/// Inner JSON quotes survive a shell-resolved argv verbatim.

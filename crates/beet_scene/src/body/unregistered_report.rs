@@ -27,15 +27,7 @@ impl UnregisteredReport {
 		name: &str,
 		position: &SourcePosition,
 	) {
-		let meant = registry
-			.iter()
-			.filter(|registration| NameKind::of(registration).is_some())
-			.map(|registration| {
-				registration.type_info().type_path_table().short_path()
-			})
-			.xmap(|known| str_ext::closest(name, known))
-			.map(|known| format!(", did you mean `{known}`?"))
-			.unwrap_or_default();
+		let meant = Self::meant(registry, name);
 		let message = format!(
 			"{position}: this runtime has no `{name}`, so it does nothing here{meant}"
 		);
@@ -47,6 +39,21 @@ impl UnregisteredReport {
 			warn!("{message}");
 			reported.push(message);
 		}
+	}
+
+	/// What follows the refusal of `name`: the name `registry` knows that it
+	/// most likely misspells, ie `` , did you mean `Route`? ``, empty where
+	/// none is close.
+	pub fn meant(registry: &TypeRegistry, name: &str) -> String {
+		registry
+			.iter()
+			.filter(|registration| NameKind::of(registration).is_some())
+			.map(|registration| {
+				registration.type_info().type_path_table().short_path()
+			})
+			.xmap(|known| str_ext::closest(name, known))
+			.map(|known| format!(", did you mean `{known}`?"))
+			.unwrap_or_default()
 	}
 
 	/// Each warning given, in order.

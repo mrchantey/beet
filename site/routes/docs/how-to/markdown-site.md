@@ -19,6 +19,8 @@ field-notes/
   routes/birds.md
 ```
 
+If the folder is in a git repository, first add `.beet/` to its `.gitignore`. Beet makes that folder beside yours, and it holds what your files compile into.
+
 ## Write the pages
 
 Every file under `routes` is a page, at the path its name gives it, and `index.md` is its folder's own. The first is `routes/index.md`:
@@ -104,4 +106,3 @@ beet birds
 - If a page needs more than markdown, name it `.bsx` instead. [Scenes](/docs/scenes) explains what one can hold.
 - If part of the site needs its own layout, a blog or more styling, [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a larger site made the same way, and does each.
 - If a project's open work should show as a board, see [How to keep your work on a board](/docs/how-to/work-board).
-- If the folder is kept in git, add `.beet/` to its `.gitignore`. It holds what `beet` compiles your files into.
