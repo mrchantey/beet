@@ -7,7 +7,7 @@ use crate::prelude::*;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IssueFault {
 	/// Its document failed to compile, ie its frontmatter names an unknown
-	/// field, so nothing it declares is known.
+	/// field, so what is read of it is its last version that did, or nothing.
 	#[error("does not compile: {reason}")]
 	NotCompiled {
 		/// What refused it.

@@ -102,7 +102,8 @@ pub enum DiagnosticKind {
 	/// schema as the patches left it
 	/// ([`CompileWarning::FailingInstance`](beet_core::prelude::CompileWarning::FailingInstance)).
 	FailingInstance,
-	/// A document that failed to compile, its page showing the refusal
+	/// A document that failed to compile, its page showing its last version that
+	/// did and why it is out of date, or the refusal alone
 	/// ([`CompileWarning::FailedDocument`](beet_core::prelude::CompileWarning::FailedDocument)).
 	FailedDocument,
 	/// The count of patches the branch keeps
