@@ -5,47 +5,182 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// A secondary index a row type declares ([`TableStoreRow::indexes`]): a
-/// name, and the ordered fields it sorts rows by, each a dotted path into the
-/// row. Rows tied on every field order by key.
+/// name, and the ordered fields it sorts rows by, each a path into the row.
+/// Rows tied on every field order by key.
+///
+/// A path is read a segment at a time and never split, so a component of a
+/// document's row is one segment however many dots its [`DefId`] holds, and a
+/// list is entered by position.
 ///
 /// An indexed field holds a scalar: null (or missing), a bool, a number or a
-/// string. A list, map or byte string there is refused on write, since no
-/// backend orders them alike.
+/// string. Every backend refuses a write whose row holds a list, map or byte
+/// string there, since no two order them alike, and one whose row can hold
+/// nothing at the path ([`Row::get_path`]). A missing field is null, since a
+/// row says neither that a field is misspelled nor that its component is one
+/// this row does without: [`check`](Self::check) asks the schema.
 ///
 /// ```
+/// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// let by_author = TableIndex::new("by_author", ["author", "created"]);
+/// // the first tag of a document's `Post`
+/// let by_tag = TableIndex::over("by_tag", &def_id!("com.example.chat#post"), [
+/// 	FieldPath::parse("tags.[0]"),
+/// ]);
+/// by_tag.fields[0].len().xpect_eq(3);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TableIndex {
 	/// The index's name within its table, `[a-z][a-z0-9_]*`.
 	pub name: SmolStr,
 	/// The fields it orders by, outermost first.
-	pub fields: Vec<SmolStr>,
+	pub fields: Vec<FieldPath>,
 }
 
 impl TableIndex {
-	/// The index `name` over `fields`.
-	pub fn new(
+	/// The index `name` over `fields`, a string one field of the row.
+	pub fn new<M, P: IntoFieldPath<M>>(
 		name: impl Into<SmolStr>,
-		fields: impl IntoIterator<Item = impl Into<SmolStr>>,
+		fields: impl IntoIterator<Item = P>,
 	) -> Self {
 		Self {
 			name: name.into(),
-			fields: fields.into_iter().map(Into::into).collect(),
+			fields: fields
+				.into_iter()
+				.map(IntoFieldPath::into_field_path)
+				.collect(),
 		}
 	}
 
+	/// The index `name` over `fields` of `component`, in a table whose rows
+	/// are documents. A document without the component indexes as null, and a
+	/// component written as one scalar is the empty path of itself.
+	pub fn over<M, P: IntoFieldPath<M>>(
+		name: impl Into<SmolStr>,
+		component: &DefId,
+		fields: impl IntoIterator<Item = P>,
+	) -> Self {
+		let component = FieldSegment::key(component.as_str());
+		Self::new(
+			name,
+			fields.into_iter().map(|field| {
+				core::iter::once(component.clone())
+					.chain(field.into_field_path().into_inner())
+					.collect::<Vec<_>>()
+					.xmap(FieldPath::from)
+			}),
+		)
+	}
+
+	/// Refuse an index no backend can keep: a name that is not
+	/// `[a-z][a-z0-9_]*`, no field, or a path that is empty, begins with a
+	/// position or holds a name no SQL query may take.
+	pub fn validate(&self) -> Result {
+		if !TableSpec::is_snake(&self.name) {
+			bevybail!(
+				"invalid index name `{}`: expected [a-z][a-z0-9_]*",
+				self.name
+			);
+		}
+		if self.fields.is_empty() {
+			bevybail!("index `{}` names no field", self.name);
+		}
+		for field in &self.fields {
+			let is_valid =
+				matches!(field.first(), Some(FieldSegment::ObjectKey(_)))
+					&& field.iter().all(|segment| match segment {
+						FieldSegment::ObjectKey(key) => {
+							!key.is_empty()
+								&& !key.contains(['"', '\'', '\\'])
+								&& !key.chars().any(char::is_control)
+						}
+						FieldSegment::ArrayIndex(_) => true,
+					});
+			if !is_valid {
+				bevybail!(
+					"index `{}` has the invalid field `{field}`",
+					self.name
+				);
+			}
+		}
+		OK
+	}
+
+	/// Refuse a path that rows of `schema` have no scalar at, which a row
+	/// cannot tell from a field left out: a misspelled field, a component
+	/// `resolver` knows no type of, or a whole list or struct. For a table of
+	/// documents the schema is a [`MapSchema::Keyed`], each component by its
+	/// [`DefId`].
+	///
+	/// A payload of an enum is refused too: its other variants are strings,
+	/// which every write of one would be refused for. So is a document's
+	/// float, an object in atproto's data model, which has none.
+	pub fn check(
+		&self,
+		schema: &ValueSchema,
+		resolver: SchemaResolver,
+	) -> Result {
+		self.validate()?;
+		let is_document = matches!(schema, ValueSchema::Map(MapSchema::Keyed));
+		for field in &self.fields {
+			let refuse = |reason: &dyn core::fmt::Display| {
+				bevyhow!("index `{}` field `{field}`: {reason}", self.name)
+			};
+			for depth in 1..=field.len() {
+				let held = schema
+					.get_field_schema_in(resolver, &field[..depth])
+					.map_err(|err| refuse(&err))?;
+				let is_last = depth == field.len();
+				match held.through_references(resolver) {
+					ValueSchema::Enum(held)
+						if !is_last
+							|| held
+								.variants
+								.iter()
+								.any(|variant| variant.payload.is_some()) =>
+					{
+						return Err(refuse(
+							&"an enum with a payload is not indexed",
+						));
+					}
+					ValueSchema::F64(_) if is_last && is_document => {
+						return Err(refuse(&"a document's float is an object"));
+					}
+					ValueSchema::Struct(_)
+					| ValueSchema::Tuple(_)
+					| ValueSchema::List(_)
+					| ValueSchema::Map(_)
+					| ValueSchema::Bytes(_)
+						if is_last =>
+					{
+						return Err(refuse(&"it holds no scalar"));
+					}
+					_ => {}
+				}
+			}
+		}
+		OK
+	}
+
 	/// The values of this index's fields in `row`, a missing field null.
+	///
+	/// ## Errors
+	/// Errors where the index is [invalid](Self::validate), or the row holds
+	/// no scalar at a field.
 	pub fn values(&self, row: &Row) -> Result<Vec<Value>> {
+		self.validate()?;
 		self.fields
 			.iter()
 			.map(|field| {
-				let value = row.field(field).cloned().unwrap_or(Value::Null);
-				IndexKey::check_scalar(&value).map_err(|err| {
-					bevyhow!("index `{}` field `{field}`: {err}", self.name)
-				})?;
-				value.xok()
+				row.get_path(field)
+					.and_then(|value| {
+						let value = value.cloned().unwrap_or(Value::Null);
+						IndexKey::check_scalar(&value)?;
+						value.xok()
+					})
+					.map_err(|err| {
+						bevyhow!("index `{}` field `{field}`: {err}", self.name)
+					})
 			})
 			.collect()
 	}
@@ -429,6 +564,7 @@ impl IndexKey {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bevy::reflect::TypeRegistry;
 
 	#[beet_core::test]
 	fn encoding_orders_values() {
@@ -479,6 +615,91 @@ mod test {
 		(prefix < led).xpect_true();
 		(led < prefix.successor_of_prefix()).xpect_true();
 		(prefix.successor_of_prefix() < next).xpect_true();
+	}
+
+	#[derive(Reflect)]
+	#[allow(dead_code)]
+	struct Sowing {
+		crop: String,
+		field: Option<Field>,
+		hands: Vec<SmolStr>,
+		season: Season,
+		weather: Weather,
+		acres: f64,
+	}
+
+	#[derive(Reflect)]
+	#[allow(dead_code)]
+	struct Field {
+		name: String,
+	}
+
+	#[derive(Reflect)]
+	#[allow(dead_code)]
+	enum Season {
+		Spring,
+		Autumn,
+	}
+
+	#[derive(Reflect)]
+	#[allow(dead_code)]
+	enum Weather {
+		Dry,
+		Rain { depth: u64 },
+	}
+
+	/// A path is checked against the schema of the component it reads, so a
+	/// misspelled one is refused before any row is written.
+	#[beet_core::test]
+	fn checks_paths_against_components() {
+		let mut types = TypeRegistry::default();
+		types.register::<Sowing>();
+		types.register::<Field>();
+		types.register::<Season>();
+		types.register::<Weather>();
+		let check = |component: &DefId, path: &str| {
+			TableIndex::over("sowing", component, [FieldPath::parse(path)])
+				.check(
+					&ValueSchema::Map(MapSchema::Keyed),
+					SchemaResolver::default().with_types(&types),
+				)
+		};
+		let sowing = DefId::of::<Sowing>();
+		for path in ["crop", "field.name", "hands.[0]", "season"] {
+			check(&sowing, path).unwrap();
+		}
+		let refused =
+			|path: &str| check(&sowing, path).unwrap_err().to_string();
+		refused("corp").xpect_contains("no field `corp`");
+		refused("field.nmae").xpect_contains("no field `nmae`");
+		refused("crop.name").xpect_contains("cannot resolve segment `name`");
+		refused("hands.first").xpect_contains("cannot resolve segment");
+		for path in ["hands", "field", ""] {
+			refused(path).xpect_contains("holds no scalar");
+		}
+		for path in ["weather", "weather.Rain.depth"] {
+			refused(path).xpect_contains("enum with a payload");
+		}
+		refused("acres").xpect_contains("float is an object");
+		// a component no type is registered for
+		check(&def_id!("com.example.farm#harvest"), "crop")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("com.example.farm#harvest");
+	}
+
+	/// A row's own type is a schema too.
+	#[beet_core::test]
+	fn checks_paths_against_a_row() {
+		let schema = ValueSchema::of::<Sowing>();
+		let check = |field: &str| {
+			TableIndex::new("sowing", [field]).check(&schema, default())
+		};
+		check("crop").unwrap();
+		check("acres").unwrap();
+		check("corp").unwrap_err();
+		// a string is one field, never split
+		check("field.name").unwrap_err();
 	}
 
 	#[beet_core::test]

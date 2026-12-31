@@ -68,7 +68,7 @@ pub struct SqlTable {
 impl SqlTable {
 	/// Validate `spec`'s names so none reaches the SQL text unchecked: a
 	/// table is snake case (`[a-z][a-z0-9_]*`) or an NSID, never `blobs`; an
-	/// index is snake case, a field dotted segments free of quotes.
+	/// index is as [`TableIndex::validate`] has it.
 	pub fn new(spec: &TableSpec) -> Result<Self> {
 		let name = spec.name.clone();
 		spec.check_name()?;
@@ -79,17 +79,12 @@ impl SqlTable {
 			.indexes
 			.iter()
 			.map(|index| {
-				if !TableSpec::is_snake(&index.name) {
-					bevybail!(
-						"invalid index name `{}`: expected [a-z][a-z0-9_]*",
-						index.name
-					);
-				}
+				index.validate()?;
 				let exprs = index
 					.fields
 					.iter()
 					.map(|field| Self::field_expr(field))
-					.collect::<Result<Vec<_>>>()?;
+					.collect::<Vec<_>>();
 				Ok((
 					index.clone(),
 					format!("\"{name}__{}\"", index.name),
@@ -105,21 +100,17 @@ impl SqlTable {
 		.xok()
 	}
 
-	/// The `json_extract` of a dotted field path, each segment quoted.
-	fn field_expr(field: &str) -> Result<String> {
+	/// The `json_extract` of a [validated](TableIndex::validate) path, each
+	/// name quoted.
+	fn field_expr(field: &FieldPath) -> String {
 		let path = field
-			.split('.')
-			.map(|segment| {
-				if segment.is_empty()
-					|| segment.contains(['"', '\'', '\\'])
-					|| segment.chars().any(char::is_control)
-				{
-					bevybail!("invalid index field `{field}`");
-				}
-				format!(".\"{segment}\"").xok()
+			.iter()
+			.map(|segment| match segment {
+				FieldSegment::ObjectKey(key) => format!(".\"{key}\""),
+				FieldSegment::ArrayIndex(index) => format!("[{index}]"),
 			})
-			.collect::<Result<String>>()?;
-		format!("json_extract(json, '${path}')").xok()
+			.collect::<String>();
+		format!("json_extract(json, '${path}')")
 	}
 
 	/// The tables `sql` holds a row in, sorted: every SQLite table named as
