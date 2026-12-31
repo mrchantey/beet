@@ -47,6 +47,8 @@ pub struct DocStore {
 	root: Arc<dyn DocProvider>,
 	/// Each folder with a store of its own, by its path from the root.
 	folders: Arc<BTreeMap<FwdPath, Arc<dyn DocProvider>>>,
+	/// The root's own path in its package, empty for the package's.
+	base: FwdPath,
 	caller: DocCaller,
 }
 
@@ -78,6 +80,7 @@ impl DocStore {
 		Self {
 			root: Arc::new(provider),
 			folders: default(),
+			base: default(),
 			caller: default(),
 		}
 	}
@@ -105,6 +108,44 @@ impl DocStore {
 	/// Each folder with a store of its own.
 	pub fn backed_folders(&self) -> impl Iterator<Item = &FwdPath> {
 		self.folders.keys()
+	}
+
+	/// The deepest folder with a store of its own that `path` is or is
+	/// beneath, and its documents alone, each by its path from there: for what
+	/// is kept in one folder wherever its package puts it, ie the threads of a
+	/// chat. Who may is still asked of a document's path in the package.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let store = DocStore::new(TableDocStore::temp())
+	/// 	.with_folder(fwd_path!("threads"), DocStore::new(TableDocStore::temp()));
+	/// let (folder, _) =
+	/// 	store.backed_folder(&fwd_path!("threads/coach")).unwrap();
+	/// folder.xpect_eq(fwd_path!("threads"));
+	/// store.backed_folder(&fwd_path!("notes")).xpect_none();
+	/// ```
+	pub fn backed_folder(&self, path: &FwdPath) -> Option<(FwdPath, Self)> {
+		let (folder, provider) = self
+			.folders
+			.iter()
+			.rev()
+			.find(|(folder, _)| path.strip_prefix(folder).is_some())?;
+		let within = self
+			.folders
+			.iter()
+			.filter(|(other, _)| *other != folder)
+			.filter_map(|(other, provider)| {
+				(other.strip_prefix(folder)?, provider.clone()).xsome()
+			})
+			.collect::<BTreeMap<_, _>>();
+		(folder.clone(), Self {
+			root: provider.clone(),
+			folders: Arc::new(within),
+			base: self.base.join(folder),
+			caller: self.caller.clone(),
+		})
+			.xsome()
 	}
 
 	/// Whether the documents beneath `folder` have `capability`.
@@ -438,7 +479,7 @@ impl DocStore {
 		DocRequest {
 			caller: &self.caller,
 			verb,
-			path,
+			path: &self.base.join(path),
 		}
 		.check()
 	}

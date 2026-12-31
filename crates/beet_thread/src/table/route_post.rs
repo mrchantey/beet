@@ -112,11 +112,12 @@ mod test {
 		.unwrap();
 		let linked = request_test::link(&mut app, &store).await;
 		let router = app.world_mut().spawn_template(body).unwrap().id();
-		app.world_mut().entity_mut(router).insert((
-			store.clone(),
-			linked,
-			JsonTableStore::over(store.clone()).unwrap(),
-		));
+		app.world_mut()
+			.entity_mut(router)
+			.insert((store.clone(), linked));
+		ThreadStore::declare(app.world_mut(), router, &store, [
+			"MountThreadStore{path:\"threads\"}",
+		]);
 		app.world_mut()
 			.spawn((route::new("notes", Notes::default()), ChildOf(router)))
 			.flush();
@@ -139,11 +140,7 @@ mod test {
 		let (mut app, router, store) =
 			url_space("notes?about={document}").await;
 		review(&mut app, router).await.0.xpect_eq(StatusCode::OK);
-		let records = ThreadStore::new(
-			JsonTableStore::over(store).unwrap(),
-			fwd_path!("threads"),
-		)
-		.unwrap();
+		let records = ThreadStore::declared_in(&store, fwd_path!("threads"));
 		let thread = records.threads().await.unwrap()[0].id();
 		records.posts(thread).await.unwrap()[0]
 			.to_string()

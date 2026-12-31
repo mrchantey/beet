@@ -10,6 +10,8 @@ use std::path::Path;
 /// one entry serves it to a terminal, over ssh and as a page:
 ///
 /// ```bsx
+/// <SqliteStore bx:ref="sessions" path="sessions.db"/>
+/// <DocFolder path="sessions" store=$entity:sessions partition="Child"/>
 /// <ServerIslands/>
 /// <Route path="answer" {AnswerReview}/>
 /// <Route path="sessions" {PrefabPage}>
@@ -549,10 +551,10 @@ mod test {
 			.query_filtered::<Entity, With<Router>>()
 			.single(app.world())
 			.unwrap();
-		app.world_mut().entity_mut(root).insert((
-			SweepDescendants::<StartRunning<Request>>::default(),
-			JsonTableStore::over(store).unwrap(),
-		));
+		app.world_mut()
+			.entity_mut(root)
+			.insert(SweepDescendants::<StartRunning<Request>>::default());
+		keep_sessions(app.world_mut(), root, &store);
 		app.world_mut().spawn((ChildOf(root), RunnerSessions {
 			order: vec!["r3".into(), "r4".into()],
 			root: runners.to_string_lossy().into(),

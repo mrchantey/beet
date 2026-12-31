@@ -4,9 +4,9 @@ use beet_core::prelude::*;
 use std::sync::Arc;
 
 /// How any window joins a thread it shares a runtime with, one at a time per
-/// folder: a join lock for each table store and filled folder, so two
-/// first joins never both create a thread, and a held thread is started
-/// once however many join at once.
+/// mount: a join lock for each store and filled path, so two first joins
+/// never both create a thread, and a held thread is started once however many
+/// join at once.
 #[derive(Default, Resource)]
 pub struct ThreadJoins(HashMap<(String, FwdPath), Arc<async_lock::Mutex<()>>>);
 

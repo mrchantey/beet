@@ -194,10 +194,7 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
-		let root = app
-			.world_mut()
-			.spawn(TableStore::new(InMemoryTableStore::new()))
-			.id();
+		let root = app.world_mut().spawn(ThreadStore::temp_package()).id();
 		(app, root)
 	}
 
@@ -224,7 +221,7 @@ mod test {
 			PostStatus::Completed,
 		));
 		ThreadStore::new(
-			app.world().get::<TableStore>(root).unwrap().clone(),
+			app.world().get::<DocStore>(root).unwrap(),
 			fwd_path!("threads"),
 		)
 		.unwrap()

@@ -308,7 +308,22 @@ impl Call {
 		let router = app.world_mut().spawn_template(body).unwrap().id();
 		app.world_mut()
 			.entity_mut(router)
-			.insert((store.clone(), JsonTableStore::over(store).unwrap()));
+			.insert(DocStore::new(TableDocStore::temp()));
+		let kept = app
+			.world_mut()
+			.spawn((
+				ChildOf(router),
+				store.clone(),
+				JsonTableStore::over(store).unwrap(),
+			))
+			.id();
+		app.world_mut().spawn((ChildOf(router), DocFolder {
+			path: fwd_path!("calls"),
+			store: Some(kept),
+			partition: DocPartition::Child,
+			backup: Duration::ZERO,
+			..default()
+		}));
 		let root = app
 			.world_mut()
 			.query_filtered::<Entity, With<RunThread>>()

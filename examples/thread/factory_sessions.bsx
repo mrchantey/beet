@@ -43,22 +43,22 @@ the server's, each a `<ServerIsland>` it fills as the page loads, and an answer 
 				<Route path="answer" {AnswerReview}/>
 				<!-- where a sign-in lands -->
 				<Redirect path="" redirect="sessions"/>
-				<FsStore path="target/factory_sessions" {JsonTableStore}>
-					<Route path="sessions" {PrefabPage}>
-						<template><SessionWindow/></template>
-					</Route>
-					<Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"}, ThreadTabs)}>
-						<template>
-							<SessionWindow>
-								<Thread bx:ref="session" {PageWindow}/>
-								<ThreadView {ThreadRef($entity:session)}/>
-								<ServerIsland name="decisions"><SessionDecisions/></ServerIsland>
-								<CreatePostForm {ThreadRef($entity:session)}/>
-							</SessionWindow>
-						</template>
-					</Route>
-					<RunnerSessions order=["r1"] root="examples/thread/factory/runners" factory="examples/thread/factory"/>
-				</FsStore>
+				<FsStore bx:ref="sessions" path="target/factory_sessions" {JsonTableStore}/>
+				<DocFolder path="sessions" store=$entity:sessions partition="Child" backup="0s"/>
+				<Route path="sessions" {PrefabPage}>
+					<template><SessionWindow/></template>
+				</Route>
+				<Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"}, ThreadTabs)}>
+					<template>
+						<SessionWindow>
+							<Thread bx:ref="session" {PageWindow}/>
+							<ThreadView {ThreadRef($entity:session)}/>
+							<ServerIsland name="decisions"><SessionDecisions/></ServerIsland>
+							<CreatePostForm {ThreadRef($entity:session)}/>
+						</SessionWindow>
+					</template>
+				</Route>
+				<RunnerSessions order=["r1"] root="examples/thread/factory/runners" factory="examples/thread/factory"/>
 			</Router>
 		</Route>
 	</Router>

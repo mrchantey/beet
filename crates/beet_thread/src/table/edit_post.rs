@@ -14,7 +14,7 @@ use beet_net::prelude::*;
 
 /// The log of a post edited by its author, its subject the post and its body
 /// the original's. A post edited twice has two, so its whole history reads
-/// by the `by_subject` index.
+/// by the `post_by_subject` index.
 #[derive(
 	Debug,
 	Default,
@@ -340,24 +340,19 @@ impl ThreadStore {
 		if !stored.is_stored_as(read)? {
 			return Err(conflict());
 		}
-		let writes = vec![
-			self.with_files(
-				DocWrite::set(
-					path,
-					changed.to_record(meta.as_ref())?,
-					Precondition::Matches(cid),
-				),
-				changed,
-			),
-			DocWrite::set(
-				ThreadPaths::post(log.thread(), log.id())?,
-				log.to_record(None)?,
-				Precondition::Absent,
-			),
-		];
-		match self.documents().apply(writes).await {
+		let change = DocWrite::set(
+			path,
+			changed.to_record(meta.as_ref())?,
+			Precondition::Matches(cid),
+		);
+		let log = DocWrite::set(
+			ThreadPaths::post(log.thread(), log.id())?,
+			log.to_record(None)?,
+			Precondition::Absent,
+		);
+		match self.apply_change(change, changed, log).await {
 			Err(err) if TableError::is_conflict(&err) => Err(conflict()),
-			result => result.map(|_| ()),
+			result => result,
 		}
 	}
 }
@@ -373,15 +368,12 @@ mod test {
 	const ANN: ActorId = actor_id!("ann");
 	const BOB: ActorId = actor_id!("bob");
 
-	/// An `App` over a table store at `root`.
+	/// An `App` whose package keeps its threads, rooted at `root`.
 	fn app() -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
-		let root = app
-			.world_mut()
-			.spawn(TableStore::new(InMemoryTableStore::new()))
-			.id();
+		let root = app.world_mut().spawn(ThreadStore::temp_package()).id();
 		(app, root)
 	}
 
@@ -777,8 +769,8 @@ mod test {
 		let tables = TableStore::new(
 			FaultyTableStore::new(InMemoryTableStore::new()).yielding(),
 		);
-		let open =
-			|| ThreadStore::new(tables.clone(), fwd_path!("threads")).unwrap();
+		let package = ThreadStore::package(tables, BlobStore::temp());
+		let open = || ThreadStore::new(&package, fwd_path!("threads")).unwrap();
 		let thread = Thread::new("Contended");
 		let said = AgentPost::new_text(
 			ANN,
@@ -1035,7 +1027,6 @@ mod test {
 	#[beet_core::test]
 	async fn nothing_shown_holds_what_was_taken_back() {
 		let (mut app, root) = app();
-		app.world_mut().entity_mut(root).insert(BlobStore::temp());
 		let (window, coach) = conversation(&mut app, root).await;
 		let thread = app.world().get::<Thread>(window).unwrap().id();
 		for post in every_kind(thread) {

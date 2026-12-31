@@ -18,10 +18,12 @@ fn resident() -> u64 {
 async fn measure(count: usize) {
 	let dir = TempDir::new().unwrap();
 	let table = TableStore::new(SqliteStore::new(dir.join("thread.db")));
-	let store = ThreadStore::new(table, fwd_path!("threads"))
-		.unwrap()
-		.with_blobs(BlobStore::temp());
-	store.try_create().await.unwrap();
+	table.store_try_create().await.unwrap();
+	let store = ThreadStore::new(
+		&ThreadStore::package(table, BlobStore::temp()),
+		fwd_path!("threads"),
+	)
+	.unwrap();
 	let thread = Thread::new("Long");
 	let actors = vec![ThreadActor::user(), ThreadActor::agent()];
 	let text = |index: usize| match index % 1000 {

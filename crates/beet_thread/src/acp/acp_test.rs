@@ -376,12 +376,13 @@ async fn serve(template: &str) -> (App, Editor) {
 	let mut app = App::new();
 	app.add_plugins(MinimalPlugins)
 		.install_types::<(ThreadPlugin, ServerPlugin)>();
-	let (mut app, router, _) = url_space_in(
+	let (mut app, router, files) = url_space_in(
 		app,
 		&[("Agent.bsx", template), ("notes.md", "the notes")],
 		"",
 	)
 	.await;
+	ThreadStore::declare_folder(app.world_mut(), router, &files, "sessions");
 	let (to_agent, lines) = async_channel::unbounded::<String>();
 	let (outgoing, from_agent) = async_channel::unbounded::<String>();
 	let server = app
