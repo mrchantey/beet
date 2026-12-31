@@ -1,6 +1,5 @@
 //! [`ListedMembers`]: who is in a package keeping the list of its members
-//! itself, as a [`GroupMembers`] shows and changes it.
-use crate::prelude::*;
+//! itself, as a [`GroupMembers`](crate::prelude::GroupMembers) shows and changes it.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
