@@ -150,6 +150,25 @@ impl FsStore {
 		(fs_ext::exists(path)? && !fs_ext::is_dir(path)).xok()
 	}
 
+	/// What was `read` of a file, `None` where it has gone since it was looked
+	/// for, ie another process removed it.
+	fn unless_gone<T>(read: Result<T>) -> Result<Option<T>> {
+		match read {
+			Err(err)
+				if matches!(
+					err.downcast_ref::<FsError>(),
+					Some(
+						FsError::FileNotFound { .. }
+							| FsError::DirNotFound { .. }
+					)
+				) =>
+			{
+				None.xok()
+			}
+			read => read.map(Some),
+		}
+	}
+
 	/// `err` reading the blob `key`: a miss is a 404 naming the blob, as every
 	/// backend's is, so a caller answering with it says what was missing; any
 	/// other failure is itself.
@@ -605,11 +624,13 @@ impl BlobProvider for FsStore {
 						}
 						.xok()
 					})
-					.await?
-					.xsome()
-					.xok()
+					.await
+					.xmap(Self::unless_gone)
 				} else {
-					BlobStat::of(&fs_ext::read(&path)?).xsome().xok()
+					fs_ext::read(&path)
+						.map(|bytes| BlobStat::of(&bytes))
+						.map_err(BevyError::from)
+						.xmap(Self::unless_gone)
 				}
 			}
 		})
@@ -622,7 +643,9 @@ impl BlobProvider for FsStore {
 			if !Self::is_object(&path)? {
 				return Ok(None);
 			}
-			fs_ext::file_size(&path)?.xsome().xok()
+			fs_ext::file_size(&path)
+				.map_err(BevyError::from)
+				.xmap(Self::unless_gone)
 		})
 	}
 
@@ -723,6 +746,29 @@ mod test {
 			}
 		};
 		futures_lite::future::zip(writer, reader).await;
+	}
+
+	/// REGRESSION: a file another process removed between being looked for and
+	/// measured was an error, and not a file that is not there.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn measures_a_file_forever_removed() {
+		let dir = TempDir::new_ws().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let path = fwd_path!("file");
+		let file = dir.join("file");
+		let remover = std::thread::spawn(move || {
+			for _ in 0..3_000 {
+				fs_ext::write(&file, "bytes").unwrap();
+				fs_ext::remove(&file).unwrap();
+			}
+		});
+		while !remover.is_finished() {
+			store.size(&path).await.unwrap();
+			store.stat(&path).await.unwrap();
+		}
+		remover.join().unwrap();
+		store.size(&path).await.unwrap().xpect_none();
 	}
 
 	/// A file from a store that is no directory lands a part at a time, and one

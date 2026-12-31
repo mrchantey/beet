@@ -18,6 +18,8 @@ mod in_memory_table_store;
 // one partition's rows held whole, shared by the json files and memory
 mod partition_rows;
 mod row;
+// the blobs a partition's rows name, and the sweep of those none does
+mod row_blobs;
 // the SQL every SQLite table backend runs, whatever engine runs it
 mod sql_table;
 // the cold-row archive: rows moved into a SQLite file in a bucket
@@ -97,6 +99,7 @@ pub use rollup_folder::RollupLost;
 pub(crate) use rollup_folder::*;
 pub use rollup_to::*;
 pub use row::*;
+pub use row_blobs::*;
 pub use row_file_table_store::*;
 #[cfg(feature = "sqlite")]
 pub(crate) use row_runs::*;

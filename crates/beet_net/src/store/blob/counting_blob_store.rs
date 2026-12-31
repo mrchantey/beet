@@ -41,6 +41,9 @@ pub struct CountingBlobStore {
 	/// Whether each write yields once before it lands, as a write to a file
 	/// would, so concurrent writers interleave.
 	yield_writes: bool,
+	/// Whether each call yields once after it is answered, see
+	/// [`with_yielding_answers`](Self::with_yielding_answers).
+	yield_answers: bool,
 	/// How long each write waits to answer once it has landed.
 	late_answers: Option<Duration>,
 	/// Whether each write is refused, as a store out of room refuses one.
@@ -125,6 +128,7 @@ impl CountingBlobStore {
 			calls: default(),
 			reads: default(),
 			yield_writes: false,
+			yield_answers: false,
 			late_answers: None,
 			refuse_writes: false,
 			room: None,
@@ -136,6 +140,13 @@ impl CountingBlobStore {
 	/// writers racing through one handle interleave.
 	pub fn with_yielding_writes(mut self) -> Self {
 		self.yield_writes = true;
+		self
+	}
+
+	/// Yield once after each call is served, reads among them, so another
+	/// acts between what a path finds and what it does about it.
+	pub fn with_yielding_answers(mut self) -> Self {
+		self.yield_answers = true;
 		self
 	}
 
@@ -240,6 +251,7 @@ impl CountingBlobStore {
 			calls: self.calls.clone(),
 			reads: self.reads.clone(),
 			yield_writes: self.yield_writes,
+			yield_answers: self.yield_answers,
 			late_answers: self.late_answers,
 			refuse_writes: self.refuse_writes,
 			room: self.room,
@@ -271,6 +283,14 @@ impl CountingBlobStore {
 	) -> SendBoxedFuture<Result<T>> {
 		let earlier = self.total_calls();
 		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+		let serve = match self.yield_answers {
+			true => Box::pin(async move {
+				let answer = serve.await;
+				async_ext::yield_now().await;
+				answer
+			}),
+			false => serve,
+		};
 		if earlier < self.hold.after.load(Ordering::SeqCst) {
 			return serve;
 		}
