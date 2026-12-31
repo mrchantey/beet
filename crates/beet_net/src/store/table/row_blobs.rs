@@ -37,10 +37,10 @@ use serde::Serialize;
 /// [`apply`](Self::apply) is the one way a row naming a blob is written, and
 /// [`sweep`](Self::sweep) removes the blobs no row has named for
 /// [a while](Self::with_grace), in any process and beside any number of
-/// writers (the module docs say why that is safe). A row names a blob by
-/// holding its cid anywhere in its text or bytes, so a
-/// [`BlobRef`] in any field does, however deep, and so does a blob holding
-/// another's cid, for as long as it is itself kept.
+/// writers (the module docs say why that is safe). A row names a blob by a
+/// [`BlobRef`] in any field, however deep, as its backup reads it. A cid
+/// alone names nothing, and nor does a blob: what one holds of others its row
+/// lists beside it, ie a document's [`SpilledRefs`].
 ///
 /// The blob store must be this partition's alone, ie a subfolder named for
 /// it, since another partition's rows are never read. Only what is named as a
@@ -175,7 +175,8 @@ impl RowBlobs {
 	/// this waits for it.
 	///
 	/// ## Errors
-	/// Errors as [`TableStore::apply`], a failed precondition of `writes` a
+	/// Errors where no row of `writes` names one of `blobs`, having written
+	/// nothing, and as [`TableStore::apply`], a failed precondition of `writes` a
 	/// [`TableError::Conflict`] for the caller to retry, and a batch too large
 	/// a [`TableError::Limit`] of how many of `writes` fit in one. The blobs
 	/// may be left stored by one, for a sweep to remove.
@@ -191,14 +192,20 @@ impl RowBlobs {
 			.collect::<HashMap<_, _>>()
 			.into_iter()
 			.collect::<Vec<_>>();
-		let mut named = blobs.iter().map(|(cid, _)| cid.clone()).collect();
-		for (_, bytes) in &blobs {
-			Self::names_in_text(bytes, &mut named);
-		}
-		for write in &writes {
-			if let TableWrite::Put { row, .. } = write {
-				Self::names_in_map(row.row(), &mut named);
-			}
+		let named = writes
+			.iter()
+			.flat_map(|write| match write {
+				TableWrite::Put { row, .. } => Self::named_by(row),
+				TableWrite::Remove { .. } => default(),
+			})
+			.collect::<HashSet<_>>();
+		if let Some((cid, _)) =
+			blobs.iter().find(|(cid, _)| !named.contains(cid))
+		{
+			bevybail!(
+				"none of the rows written with the blob `{cid}` names it by a \
+				 `BlobRef`, so a sweep would remove it"
+			);
 		}
 		if named.is_empty() {
 			return self.tables.apply(writes).await;
@@ -252,7 +259,7 @@ impl RowBlobs {
 				sweeps.put_write(sweep, Precondition::Matches(found))?
 			}
 		};
-		let names = async_ext::try_join_all_bounded(
+		async_ext::try_join_all_bounded(
 			BlobStore::GET_ALL_CONCURRENCY,
 			blobs.iter().map(|(cid, bytes)| async move {
 				// one of another size is damaged, so written again
@@ -260,24 +267,19 @@ impl RowBlobs {
 				if self.blobs.size(&path).await? != Some(bytes.len() as u64) {
 					self.blobs.insert(&path, bytes.clone()).await?;
 				}
-				self.blob_names(cid, bytes, blobs).await
+				OK
 			}),
 		)
 		.await?;
 		let batch = core::iter::once(guard)
-			.chain(names.into_iter().flatten())
 			.chain(writes.iter().cloned())
 			.collect::<Vec<_>>();
-		let own = batch.len() - writes.len();
-		self.tables
-			.apply(batch)
-			.await
-			.map_err(|err| Self::less_own(err, own))
+		self.tables.apply(batch).await.map_err(Self::less_own)
 	}
 
 	/// `err` where it is a batch past its limit, as the caller's writes are
-	/// counted: without the `own` this added to them.
-	fn less_own(err: BevyError, own: usize) -> BevyError {
+	/// counted: without the one this added to them.
+	fn less_own(err: BevyError) -> BevyError {
 		match TableError::of(&err) {
 			Some(TableError::Limit {
 				backend,
@@ -287,47 +289,12 @@ impl RowBlobs {
 			}) => TableError::Limit {
 				backend: backend.clone(),
 				what: what.clone(),
-				limit: limit.saturating_sub(own),
-				found: found.saturating_sub(own),
+				limit: limit.saturating_sub(1),
+				found: found.saturating_sub(1),
 			}
 			.into(),
 			_ => err,
 		}
-	}
-
-	/// The write noting which stored blobs, or others among `blobs`, the text
-	/// of the blob `cid` names, `None` where it names none.
-	async fn blob_names(
-		&self,
-		cid: &Cid,
-		bytes: &Bytes,
-		blobs: &[(Cid, Bytes)],
-	) -> Result<Option<TableWrite>> {
-		let mut found = default();
-		Self::names_in_text(bytes, &mut found);
-		let mut names = Vec::new();
-		for name in found {
-			if blobs.iter().any(|(given, _)| given == &name)
-				|| self.blobs.exists(&FwdPath::from(&name)).await?
-			{
-				names.push(name);
-			}
-		}
-		if names.is_empty() {
-			return Ok(None);
-		}
-		names.sort();
-		self.tables
-			.table::<BlobNames>()
-			.put_write(
-				BlobNames {
-					cid: cid.clone(),
-					names,
-				},
-				Precondition::Any,
-			)?
-			.xsome()
-			.xok()
 	}
 
 	/// The sweep's row and its version, `None` before the first, once it lists
@@ -410,13 +377,11 @@ impl RowBlobs {
 		let mut report = BlobSweepReport::default();
 		let mut names = None;
 		for round in due.chunks(Self::ROUND) {
-			let removing = round.iter().cloned().collect::<HashSet<_>>();
 			let mut claim = self.claim(version, round.to_vec()).await?;
 			let read = self.read_names().await?;
-			let kept = read.kept(&removing);
 			let unnamed = round
 				.iter()
-				.filter(|cid| !kept.contains(*cid))
+				.filter(|cid| !read.contains(*cid))
 				.cloned()
 				.collect::<Vec<_>>();
 			// give back what is named, and begin a lease to remove the rest in
@@ -432,8 +397,7 @@ impl RowBlobs {
 		let names = match names {
 			Some(names) => names,
 			None => self.read_names().await?,
-		}
-		.named_by_rows();
+		};
 		let removed = report.removed.iter().cloned().collect::<HashSet<_>>();
 		let table = self.tables.table::<UnnamedBlob>();
 		let mut writes = Vec::new();
@@ -497,8 +461,8 @@ impl RowBlobs {
 		unnamed: &[Cid],
 	) -> Result<Cid> {
 		let sweeps = self.tables.table::<BlobSweep>();
-		// each takes two writes beside the sweep's row
-		let batches = unnamed.chunks((Self::BATCH - 1) / 2);
+		// each takes a write beside the sweep's row
+		let batches = unnamed.chunks(Self::BATCH - 1);
 		for (index, batch) in batches.clone().enumerate() {
 			let left = batches.clone().skip(index).flatten().cloned();
 			// a machine asleep since the claim finds whether it was taken over
@@ -522,11 +486,6 @@ impl RowBlobs {
 				writes.push(
 					self.tables
 						.table::<UnnamedBlob>()
-						.remove_write(cid.as_str(), Precondition::Any),
-				);
-				writes.push(
-					self.tables
-						.table::<BlobNames>()
 						.remove_write(cid.as_str(), Precondition::Any),
 				);
 			}
@@ -557,34 +516,33 @@ impl RowBlobs {
 	}
 
 	/// Every blob a row of the partition names, read a page at a time.
-	async fn read_names(&self) -> Result<BlobNaming> {
-		let mut naming = BlobNaming::default();
+	async fn read_names(&self) -> Result<HashSet<Cid>> {
+		let mut names = HashSet::default();
 		for table in self.tables.tables().await? {
-			if Self::is_sweep_note(&table) || table == BlobNames::TABLE {
+			if Self::is_sweep_note(&table) {
 				continue;
 			}
 			let table = TableSpec::new(table);
 			let mut scan = Scan::default();
 			loop {
 				let page = self.tables.scan(&table, scan.clone()).await?;
-				for row in &page.rows {
-					Self::names_in_map(row.row(), &mut naming.rows);
-				}
+				names.extend(page.rows.iter().flat_map(Self::named_by));
 				match page.cursor {
 					Some(cursor) => scan.cursor = Some(cursor),
 					None => break,
 				}
 			}
 		}
-		naming.blobs = self
-			.tables
-			.table::<BlobNames>()
-			.get_all()
-			.await?
-			.into_iter()
-			.map(|names| (names.cid, names.names))
-			.collect();
-		naming.xok()
+		names.xok()
+	}
+
+	/// The blobs `row` names.
+	fn named_by(row: &StoredRow) -> Vec<Cid> {
+		row.row()
+			.iter()
+			.flat_map(|(_, value)| BlobRef::all_in(value))
+			.map(|blob| blob.cid)
+			.collect()
 	}
 
 	/// Whether `table` is what a sweep notes of its own blob store, which says
@@ -599,48 +557,6 @@ impl RowBlobs {
 			&& text.as_bytes().starts_with(Self::PREFIX))
 		.then(|| Cid::parse(text).ok())
 		.flatten()
-	}
-
-	/// Add each blob whose cid is anywhere in `map` to `found`.
-	fn names_in_map(map: &Map, found: &mut HashSet<Cid>) {
-		for (key, value) in map {
-			Self::names_in_text(key.as_bytes(), found);
-			Self::names_in_value(value, found);
-		}
-	}
-
-	/// Add each blob whose cid is anywhere in `value` to `found`.
-	fn names_in_value(value: &Value, found: &mut HashSet<Cid>) {
-		match value {
-			Value::Str(text) => Self::names_in_text(text.as_bytes(), found),
-			Value::Bytes(bytes) => Self::names_in_text(bytes, found),
-			Value::Map(map) => Self::names_in_map(map, found),
-			Value::List(items) => {
-				for item in items {
-					Self::names_in_value(item, found);
-				}
-			}
-			_ => {}
-		}
-	}
-
-	/// Add each blob whose printed cid is anywhere in `text` to `found`.
-	fn names_in_text(text: &[u8], found: &mut HashSet<Cid>) {
-		let mut rest = text;
-		while let Some(start) =
-			rest.iter().position(|byte| *byte == Self::PREFIX[0])
-		{
-			rest = &rest[start..];
-			if rest.starts_with(Self::PREFIX)
-				&& let Some(cid) = rest
-					.get(..Self::CID_LEN)
-					.and_then(|cid| core::str::from_utf8(cid).ok())
-					.and_then(Self::parse_blob)
-			{
-				found.insert(cid);
-			}
-			rest = &rest[1..];
-		}
 	}
 }
 
@@ -713,67 +629,6 @@ impl UnnamedBlob {
 	const TABLE: &'static str = "unnamed_blobs";
 }
 
-/// The blobs another blob names, ie a long component moved to a blob with the
-/// files it lists, which no sweep has to open a blob to learn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
-struct BlobNames {
-	/// The blob naming them.
-	cid: Cid,
-	/// The blobs it names.
-	names: Vec<Cid>,
-}
-
-impl TableStoreRow for BlobNames {
-	fn table_name() -> SmolStr { Self::TABLE.into() }
-	fn key(&self) -> TableKey { self.cid.as_str().into() }
-}
-
-impl BlobNames {
-	/// The table they are kept in, in the partition swept.
-	const TABLE: &'static str = "blob_names";
-}
-
-/// Which blobs a partition names, by its rows and by each other.
-#[derive(Debug, Default)]
-struct BlobNaming {
-	/// The blobs a row names.
-	rows: HashSet<Cid>,
-	/// The blobs each blob names.
-	blobs: HashMap<Cid, Vec<Cid>>,
-}
-
-impl BlobNaming {
-	/// The blobs a row names, by any number of blobs between.
-	fn named_by_rows(&self) -> HashSet<Cid> {
-		self.reached_from(self.rows.iter())
-	}
-
-	/// The blobs to keep while `removing` are removed: whatever a row names or
-	/// a blob that is not among them does.
-	fn kept(&self, removing: &HashSet<Cid>) -> HashSet<Cid> {
-		self.reached_from(
-			self.rows.iter().chain(
-				self.blobs.keys().filter(|cid| !removing.contains(*cid)),
-			),
-		)
-	}
-
-	/// `from` and every blob they name, by any number of blobs between.
-	fn reached_from<'a>(
-		&'a self,
-		from: impl Iterator<Item = &'a Cid>,
-	) -> HashSet<Cid> {
-		let mut reached = HashSet::default();
-		let mut next = from.collect::<Vec<_>>();
-		while let Some(cid) = next.pop() {
-			if reached.insert(cid.clone()) {
-				next.extend(self.blobs.get(cid).into_iter().flatten());
-			}
-		}
-		reached
-	}
-}
-
 /// A sweep's row as the sweep last wrote it.
 struct SweepClaim {
 	/// The version written.
@@ -830,11 +685,11 @@ mod test {
 			limit,
 			found,
 		};
-		RowBlobs::less_own(limit(100, 103).into(), 3)
+		RowBlobs::less_own(limit(100, 101).into())
 			.xmap(|err| TableError::of(&err).cloned())
 			.unwrap()
 			.to_string()
-			.xpect_eq(limit(97, 100).to_string());
+			.xpect_eq(limit(99, 100).to_string());
 	}
 
 	/// A task driven a step at a time.
@@ -844,11 +699,6 @@ mod test {
 	fn step(task: &mut Task) -> bool {
 		task.as_mut().poll(&mut Context::from_waker(Waker::noop()))
 			!= Poll::Pending
-	}
-
-	/// A text naming the blob of `text`.
-	fn naming(text: &str) -> String {
-		format!("see {}, there", Cid::raw(text.as_bytes()))
 	}
 
 	impl RowBlobs {
@@ -892,15 +742,15 @@ mod test {
 				.looking_often()
 		}
 
-		/// The write of the row `key` naming the blob of `text`.
-		fn row(&self, key: &str, text: &str) -> TableWrite {
+		/// The write of the row `key` naming the blob of each of `texts`.
+		fn row(&self, key: &str, texts: &[&str]) -> TableWrite {
+			let blobs = texts
+				.iter()
+				.map(|text| BlobRef::of(text.as_bytes(), MediaType::Text))
+				.collect::<Vec<_>>();
 			let row = Row::from_serde(&value!({
 				"title": "a row",
-				"spilled": { "text": (Value::from_serde(&BlobRef::of(
-					text.as_bytes(),
-					MediaType::Text,
-				))
-				.unwrap()) }
+				"spilled": { "texts": (Value::from_serde(&blobs).unwrap()) }
 			}))
 			.unwrap();
 			TableWrite::Put {
@@ -912,8 +762,20 @@ mod test {
 
 		/// Write the row `key` naming the blob of `text`.
 		async fn write(&self, row_blobs: &RowBlobs, key: &str, text: &str) {
+			self.write_all(row_blobs, key, &[text]).await
+		}
+
+		/// Write the row `key` naming the blob of each of `texts`.
+		async fn write_all(
+			&self,
+			row_blobs: &RowBlobs,
+			key: &str,
+			texts: &[&str],
+		) {
+			let blobs =
+				texts.iter().map(|text| text.to_string().into()).collect();
 			row_blobs
-				.apply(vec![text.to_string().into()], vec![self.row(key, text)])
+				.apply(blobs, vec![self.row(key, texts)])
 				.await
 				.unwrap();
 		}
@@ -932,12 +794,9 @@ mod test {
 				.unwrap()
 		}
 
-		/// Whether each blob a row names is stored, by any number of blobs
-		/// between.
+		/// Whether each blob a row names is stored.
 		async fn is_whole(&self) -> bool {
-			let named =
-				self.row_blobs().read_names().await.unwrap().named_by_rows();
-			for cid in named {
+			for cid in self.row_blobs().read_names().await.unwrap() {
 				if !self.blobs.exists(&FwdPath::from(&cid)).await.unwrap() {
 					return false;
 				}
@@ -1010,67 +869,79 @@ mod test {
 			.xpect_empty();
 	}
 
+	/// What a component moved to a blob names is named by its document's row,
+	/// and a cid that is no reference names nothing.
 	#[beet_core::test]
-	async fn keeps_what_a_blob_names() {
+	async fn keeps_what_a_spilled_component_names() {
 		let partition = Partition::new();
 		let row_blobs = partition.row_blobs();
-		let outer = naming("inner");
-		partition.write(&row_blobs, "a", "inner").await;
-		partition.write(&row_blobs, "b", &outer).await;
-		// named only by a blob a row names
-		partition.remove("a").await;
-		for _ in 0..3 {
-			row_blobs.sweep().await.unwrap().named.xpect_eq(2);
-		}
-		// and gone with it
-		partition.remove("b").await;
-		partition.sweep_clean().await;
-		partition.blobs.list().await.unwrap().xpect_empty();
-		partition
-			.tables
-			.tables()
-			.await
-			.unwrap()
-			.xpect_eq(vec![SmolStr::from(BlobSweep::TABLE)]);
-	}
-
-	#[beet_core::test]
-	fn finds_a_name_anywhere() {
-		let cids = ["a", "b", "c", "d"].map(|text| Cid::raw(text.as_bytes()));
-		let row = Row::from_serde(&value!({
-			"list": [{ "ref": { "$link": (cids[0].as_str()) } }],
-			"text": (format!("bafkreibafkrei {}{}.png", cids[1], cids[1])),
-			"bytes": (Value::Bytes(format!("\0{}", cids[2]).into_bytes())),
-			// a record is no blob
-			"record": (Cid::new(Cid::DAG_CBOR, b"d").as_str()),
-			"short": (&cids[3].as_str()[..50])
-		}))
-		.unwrap();
-		let mut found = default();
-		RowBlobs::names_in_map(&row, &mut found);
-		found.xpect_eq(cids[..3].iter().cloned().collect());
-	}
-
-	/// A component moved to a blob is found to name what it did in the row.
-	#[beet_core::test]
-	fn finds_a_name_in_a_spilled_component() {
-		let blob = BlobRef::of(b"a picture", MediaType::Png);
+		let picture = BlobRef::of(b"a picture", MediaType::Png);
 		let def = DefId::parse("com.example.post#files").unwrap();
 		let mut document = DocumentRecord::default();
 		document
 			.insert_value(
 				def,
 				AtprotoValue::from_serde(&value!({
-					"files": [(Value::from_serde(&blob).unwrap())],
-					"text": ("long ".repeat(20_000))
+					"files": [(Value::from_serde(&picture).unwrap())],
+					"text": (format!(
+						"{}{}",
+						"long ".repeat(20_000),
+						Cid::raw(b"a mention")
+					))
 				}))
 				.unwrap(),
 			)
 			.unwrap();
-		let spilled = document.spill(|_| false).unwrap();
-		let mut found = default();
-		RowBlobs::names_in_text(&spilled[0].bytes, &mut found);
-		found.xpect_eq([blob.cid].into_iter().collect());
+		partition
+			.blobs
+			.insert(&FwdPath::from(&Cid::raw(b"a mention")), "a mention")
+			.await
+			.unwrap();
+		let mut blobs = vec!["a picture".into()];
+		blobs.extend(
+			document
+				.spill(|_| false)
+				.unwrap()
+				.into_iter()
+				.map(|spilled| spilled.bytes),
+		);
+		let row = Row::from_serde(&document).unwrap();
+		row_blobs
+			.apply(blobs, vec![TableWrite::Put {
+				table: "documents".into(),
+				row: StoredRow::new("a", row).unwrap(),
+				precondition: Precondition::Any,
+			}])
+			.await
+			.unwrap();
+		partition.sweep_clean().await;
+		row_blobs.sweep().await.unwrap().named.xpect_eq(2);
+		partition.holds("a picture").await.xpect_true();
+		partition.holds("a mention").await.xpect_false();
+		// and gone with it
+		partition.remove("a").await;
+		partition.sweep_clean().await;
+		partition.blobs.list().await.unwrap().xpect_empty();
+	}
+
+	/// A row holding a cid alone would have its blob swept.
+	#[beet_core::test]
+	async fn refuses_a_blob_no_row_names() {
+		let partition = Partition::new();
+		let row = value!({ "file": (Cid::raw(b"text").as_str()) });
+		partition
+			.row_blobs()
+			.apply(vec!["text".into()], vec![TableWrite::Put {
+				table: "documents".into(),
+				row: StoredRow::new("a", Row::from_value(row).unwrap())
+					.unwrap(),
+				precondition: Precondition::Any,
+			}])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("by a `BlobRef`");
+		partition.blobs.list().await.unwrap().xpect_empty();
 	}
 
 	#[beet_core::test]
@@ -1092,7 +963,7 @@ mod test {
 		let partition = Partition::new();
 		let row_blobs = partition.row_blobs();
 		partition.write(&row_blobs, "a", "first").await;
-		let write = partition.row("a", "second").over(Precondition::Absent);
+		let write = partition.row("a", &["second"]).over(Precondition::Absent);
 		let err = row_blobs
 			.apply(vec!["second".into()], vec![write])
 			.await
@@ -1108,22 +979,12 @@ mod test {
 	/// texts that they are forever naming what another just let go.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn never_removes_what_a_writer_is_about_to_name() {
-		let texts = ["one", "two"].map(String::from);
-		let texts = [
-			texts[0].clone(),
-			texts[1].clone(),
-			naming(&texts[0]),
-			naming(&naming(&texts[1])),
-		];
+		let texts: [&[&str]; 4] =
+			[&["one"], &["two"], &["one", "two"], &["two", "three"]];
 		let mut removed = 0;
 		for seed in 1..150u64 {
-			let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-			let mut random = |below: usize| {
-				state ^= state << 13;
-				state ^= state >> 7;
-				state ^= state << 17;
-				(state >> 32) as usize % below
-			};
+			let mut source = FastRandom::from_seed(seed);
+			let mut random = |below: usize| source.random_range(0..below);
 			let partition = Partition::new();
 			let removals = core::cell::Cell::new(0);
 			let mut tasks = Vec::<Task>::new();
@@ -1140,7 +1001,7 @@ mod test {
 							0 => partition.remove(&key).await,
 							_ => {
 								partition
-									.write(&row_blobs, &key, &texts[text])
+									.write_all(&row_blobs, &key, texts[text])
 									.await
 							}
 						}
@@ -1208,12 +1069,11 @@ mod test {
 
 	#[beet_core::test]
 	async fn a_sweep_stopped_anywhere_loses_nothing() {
-		let outer = naming("inner");
 		for steps in 0.. {
 			let partition = Partition::new();
 			let row_blobs = partition.row_blobs();
-			partition.write(&row_blobs, "a", "inner").await;
-			partition.write(&row_blobs, "b", &outer).await;
+			partition.write(&row_blobs, "a", "first").await;
+			partition.write(&row_blobs, "b", "second").await;
 			partition.write(&row_blobs, "c", "kept").await;
 			partition.write(&row_blobs, "d", "again").await;
 			for key in ["a", "b", "d"] {

@@ -66,6 +66,18 @@ impl TableStoreRow for IndexedRow {
 	}
 }
 
+/// A row naming a blob.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct NamedBlob {
+	key: String,
+	blob: BlobRef,
+}
+
+impl TableStoreRow for NamedBlob {
+	fn table_name() -> SmolStr { "named_blobs".into() }
+	fn key(&self) -> TableKey { self.key.as_str().into() }
+}
+
 /// A record body, a float among its fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct Note {
@@ -1259,12 +1271,11 @@ async fn row_blobs(store: &TableStore) {
 	let row_blobs = RowBlobs::new(partition.clone(), BlobStore::temp())
 		.unwrap()
 		.with_grace(Duration::ZERO);
-	let rows = partition.table::<IndexedRow>();
+	let rows = partition.table::<NamedBlob>();
 	let write = async |text: &'static str| {
-		let row = IndexedRow {
+		let row = NamedBlob {
 			key: "k".into(),
-			group: Value::Str(Cid::raw(text.as_bytes()).as_str().into()),
-			rank: 1,
+			blob: BlobRef::of(text.as_bytes(), MediaType::Text),
 		};
 		let write = rows.put_write(row, Precondition::Any).unwrap();
 		row_blobs
