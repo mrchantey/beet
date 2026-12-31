@@ -368,7 +368,23 @@ fn step_focus(
 	let next = match current {
 		// wrap forward/back around the focusable ring
 		Some(index) => {
-			(index as i32 + direction).rem_euclid(order.len() as i32) as usize
+			let stepped = (index as i32 + direction)
+				.rem_euclid(order.len() as i32) as usize;
+			let shown = |entity| shown_in(entity, surface, &tree, &layouts);
+			match shown(order[index]) {
+				// scrolled away from, so the step is to what the user looks at
+				Some((container, false)) => {
+					let mut in_view = (0..order.len()).filter(|index| {
+						shown(order[*index]) == Some((container, true))
+					});
+					match direction > 0 {
+						true => in_view.next(),
+						false => in_view.next_back(),
+					}
+					.unwrap_or(stepped)
+				}
+				_ => stepped,
+			}
 		}
 		// nothing focused yet: start at the first
 		None => 0,
@@ -384,7 +400,26 @@ cfg_if! {
 		type LayoutQuery<'w, 's> = (
 			Query<'w, 's, &'static crate::style::LayoutStyle>,
 			Query<'w, 's, (), With<crate::prelude::SubjectRef>>,
+			crate::render::layout::LayoutNodeQuery<'w, 's>,
+			crate::prelude::SurfaceContexts<'w, 's>,
 		);
+		/// The container of `surface` that `entity` scrolls in, beside whether
+		/// what it shows now holds any of `entity`. `None` where nothing it is
+		/// in scrolls.
+		#[cfg(feature = "serde")]
+		fn shown_in(
+			entity: Entity,
+			surface: Entity,
+			tree: &RenderTreeQuery,
+			(_, _, nodes, contexts): &LayoutQuery,
+		) -> Option<(Entity, bool)> {
+			crate::render::layout::shown_in(
+				entity,
+				tree,
+				nodes,
+				contexts.get(surface)?,
+			)
+		}
 		/// Whether `entity` is removed from layout (`display: none`, ie a
 		/// `hidden` element), taking its subtree with it.
 		#[cfg(feature = "serde")]
@@ -405,6 +440,15 @@ cfg_if! {
 		type LayoutQuery<'w, 's> = ();
 		#[cfg(feature = "serde")]
 		fn is_removed(_layouts: &LayoutQuery, _entity: Entity) -> bool { false }
+		#[cfg(feature = "serde")]
+		fn shown_in(
+			_entity: Entity,
+			_surface: Entity,
+			_tree: &RenderTreeQuery,
+			_layouts: &LayoutQuery,
+		) -> Option<(Entity, bool)> {
+			None
+		}
 		#[cfg(feature = "serde")]
 		fn hides_children(_layouts: &LayoutQuery, _entity: Entity) -> bool {
 			false
@@ -778,6 +822,66 @@ mod test {
 			.unwrap()
 			.background
 			.xpect_some();
+	}
+
+	/// A step after the page was scrolled away from the focus lands in what
+	/// it shows, from either end, rather than pulling it back.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn steps_to_what_is_in_view() {
+		use crate::prelude::*;
+		use crate::render::charcell::test_host::TestHost;
+		use crate::style::Length;
+		use crate::style::Overflow;
+		let mut host = TestHost::new();
+		let rows = (0..40)
+			.map(
+				|index| rsx! { <div><a href="/row">{format!("row {index}")}</a></div> },
+			)
+			.collect::<Vec<_>>();
+		host.app
+			.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules([Rule::class("page")
+				.with_value(style::properties::Height, Length::Rem(12.))
+				.with_value(
+					style::properties::OverflowYProp,
+					Overflow::Scroll,
+				)]);
+		host.spawn_content(rsx! { <div class="page">{rows}</div> });
+		host.step();
+		let focused = |host: &mut TestHost| {
+			let world = host.app.world_mut();
+			let link = world
+				.query_filtered::<Entity, With<Focus>>()
+				.single(world)
+				.unwrap();
+			world.with_state::<ElementQuery, _>(|elements| {
+				elements
+					.get(link)
+					.unwrap()
+					.inner_text
+					.unwrap()
+					.1
+					.to_string()
+			})
+		};
+		let mut press = |keys: &[u8]| {
+			host.send_input(keys);
+			host.step();
+			host.step();
+			focused(&mut host)
+		};
+		press(b"\t").xpect_eq("row 0");
+		// a page down shows the rows from the tenth, then a step is from there
+		press(b"\x1b[6~").xpect_eq("row 0");
+		press(b"\t").xpect_eq("row 10");
+		press(b"\t").xpect_eq("row 11");
+		press(b"\x1b[1~").xpect_eq("row 11");
+		// back from beyond what is shown is to the last of it
+		press(b"\x1b[4~").xpect_eq("row 11");
+		press(b"\x1b[Z").xpect_eq("row 39");
 	}
 
 	/// [`FocusOnAdd`] focuses its element the moment it is added.

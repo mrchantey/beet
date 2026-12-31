@@ -72,9 +72,9 @@ The page is a form, an empty list and a [script file](/docs/scripts) for the bro
 <!-- routes/index.bsx -->
 <h1>Broken things</h1>
 <noscript>
-	<p>Tab moves, Space ticks, Enter adds, Page Up and Page Down scroll, Ctrl+C leaves.</p>
+	<p>Tab and Shift+Tab move, Space ticks, Enter adds, Page Up and Page Down scroll, Ctrl+C leaves.</p>
 	<Form {ClearOnSubmit} bx:event:submit="target.create_record('org.example.bug', {title: input.values.title})">
-		<label>What is broken <TextField name="title" {FocusOnAdd}/></label>
+		<label>What is broken <TextField name="title" required bx:token:width=Percent(100.0) {FocusOnAdd}/></label>
 		<Button variant=ButtonVariant::Filled>Add</Button>
 	</Form>
 	<ul {RecordRows{collection:"org.example.bug", reversed:true}}>
