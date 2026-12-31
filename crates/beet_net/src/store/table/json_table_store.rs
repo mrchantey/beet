@@ -30,6 +30,8 @@ use bytes::Bytes;
 /// - **A write costs the size of its partition**: every operation reads the
 ///   whole file and a write replaces it, so a table that grows belongs in a
 ///   [`SqliteStore`](crate::prelude::SqliteStore) or a deployed database.
+/// - **Two copies of it do not merge**: a file holds every row, so rows a
+///   version control is to merge belong in a [`RowFileTableStore`].
 /// - **A write is atomic**: the file is replaced only while it is the one
 ///   that was read ([`BlobCondition::Matches`]), and read again when it is
 ///   not, so only a row's own [`Precondition`] fails a write. Batches are
@@ -99,6 +101,12 @@ impl JsonTableStore {
 			None => blobs.clone(),
 		}
 		.xmap(Self::over)
+	}
+}
+
+impl BlobTables for JsonTableStore {
+	fn tables(&self, blobs: &BlobStore) -> Result<TableStore> {
+		self.tables(blobs)
 	}
 }
 
@@ -446,102 +454,6 @@ impl PartitionRows {
 		text.push('\n');
 		Bytes::from(text)
 	}
-}
-
-/// Land the [`TableStore`] of each [`JsonTableStore`] in `entities` over its
-/// nearest blob store, its own included.
-fn resolve_json_tables(
-	entities: impl IntoIterator<Item = Entity>,
-	tables: &Query<&JsonTableStore>,
-	stores: &AncestorQuery<&BlobStore>,
-	commands: &mut Commands,
-) {
-	for entity in entities {
-		if let Ok(declared) = tables.get(entity)
-			&& let Ok(blobs) = stores.get(entity)
-		{
-			let (declared, blobs) = (declared.clone(), blobs.clone());
-			commands.entity(entity).queue_silenced(
-				move |mut entity: EntityWorldMut| match declared.tables(&blobs)
-				{
-					Ok(tables) => tables.land(&mut entity),
-					Err(err) => entity.world_scope(|world| {
-						world.handle_command_error::<JsonTableStore>(err)
-					}),
-				},
-			);
-		}
-	}
-}
-
-/// A declaration lands its tables.
-pub(crate) fn on_insert_json_tables(
-	ev: On<Insert<JsonTableStore>>,
-	tables: Query<&JsonTableStore>,
-	stores: AncestorQuery<&BlobStore>,
-	mut commands: Commands,
-) {
-	resolve_json_tables([ev.entity], &tables, &stores, &mut commands);
-}
-
-/// A blob store inserted at or above a declaration is the one it is now over.
-pub(crate) fn on_insert_json_table_blobs(
-	ev: On<Insert<BlobStore>>,
-	children: Query<&Children>,
-	tables: Query<&JsonTableStore>,
-	stores: AncestorQuery<&BlobStore>,
-	mut commands: Commands,
-) {
-	resolve_json_tables(
-		children.iter_descendants_inclusive(ev.entity),
-		&tables,
-		&stores,
-		&mut commands,
-	);
-}
-
-/// A declaration parented under a blob store after it spawned.
-pub(crate) fn on_parent_json_tables(
-	ev: On<Insert<ChildOf>>,
-	children: Query<&Children>,
-	tables: Query<&JsonTableStore>,
-	stores: AncestorQuery<&BlobStore>,
-	mut commands: Commands,
-) {
-	resolve_json_tables(
-		children.iter_descendants_inclusive(ev.entity),
-		&tables,
-		&stores,
-		&mut commands,
-	);
-}
-
-/// A removed blob store takes the tables over it with it.
-pub(crate) fn on_remove_json_table_blobs(
-	ev: On<Remove<BlobStore>>,
-	children: Query<&Children>,
-	tables: Query<&JsonTableStore>,
-	stores: AncestorQuery<(Entity, &BlobStore)>,
-	mut commands: Commands,
-) {
-	for entity in children.iter_descendants_inclusive(ev.entity) {
-		// the store is still present during this observer
-		if tables.contains(entity)
-			&& stores
-				.get(entity)
-				.is_ok_and(|(holder, _)| holder == ev.entity)
-		{
-			commands.entity(entity).try_remove::<TableStore>();
-		}
-	}
-}
-
-/// A removed declaration takes its tables with it.
-pub(crate) fn on_remove_json_tables(
-	ev: On<Remove<JsonTableStore>>,
-	mut commands: Commands,
-) {
-	commands.entity(ev.entity).try_remove::<TableStore>();
 }
 
 #[cfg(test)]
