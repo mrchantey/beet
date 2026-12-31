@@ -54,7 +54,7 @@ inherits = "wasm-release"
 strip = "debuginfo"
 
 [workspace.package]
-version = "0.0.9"
+version = "0.0.9-rc.2"
 authors = ["Pete Hayman"]
 edition = "2024"
 description = "A person-centered OS for homegrown tech"
@@ -114,33 +114,33 @@ members = [
 [workspace.dependencies]
 ## internal
 
-beet = { path = "", version = "0.0.9" }
-beet_thread = { path = "crates/beet_thread", version = "0.0.9", default-features = false }
-beet_core_macros = { path = "crates/beet_core/macros", version = "0.0.9" }
-beet_core_shared = { path = "crates/beet_core/shared", version = "0.0.9", default-features = false }
+beet = { path = "", version = "0.0.9-rc.2" }
+beet_thread = { path = "crates/beet_thread", version = "0.0.9-rc.2", default-features = false }
+beet_core_macros = { path = "crates/beet_core/macros", version = "0.0.9-rc.2" }
+beet_core_shared = { path = "crates/beet_core/shared", version = "0.0.9-rc.2", default-features = false }
 # no_std by default; std-only consumers add `features = ["std"]`.
-beet_core = { path = "crates/beet_core", version = "0.0.9", default-features = false }
+beet_core = { path = "crates/beet_core", version = "0.0.9-rc.2", default-features = false }
 # vendored bevy_async bridge; no_std by default, std consumers add `features = ["std"]`.
-beet_async = { path = "crates/beet_async", version = "0.0.9", default-features = false }
-beet_av = { path = "crates/beet_av", version = "0.0.9", default-features = false }
-beet_infra = { path = "crates/beet_infra", version = "0.0.9" }
+beet_async = { path = "crates/beet_async", version = "0.0.9-rc.2", default-features = false }
+beet_av = { path = "crates/beet_av", version = "0.0.9-rc.2", default-features = false }
+beet_infra = { path = "crates/beet_infra", version = "0.0.9-rc.2" }
 # no_std by default (the `types/` wire types); std-only consumers add
 # `features = ["std", "serde", "fs", "http"]`.
-beet_net = { path = "crates/beet_net", version = "0.0.9", default-features = false }
-beet_ui = { path = "crates/beet_ui", version = "0.0.9", default-features = false }
+beet_net = { path = "crates/beet_net", version = "0.0.9-rc.2", default-features = false }
+beet_ui = { path = "crates/beet_ui", version = "0.0.9-rc.2", default-features = false }
 # no_std by default; std consumers add `features = ["std"]`.
-beet_scene = { path = "crates/beet_scene", version = "0.0.9", default-features = false }
-beet_router = { path = "crates/beet_router", version = "0.0.9" }
-beet_action = { path = "crates/beet_action", version = "0.0.9", default-features = false }
+beet_scene = { path = "crates/beet_scene", version = "0.0.9-rc.2", default-features = false }
+beet_router = { path = "crates/beet_router", version = "0.0.9-rc.2" }
+beet_action = { path = "crates/beet_action", version = "0.0.9-rc.2", default-features = false }
 
-beet_spatial = { path = "crates/beet_spatial", version = "0.0.9", default-features = false }
-beet_ml = { path = "crates/beet_ml", version = "0.0.9" }
+beet_spatial = { path = "crates/beet_spatial", version = "0.0.9-rc.2", default-features = false }
+beet_ml = { path = "crates/beet_ml", version = "0.0.9-rc.2" }
 # no_std by default; std consumers add `features = ["std"]`.
-beet_vector = { path = "crates/beet_vector", version = "0.0.9", default-features = false }
-beet_browser = { path = "crates/beet_browser", version = "0.0.9", default-features = false }
-beet_extra = { path = "crates/beet_extra", version = "0.0.9" }
-beet_factory = { path = "crates/beet_factory", version = "0.0.9" }
-beet_project = { path = "crates/beet_project", version = "0.0.9" }
+beet_vector = { path = "crates/beet_vector", version = "0.0.9-rc.2", default-features = false }
+beet_browser = { path = "crates/beet_browser", version = "0.0.9-rc.2", default-features = false }
+beet_extra = { path = "crates/beet_extra", version = "0.0.9-rc.2" }
+beet_factory = { path = "crates/beet_factory", version = "0.0.9-rc.2" }
+beet_project = { path = "crates/beet_project", version = "0.0.9-rc.2" }
 
 #💡 local
 # std / bevy_log / debug are NOT forced here so that no_std consumers (e.g. the
@@ -400,7 +400,7 @@ categories.workspace = true
 include = [
 	"/CHANGELOG.md", "/README.md", "/LICENSE-*.txt", "/src", "/examples",
 	# Examples are source only. Cargo follows symlinks and explicit includes bypass .gitignore.
-	"!/examples/*/**/runtime/", "!*.wasm",
+	"!/examples/**/.beet/", "!/examples/*/**/runtime/", "!*.wasm",
 	"!/examples/**/secrets.toml", "!/examples/rsx_site/",
 	"!/examples/beetmania/assets/**", "/examples/beetmania/assets/logo/logo.svg",
 	"!/examples/router/router_serde.json", "!/examples/todo/todos.json",
@@ -886,7 +886,7 @@ beet_ui = { workspace = true, optional = true }
 # Declared explicitly (not via `workspace = true`) so the facade can set
 # `default-features = false`: no_std consumers (`router_embedded`) get the no_std
 # core; the std `router` feature re-adds `beet_router/std` (+ markdown + http).
-beet_router = { path = "crates/beet_router", version = "0.0.9", optional = true, default-features = false }
+beet_router = { path = "crates/beet_router", version = "0.0.9-rc.2", optional = true, default-features = false }
 beet_action = { workspace = true, optional = true }
 
 beet_ml = { workspace = true, optional = true }
