@@ -1532,6 +1532,39 @@ mod tests {
 		.xpect_snapshot();
 	}
 
+	/// REGRESSION: an unfilled slot took a gap of its own where the element
+	/// holding it has a background, which it resolves as its own.
+	#[beet_core::test]
+	fn an_unfilled_slot_takes_no_gap() {
+		let mut world = CharcellPlugin::world();
+		world
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules([Rule::new()
+				.with_selector(Selector::class("filled"))
+				.with_value(properties::DisplayProp, Display::Flex)
+				.with_value(properties::FlexDirectionProp, Direction::Vertical)
+				.with_value(properties::RowGapProp, Length::Rem(1.))
+				.with_value(properties::BackgroundColor, Color::WHITE)]);
+		let unfilled = None::<&str>.map(|text| rsx! { <p>{text}</p> });
+		let root = world
+			.spawn((
+				FlexBuffer::new(10),
+				rsx! { <div class="filled"><div>"a"</div>{unfilled}<div>"b"</div></div> },
+			))
+			.id();
+		world.run_schedule(PostParseTree);
+		world
+			.entity_mut(root)
+			.take::<FlexBuffer>()
+			.unwrap()
+			.render_plain()
+			.lines()
+			.map(str::trim)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["a", "", "b"]);
+	}
+
 	#[beet_core::test]
 	fn column_without_gap() {
 		render((LayoutStyle::flex_col(), children![

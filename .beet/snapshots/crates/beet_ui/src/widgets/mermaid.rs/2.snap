@@ -2,14 +2,14 @@ Diagrams
 A mermaid code fence renders as a diagram on every sink, painted by the material tokens so it
 follows the color scheme: a picture on the web, box-drawing text or a kitty raster on the terminal.
 Flowchart
-                                                                ┌────────────┐
-   ╭─Parse──────────────────────────────╮                      ▸│ Inline svg │
-   │                                    │                   web│└────────────┘
-   │ ┌──────────┐       ┌─────────────┐ │       ╱───────╲──────┘
-   │ │ Markdown │──────▸│ Entity tree │─┼──────▸│ Sink? │   terminal
+   ╭─Parse──────────────────────────────╮                       ┌────────────┐
+   │                                    │                      ▸│ Inline svg │
+   │ ┌──────────┐       ┌─────────────┐ │       ╱───────╲──────┘└────────────┘
+   │ │ Markdown │──────▸│ Entity tree │─┼──────▸│ Sink? │   web
    │ └──────────┘       └─────────────┘ │       ╲───────╱──────┐
-   │                                    │                      │┌─────────┐
-   ╰────────────────────────────────────╯                      ▸│ Box art │
+   │                                    │                   terminal
+   ╰────────────────────────────────────╯                      │┌─────────┐
+                                                               ▸│ Box art │
                                                                 └─────────┘
 Sequence
    ┌───────────┐                          ┌──────────┐
@@ -17,12 +17,12 @@ Sequence
    └───────────┘                          └──────────┘
          ┆ GET /docs/design/diagrams            ┆
          ───────────────────────────────────────▸
-         ┆                                      ┆
-         ┆                                      ┆ ╭──────────────────────╮
-         ┆                                      ┆ │ parse, style, render │
-         ┆                                      ┆ ╰──────────────────────╯
+         ┆                                      ██
+         ┆                                      ██  ╭──────────────────────╮
+         ┆                                      ██  │ parse, style, render │
+         ┆                                      ██  ╰──────────────────────╯
          ┆ text/html                            ██
-         ◂┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄█
+         ◂┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄██
          ┆                                      ┆
    ┌───────────┐                          ┌──────────┐
    │  Browser  │                          │  Server  │

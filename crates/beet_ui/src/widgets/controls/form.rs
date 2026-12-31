@@ -244,6 +244,7 @@ impl Plugin for FormSyncPlugin {
 		app.add_systems(
 			Update,
 			(
+				bind_authored_state,
 				crate::widgets::schema_ui::variant_select::write_selected_variant,
 				crate::widgets::schema_ui::entity_picker::write_picked_entity,
 				crate::widgets::schema_ui::entity_picker::follow_picked_entity,
@@ -268,7 +269,7 @@ impl Plugin for FormPlugin {
 			.install_types::<FocusPlugin>()
 			.add_observer(super::write_policy::hold_write_on_focus)
 			.add_observer(super::write_policy::release_write_on_blur)
-			.add_systems(Update, ensure_form_field_value)
+			.add_systems(Update, ensure_form_field_value.after(FormSyncSet))
 			// a `Submit` handler doing real work is async by nature, so the
 			// plugin that fires the event declares the bridge that carries it.
 			.install_types::<AsyncPlugin>();
@@ -277,6 +278,46 @@ impl Plugin for FormPlugin {
 		#[cfg(feature = "surface_input")]
 		app.install_types::<(bevy::input::InputPlugin, super::SliderPlugin)>()
 			.add_observer(submit_form_on_activate);
+	}
+}
+
+/// Bind a control whose `value`, or a checkbox's `checked`, is a record's field
+/// (`<input value=$record:title/>`) to that field itself, as its `field` prop
+/// does a [`TextField`], so what a user types is written where it was read
+/// rather than lost.
+///
+/// An instance's props are its author's to write, so a control showing one
+/// keeps what is typed to itself.
+fn bind_authored_state(
+	bound: Populated<(&Attribute, &AttributeOf, &FieldRef), Added<FieldRef>>,
+	controls: Query<(), (With<Element>, Without<FieldRef>)>,
+	elements: ElementQuery,
+	mut commands: Commands,
+) {
+	for (attribute, owner, field) in bound
+		.iter()
+		.filter(|(_, owner, _)| controls.contains(***owner))
+		.filter(|(_, _, field)| !field.record.is_props())
+	{
+		let Ok(view) = elements.get(**owner) else {
+			continue;
+		};
+		let mut control = commands.entity(view.entity);
+		match (view.tag(), attribute.as_str()) {
+			("input", "checked") if view.is_checkbox() => {
+				// an absent field is an unticked box, as a `Checkbox`'s is
+				control.insert((
+					super::CheckboxInput,
+					field.clone().with_init(false),
+				));
+			}
+			("input" | "textarea" | "select", "value")
+				if !view.is_checkbox() =>
+			{
+				control.insert(field.clone());
+			}
+			_ => {}
+		}
 	}
 }
 
@@ -528,6 +569,49 @@ mod test {
 			.xpect_eq(Value::str("3"));
 		let html = test_ext::render_world(&mut world, root);
 		html.matches("value=\"3\"").count().xpect_eq(1);
+	}
+
+	/// REGRESSION: a page's own `<input value=$record:name/>` showed its field
+	/// and lost what was typed into it, and a box ticked by `$record:done`
+	/// was always ticked.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn authored_state_binds_its_control() {
+		let mut app = test_ext::form_app();
+		let root = app
+			.world_mut()
+			.spawn(Record::inline(value!({ "name": "", "done": false })))
+			.id();
+		let form = app.world_mut().spawn(ChildOf(root)).id();
+		beet_scene::prelude::ParseContext::new(
+			&mut app.world_mut().entity_mut(form),
+			&MediaBytes::new_bsx(
+				r#"<form><input value=$record:name/><input type="checkbox" checked=$record:done/></form>"#,
+			),
+		)
+		.parse()
+		.unwrap();
+		app.update();
+		test_ext::render_world(app.world_mut(), form)
+			.xnot()
+			.xpect_contains("checked");
+
+		let (window, _) = test_ext::focus_element(&mut app, "input");
+		test_ext::type_text(&mut app, window, "hi");
+		let checkbox = app
+			.world_mut()
+			.query_filtered_once::<Entity, With<CheckboxInput>>()[0];
+		test_ext::click(&mut app, checkbox);
+		app.update();
+		app.world()
+			.get::<Record>(root)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!({ "name": "hi", "done": true }));
+		test_ext::render_world(app.world_mut(), form)
+			.xpect_contains("value=\"hi\"")
+			.xpect_contains("checked");
 	}
 
 	/// A focused `TextField` widget bound to a document field is editable: typing

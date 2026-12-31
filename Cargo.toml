@@ -353,6 +353,11 @@ alacritty_terminal = { package = "beet_fork_alacritty_terminal", version = "0.26
 # the escape sequence parser under both a terminal's input and that engine, forked
 # beside it
 vte = { package = "beet_fork_vte", version = "0.15.0-beet.1", path = "../beet_fork/vte" }
+# unicode box-drawing text for mermaid diagrams, every family the crate lays
+# out (flowchart, sequence, class, state, ER, pie, gantt, git, ..), reflowable
+# to a column budget. Forked in beet_fork, which names what it changes and when
+# it returns upstream
+mermaid-text = { package = "beet_fork_mermaid-text", version = "0.58.0-beet.1", path = "../beet_fork/mermaid-text" }
 
 #💡 web
 js-sys = "0.3"
@@ -434,7 +439,7 @@ extra = ["dep:beet_extra"]
 factory = ["router", "ui", "dep:beet_factory"]
 # A project's work as documents (beet_project): a tree of issues, each one's
 # state worked out from it, added to `BeetPlugins` as `ProjectPlugin`.
-project = ["scene", "dep:beet_project"]
+project = ["scene", "ui", "dep:beet_project"]
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime

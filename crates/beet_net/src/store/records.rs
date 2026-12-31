@@ -1084,7 +1084,10 @@ impl Records {
 	/// since, so what is written of a record of the user's is what they
 	/// changed, laid over what is there now, a declared collection's by its
 	/// fields ([`RecordOp::merge`]) and any other field by field
-	/// ([`Map::merge_three_way`]). A draft's or a package's is written whole.
+	/// ([`Map::merge_three_way`]). Of a package's, which others change too, it
+	/// is the verbs that change `read` into `next` ([`RecordOp::diff`]), so a
+	/// page left open undoes no field it left alone. A draft's is written
+	/// whole.
 	///
 	/// ## Errors
 	/// Errors as [`put`](Self::put) and [`remove`](Self::remove) do.
@@ -1094,6 +1097,15 @@ impl Records {
 		read: Option<&Value>,
 		next: Option<Value>,
 	) -> Result {
+		if let (Layer::Package, Some(decl), Some(_)) =
+			(self.layer(id)?, self.decl(id), read)
+			// one shown by its defaults alone is created by its first write
+			&& self.stored(id).await?.is_some()
+		{
+			return self
+				.change(id, RecordOp::diff(decl, read, next.as_ref())?)
+				.await;
+		}
 		ConflictRetry::default()
 			.run(|| async {
 				let version = self.user_version(id).await?;
@@ -4341,6 +4353,7 @@ mod test {
 			read: vec![Grantee::Anyone],
 			create: vec![Grantee::SignedIn],
 			delete: vec![Grantee::Author],
+			set: None,
 			fields: default(),
 		};
 		let collections = Collections(vec![decl]);
@@ -5093,6 +5106,36 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Some(value!({ "title": "leeks" })));
+	}
+
+	/// REGRESSION: a page left open on a shared record undid what another
+	/// person had changed of it, sending every field it showed with the one
+	/// its user typed in.
+	#[beet_core::test]
+	async fn a_stale_page_undoes_nothing_shared() {
+		let mut decl =
+			CollectionDecl::table(todos(), RecordKeyKind::Tid, todo_fields());
+		decl.owner = Owner::Package;
+		let records = Records::user(tables())
+			.with_package(tables())
+			.with_collections(&Collections(vec![decl]));
+		let id = todo("3lf2a7kq3xc2a");
+		let read = value!({ "title": "plant", "done": false });
+		let change = async |next: Value| {
+			records.change_from(&id, Some(&read), next.xsome()).await
+		};
+		// one shown by its defaults alone is created
+		change(read.clone()).await.unwrap();
+		// one page ticks it, another renames it, each since it read it
+		change(value!({ "title": "plant", "done": true }))
+			.await
+			.unwrap();
+		change(value!({ "title": "plant the beans", "done": false }))
+			.await
+			.unwrap();
+		records.stored(&id).await.unwrap().xpect_eq(Some(
+			value!({ "title": "plant the beans", "done": true }),
+		));
 	}
 
 	/// A sync landing as a home's record is changed is changed too.

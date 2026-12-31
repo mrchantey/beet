@@ -305,6 +305,7 @@ fn sidebar_rules() -> Vec<Rule> {
 		sidebar_overlay(),
 		sidebar_hidden(),
 		menu_button(),
+		menu_button_screen(),
 		menu_button_visible(),
 		sidebar_link(),
 		sidebar_active(),

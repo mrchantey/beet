@@ -53,7 +53,8 @@ use alloc::collections::BTreeMap;
 ///   It takes no field children and no `from`, and the compile fills the
 ///   declaration's fields from the document as it hoists [`Collections`],
 ///   refusing a document whose value is no object, since a record holds
-///   named fields.
+///   named fields. Each is granted what `set` says, or what it writes itself
+///   there ([`DocumentGrants`]).
 /// - `key` is the lexicon's record key kind, `any` by default, `tid` or
 ///   `literal:self`.
 /// - `seed` is a file of the package holding the collection's first records
@@ -230,6 +231,13 @@ impl Collection {
 				),
 			}));
 		}
+		let mut grants = grants.closed();
+		if declared.fields.is_none()
+			&& grants.fields.is_empty()
+			&& let Some(component) = &fields
+		{
+			grants.fill_fields(component, &default());
+		}
 		CollectionDecl {
 			name,
 			owner: declared.owner,
@@ -237,7 +245,7 @@ impl Collection {
 			kept: declared.kept,
 			permissions,
 			key,
-			grants: grants.closed(),
+			grants,
 			fields,
 			fields_document: declared.fields,
 			seed: declared.seed,
@@ -652,6 +660,7 @@ impl CollectionDecl {
 				read: nobody(),
 				create: nobody(),
 				delete: nobody(),
+				set: None,
 				fields: field_grants,
 			},
 			fields: Some(fields),
@@ -922,6 +931,11 @@ pub struct Grants {
 	pub create: Vec<Grantee>,
 	/// Who may delete one.
 	pub delete: Vec<Grantee>,
+	/// Who may set a field writing no grant of its own, where the fields are
+	/// not known yet, ie another document's: the compile takes it as it
+	/// gives each its verbs ([`fill_fields`](Self::fill_fields)).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub set: Option<Vec<Grantee>>,
 	/// The field verbs by field path, a field inheriting the collection's
 	/// `set` unless it says otherwise.
 	pub fields: BTreeMap<SmolStr, FieldGrants>,
@@ -944,59 +958,174 @@ pub struct FieldGrants {
 	pub decrement: Option<Vec<Grantee>>,
 }
 
-impl Grants {
-	/// The grants `declared` and its fields write, unwritten verbs empty.
-	fn declared(cx: &SceneMetaContext, declared: &Collection) -> Result<Self> {
-		let parse = |text: &Option<SmolStr>, at: Entity| {
-			text.as_deref()
-				.map(Grantee::parse_list)
-				.transpose()
-				.map_err(|err| cx.error_at(at, err))
+impl FieldGrants {
+	/// The grants the field at `field` writes, a counter's unwritten verbs
+	/// empty, `None` for any other field writing none.
+	fn declared(cx: &SceneMetaContext, field: Entity) -> Result<Option<Self>> {
+		let Some(decl) = FieldDecl::read(cx.world.entity(field)) else {
+			return Ok(None);
 		};
-		let entity = cx.entity;
-		let mut grants = Self {
-			read: parse(&declared.read, entity)?.unwrap_or_default(),
-			create: parse(&declared.create, entity)?.unwrap_or_default(),
-			delete: parse(&declared.delete, entity)?.unwrap_or_default(),
-			fields: default(),
-		};
-		let set = parse(&declared.set, entity)?;
-		for (field, path) in FieldFold::named_fields(cx, entity, "") {
-			let Some(decl) = FieldDecl::read(cx.world.entity(field)) else {
-				continue;
-			};
-			let field_grants = match &decl.common.counter {
-				Some(counter) => FieldGrants {
-					set: None,
-					increment: parse(&counter.increment, field)?
-						.unwrap_or_default()
-						.xsome(),
-					decrement: parse(&counter.decrement, field)?
-						.unwrap_or_default()
-						.xsome(),
-				},
-				None => FieldGrants {
-					set: parse(&decl.common.set, field)?
-						.or_else(|| set.clone())
-						.unwrap_or_default()
-						.xsome(),
-					..default()
-				},
-			};
-			grants.fields.insert(path, field_grants);
+		let parse = |text| Grantee::parse_at(cx, field, text);
+		match &decl.common.counter {
+			Some(counter) => Some(Self {
+				set: None,
+				increment: parse(&counter.increment)?
+					.unwrap_or_default()
+					.xsome(),
+				decrement: parse(&counter.decrement)?
+					.unwrap_or_default()
+					.xsome(),
+			}),
+			None => parse(&decl.common.set)?.map(|set| Self {
+				set: Some(set),
+				..default()
+			}),
+		}
+		.xok()
+	}
+
+	/// Every verb the field takes.
+	fn verbs_mut(&mut self) -> impl Iterator<Item = &mut Vec<Grantee>> {
+		[&mut self.set, &mut self.increment, &mut self.decrement]
+			.into_iter()
+			.flatten()
+	}
+}
+
+/// `org.beet.core#documentGrants`: the grants a document's own fields write, by
+/// field path, hoisted beside its [`DocumentSchema`] for the collection taking
+/// its fields, each counter among them whether or not it is granted.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct DocumentGrants(pub BTreeMap<SmolStr, FieldGrants>);
+
+impl DocumentGrants {
+	/// The grants the document's top level `fields`, and those of each group
+	/// among them, write.
+	pub(super) fn declared(
+		cx: &SceneMetaContext,
+		fields: Vec<Entity>,
+	) -> Result<Self> {
+		let mut grants = Self::default();
+		for (field, path) in FieldFold::named_fields(cx, fields, "") {
+			if let Some(written) = FieldGrants::declared(cx, field)? {
+				grants.0.insert(path, written);
+			}
 		}
 		grants.xok()
+	}
+
+	/// A field granting a verb, `None` where they are all ungranted
+	/// counters: what a document no collection takes its fields from never
+	/// writes.
+	pub fn granted(&self) -> Option<&SmolStr> {
+		self.0
+			.iter()
+			.find(|(_, grants)| {
+				[&grants.set, &grants.increment, &grants.decrement]
+					.into_iter()
+					.flatten()
+					.any(|holders| !holders.is_empty())
+			})
+			.map(|(field, _)| field)
+	}
+}
+
+impl Grants {
+	/// The grants `declared` and its field children write, unwritten verbs
+	/// empty.
+	fn declared(cx: &SceneMetaContext, declared: &Collection) -> Result<Self> {
+		let entity = cx.entity;
+		let parse = |text| Grantee::parse_at(cx, entity, text);
+		let mut grants = Self {
+			read: parse(&declared.read)?.unwrap_or_default(),
+			create: parse(&declared.create)?.unwrap_or_default(),
+			delete: parse(&declared.delete)?.unwrap_or_default(),
+			set: parse(&declared.set)?,
+			fields: default(),
+		};
+		let fields = FieldFold::children(cx, entity);
+		if fields.is_empty() {
+			// its fields are elsewhere, so given their verbs once read
+			return grants.xok();
+		}
+		let set = grants.set.take().unwrap_or_default();
+		for (field, path) in FieldFold::named_fields(cx, fields, "") {
+			let written =
+				FieldGrants::declared(cx, field)?.unwrap_or_else(|| {
+					FieldGrants {
+						set: Some(set.clone()),
+						..default()
+					}
+				});
+			grants.fields.insert(path, written);
+		}
+		grants.xok()
+	}
+
+	/// Give each field of `schema`, and of each group among them, its verbs:
+	/// those `written` holds, else its `set` as [`set`](Self::set) says,
+	/// every ungranted one `nobody`'s.
+	pub fn fill_fields(
+		&mut self,
+		schema: &ValueSchema,
+		written: &DocumentGrants,
+	) {
+		let set = self.set.take().unwrap_or_default();
+		self.fields = Self::field_paths(schema, "")
+			.into_iter()
+			.map(|path| {
+				let mut grants =
+					written.0.get(&path).cloned().unwrap_or_else(|| {
+						FieldGrants {
+							set: Some(set.clone()),
+							..default()
+						}
+					});
+				Self::close(grants.verbs_mut());
+				(path, grants)
+			})
+			.collect();
+	}
+
+	/// Each named field of `schema` by path, a group's own fields after it: a
+	/// group is an object naming no type and no document.
+	fn field_paths(schema: &ValueSchema, prefix: &str) -> Vec<SmolStr> {
+		let ValueSchema::Struct(fields) = schema.through_optional() else {
+			return Vec::new();
+		};
+		let mut paths = Vec::new();
+		for field in &fields.fields {
+			let path: SmolStr = match prefix {
+				"" => field.key.clone(),
+				prefix => format!("{prefix}.{}", field.key).into(),
+			};
+			paths.push(path.clone());
+			if let ValueSchema::Struct(inner) = field.schema.through_optional()
+				&& inner.name.is_none()
+			{
+				paths.extend(Self::field_paths(&field.schema, &path));
+			}
+		}
+		paths
 	}
 
 	/// Every verb, the collection's and each field's.
 	fn verbs_mut(&mut self) -> impl Iterator<Item = &mut Vec<Grantee>> {
 		[&mut self.read, &mut self.create, &mut self.delete]
 			.into_iter()
-			.chain(self.fields.values_mut().flat_map(|field| {
-				[&mut field.set, &mut field.increment, &mut field.decrement]
-					.into_iter()
-					.flatten()
-			}))
+			.chain(&mut self.set)
+			.chain(self.fields.values_mut().flat_map(FieldGrants::verbs_mut))
 	}
 
 	/// Whether no verb is granted to anyone.
@@ -1006,10 +1135,15 @@ impl Grants {
 
 	/// These grants with every ungranted verb `nobody`'s.
 	fn closed(mut self) -> Self {
-		for verb in self.verbs_mut().filter(|verb| verb.is_empty()) {
+		Self::close(self.verbs_mut());
+		self
+	}
+
+	/// Give each of `verbs` nobody holds to `nobody`.
+	fn close<'a>(verbs: impl Iterator<Item = &'a mut Vec<Grantee>>) {
+		for verb in verbs.filter(|verb| verb.is_empty()) {
 			verb.push(Grantee::Nobody);
 		}
-		self
 	}
 }
 
@@ -1040,6 +1174,19 @@ pub enum Grantee {
 }
 
 impl Grantee {
+	/// The list `text`, an attribute of the entity at `entity`, writes, `None`
+	/// where it is unwritten.
+	fn parse_at(
+		cx: &SceneMetaContext,
+		entity: Entity,
+		text: &Option<SmolStr>,
+	) -> Result<Option<Vec<Self>>> {
+		text.as_deref()
+			.map(Self::parse_list)
+			.transpose()
+			.map_err(|err| cx.error_at(entity, err))
+	}
+
 	/// A comma separated list of grantees, each spelled as [`Self::parse`]
 	/// reads it.
 	///

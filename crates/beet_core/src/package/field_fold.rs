@@ -57,8 +57,6 @@ pub(super) struct FieldFold {
 	types: AppTypeRegistry,
 	def_ids: DefIds,
 	schemas: SchemaRegistry,
-	/// Whether the fields are a collection's, which alone take grants.
-	in_collection: bool,
 }
 
 impl FieldFold {
@@ -110,7 +108,6 @@ impl FieldFold {
 				.get_resource::<SchemaRegistry>()
 				.cloned()
 				.unwrap_or_default(),
-			in_collection: false,
 		}
 	}
 
@@ -137,25 +134,18 @@ impl FieldFold {
 				"a collection's fields are named, a record being an object",
 			));
 		}
-		Self {
-			in_collection: true,
-			..Self::new(cx)
-		}
-		.group(cx, &fields)?
-		.xsome()
-		.xok()
+		Self::new(cx).group(cx, &fields)?.xsome().xok()
 	}
 
-	/// The named fields among `parent`'s children, each with its path below
-	/// `prefix`, a group's own fields after it: what a collection's grants
-	/// are keyed by.
+	/// The named ones of `fields`, each with its path below `prefix`, a
+	/// group's own fields after it: what a collection's grants are keyed by.
 	pub(super) fn named_fields(
 		cx: &SceneMetaContext,
-		parent: Entity,
+		fields: Vec<Entity>,
 		prefix: &str,
 	) -> Vec<(Entity, SmolStr)> {
 		let mut named = Vec::new();
-		for field in Self::children(cx, parent) {
+		for field in fields {
 			let decl = Self::decl(cx, field);
 			let Some(name) = decl.common.name else {
 				continue;
@@ -166,14 +156,21 @@ impl FieldFold {
 			};
 			named.push((field, path.clone()));
 			if matches!(decl.kind, FieldKind::Group) {
-				named.extend(Self::named_fields(cx, field, &path));
+				named.extend(Self::named_fields(
+					cx,
+					Self::children(cx, field),
+					&path,
+				));
 			}
 		}
 		named
 	}
 
 	/// The fields among `parent`'s children, in declaration order.
-	fn children(cx: &SceneMetaContext, parent: Entity) -> Vec<Entity> {
+	pub(super) fn children(
+		cx: &SceneMetaContext,
+		parent: Entity,
+	) -> Vec<Entity> {
 		Self::parts(cx, parent).0
 	}
 
@@ -235,7 +232,8 @@ impl FieldFold {
 			.expect("a fold reads only field components")
 	}
 
-	/// Fold the top-level `fields` into the meta's [`DocumentSchema`].
+	/// Fold the top-level `fields` into the meta's [`DocumentSchema`], and the
+	/// grants they write into its [`DocumentGrants`].
 	fn fold(&self, cx: &mut SceneMetaContext, fields: Vec<Entity>) -> Result {
 		let named = fields
 			.iter()
@@ -273,6 +271,10 @@ impl FieldFold {
 			}
 		};
 		cx.insert_meta(schema);
+		let grants = DocumentGrants::declared(cx, fields)?;
+		if !grants.0.is_empty() {
+			cx.insert_meta(grants);
+		}
 		Ok(())
 	}
 
@@ -314,7 +316,7 @@ impl FieldFold {
 	) -> Result<Lowered> {
 		let FieldDecl { common, kind } = Self::decl(cx, entity);
 		let error = |message: String| cx.error_at(entity, message);
-		self.refuse_grants(&common, role).map_err(error)?;
+		Self::refuse_grants(&common, role).map_err(error)?;
 		let name: SmolStr = match (role, &common.name) {
 			(FieldRole::Named, Some(name)) => {
 				if !field_name_ext::is_valid(name) {
@@ -457,10 +459,9 @@ impl FieldFold {
 		.xok()
 	}
 
-	/// A grant belongs to a collection's named field, and a counter takes
-	/// `increment` and `decrement` alone.
+	/// A grant belongs to a named field, and a counter takes `increment` and
+	/// `decrement` alone.
 	fn refuse_grants(
-		&self,
 		common: &FieldCommon,
 		role: FieldRole,
 	) -> Result<(), String> {
@@ -468,18 +469,10 @@ impl FieldFold {
 		let counter = common.counter.as_ref().is_some_and(|counter| {
 			counter.increment.is_some() || counter.decrement.is_some()
 		});
-		if common.set.is_some() || counter {
-			if !self.in_collection {
-				return Err(format!(
-					"`{field}` takes a grant only as a field of a \
-					 `<Collection>`, whose records it governs"
-				));
-			}
-			if role != FieldRole::Named {
-				return Err(format!(
-					"`{field}` takes no grant, which a named field holds"
-				));
-			}
+		if (common.set.is_some() || counter) && role != FieldRole::Named {
+			return Err(format!(
+				"`{field}` takes no grant, which a named field holds"
+			));
 		}
 		if common.counter.is_some() && common.set.is_some() {
 			return Err(format!(

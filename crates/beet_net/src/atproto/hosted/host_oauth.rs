@@ -498,9 +498,10 @@ impl PdsHost {
 	/// Turn the app that asked at `uri` away, answering where to send the
 	/// person.
 	pub async fn refuse_app(&self, uri: &str) -> Result<String> {
-		self.take_request(uri)
-			.await?
-			.redirect(self.url(), &[("error", "access_denied")])
+		self.take_request(uri).await?.redirect(self.url(), &[
+			("error", "access_denied"),
+			("error_description", "you chose not to allow it"),
+		])
 	}
 
 	async fn take_request(&self, uri: &str) -> Result<AppRequest> {

@@ -118,6 +118,15 @@ impl RowMarkLabel {
 }
 
 impl UndoDelete {
+	/// What the toast of the record `key` says: a key somebody chose is its
+	/// name, and a minted one says nothing to a person.
+	fn message(key: &Rkey) -> String {
+		match Tid::parse(key.as_str()) {
+			Ok(_) => "Removed".into(),
+			Err(_) => format!("Removed {key}"),
+		}
+	}
+
 	/// Observer: a deleted record's toast, offering its undo on the surface
 	/// it was deleted from.
 	fn offer(
@@ -132,7 +141,7 @@ impl UndoDelete {
 			value,
 		} = ev.event().clone();
 		let surface = surfaces.render_root(entity);
-		let message = format!("Deleted {key}");
+		let message = Self::message(&key);
 		Toast::show_with(&mut commands, surface, message, rsx! {
 			<Button variant={ButtonVariant::Text} {UndoDelete {
 				subject: entity,
@@ -211,5 +220,12 @@ mod test {
 				world.get::<Value>(text).unwrap().to_string()
 			})
 			.xpect_eq(["default", "upstream unsaved"].map(String::from));
+	}
+
+	#[beet_core::test]
+	fn a_toast_names_only_a_chosen_key() {
+		["3lf2a7kq3xc2a", "garden"]
+			.map(|key| UndoDelete::message(&Rkey::parse(key).unwrap()))
+			.xpect_eq(["Removed", "Removed garden"].map(String::from));
 	}
 }

@@ -8,7 +8,8 @@ use beet_core::prelude::*;
 /// The title defaults to the site name ([`RuntimeConfig::title`]), bound through
 /// a `$res:RuntimeConfig.title` [`ResourceFieldRef`] rather than snapshotted, so
 /// it stays live with the resource and never picks up a per-route title. The
-/// `title` slot replaces it inside the link, ie with a logo.
+/// `title` slot replaces it inside the link, ie with a logo, the link keeping the
+/// site name as its label for whoever cannot see the picture.
 ///
 /// The `leading` slot holds an optional control left of the title (eg a
 /// [`MenuButton`](crate::prelude::MenuButton)); the default slot sits between
@@ -28,7 +29,7 @@ pub fn Header(
 		<header {Classes::new([classes::APP_BAR, classes::PRINT_HIDDEN])}>
 			<div {Classes::new([classes::APP_BAR_LEADING])}>
 				<slot name="leading"/>
-				<a {Classes::new(["app-bar-title"])} href={home_route}>
+				<a {Classes::new(["app-bar-title"])} href={home_route} aria-label={title.to_string()}>
 					<slot name="title">{site_title(&title)}</slot>
 				</a>
 			</div>
@@ -101,6 +102,24 @@ mod test {
 			.unwrap()
 			.id();
 		crate::widgets::test_ext::render_world(&mut world, root)
+	}
+
+	/// A logo alone still says whose it is.
+	#[beet_core::test]
+	fn labels_a_pictured_title() {
+		let mut world = world_ext::ui_world();
+		world.insert_resource(RuntimeConfig {
+			title: "Garden".into(),
+			..default()
+		});
+		let root = world
+			.spawn_template(rsx! {
+				<Header><img slot="title" src="logo.svg" alt=""/></Header>
+			})
+			.unwrap()
+			.id();
+		crate::widgets::test_ext::render_world(&mut world, root)
+			.xpect_contains("aria-label=\"Garden\"");
 	}
 
 	#[beet_core::test]

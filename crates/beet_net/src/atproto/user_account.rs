@@ -78,7 +78,8 @@ impl UserAccount {
 	/// not open, rather than keeping their page from them.
 	pub async fn land_failure(user: &AsyncEntity, err: &BevyError) {
 		warn!("a user's account did not open: {err}");
-		let failure = SmolStr::new(err.to_string()).xsome();
+		let failure =
+			SmolStr::new(BevyhowError::unlocated(&err.to_string())).xsome();
 		user.with(move |mut user: EntityWorldMut| {
 			Self {
 				failure,

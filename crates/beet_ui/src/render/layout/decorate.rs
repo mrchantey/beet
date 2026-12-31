@@ -331,32 +331,44 @@ fn list_marker(
 		return None;
 	}
 
-	let parent = parents.get(li).ok()?.0;
-	match tags.get(parent).ok()?.tag() {
+	// items collected into a tag-less wrapper are its list's, as they are to a
+	// browser, which sees no wrapper
+	let list = parents
+		.iter_ancestors(li)
+		.find(|ancestor| tags.contains(*ancestor))?;
+	match tags.get(list).ok()?.tag() {
 		"ul" => Some("• ".into()),
 		"ol" => {
 			let start = elements
-				.get_as::<OrderedListView>(parent)
+				.get_as::<OrderedListView>(list)
 				.map(|view| view.start)
 				.unwrap_or(1);
-			let index = children
-				.get(parent)
-				.ok()
-				.and_then(|siblings| {
-					siblings
-						.iter()
-						.filter(|&entity| {
-							tags.get(entity)
-								.map(|el| el.tag() == "li")
-								.unwrap_or(false)
-						})
-						.position(|entity| entity == li)
-				})
+			let index = list_items(list, tags, children)
+				.into_iter()
+				.position(|item| item == li)
 				.unwrap_or(0);
 			Some(format!("{}. ", start + index).into())
 		}
 		_ => None,
 	}
+}
+
+/// The `<li>`s of `list` in order, those within a tag-less wrapper among them.
+fn list_items(
+	list: Entity,
+	tags: &Query<&Element>,
+	children: &Query<&Children>,
+) -> Vec<Entity> {
+	children
+		.get(list)
+		.into_iter()
+		.flat_map(Children::iter)
+		.flat_map(|child| match tags.get(child) {
+			Ok(element) if element.tag() == "li" => vec![child],
+			Ok(_) => default(),
+			Err(_) => list_items(child, tags, children),
+		})
+		.collect()
 }
 
 /// The closed `<select>` control's text: the selected option's label plus a
@@ -530,6 +542,23 @@ mod tests {
 		render(rsx! { <ol><li>"first"</li><li>"second"</li></ol> })
 			.xpect_contains("1. first")
 			.xpect_contains("2. second");
+	}
+
+	/// REGRESSION: items collected into one position sit in a tag-less wrapper,
+	/// and lost their markers.
+	#[beet_core::test]
+	fn collected_items_are_marked() {
+		let items = || {
+			["alpha", "beta"]
+				.map(|item| rsx! { <li>{item}</li> })
+				.to_vec()
+		};
+		render(rsx! { <ul>{items()}</ul> })
+			.xpect_contains("• alpha")
+			.xpect_contains("• beta");
+		render(rsx! { <ol><li>"first"</li>{items()}</ol> })
+			.xpect_contains("2. alpha")
+			.xpect_contains("3. beta");
 	}
 
 	/// A list opens at its `start`, written as a number or as markup's text.

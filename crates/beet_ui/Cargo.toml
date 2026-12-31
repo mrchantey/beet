@@ -264,10 +264,7 @@ variadics_please.workspace = true
 # enabled by beet_ui would break any build where another crate unified `libm`.
 # `std` only swaps its float math and a map type.
 material-colors = { version = "0.4.2", default-features = false, features = ["libm"], optional = true }
-# unicode box-drawing text for mermaid diagrams, every family the crate lays
-# out (flowchart, sequence, class, state, ER, pie, gantt, git, ..), reflowable
-# to a column budget.
-mermaid-text = { version = "0.57", optional = true }
+mermaid-text = { workspace = true, optional = true }
 
 
 # tree-sitter grammars are C parsers that don't cross-compile to wasm

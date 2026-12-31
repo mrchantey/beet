@@ -618,7 +618,7 @@ impl UserSignIn {
 			.await;
 		let (url, pending) = match begun {
 			Ok(begun) => begun,
-			Err(err) => return self.fail(&err.to_string()).await,
+			Err(err) => return self.refuse(&err).await,
 		};
 		match window.open(url).await {
 			Ok(landed) => {
@@ -734,7 +734,7 @@ impl UserSignIn {
 			Ok(session) => self.keep(session, package).await?,
 			Err(err) => {
 				key.abandon().await?;
-				self.fail(&err.to_string()).await?;
+				self.refuse(&err).await?;
 			}
 		}
 		self.page(&return_to).xok()
@@ -1087,6 +1087,11 @@ impl UserSignIn {
 		user.remove::<HeardChanges>();
 		user.remove::<(LandedAccount, LandedSession)>();
 		UserAccount::default().land(user);
+	}
+
+	/// [`fail`](Self::fail) as `err` says, without where it was raised.
+	async fn refuse(&self, err: &BevyError) -> Result {
+		self.fail(&BevyhowError::unlocated(&err.to_string())).await
 	}
 
 	/// Tell the user why, here and in every tab until the next sign in.
@@ -1530,7 +1535,9 @@ mod test {
 			.failure
 			.unwrap()
 			.as_str()
-			.xpect_contains("access_denied");
+			.xpect_contains("access_denied")
+			.xnot()
+			.xpect_contains(".rs:");
 		// the state was spent by its answer
 		page.finish(&landed)
 			.await
