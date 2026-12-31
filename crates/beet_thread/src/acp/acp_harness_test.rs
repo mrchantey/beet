@@ -473,7 +473,7 @@ impl Peer {
 			app.update();
 			time_ext::sleep_millis(2).await;
 		}
-		self.lines.is_empty().xpect_true();
+		self.lines.try_recv().ok().xpect_eq(None);
 	}
 }
 
@@ -593,6 +593,11 @@ async fn an_interrupt_ends_all_its_turn_asked() {
 		.xpect_eq(Some("no".into()));
 
 	client.post(&mut app, "stop there");
+	peer.hears_nothing(&mut app).await;
+	// REGRESSION: a turn interrupted as it waited forgot what it waited for,
+	// so the one after it prompted over the turn still ending
+	app.world_mut().trigger(InterruptTurn::new(client.agent));
+	client.post(&mut app, "stop here instead");
 	peer.hears_nothing(&mut app).await;
 	peer.say("s1", "the tail of it");
 	peer.connection
