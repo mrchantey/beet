@@ -207,6 +207,10 @@ impl HelpListing {
 pub(crate) struct RouteEntry {
 	/// The route path with a leading slash, eg `/counter/increment`.
 	pub href: String,
+	/// Whether following the path opens it: a `GET` with nothing to fill in.
+	/// A link sends no other method, and a pattern such as `/blog/:slug` is no
+	/// address.
+	pub opens: bool,
 	/// A kind tag rendered beside the path, eg `scene` or an HTTP method.
 	pub tag: Option<String>,
 	/// Detail rows (`label`, `value`): description, input/output types.
@@ -280,6 +284,8 @@ impl RouteEntry {
 
 		Self {
 			href: format!("/{path}"),
+			opens: node.path.is_static()
+				&& matches!(node.method, None | Some(HttpMethod::Get)),
 			tag,
 			details,
 			params: node
@@ -529,6 +535,7 @@ pub fn NotFoundPage(notice: NotFoundNotice) -> impl Bundle {
 fn route_entry_item(entry: RouteEntry) -> impl Bundle {
 	let RouteEntry {
 		href,
+		opens,
 		tag,
 		details,
 		params,
@@ -540,13 +547,16 @@ fn route_entry_item(entry: RouteEntry) -> impl Bundle {
 	let details: Vec<_> = details
 		.into_iter()
 		.map(|(label, value)| {
-			rsx! { <li><strong>{format!("{label}:")}</strong>{format!(" {value}")}</li> }
+			rsx! { <li><strong>{format!("{label}:")}</strong>" "{code_spans(&value)}</li> }
 		})
 		.collect();
 	let inherited: Vec<_> = inherited.into_iter().map(params_group).collect();
+	let link = opens.then(|| rsx! { <a href=href.clone()>{href.clone()}</a> });
+	let path = (!opens).then(|| rsx! { <code>{href}</code> });
 	rsx! {
 		<li>
-			<a href=href.clone()>{href}</a>
+			{link}
+			{path}
 			{tag}
 			{(!details.is_empty()).then(|| rsx! { <ul>{details}</ul> })}
 			{(!params.is_empty()).then(|| params_table(params))}
@@ -580,8 +590,9 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 			let required = if required { "yes" } else { "no" };
 			let default_cell = with_default
 				.then(|| rsx! { <td>{default.unwrap_or_default()}</td> });
-			let desc_cell = with_desc
-				.then(|| rsx! { <td>{description.unwrap_or_default()}</td> });
+			let desc_cell = with_desc.then(
+				|| rsx! { <td>{code_spans(&description.unwrap_or_default())}</td> },
+			);
 			rsx! {
 				<tr>
 					<td>{name}</td>
@@ -607,6 +618,28 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 			{rows}
 		</Table>
 	}
+}
+
+/// A doc comment's text, each span between backticks set as `<code>` so a page
+/// shows no raw marks. A mark that closes nothing stays as it is written.
+fn code_spans(text: &str) -> impl Bundle {
+	let parts: Vec<_> = text.split('`').collect();
+	let last = parts.len() - 1;
+	let spans: Vec<_> = parts
+		.into_iter()
+		.enumerate()
+		.map(|(i, part)| {
+			let is_marked = i % 2 == 1;
+			match is_marked && i < last {
+				true => rsx! { <code>{part.to_string()}</code> }.any_bundle(),
+				false if is_marked => {
+					OnSpawn::insert(Value::str(format!("`{part}")))
+				}
+				false => OnSpawn::insert(Value::str(part)),
+			}
+		})
+		.collect();
+	rsx! { <>{spans}</> }
 }
 
 /// Spawn the [`RouteList`] inside a themed page as an ephemeral render root,
@@ -1199,6 +1232,42 @@ mod test {
 			.xpect_contains("<main>")
 			.xpect_contains("Available routes")
 			.xpect_contains("/increment");
+	}
+
+	/// A path a link cannot open, ie the beacon's `POST` or a pattern, is
+	/// listed as text, and what a description marks as code is set as code.
+	#[beet_core::test]
+	async fn links_only_what_a_link_opens() {
+		let mut world = router_world();
+		let root = world
+			.spawn((Router::with_defaults(), children![
+				(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				),
+				(
+					FieldRef::new("count"),
+					route::exchange("page/:name", Increment)
+				),
+				(
+					FieldRef::new("count"),
+					route::exchange("beacon", Increment),
+					HttpMethod::Post,
+					RouteDescription("counts a `view` of a page".into())
+				)
+			]))
+			.flush();
+
+		help_as(&mut world, root, "--help", MediaType::Html)
+			.await
+			.xpect_contains("href=\"/increment\"")
+			.xpect_contains("/beacon")
+			.xpect_contains("/page/:name")
+			.xpect_contains(">view</code>")
+			.xnot()
+			.xpect_contains("href=\"/beacon\"")
+			.xnot()
+			.xpect_contains("href=\"/page");
 	}
 
 	#[beet_core::test]

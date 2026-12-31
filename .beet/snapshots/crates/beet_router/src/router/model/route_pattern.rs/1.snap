@@ -1,6 +1,6 @@
 ## Available routes
 
-- [/in/:space/get/:name](/in/:space/get/:name)
+- `/in/:space/get/:name`
   - **description:** Answers the record it is named.
   - **input:** beet_net::types::parts::RequestParts
   - **output:** beet_core::types::media::media_bytes::MediaBytes

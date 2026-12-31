@@ -275,6 +275,18 @@ pub fn menu_button() -> Rule {
 		.with_value(style::properties::Padding, Spacing::DEFAULT)
 }
 
+/// A screen's menu button - its box grown to 2.5rem each way around the icon,
+/// room for a thumb, the margin taking back what the padding adds so the icon
+/// and everything beside it stay where the bare box puts them.
+pub fn menu_button_screen() -> Rule {
+	const REACH_REM: f32 = 0.625;
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::class(MENU_BUTTON))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(REACH_REM)))
+		.with_value(style::properties::MarginProp, Spacing::all(Length::Rem(-REACH_REM)))
+}
+
 /// Menu button on narrow viewports - shown at or below
 /// [`SIDEBAR_BREAKPOINT_PX`] on both targets, where the sidebar collapses and
 /// needs a toggle.
