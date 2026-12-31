@@ -79,6 +79,21 @@ impl PackageWatchPlugin {
 }
 
 impl PackageWatchPlugin {
+	/// Latch a change to the sources of every package compiled here, as a
+	/// change to one of their files does.
+	#[cfg(all(feature = "compile", feature = "std"))]
+	pub(super) fn sources_changed(world: &mut World) {
+		for root in world
+			.query_filtered::<Entity, With<SourceCompile>>()
+			.iter(world)
+			.collect::<Vec<_>>()
+		{
+			world
+				.entity_mut(root)
+				.insert(PackageChanged { compile: true });
+		}
+	}
+
 	/// Latch a change on the root of the package linked above `entity`, as a
 	/// change to its store does: how a writer is followed where its store
 	/// has no watch of its own (a browser's, a test's), its write relinked
@@ -107,7 +122,8 @@ impl Plugin for PackageWatchPlugin {
 					.run_if(any_with_component::<PackageChanged>),
 			);
 		#[cfg(all(feature = "compile", feature = "std"))]
-		app.add_observer(ServedPackages::hold_as_served);
+		app.init_resource::<ServedPackages>()
+			.add_systems(Update, ServedPackages::follow_servers);
 	}
 }
 
@@ -355,8 +371,8 @@ impl SourceCompile {
 	/// [`compile`](Self::compile) sources known to have changed, which is
 	/// almost always something to write: compiled once, under the hold, rather
 	/// than dry first to learn whether to take it. Beside a process serving
-	/// the package its write is waited for, as [`compile`](Self::compile)
-	/// does.
+	/// the package it is refused where there is something to write, as
+	/// [`compile`](Self::compile) is.
 	async fn compile_changed(&self) -> Result<CompileReport> {
 		let _writer = match &self.lock {
 			None => None,
@@ -373,6 +389,39 @@ impl SourceCompile {
 	}
 }
 
+/// On an entry's root whose changed sources were left to the process serving
+/// the package, until the compiled form is what they compile to. That process
+/// may write another record than the one linked here, ie of a package named
+/// otherwise, so each change to the store meanwhile looks at the sources too.
+#[cfg(feature = "compile")]
+#[derive(Component)]
+struct CompileLeft;
+
+#[cfg(feature = "compile")]
+impl CompileLeft {
+	/// Whether the sources of `root` were left to another process.
+	async fn is_marked(world: &AsyncWorld, root: Entity) -> bool {
+		world
+			.with(move |world: &mut World| world.get::<Self>(root).is_some())
+			.await
+	}
+
+	/// Note whether the sources of `root` are left to another process.
+	async fn mark(world: &AsyncWorld, root: Entity, left: bool) {
+		world
+			.with(move |world: &mut World| {
+				let Ok(mut root) = world.get_entity_mut(root) else {
+					return;
+				};
+				match left {
+					true => root.insert(Self),
+					false => root.remove::<Self>(),
+				};
+			})
+			.await
+	}
+}
+
 /// See [`LinkedPackage::reload`], answering the entry's root after it.
 async fn reload_package(
 	world: &AsyncWorld,
@@ -383,7 +432,7 @@ async fn reload_package(
 	#[cfg_attr(not(feature = "compile"), allow(unused_mut))]
 	let mut renamed = None;
 	#[cfg(feature = "compile")]
-	if compile {
+	if compile || CompileLeft::is_marked(world, root).await {
 		let source = world
 			.with(move |world: &mut World| {
 				world.get::<SourceCompile>(root).cloned()
@@ -396,12 +445,23 @@ async fn reload_package(
 				})
 				.await;
 			match linked {
-				Some(linked) => {
-					let report = source.compile_changed().await?;
-					if report.package.name != linked.package().package().name {
-						renamed = Some(source.open(report).await?);
+				Some(linked) => match source.compile_changed().await {
+					// the process serving the package compiles it, and the
+					// record it writes is followed as it moves
+					Err(err) if PdsHeld::of(&err).is_some() => {
+						debug!("left to another process: {err}");
+						CompileLeft::mark(world, root, true).await;
 					}
-				}
+					compiled => {
+						let report = compiled?;
+						CompileLeft::mark(world, root, false).await;
+						if report.package.name
+							!= linked.package().package().name
+						{
+							renamed = Some(source.open(report).await?);
+						}
+					}
+				},
 				// the first compile failed: this one links and builds
 				None => {
 					source.link().await?.build_entry(world, root).await?;

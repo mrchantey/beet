@@ -95,11 +95,6 @@ pub struct EmulatorPds {
 	#[get(skip)]
 	#[set_with(skip)]
 	lock: Option<PdsLock>,
-	/// This process's hold on the root as its one writer for as long as this
-	/// lives, see [`locked`](Self::locked).
-	#[get(skip)]
-	#[set_with(skip)]
-	writer: Option<PdsWriter>,
 }
 
 impl EmulatorPds {
@@ -126,7 +121,7 @@ impl EmulatorPds {
 	/// The file naming the blobs a release kept for another process still
 	/// reading, one cid a line.
 	#[cfg(feature = "std")]
-	const UNRELEASED: FwdPath = fwd_path!("unreleased");
+	const DROPPED: FwdPath = fwd_path!("dropped");
 
 	/// The collection whose records `path` of the layout is, or is among,
 	/// `None` where it is of no collection, ie a blob or a repo's commit.
@@ -154,7 +149,6 @@ impl EmulatorPds {
 			storage_format: MediaType::DagCbor,
 			blob_limit: None,
 			lock: None,
-			writer: None,
 		}
 	}
 
@@ -168,17 +162,6 @@ impl EmulatorPds {
 	pub async fn shared(mut self) -> Result<Self> {
 		self.lock = PdsLock::read(&self.root).await?;
 		self.xok()
-	}
-
-	/// [`shared`](Self::shared), holding the root as its one writer for as
-	/// long as any clone of this repo lives.
-	///
-	/// ## Errors
-	/// Errors with a [`PdsHeld`] when another process serves from the root.
-	pub async fn locked(self) -> Result<Self> {
-		let mut this = self.shared().await?;
-		this.writer = this.writing().await?;
-		this.xok()
 	}
 
 	/// This process's place among those using the root, `None` where it is
@@ -1304,8 +1287,8 @@ impl EmulatorPds {
 
 	/// The blobs a release kept for another process still reading.
 	#[cfg(feature = "std")]
-	async fn unreleased(&self) -> Result<HashSet<Cid>> {
-		let Some(bytes) = self.store.try_get(&Self::UNRELEASED).await? else {
+	async fn kept_dropped(&self) -> Result<HashSet<Cid>> {
+		let Some(bytes) = self.store.try_get(&Self::DROPPED).await? else {
 			return HashSet::default().xok();
 		};
 		core::str::from_utf8(&bytes)?
@@ -1317,39 +1300,40 @@ impl EmulatorPds {
 
 	/// Keep `blobs` for a later release.
 	#[cfg(feature = "std")]
-	async fn keep_unreleased(&self, blobs: HashSet<Cid>) -> Result {
+	async fn keep_dropped(&self, blobs: HashSet<Cid>) -> Result {
 		let mut lines = blobs
 			.into_iter()
 			.map(|cid| cid.to_string())
 			.collect::<Vec<_>>();
 		lines.sort();
-		self.store.insert(&Self::UNRELEASED, lines.join("\n")).await
+		self.store.insert(&Self::DROPPED, lines.join("\n")).await
 	}
 
 	/// Delete each of `candidates` no current record references, or keep them
 	/// where another process reads the root, for the next release that finds
-	/// none to delete ([`UNRELEASED`](Self::UNRELEASED)): what that process
+	/// none to delete ([`DROPPED`](Self::DROPPED)): what that process
 	/// opened may name them. Scans every record, so it runs only when a write
 	/// actually dropped a reference.
 	async fn release(&self, mut candidates: HashSet<Cid>) -> Result<Vec<Cid>> {
 		if candidates.is_empty() {
 			return Ok(Vec::new());
 		}
+		// whether the blobs kept for this are listed, until they are gone
+		#[cfg(feature = "std")]
+		let mut clears = false;
 		#[cfg(feature = "std")]
 		let _alone = match &self.lock {
 			Some(lock) => {
-				let kept = self.unreleased().await?;
+				let kept = self.kept_dropped().await?;
 				let Some(alone) = lock.try_alone()? else {
 					if !candidates.is_subset(&kept) {
 						candidates.extend(kept);
-						self.keep_unreleased(candidates).await?;
+						self.keep_dropped(candidates).await?;
 					}
 					return Ok(Vec::new());
 				};
-				if !kept.is_empty() {
-					candidates.extend(kept);
-					self.store.remove(&Self::UNRELEASED).await?;
-				}
+				clears = !kept.is_empty();
+				candidates.extend(kept);
 				Some(alone)
 			}
 			None => None,
@@ -1381,6 +1365,10 @@ impl EmulatorPds {
 				return Err(err);
 			}
 		}
+		#[cfg(feature = "std")]
+		if clears {
+			self.store.remove(&Self::DROPPED).await?;
+		}
 		released.xok()
 	}
 }
@@ -1398,6 +1386,18 @@ impl PdsProvider for EmulatorPds {
 
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		self.store.did_change(event)
+	}
+
+	fn hold(&self) -> SendBoxedFuture<Result<Option<PdsWriter>>> {
+		let this = self.clone();
+		Box::pin(async move { this.writing().await })
+	}
+
+	fn alone(&self) -> Result<Option<PdsAlone>> {
+		match &self.lock {
+			Some(lock) => lock.try_alone(),
+			None => PdsAlone::default().xsome().xok(),
+		}
 	}
 
 	fn scope(&self) -> &RepoScope { &self.scope }
@@ -1762,13 +1762,14 @@ mod test {
 			|dir: &TempDir| BlobStore::new(FsStore::new(AbsPath::clone(dir)));
 		let replica =
 			BlobStore::new(StoreReplica::new(store(&local), store(&upstream)));
-		let _held = EmulatorPds::new(
+		let held = EmulatorPds::new(
 			Did::parse("did:web:localhost").unwrap(),
 			replica.with_subfolder(fwd_path!(".beet/pds")),
 		)
-		.locked()
+		.shared()
 		.await
 		.unwrap();
+		let _holding = held.writing().await.unwrap();
 		fs_ext::exists(local.join(".beet/pds.lock"))
 			.unwrap()
 			.xpect_true();
@@ -1819,7 +1820,7 @@ mod test {
 		pds.has_blob(&fourth).await.unwrap().xpect_true();
 		emulator
 			.store()
-			.exists(&EmulatorPds::UNRELEASED)
+			.exists(&EmulatorPds::DROPPED)
 			.await
 			.unwrap()
 			.xpect_false();

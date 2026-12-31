@@ -65,7 +65,7 @@ pub async fn PackagePush(
 	let source = BlobStore::new(FsStore::new(package.into_abs()));
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
-	let pds = PackageLoader::writable_pds(&source).await?;
+	let pds = PackageLoader::shared_pds(&source).await?.0;
 	let pds_store = source.with_subfolder(PackageLoader::PDS_FOLDER);
 	let compiler = cx
 		.world()
@@ -241,7 +241,7 @@ mod test {
 		)
 		.await
 		.unwrap();
-		let pds = PackageLoader::writable_pds(&source).await.unwrap();
+		let pds = PackageLoader::shared_pds(&source).await.unwrap().0;
 		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
 		let compiler = PackageCompiler::of_world(&mut world, gated);
 		let other = async {
@@ -258,7 +258,7 @@ mod test {
 		)
 		.await;
 		other.unwrap().written.is_empty().xpect_false();
-		pushed.unwrap().wrote_nothing().xpect_true();
+		pushed.unwrap().is_unchanged().xpect_true();
 	}
 
 	/// A declared native runtime built into the package ships as a file of

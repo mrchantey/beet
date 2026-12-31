@@ -53,6 +53,7 @@ impl ChannelHttpServer {
 	/// There are no bind knobs to read off the start request: whoever constructed
 	/// the pair holds the channel ends.
 	fn add_facet(entity: &mut EntityCommands) {
+		PageServers::declare(entity, "channel");
 		RunningSet::<Request, Response>::add(
 			entity,
 			"channel",

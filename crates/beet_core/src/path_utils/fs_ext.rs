@@ -1064,62 +1064,105 @@ pub struct HeldFile {
 impl FileLock {
 	/// The locked file.
 	pub fn path(&self) -> &Path { &self.0.path }
+}
 
-	/// Write `note` into the file after the holder's pid, for whoever finds it
-	/// held to read ([`LockHolder::read`]), until the next holder writes its
-	/// own.
+#[cfg(not(target_arch = "wasm32"))]
+impl HeldFile {
+	/// Write this process's pid as the file's whole content.
+	fn write_holder(&self) -> FsResult {
+		use std::io::Seek;
+		use std::io::Write;
+		let mut file = &self.file;
+		file.set_len(0)
+			.and_then(|()| file.rewind())
+			.and_then(|()| {
+				file.write_all(std::process::id().to_string().as_bytes())
+			})
+			.map_err(|err| FsError::io(&self.path, err))
+	}
+}
+
+/// Which process a lock file found held by another says holds it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LockHolder {
+	/// The holder's process, `None` where the file names none, ie one taking
+	/// it this instant.
+	pub pid: Option<u32>,
+}
+
+impl LockHolder {
+	/// The holder the lock file at `path` names. One that ended leaves its pid
+	/// there, so this says who holds a lock found held, never whether it is.
+	pub fn read(path: impl AsRef<Path>) -> Self {
+		Self {
+			pid: fs::read_to_string(path)
+				.unwrap_or_default()
+				.split_whitespace()
+				.next()
+				.and_then(|pid| pid.parse().ok()),
+		}
+	}
+
+	/// The other process holding the file at `path` ([`try_lock_file`]), `None`
+	/// where this one does, where none does and where it does not exist.
+	/// Asking shares the file for an instant, which one taking it then meets
+	/// as held.
 	///
 	/// # Errors
-	/// Errors when the file cannot be written.
-	pub fn note(&self, note: &str) -> FsResult {
+	/// Errors when the file cannot be opened.
+	pub fn elsewhere(path: impl AsRef<Path>) -> FsResult<Option<Self>> {
+		let path = path.as_ref();
 		cfg_if! {
 			if #[cfg(target_arch = "wasm32")] {
-				let _ = note;
-				Ok(())
+				let _ = path;
+				Ok(None)
 			} else {
-				self.0.write_holder(note)
+				let held = HELD.lock().unwrap_or_else(|err| err.into_inner());
+				if held
+					.iter()
+					.filter_map(std::sync::Weak::upgrade)
+					.any(|hold| hold.path == path)
+				{
+					return Ok(None);
+				}
+				let file = match fs::File::open(path) {
+					Ok(file) => file,
+					Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+						return Ok(None);
+					}
+					Err(err) => return Err(FsError::io(path, err)),
+				};
+				match is_locked(path, file.try_lock_shared())? {
+					true => Ok(None),
+					false => Ok(Some(Self::read(path))),
+				}
 			}
 		}
 	}
 }
 
+/// Whether asking for the lock of the file at `path` took it, as it does on a
+/// filesystem with no locks, rather than meeting another's.
 #[cfg(not(target_arch = "wasm32"))]
-impl HeldFile {
-	/// Write this process's pid, then `note`, as the file's whole content.
-	fn write_holder(&self, note: &str) -> FsResult {
-		use std::io::Seek;
-		use std::io::Write;
-		let content = format!("{} {note}", std::process::id());
-		let mut file = &self.file;
-		file.set_len(0)
-			.and_then(|()| file.rewind())
-			.and_then(|()| file.write_all(content.trim_end().as_bytes()))
-			.map_err(|err| FsError::io(&self.path, err))
-	}
-}
-
-/// What the holder of a [`FileLock`] wrote into its file. One that ended
-/// leaves it there, and one taking the lock this instant has not written it
-/// yet, so it says who holds a lock found held, never whether it is.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct LockHolder {
-	/// The holder's process, `None` where the file names none.
-	pub pid: Option<u32>,
-	/// What it noted of its hold ([`FileLock::note`]), empty where nothing.
-	pub note: String,
-}
-
-impl LockHolder {
-	/// The holder the lock file at `path` names, none where it does not read.
-	pub fn read(path: impl AsRef<Path>) -> Self {
-		let content = fs::read_to_string(path).unwrap_or_default();
-		let mut words = content.trim().splitn(2, ' ');
-		Self {
-			pid: words.next().and_then(|pid| pid.parse().ok()),
-			note: words.next().unwrap_or_default().to_string(),
+fn is_locked(
+	path: &Path,
+	answer: Result<(), fs::TryLockError>,
+) -> FsResult<bool> {
+	match answer {
+		Ok(()) => Ok(true),
+		Err(fs::TryLockError::WouldBlock) => Ok(false),
+		Err(fs::TryLockError::Error(err))
+			if err.kind() == std::io::ErrorKind::Unsupported =>
+		{
+			Ok(true)
 		}
+		Err(fs::TryLockError::Error(err)) => Err(FsError::io(path, err)),
 	}
 }
+
+/// Each file this process holds alone, a second hold of one being the first's.
+static HELD: std::sync::Mutex<Vec<std::sync::Weak<HeldFile>>> =
+	std::sync::Mutex::new(Vec::new());
 
 /// The file at a path held by this process beside any other sharing it, from
 /// [`try_share_file`] until its last clone drops. Every clone is one hold, as
@@ -1160,18 +1203,9 @@ impl SharedFileLock {
 					self.0.held.lock().unwrap_or_else(|err| err.into_inner());
 				if held.1 == 0 {
 					held.0.unlock().map_err(io)?;
-					match held.0.try_lock() {
-						Ok(()) => {}
-						Err(fs::TryLockError::WouldBlock) => {
-							held.0.lock_shared().map_err(io)?;
-							return Ok(None);
-						}
-						Err(fs::TryLockError::Error(err))
-							if err.kind()
-								== std::io::ErrorKind::Unsupported => {}
-						Err(fs::TryLockError::Error(err)) => {
-							return Err(io(err));
-						}
+					if !is_locked(&self.0.path, held.0.try_lock())? {
+						held.0.lock_shared().map_err(io)?;
+						return Ok(None);
 					}
 				}
 				held.1 += 1;
@@ -1223,14 +1257,8 @@ pub fn try_share_file(
 			let hold = Arc::new(SharedFile { path });
 		} else {
 			let file = open_lock_file(&path)?;
-			match file.try_lock_shared() {
-				Ok(()) => {}
-				Err(fs::TryLockError::WouldBlock) => return Ok(None),
-				Err(fs::TryLockError::Error(err))
-					if err.kind() == std::io::ErrorKind::Unsupported => {}
-				Err(fs::TryLockError::Error(err)) => {
-					return Err(FsError::io(&path, err));
-				}
+			if !is_locked(&path, file.try_lock_shared())? {
+				return Ok(None);
 			}
 			let hold = Arc::new(SharedFile {
 				path,
@@ -1264,22 +1292,18 @@ fn open_lock_file(path: &Path) -> FsResult<fs::File> {
 ///
 /// A process already holding the lock answers the hold it has, since flock
 /// contends per open file and a second open in one process would refuse
-/// itself. So does a process whose parent holds it ([`held_by_parent`]),
-/// ie a deploy an elevated launch runs as its child while it waits. A wasm
-/// runtime has no file locks and answers a hold it never contends.
+/// itself. A wasm runtime has no file locks and answers a hold it never
+/// contends.
 ///
 /// # Errors
 /// Errors when the file cannot be created or opened.
 pub fn try_lock_file(path: impl AsRef<Path>) -> FsResult<Option<FileLock>> {
-	use std::sync::Mutex;
-	use std::sync::Weak;
-	static HELD: Mutex<Vec<Weak<HeldFile>>> = Mutex::new(Vec::new());
 	let path = path.as_ref().to_path_buf();
 	let mut held = HELD.lock().unwrap_or_else(|err| err.into_inner());
 	held.retain(|hold| hold.strong_count() > 0);
 	if let Some(hold) = held
 		.iter()
-		.filter_map(Weak::upgrade)
+		.filter_map(std::sync::Weak::upgrade)
 		.find(|hold| hold.path == path)
 	{
 		return Ok(Some(FileLock(hold)));
@@ -1289,44 +1313,15 @@ pub fn try_lock_file(path: impl AsRef<Path>) -> FsResult<Option<FileLock>> {
 			let hold = Arc::new(HeldFile { path });
 		} else {
 			let file = open_lock_file(&path)?;
-			match file.try_lock() {
-				Ok(()) => {}
-				// written under the parent's hold, its pid left in the file
-				Err(fs::TryLockError::WouldBlock) if held_by_parent(&path) => {
-					let hold = Arc::new(HeldFile { path, file });
-					held.push(Arc::downgrade(&hold));
-					return Ok(Some(FileLock(hold)));
-				}
-				Err(fs::TryLockError::WouldBlock) => return Ok(None),
-				Err(fs::TryLockError::Error(err))
-					if err.kind() == std::io::ErrorKind::Unsupported => {}
-				Err(fs::TryLockError::Error(err)) => {
-					return Err(FsError::io(&path, err));
-				}
+			if !is_locked(&path, file.try_lock())? {
+				return Ok(None);
 			}
 			let hold = Arc::new(HeldFile { path, file });
-			hold.write_holder("")?;
+			hold.write_holder()?;
 		}
 	}
 	held.push(Arc::downgrade(&hold));
 	Ok(Some(FileLock(hold)))
-}
-
-/// Whether the lock file at `path` names this process's parent as its
-/// holder, a [`try_lock_file`] that a child of the holder writes under: a
-/// launch running another as its child waits on it, so the two never write
-/// at once.
-#[cfg(not(target_arch = "wasm32"))]
-fn held_by_parent(path: &Path) -> bool {
-	cfg_if! {
-		if #[cfg(unix)] {
-			LockHolder::read(path).pid
-				== Some(std::os::unix::process::parent_id())
-		} else {
-			let _ = path;
-			false
-		}
-	}
 }
 
 /// Write a file only if the data is different from the existing file.
@@ -1451,24 +1446,31 @@ mod test {
 		fs_ext::try_lock_file(&path).unwrap().xpect_some();
 	}
 
-	/// A holder's note is read beside its pid, and the next holder's file
-	/// carries none of it.
+	/// A held file names its holder, which to that process is nobody else.
+	/// Another process is another open file here, which is what the kernel
+	/// tells apart.
 	#[cfg(all(not(target_arch = "wasm32"), feature = "uuid"))]
 	#[crate::test]
 	fn a_lock_file_says_who_holds_it() {
 		let dir = TempDir::new_ws().unwrap();
 		let path = dir.join("pds.lock");
-		let holder = |note: &str| fs_ext::LockHolder {
-			pid: Some(std::process::id()),
-			note: note.to_string(),
-		};
+		fs_ext::LockHolder::elsewhere(&path).unwrap().xpect_none();
 		let lock = fs_ext::try_lock_file(&path).unwrap().unwrap();
-		fs_ext::LockHolder::read(&path).xpect_eq(holder(""));
-		lock.note("serving a package").unwrap();
-		fs_ext::LockHolder::read(&path).xpect_eq(holder("serving a package"));
+		fs_ext::LockHolder::read(&path)
+			.pid
+			.xpect_eq(Some(std::process::id()));
+		fs_ext::LockHolder::elsewhere(&path).unwrap().xpect_none();
 		drop(lock);
-		let _next = fs_ext::try_lock_file(&path).unwrap().unwrap();
-		fs_ext::LockHolder::read(&path).xpect_eq(holder(""));
+
+		fs_ext::write(&path, "7").unwrap();
+		let other = std::fs::File::open(&path).unwrap();
+		fs_ext::LockHolder::elsewhere(&path).unwrap().xpect_none();
+		other.try_lock().unwrap();
+		fs_ext::LockHolder::elsewhere(&path)
+			.unwrap()
+			.unwrap()
+			.pid
+			.xpect_eq(Some(7));
 	}
 
 	/// A shared file is held alone only while no other process shares it, and
@@ -1496,24 +1498,6 @@ mod test {
 		other.try_lock().is_err().xpect_true();
 		drop(shared);
 		other.try_lock().unwrap();
-	}
-
-	/// A lock file naming this process's parent is the parent's hold, which
-	/// a child writes under; one naming this process is no parent's.
-	///
-	/// REGRESSION: an elevated deploy runs the deploy as its child while it
-	/// waits, holding the entry's `.beet/pds/` lock, and its child was
-	/// refused the package it was launched to push.
-	#[cfg(all(unix, feature = "uuid"))]
-	#[crate::test]
-	fn a_parents_hold_is_its_childs() {
-		let dir = TempDir::new_ws().unwrap();
-		let path = dir.join("pds.lock");
-		fs_ext::write(&path, std::os::unix::process::parent_id().to_string())
-			.unwrap();
-		super::held_by_parent(path.as_ref()).xpect_true();
-		fs_ext::write(&path, std::process::id().to_string()).unwrap();
-		super::held_by_parent(path.as_ref()).xpect_false();
 	}
 
 	#[crate::test]

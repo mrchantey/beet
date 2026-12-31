@@ -44,6 +44,19 @@ pub(crate) async fn serve_operator(world: &mut World, label: &'static str) {
 	until_running(world, server).await;
 }
 
+/// [`serve`] one that shows pages, as an http server does.
+#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+pub(crate) async fn serve_pages(
+	world: &mut World,
+	label: &'static str,
+) -> Entity {
+	let server = start(world, label);
+	PageServers::declare(&mut world.commands().entity(server), label);
+	world.flush();
+	until_running(world, server).await;
+	server
+}
+
 async fn until_running(world: &mut World, server: Entity) {
 	world
 		.run_async_local_then(async move |world| {

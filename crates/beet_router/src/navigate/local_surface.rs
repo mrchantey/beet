@@ -59,6 +59,7 @@ impl LocalSurface {
 		+ Fn(&mut World, Entity, &RequestParts) -> Result<Entity>,
 	) {
 		OperatorServers::declare(entity, label);
+		PageServers::declare(entity, label);
 		RunningSet::<Request, Response>::add(
 			entity,
 			label,

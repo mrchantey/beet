@@ -1060,6 +1060,205 @@ pub(super) mod test {
 		core::mem::take(app.world_mut())
 	}
 
+	/// How many edits each process saves.
+	#[cfg(all(unix, feature = "compile"))]
+	const EDITS: u32 = 40;
+	/// The component both processes edit.
+	#[cfg(all(unix, feature = "compile"))]
+	const EDITED: &str = "main.bsx#0/a.0/org.beet.scene#hue";
+
+	/// The package in `dir` as a launch serving nothing opens it.
+	#[cfg(all(unix, feature = "compile"))]
+	async fn open_editor(dir: &AbsPath) -> (DocParsers, LinkedPackage) {
+		let store = BlobStore::new(FsStore::new(dir.clone()));
+		let mut world = hue_world();
+		let parsers = DocParsers::of(&world).clone();
+		let (pds, lock) = PackageLoader::shared_pds(&store).await.unwrap();
+		let linked = SourceCompile::new(
+			PackageCompiler::of_world(&mut world, pds),
+			store,
+			fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.with_lock(lock)
+		.link()
+		.await
+		.unwrap();
+		(parsers, linked)
+	}
+
+	/// Save [`EDITS`] edits to `field` of [`EDITED`], each of which must still
+	/// be there as it returns: no other process edits that field.
+	#[cfg(all(unix, feature = "compile"))]
+	async fn save_edits(
+		parsers: &DocParsers,
+		linked: &LinkedPackage,
+		field: &str,
+	) {
+		for edit in 1..=EDITS {
+			let mut set = Map::default();
+			set.insert(field, edit);
+			linked
+				.put_patch(
+					parsers,
+					hue_patch(EDITED, PatchOp::Set(Value::Map(set))),
+				)
+				.await
+				.unwrap();
+			saved(linked, field).await.xpect_eq(Some(edit));
+		}
+	}
+
+	/// What the patch kept at [`EDITED`] sets `field` to.
+	#[cfg(all(unix, feature = "compile"))]
+	async fn saved(linked: &LinkedPackage, field: &str) -> Option<u32> {
+		BranchPatches::read(linked.loader().pds(), &BranchName::MAIN)
+			.await
+			.unwrap()
+			.of(&fwd_path!("main.bsx"))
+			.iter()
+			.find_map(|stored| match stored.patch().op() {
+				PatchOp::Set(set) => {
+					set.get(field)?.as_u64().ok().map(|value| value as u32)
+				}
+				_ => None,
+			})
+	}
+
+	/// Two processes running one package, neither serving it, each save edits
+	/// to the same component, and every edit of both is kept.
+	///
+	/// REGRESSION: each read the patch, merged its own field over it and held
+	/// the package for the write alone, so the later write put back what the
+	/// earlier had replaced.
+	#[cfg(all(unix, feature = "compile"))]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn processes_keep_each_others_edits() {
+		let dir = TempDir::new().unwrap();
+		fs_ext::write(dir.join("main.bsx"), MAIN).unwrap();
+		let (parsers, linked) = open_editor(dir.path()).await;
+		// a patch is there to merge over before either races the other
+		linked
+			.put_patch(
+				&parsers,
+				hue_patch(
+					EDITED,
+					PatchOp::Set(value!({ "hue": 0, "depth": 0 })),
+				),
+			)
+			.await
+			.unwrap();
+		let mut other = process_ext::this_test(["second_editor", "--ignored"])
+			.unwrap()
+			.env(SECOND_EDITOR, dir.path().as_str())
+			.stdout(std::process::Stdio::piped())
+			.stderr(std::process::Stdio::piped())
+			.spawn()
+			.unwrap();
+		// neither starts before the other can race it
+		while !fs_ext::exists(dir.join(SECOND_READY)).unwrap() {
+			other.try_wait().unwrap().xpect_none();
+			time_ext::sleep(Duration::from_millis(5)).await;
+		}
+		save_edits(&parsers, &linked, "hue").await;
+		let other = other.wait_with_output().unwrap();
+		if !other.status.success() {
+			panic!("{}", String::from_utf8_lossy(&other.stdout));
+		}
+		saved(&linked, "hue").await.xpect_eq(Some(EDITS));
+		saved(&linked, "depth").await.xpect_eq(Some(EDITS));
+	}
+
+	/// Where [`second_editor`] is told its package's directory.
+	#[cfg(all(unix, feature = "compile"))]
+	const SECOND_EDITOR: &str = "BEET_TEST_SECOND_EDITOR";
+
+	/// The file [`second_editor`] writes in it once it has the package open.
+	#[cfg(all(unix, feature = "compile"))]
+	const SECOND_READY: &str = "second-ready";
+
+	/// The other process of the test above, run by it alone.
+	#[cfg(all(unix, feature = "compile"))]
+	#[beet_core::test(timeout_ms = 120_000)]
+	#[ignore = "the second process of `processes_keep_each_others_edits`"]
+	async fn second_editor() {
+		let Ok(dir) = env_ext::var(SECOND_EDITOR) else {
+			return;
+		};
+		let (parsers, linked) =
+			open_editor(&AbsPath::new(dir.as_str()).unwrap()).await;
+		fs_ext::write(
+			AbsPath::new(dir.as_str()).unwrap().join(SECOND_READY),
+			"",
+		)
+		.unwrap();
+		save_edits(&parsers, &linked, "depth").await;
+	}
+
+	/// A launch beside a real process compiling the package again and again
+	/// reads a whole form each time, every scene it names there to load.
+	#[cfg(all(unix, feature = "compile"))]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_launch_reads_a_whole_form_beside_a_compile() {
+		let dir = TempDir::new().unwrap();
+		fs_ext::write(dir.join("main.bsx"), MAIN).unwrap();
+		let (_, first) = open_editor(dir.path()).await;
+		let (name, variant) = (
+			first.package().package().name.clone(),
+			first.package().variant().clone(),
+		);
+		drop(first);
+		let mut other = process_ext::this_test(["compiler", "--ignored"])
+			.unwrap()
+			.env(SECOND_EDITOR, dir.path().as_str())
+			.stdout(std::process::Stdio::piped())
+			.stderr(std::process::Stdio::piped())
+			.spawn()
+			.unwrap();
+		let mut forms = HashSet::<Cid>::default();
+		while other.try_wait().unwrap().is_none() {
+			let store = BlobStore::new(FsStore::new(dir.path().clone()));
+			let (pds, _lock) = PackageLoader::shared_pds(&store).await.unwrap();
+			let loader =
+				PackageLoader::new(pds.package_space(name.as_str()).unwrap());
+			let linked =
+				LinkedPackage::open(loader, &name, &variant).await.unwrap();
+			for (path, scene) in linked.package().files().scenes() {
+				linked
+					.loader()
+					.blob(&scene.record.body, path)
+					.await
+					.unwrap();
+			}
+			forms.insert(linked.package().record().cid.clone());
+		}
+		let other = other.wait_with_output().unwrap();
+		if !other.status.success() {
+			panic!("{}", String::from_utf8_lossy(&other.stdout));
+		}
+		// it raced more than one form, else it proved nothing
+		forms.len().xpect_greater_than(1);
+	}
+
+	/// The other process of the test above, run by it alone.
+	#[cfg(all(unix, feature = "compile"))]
+	#[beet_core::test(timeout_ms = 120_000)]
+	#[ignore = "the second process of `a_launch_reads_a_whole_form_beside_a_compile`"]
+	async fn compiler() {
+		let Ok(dir) = env_ext::var(SECOND_EDITOR) else {
+			return;
+		};
+		let dir = AbsPath::new(dir.as_str()).unwrap();
+		for hue in 2..EDITS {
+			fs_ext::write(
+				dir.join("main.bsx"),
+				MAIN.replace("hue:1", &format!("hue:{hue}")),
+			)
+			.unwrap();
+			open_editor(&dir).await;
+		}
+	}
+
 	/// A source store of `documents`.
 	async fn source(documents: &[(&str, &str)]) -> BlobStore {
 		let store = BlobStore::temp();

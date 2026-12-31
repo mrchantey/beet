@@ -111,6 +111,26 @@ impl Pds {
 		self.provider.did_change(event)
 	}
 
+	/// Hold the repo until the answer drops, so what is written over what was
+	/// read here loses no other process's write between the two: each waits
+	/// for the other, and a [`Precondition`] is what tells two writes of one
+	/// process apart. `None` for a repo no other process writes beside this
+	/// one, and for one reached over the network.
+	///
+	/// ## Errors
+	/// Errors as [`PdsLock::write`] does.
+	pub async fn hold(&self) -> Result<Option<PdsWriter>> {
+		self.provider.hold().await
+	}
+
+	/// Keep every other process from reading the repo until the answer drops,
+	/// so what no record names can go: `None` while one reads it, which may
+	/// yet open what it found named. Asked under a [`hold`](Self::hold).
+	///
+	/// ## Errors
+	/// Errors where the directory refuses the lock's files.
+	pub fn alone(&self) -> Result<Option<PdsAlone>> { self.provider.alone() }
+
 	/// The account whose repo this is.
 	pub fn did(&self) -> &Did { self.provider.did() }
 
@@ -1125,6 +1145,18 @@ pub trait PdsProvider: 'static + Send + Sync {
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		let _ = event;
 		false
+	}
+
+	/// See [`Pds::hold`]; a repo other processes share no directory of holds
+	/// nothing.
+	fn hold(&self) -> SendBoxedFuture<Result<Option<PdsWriter>>> {
+		Box::pin(async { Ok(None) })
+	}
+
+	/// See [`Pds::alone`]; a repo other processes share no directory of is
+	/// read by none.
+	fn alone(&self) -> Result<Option<PdsAlone>> {
+		PdsAlone::default().xsome().xok()
 	}
 
 	/// See [`Pds::scope`].

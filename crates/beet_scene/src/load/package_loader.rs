@@ -95,16 +95,6 @@ impl PackageLoader {
 		(Pds::new(emulator), lock).xok()
 	}
 
-	/// [`local_pds`](Self::local_pds) for a process that compiles into it,
-	/// holding it as the one writer while the answer lives
-	/// ([`EmulatorPds::locked`]), once another process's write has ended.
-	///
-	/// ## Errors
-	/// Errors with a [`PdsHeld`] when another process serves the package.
-	pub async fn writable_pds(source: &BlobStore) -> Result<Pds> {
-		Pds::new(Self::local_emulator(source).locked().await?).xok()
-	}
-
 	/// The emulator a source directory's compiled form is laid out by.
 	fn local_emulator(source: &BlobStore) -> EmulatorPds {
 		EmulatorPds::new(
