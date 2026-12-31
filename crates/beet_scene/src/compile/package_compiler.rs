@@ -3898,6 +3898,7 @@ pub(super) mod test {
 			("todos/runtime/web/browser/main.wasm", "wasm"),
 			("todos/runtime/web/browser/main.js", "js"),
 			("todos/runtime/server/linux-x64/main", "server"),
+			("todos/runtime/server/linux-x64/main.tar.gz", "packed"),
 		])
 		.await;
 		let entry = fwd_path!("todos/main.bsx");
