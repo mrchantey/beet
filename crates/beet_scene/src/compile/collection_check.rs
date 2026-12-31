@@ -156,7 +156,8 @@ impl PackageCompiler {
 	/// a name of `collections` or of `scenes`'s schemas, the entry's, outside
 	/// the package's authority, a grant written in a document no collection
 	/// takes its fields from and a seed its collection's fields refuse,
-	/// answering each key a seed holds that they do not declare. A typed row
+	/// answering each key a seed holds that they do not declare and each
+	/// collection anyone with an account changes. A typed row
 	/// table's name is its type's, under the authority of the crate defining
 	/// it.
 	///
@@ -234,6 +235,13 @@ impl PackageCompiler {
 				decl.name.as_str(),
 				&authorities,
 			)?;
+			let verbs = decl.grants.signed_in_writes();
+			if !verbs.is_empty() {
+				warnings.push(CompileWarning::SignedInWrites {
+					collection: decl.name.to_string().into(),
+					verbs,
+				});
+			}
 			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
 				continue;
 			};
@@ -435,6 +443,42 @@ mod test {
 		] {
 			change(&user, set(refused)).unwrap_err();
 		}
+	}
+
+	/// A collection anyone with an account changes is told of, by verb, and
+	/// one kept to who is let in or a counter anybody adds to is not.
+	#[beet_core::test]
+	async fn tells_of_what_anybody_changes() {
+		let source = source(&[(
+			"todos/main.bsx",
+			r#"<Collection name="org.beet.beetmania.task" owner="package"
+	read="members" create="signed-in" delete="members">
+	<StringField name="title" set="author, signed-in"/>
+</Collection>
+<Collection name="org.beet.beetmania.recipe" owner="package"
+	read="signed-in" create="members" set="members" delete="author">
+	<StringField name="title"/>
+	<CounterField name="likes" increment="signed-in"/>
+</Collection>"#,
+		)])
+		.await;
+		compile(&source).await.unwrap();
+		let warnings = package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<CompileWarnings>()
+			.unwrap()
+			.0;
+		warnings
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"the collection `org.beet.beetmania.task` grants `create`, \
+				 `set` to `signed-in`, which is anybody, since anybody can \
+				 make an account: grant `members` to keep it to who you let in"
+					.to_string(),
+			]);
 	}
 
 	/// A collection of a component type's values grants each of its fields.

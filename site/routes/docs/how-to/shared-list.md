@@ -145,7 +145,7 @@ beet --server=http --host=0.0.0.0
 
 Then open your machine's address on the phone, ie `http://192.168.1.20:8080`. `ip addr` on Linux and `ipconfig getifaddr en0` on a Mac say what the address is. If the phone waits and gets nothing, a firewall on your machine is the usual reason.
 
-Everybody on that network can now read the list, add to it and change it, without a password, and what they send isn't encrypted. That suits a network at home and not one in a cafe. Your files stay yours: `.records` and `main.bsx` are never served. To let in only people you know, write `signed-in`, or a member's grant, in place of `anyone`, and give the page a way to [sign in](/docs/scenes).
+Everybody on that network can now read the list, add to it and change it, without a password, and what they send isn't encrypted. That suits a network at home and not one in a cafe. Your files stay yours: `.records` and `main.bsx` are never served. To let in only people you know, keep the list under an account or a group, write `members` in place of `anyone`, and give the page a way to [sign in](/docs/scenes). `signed-in` doesn't do it: anybody may make an account, so it lets in whoever does.
 
 ## Keep it out of git
 

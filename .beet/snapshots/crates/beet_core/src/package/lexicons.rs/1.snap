@@ -469,6 +469,13 @@
               }
             },
             {
+              "name": "SignedInWrites",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemSignedInWrites",
+                "type": "ref"
+              }
+            },
+            {
               "name": "FailedDocument",
               "payload": {
                 "ref": "org.beet.core#compileWarningsItemFailedDocument",
@@ -635,6 +642,29 @@
         "step",
         "made_against",
         "compiled"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemSignedInWrites": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "collection": {
+          "description": "The collection, by name.",
+          "type": "string"
+        },
+        "verbs": {
+          "description": "Each verb granted to `signed-in`, ie `create`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "collection",
+        "verbs"
       ],
       "type": "object"
     },

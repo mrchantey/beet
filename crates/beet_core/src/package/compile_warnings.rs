@@ -100,6 +100,14 @@ pub enum CompileWarning {
 		/// The key's path in the record.
 		key: SmolStr,
 	},
+	/// A collection of the package's anyone with an account changes, which
+	/// reads as the author's own people and is anybody at all.
+	SignedInWrites {
+		/// The collection, by name.
+		collection: SmolStr,
+		/// Each verb granted to `signed-in`, ie `create`.
+		verbs: Vec<SmolStr>,
+	},
 	/// A document that failed to compile, its last version that did standing
 	/// in for it, or a page naming the refusal where none did, while every
 	/// other document serves as written.
@@ -226,6 +234,17 @@ impl core::fmt::Display for CompileWarning {
 				"the seed `{seed}` holds `{key}` in `{record}`, which its \
 				 fields do not declare, so nothing reads it: remove it, or \
 				 declare the field again"
+			),
+			Self::SignedInWrites { collection, verbs } => write!(
+				f,
+				"the collection `{collection}` grants {} to `signed-in`, which \
+				 is anybody, since anybody can make an account: grant `members` \
+				 to keep it to who you let in",
+				verbs
+					.iter()
+					.map(|verb| format!("`{verb}`"))
+					.collect::<Vec<_>>()
+					.join(", ")
 			),
 			Self::FailedDocument {
 				document,

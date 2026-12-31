@@ -1139,6 +1139,26 @@ impl Grants {
 		self
 	}
 
+	/// Each verb changing a record that anyone with an account holds, by the
+	/// attribute granting it, a counter's its own to give anybody.
+	pub fn signed_in_writes(&self) -> Vec<SmolStr> {
+		let is_set = self.fields.values().any(|field| {
+			field
+				.set
+				.as_ref()
+				.is_some_and(|set| set.contains(&Grantee::SignedIn))
+		});
+		[
+			("create", self.create.contains(&Grantee::SignedIn)),
+			("set", is_set),
+			("delete", self.delete.contains(&Grantee::SignedIn)),
+		]
+		.into_iter()
+		.filter(|(_, is_granted)| *is_granted)
+		.map(|(verb, _)| verb.into())
+		.collect()
+	}
+
 	/// Give each of `verbs` nobody holds to `nobody`.
 	fn close<'a>(verbs: impl Iterator<Item = &'a mut Vec<Grantee>>) {
 		for verb in verbs.filter(|verb| verb.is_empty()) {
@@ -1156,7 +1176,8 @@ impl Grants {
 pub enum Grantee {
 	/// Anyone at all.
 	Anyone,
-	/// Anyone signed in.
+	/// Anyone signed in, which is anybody, since anybody can make an account:
+	/// who a package's own people are is [`Members`](Self::Members).
 	SignedIn,
 	/// An account let in to read the package's space: listed there, or
 	/// holding a role that reads it.
