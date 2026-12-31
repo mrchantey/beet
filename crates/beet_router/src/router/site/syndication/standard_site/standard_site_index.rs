@@ -790,10 +790,12 @@ mod test {
 		let pds = public_repo().await;
 		let (mut world, _) = served(None).await;
 		world
-			.spawn(AtprotoAccount::new(
-				ALMANAC_ACCOUNT,
-				Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
-				"Beetmania",
+			.spawn((
+				AtprotoAccount::default(),
+				AtprotoIdentity::new(
+					ALMANAC_ACCOUNT,
+					Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
+				),
 			))
 			.flush();
 		// the attach lands a network PDS first, which the fixture's replaces

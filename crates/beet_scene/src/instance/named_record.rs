@@ -1248,7 +1248,7 @@ mod test {
 		.unwrap()
 		.xpect_contains("takes no `set`");
 		refused(
-			r#"<main><AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"/>
+			r#"<main><AtprotoAccount {AtprotoIdentity{handle:"beetmania.beet.org", did:"did:plc:7bxw2ljdoqcny4rio7oiqsru"}}/>
 				<Collection name="org.beet.beetlover.todo"><StringField name="title"/></Collection></main>"#,
 			&[],
 		)
@@ -1360,7 +1360,7 @@ mod test {
 	/// read back as `nobody`.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn stores_the_grants() {
-		let entry = r#"<main><AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"/>
+		let entry = r#"<main><AtprotoAccount {AtprotoIdentity{handle:"beetmania.beet.org", did:"did:plc:7bxw2ljdoqcny4rio7oiqsru"}}/>
 	<Collection name="org.beet.beetmania.chat.post" owner="package"
 		read="members" create="members, action:chat/post" set="author">
 		<StringField name="text"/>
