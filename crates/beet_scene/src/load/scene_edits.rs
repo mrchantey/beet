@@ -1442,6 +1442,58 @@ mod test {
 	/// Each of the four ops an editor makes is written as its own
 	/// patch, and the patches resolve to the edit, a resource set among
 	/// them, the document showing it under a cid of its own.
+	/// An edit adding an attribute, to an element that stood or to one it adds,
+	/// is kept and shown as written.
+	///
+	/// REGRESSION: an added attribute named no parent, so no edit holding one
+	/// was kept.
+	#[beet_core::test]
+	async fn keeps_an_added_attribute() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
+		let edited = todos
+			.parsers()
+			.body(&MediaBytes::new_bsx(
+				r#"<main><p class="lead">one</p><a href="/b" class="next">two</a></main>"#,
+			))
+			.unwrap();
+		let attributes = |body: &SceneBody| {
+			body.entities
+				.values()
+				.filter_map(|components| {
+					let attribute = components.get_typed::<Attribute>().ok()?;
+					let value = components.get_typed::<Value>().unwrap();
+					let element = components
+						.get(DefId::of::<AttributeOf>().as_str())
+						.ok()
+						.and_then(EntityKey::of_reference)
+						.unwrap();
+					components
+						.contains(DefId::of::<ChildOf>().as_str())
+						.xpect_false();
+					let element =
+						body.entities[&element].get_typed::<Element>().unwrap();
+					Some(format!(
+						"{}.{}={value}",
+						element.tag(),
+						attribute.as_str()
+					))
+				})
+				.collect::<BTreeSet<_>>()
+		};
+		todos.write("main.bsx", &edited).await;
+		todos
+			.shown("main.bsx")
+			.await
+			.xmap(|shown| attributes(&shown))
+			.xpect_eq(
+				["a.class=next", "a.href=/b", "p.class=lead"]
+					.map(ToString::to_string)
+					.into_iter()
+					.collect(),
+			);
+	}
+
 	#[beet_core::test]
 	async fn writes_each_op_as_a_patch() {
 		let todos = Todos::new(&[(

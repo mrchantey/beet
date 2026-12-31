@@ -689,6 +689,41 @@ mod test {
 			.xpect_eq(StatusCode::OK);
 	}
 
+	/// A browser is told to take an answer's type as named whatever the answer
+	/// is, a refusal holding what a request sent among them.
+	#[beet_core::test]
+	async fn every_answer_is_taken_as_the_type_it_names() {
+		#[action]
+		#[derive(Default, Clone, Component, Reflect)]
+		#[reflect(Component)]
+		async fn Fail(_cx: ActionContext<RequestParts>) -> Result<Response> {
+			bevybail!("nothing to answer")
+		}
+		let mut world = router_world();
+		let router = world
+			.spawn((Router::with_defaults(), children![
+				route::exchange("page", EchoParams),
+				(route::exchange("post", EchoParams), HttpMethod::Post),
+				route::exchange("fail", Fail),
+			]))
+			.flush();
+		for (path, status) in [
+			("page", StatusCode::OK),
+			("page/", StatusCode::MOVED_PERMANENTLY),
+			("missing", StatusCode::NOT_FOUND),
+			("post", StatusCode::METHOD_NOT_ALLOWED),
+			("fail", StatusCode::INTERNAL_SERVER_ERROR),
+		] {
+			let response =
+				world.entity_mut(router).exchange(Request::get(path)).await;
+			response.status().xpect_eq(status);
+			response
+				.headers
+				.first_raw("x-content-type-options")
+				.xpect_eq(Some("nosniff"));
+		}
+	}
+
 	/// A draft page serves in dev and 404s in prod, unless its package asks for
 	/// drafts, the live-serving half of the rule the listings apply.
 	///

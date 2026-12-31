@@ -39,6 +39,7 @@
 //! The island route's response carries the island's own [`CacheHeaders`],
 //! `no-store` when it has none, never the page's or the router's.
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -211,10 +212,14 @@ impl ServerIsland {
 	/// with an island it changed (`ServeRecords`), whose `request` carries
 	/// what it committed in its extensions.
 	///
+	/// The page's own middleware runs as for the page itself, so whoever is
+	/// refused a page is refused its islands.
+	///
 	/// ## Errors
 	///
 	/// Errors with a `404` when no page is at `page`, the page is a draft
-	/// hidden here, or it holds no island `name`.
+	/// hidden here, or it holds no island `name`, and as the page's own
+	/// middleware does.
 	pub(crate) async fn respond(
 		router: &AsyncEntity,
 		page: Vec<SmolStr>,
@@ -233,6 +238,26 @@ impl ServerIsland {
 			.await?
 			.filter(ActionNode::is_scene)
 			.ok_or_else(not_found)?;
+		let handled = router.id();
+		let page = router.world().entity(node.entity);
+		let router = router.clone();
+		let render = Action::<Request, Response>::new_async(
+			async move |cx: ActionContext<Request>| -> Result<Response> {
+				Self::render(&router, node.clone(), name.clone(), cx.input)
+					.await
+			},
+		);
+		page.call_with_middleware_beyond(handled, render, request)
+			.await
+	}
+
+	/// The island `name` of the page `node`, matched for `request`, alone.
+	async fn render(
+		router: &AsyncEntity,
+		node: ActionNode,
+		name: SmolStr,
+		request: Request,
+	) -> Result<Response> {
 		let media_type =
 			LivePage::negotiate(router.world(), request.parts()).await?;
 		let scope = IslandScope::Only(name.clone());
@@ -264,6 +289,7 @@ impl ServerIsland {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_scene::prelude::*;
@@ -664,6 +690,62 @@ mod test {
 		cache_control(&mut world, "/_server-islands/docs/intro/where")
 			.await
 			.xpect_eq("no-cache, no-store, must-revalidate");
+	}
+
+	/// An island is answered to whoever its page is: what wraps the page alone
+	/// runs for its island too, and what wraps both runs once.
+	#[beet_core::test]
+	async fn whoever_is_refused_a_page_is_refused_its_island() {
+		let asked = Arc::new(AtomicUsize::new(0));
+		let count = {
+			let asked = asked.clone();
+			let mut list = MiddlewareList::<Request, Response>::new();
+			list.add(Action::<
+				(Request, Next<Request, Response>),
+				Response,
+			>::new_async(async move |cx: ActionContext<(
+				Request,
+				Next<Request, Response>,
+			)>| {
+				asked.fetch_add(1, Ordering::SeqCst);
+				let (request, next) = cx.take();
+				next.call(request).await
+			}));
+			list
+		};
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = world
+			.spawn((Router, count, children![
+				(
+					page_with("plans", || island(
+						"tally",
+						"nine plans",
+						&default()
+					)),
+					UserAlone,
+				),
+				rsx! { <ServerIslands/> },
+			]))
+			.flush();
+		for path in ["plans", "_server-islands/plans/tally"] {
+			for (by_agent, status) in
+				[(false, StatusCode::OK), (true, StatusCode::FORBIDDEN)]
+			{
+				let mut request =
+					Request::get(path).with_accept(MediaType::Html);
+				if by_agent {
+					request.extensions.insert(MadeByAgent);
+				}
+				asked.store(0, Ordering::SeqCst);
+				world
+					.entity_mut(router)
+					.exchange(request)
+					.await
+					.status()
+					.xpect_eq(status);
+				asked.load(Ordering::SeqCst).xpect_eq(1);
+			}
+		}
 	}
 
 	/// An unknown island or page is a `404`.

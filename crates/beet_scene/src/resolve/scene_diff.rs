@@ -46,7 +46,7 @@ pub enum SceneChange {
 	Inserted {
 		/// Its key.
 		entity: EntityKey,
-		/// Its parent, `None` for a root.
+		/// Its parent, or the element it is an attribute of, `None` for a root.
 		parent: Option<EntityKey>,
 		/// The sibling it follows, `None` when first.
 		after: Option<EntityKey>,
@@ -126,6 +126,13 @@ impl SceneDiff {
 			&after.resources,
 			child_of.as_str(),
 		);
+		// an attribute comes and goes with the element it is of
+		let attribute_of = |components: &EntityBody| {
+			components
+				.get(DefId::of::<AttributeOf>().as_str())
+				.ok()
+				.and_then(EntityKey::of_reference)
+		};
 		let mut anchors = HashMap::default();
 		for (key, components) in &after.entities {
 			let Some(previous) = before.entities.get(key) else {
@@ -135,7 +142,9 @@ impl SceneDiff {
 				);
 				changes.push(SceneChange::Inserted {
 					entity: key.clone(),
-					parent: new.parent(key),
+					parent: new
+						.parent(key)
+						.or_else(|| attribute_of(components)),
 					after: new.preceding(key, |_| true),
 					components: components.clone(),
 				});
@@ -163,13 +172,9 @@ impl SceneDiff {
 				.filter(|key| !after.entities.contains_key(*key))
 				.map(|key| SceneChange::Removed {
 					entity: key.clone(),
-					// an attribute goes with the element it is of
-					parent: old.parent(key).or_else(|| {
-						before.entities[key]
-							.get(DefId::of::<AttributeOf>().as_str())
-							.ok()
-							.and_then(EntityKey::of_reference)
-					}),
+					parent: old
+						.parent(key)
+						.or_else(|| attribute_of(&before.entities[key])),
 				}),
 		);
 		Self { changes, anchors }

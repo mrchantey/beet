@@ -1,5 +1,5 @@
 //! The `beet` this package builds, launched on an entry: two commands of one at
-//! once, and one that cannot load.
+//! once, one that cannot load, and one in production beside one that is not.
 #![cfg(unix)]
 beet::test_main!();
 
@@ -8,48 +8,32 @@ use std::process::Command;
 use std::process::Output;
 use std::process::Stdio;
 
-/// A package of verbs: `say` answers after a moment, `hear` answers what it is
-/// given.
-struct Verbs {
+/// A package a command line asks, in a folder of its own.
+struct Launched {
 	home: TempDir,
 }
 
-/// `beet` on the entry in `home`, given `args` and no input.
-fn beet(home: &TempDir, args: &[&str]) -> Command {
-	let mut beet = Command::new(env!("CARGO_BIN_EXE_beet"));
-	beet.args(args)
-		.current_dir(home.as_str())
-		.env("HOME", home.as_str())
-		.stdin(Stdio::null())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::piped());
-	beet
-}
-
-impl Verbs {
-	fn new() -> Self {
-		let verbs = Self {
-			home: TempDir::new().unwrap(),
-		};
-		fs_ext::write(
-			verbs.home.join("main.bsx"),
-			r#"<CliServer {CallOnReady}>
-<Router>
-	<Route path="say" {ExchangeSequence}>
-		<Command exe="sh" args=["-c", "sleep 1; echo a token"] {OutcomeOverload}/>
-	</Route>
-	<Route path="hear" {ExchangeSequence}>
-		<Command exe="cat" {OutcomeOverload}/>
-	</Route>
-</Router>
-</CliServer>"#,
-		)
-		.unwrap();
-		verbs
+impl Launched {
+	/// The package of `files`, each its path and text.
+	fn new(files: &[(&str, &str)]) -> Self {
+		let home = TempDir::new().unwrap();
+		for (path, text) in files {
+			fs_ext::write(home.join(path), text).unwrap();
+		}
+		Self { home }
 	}
 
-	/// The verb `name`, given nothing.
-	fn verb(&self, name: &str) -> Command { beet(&self.home, &[name]) }
+	/// `beet` on its entry, given `args` and no input.
+	fn beet(&self, args: &[&str]) -> Command {
+		let mut beet = Command::new(env!("CARGO_BIN_EXE_beet"));
+		beet.args(args)
+			.current_dir(self.home.as_str())
+			.env("HOME", self.home.as_str())
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped());
+		beet
+	}
 }
 
 /// What `output` answered, its process having succeeded.
@@ -64,11 +48,24 @@ fn answer(output: Output) -> String {
 /// was compiled before or both find it to compile.
 #[beet::test]
 fn a_verb_is_piped_into_another() {
-	let verbs = Verbs::new();
+	// `say` answers after a moment, `hear` what it is given
+	let verbs = Launched::new(&[(
+		"main.bsx",
+		r#"<CliServer {CallOnReady}>
+<Router>
+	<Route path="say" {ExchangeSequence}>
+		<Command exe="sh" args=["-c", "sleep 1; echo a token"] {OutcomeOverload}/>
+	</Route>
+	<Route path="hear" {ExchangeSequence}>
+		<Command exe="cat" {OutcomeOverload}/>
+	</Route>
+</Router>
+</CliServer>"#,
+	)]);
 	for _ in ["to compile", "compiled"] {
-		let mut say = verbs.verb("say").spawn().unwrap();
+		let mut say = verbs.beet(&["say"]).spawn().unwrap();
 		let hear = verbs
-			.verb("hear")
+			.beet(&["hear"])
 			.stdin(say.stdout.take().unwrap())
 			.output()
 			.unwrap();
@@ -81,8 +78,7 @@ fn a_verb_is_piped_into_another() {
 /// saying nothing. Each ends, naming both routes.
 #[beet::test]
 fn clashing_routes_end_every_command() {
-	let home = TempDir::new().unwrap();
-	for (path, text) in [
+	let board = Launched::new(&[
 		("board.md", "one"),
 		("board.html", "<p>two</p>"),
 		(
@@ -94,16 +90,70 @@ fn clashing_routes_end_every_command() {
 	</Router></Route>
 </Router></CliServer>"#,
 		),
-	] {
-		fs_ext::write(home.join(path), text).unwrap();
-	}
+	]);
 	for args in [&["check", "."][..], &["serve", "--port=0"], &["--help"]] {
-		let output = beet(&home, args).output().unwrap();
+		let output = board.beet(args).output().unwrap();
 		output.status.success().xpect_false();
 		String::from_utf8(output.stderr)
 			.unwrap()
 			.xpect_contains("the page `board.md` of `<RoutesFolder>`")
 			.xpect_contains("the page `board.html` of `<RoutesFolder>`")
 			.xpect_contains("both answer `/board`");
+	}
+}
+
+/// A production launch answers a draft as no page at all, asked for by its url
+/// or by an island it holds, where any other launch shows it to whoever is
+/// writing it.
+#[beet::test]
+fn a_draft_is_no_page_in_production() {
+	let shop = Launched::new(&[
+		(
+			"main.bsx",
+			r#"<Package name="shop" version="0.1.0"/>
+<CliServer {CallOnReady}>
+<Router>
+	<RoutesFolder src="routes"/>
+	<ServerIslands/>
+</Router>
+</CliServer>"#,
+		),
+		("routes/hours.md", "open until nine"),
+		(
+			"routes/plans.md",
+			r#"+++
+[DocMeta]
+draft = true
++++
+
+nobody announced this
+
+<ServerIsland name="tally"><p>nine plans</p></ServerIsland>
+"#,
+		),
+	]);
+	for (address, text, is_draft) in [
+		("hours", "open until nine", false),
+		("plans", "nobody announced this", true),
+		("_server-islands/plans/tally", "nine plans", true),
+	] {
+		for stage in ["dev", "prod"] {
+			let asked = shop
+				.beet(&[address, &format!("--stage={stage}")])
+				.output()
+				.unwrap();
+			match is_draft && stage == "prod" {
+				true => {
+					asked.status.success().xpect_false();
+					String::from_utf8([asked.stdout, asked.stderr].concat())
+						.unwrap()
+						.xnot()
+						.xpect_contains(text);
+				}
+				false => {
+					answer(asked).xpect_contains(text);
+				}
+			}
+		}
 	}
 }

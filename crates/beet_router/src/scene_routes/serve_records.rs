@@ -1016,6 +1016,7 @@ impl ServeRecords {
 		request: Request,
 	) -> Result<Response> {
 		let collection = &decl.name;
+		let extensions = request.extensions.clone();
 		let (parts, body) = request.into_parts();
 		let change: RecordChange = MediaType::Json
 			.deserialize(&body.into_bytes_within(Self::MAX_BODY).await?)
@@ -1058,6 +1059,7 @@ impl ServeRecords {
 				page.headers_mut().remove::<header::ContentType>();
 				page.headers_mut().remove::<header::ContentLength>();
 				let mut page = Request::from_parts(page, default());
+				page.extensions = extensions;
 				page.extensions.insert(CommittedRecord {
 					id: RecordId::named(collection.clone(), key.clone()),
 					value: made.map(|record| record.value),

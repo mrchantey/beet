@@ -488,7 +488,12 @@ impl Resolve<'_> {
 		// children kept
 		self.body.entities.shift_remove(key);
 		let mut components = components.clone();
-		components.insert(DefId::of::<ChildOf>().as_str(), parent.reference());
+		// an attribute is of its element, never among its children
+		let relation = match components.contains_typed::<AttributeOf>() {
+			true => DefId::of::<AttributeOf>(),
+			false => DefId::of::<ChildOf>(),
+		};
+		components.insert(relation.as_str(), parent.reference());
 		self.place(vec![(key.clone(), components)], Some(&parent), after)
 	}
 

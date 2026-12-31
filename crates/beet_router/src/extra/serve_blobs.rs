@@ -115,12 +115,24 @@ pub(crate) async fn ServeBlobsHandler(
 	let store = StoreRef::nearest::<BlobStore>(&cx.caller).await?;
 	let path = store_path.unwrap_or_default();
 	// a secrets document sitting in the served store is never served,
-	// listed or written, however the store is mounted
-	let documents = cx
+	// listed or written, however the store is mounted, one served by a
+	// folder of it included
+	let (documents, mounted) = cx
 		.caller
-		.with_state::<Query<&Secrets>, _>(|_, documents| {
-			documents.iter().cloned().collect::<Vec<_>>()
-		})
+		.with_state::<(Query<&Secrets>, AncestorQuery<&FolderPath>), _>(
+			|entity, (documents, folders)| {
+				(
+					documents.iter().cloned().collect::<Vec<_>>(),
+					folders
+						.get_all(entity)
+						.into_iter()
+						.rev()
+						.fold(FwdPath::default(), |path, folder| {
+							path.join(&folder.0)
+						}),
+				)
+			},
+		)
 		.await?;
 	#[cfg(any(feature = "std", feature = "scene"))]
 	let linked = match package {
@@ -135,13 +147,14 @@ pub(crate) async fn ServeBlobsHandler(
 	};
 	let unpublished = |key: &str| {
 		#[cfg(any(feature = "std", feature = "scene"))]
-		return linked.as_ref().is_some_and(|linked| {
-			!FwdPath::new(key).is_ok_and(|key| {
-				linked.publishes(&key)
-					|| linked.publishes(&key.join(&fwd_path!("index.html")))
-			})
-		});
-		// a build that links no package publishes none
+		return package
+			&& !linked.as_ref().is_some_and(|linked| {
+				FwdPath::new(key).is_ok_and(|key| {
+					linked.publishes(&key)
+						|| linked.publishes(&key.join(&fwd_path!("index.html")))
+				})
+			});
+		// a build that links no package publishes none of it
 		#[cfg(not(any(feature = "std", feature = "scene")))]
 		return {
 			let _ = key;
@@ -149,7 +162,9 @@ pub(crate) async fn ServeBlobsHandler(
 		};
 	};
 	let hidden = |key: &str| {
-		documents.iter().any(|doc| doc.lands_at(key)) || unpublished(key)
+		documents.iter().any(|doc| {
+			doc.lands_at(key) || doc.lands_at(&format!("{mounted}/{key}"))
+		}) || unpublished(key)
 	};
 	let method = *cx.input.method();
 	match method {
@@ -296,6 +311,10 @@ async fn write_blobs(
 			}
 		}
 		(_, true) => {
+			// what the folder holds goes with it, a hidden file among them
+			for key in list_beneath(store, path).await? {
+				refuse_hidden(&path.join(&key))?;
+			}
 			store.remove_folder(path).await?;
 			Response::from_status(StatusCode::NO_CONTENT).xok()
 		}
@@ -317,6 +336,17 @@ async fn write_blobs(
 				Err(err) => conflict_status(err),
 			}
 		}
+	}
+}
+
+/// Every key under `path`, relative to it, the store's own where it is empty.
+async fn list_beneath(
+	store: &BlobStore,
+	path: &FwdPath,
+) -> Result<Vec<FwdPath>> {
+	match path.as_str().is_empty() {
+		true => store.list().await,
+		false => store.with_subfolder(path.clone()).list().await,
 	}
 }
 
@@ -390,17 +420,15 @@ async fn list_blobs(
 	path: &FwdPath,
 	hidden: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Response> {
-	match path.as_str().is_empty() {
-		true => store.list().await?,
-		false => store.with_subfolder(path.clone()).list().await?,
-	}
-	.xmap(|mut keys| {
-		keys.retain(|key| !hidden(path.join(key).as_str()));
-		keys.sort();
-		keys
-	})
-	.xref()
-	.xmap(Response::with_json)
+	list_beneath(store, path)
+		.await?
+		.xmap(|mut keys| {
+			keys.retain(|key| !hidden(path.join(key).as_str()));
+			keys.sort();
+			keys
+		})
+		.xref()
+		.xmap(Response::with_json)
 }
 
 /// A listing answers json, so a build without it refuses one.
@@ -570,6 +598,137 @@ mod test {
 			.xpect_contains("style.css")
 			.xnot()
 			.xpect_contains("secrets");
+	}
+
+	/// A secrets document kept in a folder is not found, listed or written
+	/// through a mount, whether the folder is named by the request or is the
+	/// one mounted.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn never_serves_a_secrets_document_in_a_folder() {
+		let store = BlobStore::temp();
+		for path in ["assets/keys/style.css", "assets/keys/mail.toml"] {
+			store
+				.insert(&FwdPath::new(path).unwrap(), "kept")
+				.await
+				.unwrap();
+		}
+		let mut world = router_world();
+		world.spawn(Secrets::new("assets/keys/mail.toml"));
+		let writable = || ServeBlobs {
+			write: true,
+			..default()
+		};
+		let router = world
+			.spawn((Router::with_defaults(), store.clone(), children![
+				route::new("package", writable().into_snippet_bundle()),
+				(
+					route::new("assets", writable().into_snippet_bundle()),
+					FolderPath(fwd_path!("assets")),
+				),
+			]))
+			.flush();
+		let batch = StoreBatch::default()
+			.with(fwd_path!("mail.toml"), "written")
+			.encode(MediaType::Json)
+			.unwrap();
+		for folder in ["package/assets/keys", "assets/keys"] {
+			for (request, status) in [
+				(
+					Request::get(format!("{folder}/mail.toml")),
+					StatusCode::NOT_FOUND,
+				),
+				(
+					Request::put(format!("{folder}/mail.toml"))
+						.with_body("written"),
+					StatusCode::FORBIDDEN,
+				),
+				(
+					Request::put(format!("{folder}?folder"))
+						.with_content_type(batch.media_type())
+						.with_body(batch.body.clone()),
+					StatusCode::FORBIDDEN,
+				),
+			] {
+				world
+					.entity_mut(router)
+					.exchange(request)
+					.await
+					.status()
+					.xpect_eq(status);
+			}
+			world
+				.entity_mut(router)
+				.exchange(Request::get(format!("{folder}?list")))
+				.await
+				.unwrap_str()
+				.await
+				.xpect_eq(r#"["style.css"]"#);
+		}
+		store
+			.get(&fwd_path!("assets/keys/mail.toml"))
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(b"kept".to_vec());
+	}
+
+	/// A folder is not removed through a mount with a secrets document in it,
+	/// whether the folder is the document's own or the whole store.
+	#[beet_core::test]
+	async fn a_folder_holding_a_secrets_document_stays() {
+		let store = css_store().await;
+		store
+			.insert(&fwd_path!("shop/secrets.toml"), "sealed")
+			.await
+			.unwrap();
+		let mut world = router_world();
+		world.spawn(Secrets::default());
+		let router = world
+			.spawn((Router::with_defaults(), store.clone(), children![
+				route::new(
+					"package",
+					ServeBlobs {
+						write: true,
+						..default()
+					}
+					.into_snippet_bundle()
+				)
+			]))
+			.id();
+		for folder in ["package/shop", "package"] {
+			world
+				.entity_mut(router)
+				.exchange(
+					Request::new(HttpMethod::Delete, folder)
+						.with_param("folder", "true"),
+				)
+				.await
+				.status()
+				.xpect_eq(StatusCode::FORBIDDEN);
+		}
+		store.list().await.unwrap().len().xpect_eq(2);
+	}
+
+	/// A package mount above which no package is linked answers nothing, since
+	/// nothing in its store is known to be published.
+	#[beet_core::test]
+	async fn a_mount_with_no_package_publishes_nothing() {
+		let mut world = router_world();
+		let router = world
+			.spawn((Router::with_defaults(), css_store().await, children![
+				route::new("package", ServeBlobsHandler {
+					package: true,
+					..default()
+				})
+			]))
+			.id();
+		world
+			.entity_mut(router)
+			.exchange(Request::get("package/style.css"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 
 	/// The real `site/` layout: a store rooted at the entry's directory plus
