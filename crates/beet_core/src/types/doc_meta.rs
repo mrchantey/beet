@@ -64,11 +64,11 @@ impl Plugin for DocMetaPlugin {
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, LexiconDef,
 )]
-// naming an author never loads their document
-#[reflect(Component, Default, LexiconDef, LazyReferences)]
+#[reflect(Component, Default, LexiconDef)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-// read field by field, as authored: no `ReflectDeserialize`
-#[cfg_attr(feature = "serde", reflect(Frontmatter))]
+// read field by field, as authored: no `ReflectDeserialize`, and naming an
+// author never loads their document
+#[cfg_attr(feature = "serde", reflect(Frontmatter, LazyReferences))]
 pub struct DocMeta {
 	/// Document title; overrides the package title in a page's head.
 	pub title: Option<String>,
