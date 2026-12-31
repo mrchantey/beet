@@ -1124,12 +1124,13 @@ impl<'a> ModelPost<'a> {
 // ActorRef
 // ═══════════════════════════════════════════════════════════════════════
 
-/// A behavior entity's reference to the [`ThreadActor`] it acts as. The actor's full
-/// definition lives in the [`ThreadRecords`]; the behavior scene carries only
-/// this id plus the actor's behavior (its [`Action`] and tools).
+/// A behavior entity's reference to the [`ThreadActor`] it acts as, by id. Who
+/// that is lives in the [`ThreadRecords`]; the behavior scene carries only this
+/// and the actor's behavior, its [`Action`] and tools.
 ///
-/// Produced by the author-to-behavior reduction, which swaps every in-place
-/// `ThreadActor` carrying behavior for an `ActorRef`.
+/// Left by the reduction ([`ThreadRecords::reduce`]) in place of whoever an
+/// entity with behavior is written as ([`AuthoredActorQuery`]), or written
+/// beside them to give the id themselves.
 #[derive(Debug, Clone, Deref, Component, Reflect)]
 #[reflect(Component)]
 pub struct ActorRef(pub ActorId);
@@ -1255,23 +1256,25 @@ impl ThreadRecords {
 	}
 
 	/// Reduce the actor at `actor`, the changed definition of `id` in a
-	/// thread already entered: the records take its name, and its seed posts
-	/// go unread, since the thread has begun.
+	/// thread already entered: the records take its name and role, and its
+	/// seed posts go unread, since the thread has begun.
+	///
+	/// ## Errors
+	///
+	/// Errors where the definition reads as nobody, who `actor` is standing.
 	#[cfg(feature = "action")]
 	pub(crate) fn redefine_actor(
 		world: &mut World,
 		actor: Entity,
 		id: ActorId,
-	) {
-		let Ok(definition) = world
-			.with_state::<AuthoredActorQuery, _>(|actors| actors.read(actor))
-		else {
-			return;
-		};
+	) -> Result {
+		let definition = world
+			.with_state::<AuthoredActorQuery, _>(|actors| actors.read(actor));
 		world
 			.entity_mut(actor)
 			.remove::<AuthoredActor>()
 			.insert(ActorRef(id.clone()));
+		let definition = definition?;
 		let seeds = world.with_state::<SeedQuery, _>(|seeds| {
 			seeds
 				.iter(actor)
@@ -1286,10 +1289,10 @@ impl ThreadRecords {
 		});
 		if let Some(window) = window
 			&& let Some(mut records) = world.get_mut::<ThreadRecords>(window)
-			&& records
-				.actor(&id)
-				.is_ok_and(|held| held.name() != definition.name())
-		{
+			&& records.actor(&id).is_ok_and(|held| {
+				held.name() != definition.name()
+					|| held.role() != definition.role()
+			}) {
 			records.insert_actor(ThreadActor::new_with_id(
 				id,
 				definition.name(),
