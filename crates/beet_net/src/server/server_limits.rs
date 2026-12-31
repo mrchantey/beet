@@ -52,6 +52,9 @@ pub struct ServerLimits {
 	/// a chunk at a time however long it is, ie a file written to a store
 	/// ([`BlobProvider::insert_body`]). A route that stores what it is sent
 	/// decides who may send it.
+	///
+	/// 8 MiB by default, and 256 KiB without `std`, on a board whose whole
+	/// memory may be 8 MB.
 	pub max_body_bytes: usize,
 	/// How long a request waits for a permit before being answered `503`.
 	///
@@ -72,7 +75,10 @@ impl Default for ServerLimits {
 			// smallest box beet deploys to (1913 MB, no swap), while staying
 			// well clear of the nesting depth a self-calling handler needs
 			max_in_flight: 16,
-			max_body_bytes: 8 * 1024 * 1024,
+			max_body_bytes: match cfg!(feature = "std") {
+				true => 8 * 1024 * 1024,
+				false => 256 * 1024,
+			},
 			// long enough to outlast a legitimate burst queueing behind the cap,
 			// short enough that a wedge reports itself
 			dispatch_timeout: Duration::from_secs(30),

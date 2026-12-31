@@ -29,12 +29,7 @@ pub struct EditTextProps {
 #[action]
 #[derive(Component, Reflect)]
 pub async fn EditText(cx: ActionContext<EditTextProps>) -> Result<()> {
-	let store = cx
-		.caller
-		.with_state::<AncestorQuery<&BlobStore>, _>(|entity, query| {
-			query.get(entity).cloned()
-		})
-		.await??;
+	let store = StoreRef::nearest::<BlobStore>(&cx.caller).await?;
 
 	let content = store.get(&cx.input.path).await?;
 	let mut text = String::from_utf8(content.to_vec())

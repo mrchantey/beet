@@ -16,7 +16,7 @@ pub struct ReadBlobProps {
 	pub limit: Option<usize>,
 }
 
-/// Read a blob from the nearest ancestor [`BlobStore`].
+/// Read a blob from the [nearest](StoreRef::nearest) [`BlobStore`].
 ///
 /// For text content, output is truncated based on whichever limit is hit first:
 /// - Line limit (default: 2000 lines)
@@ -24,12 +24,7 @@ pub struct ReadBlobProps {
 #[action]
 #[derive(Component, Reflect)]
 pub async fn ReadBlob(cx: ActionContext<ReadBlobProps>) -> Result<MediaBytes> {
-	let store = cx
-		.caller
-		.with_state::<AncestorQuery<&BlobStore>, _>(|entity, query| {
-			query.get(entity).cloned()
-		})
-		.await??;
+	let store = StoreRef::nearest::<BlobStore>(&cx.caller).await?;
 
 	let media = store.get_media(&cx.input.path).await?;
 

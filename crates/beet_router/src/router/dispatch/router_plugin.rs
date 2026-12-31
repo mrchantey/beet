@@ -109,7 +109,12 @@ impl Plugin for RouterPlugin {
 			// resolution observers (`FolderPath` / `BlobPath` -> scoped
 			// `BlobStore` / `Blob`), which `ServeBlobs` resolves by ancestry,
 			// the request leaf and the vault declarations
-			.install_types::<NetPlugin>();
+			.install_types::<NetPlugin>()
+			// static files from the nearest self-or-ancestor store
+			// (`<Route path="assets" {ServeBlobs}/>`), and those of a subfolder
+			// of it (`<Route path="assets" {AssetsFolder{src:"assets"}}/>`)
+			.install_types::<(ServeBlobs, AssetsFolder)>()
+			.register_type::<ServeBlobsHandler>();
 		// the scripted route marker in the one instantiation `<ScriptRoute>`
 		// builds: the whole request in, whatever the script returned out.
 		// `Script<Value, Value>` itself is registered upstream by
@@ -291,15 +296,10 @@ impl Plugin for RouterPlugin {
 			// a document's fields opted in as the inputs of the route
 			// rendering it (`<Instance {RequestProps}/>` in that template)
 			.install_types::<RequestPropsPlugin>()
-			// static files from the nearest self-or-ancestor store
-			// (`<Route path="assets" {ServeBlobs}/>`), and the package a
-			// page's tab boots (`<Route path="package" {ServePackage}/>`)
-			.install_types::<(ServeBlobs, ServePackage)>()
-			.register_type::<ServeBlobsHandler>()
-			// `ServeBlobs` scoped to a subfolder of the inherited store
-			// (`<Route path="assets" {AssetsFolder{src:"assets"}}/>`)
 			.install_types::<(
-				AssetsFolder,
+				// the package a page's tab boots
+				// (`<Route path="package" {ServePackage}/>`)
+				ServePackage,
 				// the browser runtimes a page boots, at `/runtime`
 				ServeRuntimes,
 				// the browser-wasm page template: the module loader plus the launch

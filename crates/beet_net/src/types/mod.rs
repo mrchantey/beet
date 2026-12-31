@@ -33,6 +33,7 @@
 mod arrival;
 mod arrived_by;
 mod body;
+mod body_framing;
 mod chunked_decoder;
 mod extensions;
 pub mod header;
@@ -57,6 +58,7 @@ mod http_interop;
 pub use arrival::*;
 pub use arrived_by::*;
 pub use body::*;
+pub use body_framing::*;
 pub use chunked_decoder::*;
 pub use extensions::*;
 pub use header_map::*;

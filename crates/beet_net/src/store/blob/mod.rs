@@ -44,9 +44,9 @@ mod http_store;
 pub use http_store::*;
 // several objects of a folder in one body, the store protocol's folder
 // `PUT`
-#[cfg(all(feature = "std", feature = "json"))]
+#[cfg(feature = "json")]
 mod store_batch;
-#[cfg(all(feature = "std", feature = "json"))]
+#[cfg(feature = "json")]
 pub use store_batch::*;
 // a local `wrangler dev`'s R2 bucket, through its json explorer api.
 #[cfg(all(feature = "std", feature = "json"))]

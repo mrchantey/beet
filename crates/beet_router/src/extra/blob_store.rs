@@ -45,7 +45,7 @@ impl BlobRead {
 			return Ok(None);
 		};
 		let response = Response::ok()
-			.with_content_type(MediaType::from_path(path.as_str()));
+			.with_content_type(path.media_type().unwrap_or(MediaType::Bytes));
 		let with_version = |response: Response, version: &BlobVersion| {
 			response.with_header("etag", &format!("\"{}\"", version.as_str()))
 		};
@@ -101,6 +101,7 @@ impl BlobRead {
 
 	/// This read of a blob a repo holds, answered as `media_type`: a range of
 	/// one kept in a store, the whole of one that only passes through.
+	#[cfg(feature = "std")]
 	pub fn respond_blob(
 		self,
 		content: BlobContent,

@@ -92,10 +92,9 @@ pub use route_query::*;
 // `RoutesFolder`, a folder's pages read off the package record's metadata
 mod routes_folder;
 pub use routes_folder::*;
-// the `ServeBlobs` static-file route: it owns its mount prefix and serves from the
-// nearest `BlobStore`. cross-platform: the wasm Worker serves a site's assets too.
-mod serve_blobs;
-pub use serve_blobs::*;
+// `ServePackage`, the package a page's tab boots, over `ServeBlobs`
+mod serve_package;
+pub use serve_package::*;
 // a route run inside its package's tables, and the handler a host runs it with
 mod partition_action;
 pub use partition_action::*;

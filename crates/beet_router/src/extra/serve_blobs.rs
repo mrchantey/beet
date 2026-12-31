@@ -2,7 +2,9 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
+#[cfg(any(feature = "std", feature = "scene"))]
 use beet_scene::prelude::LinkedPackage;
 
 /// Serves the files of the nearest self-or-ancestor [`BlobStore`] beneath the
@@ -41,36 +43,8 @@ pub fn ServeBlobs(
 	serve_blobs(cache, ServeBlobsHandler { write, ..default() })
 }
 
-/// Publishes the package the runtime serves, the store a
-/// page's `<Wasm package="/package">` boots its tab through, and a terminal pulling the site
-/// reads: a source launch's package, the files its record holds as its
-/// directory has them with the compiled form the launch wrote beside them
-/// ([`LinkedPackage::publishes`]), or, for a runtime booted from records, the
-/// repo they were read from ([`PackageRepo`]), its records and blobs by cid,
-/// so the tab boots the same release by record. A secrets document in the
-/// package is never served.
-///
-/// ```bsx
-/// <Route path="package" {ServePackage}/>
-/// ```
-#[template(system)]
-pub fn ServePackage(
-	/// Mark served files cacheable with this browser TTL, as [`ServeBlobs`].
-	#[prop]
-	cache: Option<Duration>,
-	entity: Entity,
-	repos: AncestorQuery<&PackageRepo>,
-) -> impl Bundle {
-	let repo = repos.get(entity).ok().map(|repo| repo.store().clone());
-	let handler = ServeBlobsHandler {
-		package: repo.is_none(),
-		..default()
-	};
-	(serve_blobs(cache, handler), OnSpawn::insert_option(repo))
-}
-
 /// The handler and cache policy [`ServeBlobs`] and [`ServePackage`] share.
-fn serve_blobs(
+pub(crate) fn serve_blobs(
 	cache: Option<Duration>,
 	handler: ServeBlobsHandler,
 ) -> impl Bundle {
@@ -133,12 +107,7 @@ pub(crate) async fn ServeBlobsHandler(
 ) -> Result<Response> {
 	// the nearest self-or-ancestor store (a `FolderPath` co-located on this route has
 	// already scoped it to the served subfolder).
-	let store = cx
-		.caller
-		.with_state::<AncestorQuery<&BlobStore>, Result<BlobStore>>(
-			|entity, stores| stores.get(entity).cloned(),
-		)
-		.await??;
+	let store = StoreRef::nearest::<BlobStore>(&cx.caller).await?;
 	let path = store_path.unwrap_or_default();
 	// a secrets document sitting in the served store is never served,
 	// listed or written, however the store is mounted
@@ -148,6 +117,7 @@ pub(crate) async fn ServeBlobsHandler(
 			documents.iter().cloned().collect::<Vec<_>>()
 		})
 		.await?;
+	#[cfg(any(feature = "std", feature = "scene"))]
 	let linked = match package {
 		true => {
 			cx.caller
@@ -158,14 +128,23 @@ pub(crate) async fn ServeBlobsHandler(
 		}
 		false => None,
 	};
-	let hidden = |key: &str| {
-		documents.iter().any(|doc| doc.lands_at(key))
-			|| linked.as_ref().is_some_and(|linked| {
-				!FwdPath::new(key).is_ok_and(|key| {
-					linked.publishes(&key)
-						|| linked.publishes(&key.join(&fwd_path!("index.html")))
-				})
+	let unpublished = |key: &str| {
+		#[cfg(any(feature = "std", feature = "scene"))]
+		return linked.as_ref().is_some_and(|linked| {
+			!FwdPath::new(key).is_ok_and(|key| {
+				linked.publishes(&key)
+					|| linked.publishes(&key.join(&fwd_path!("index.html")))
 			})
+		});
+		// a build that links no package publishes none
+		#[cfg(not(any(feature = "std", feature = "scene")))]
+		return {
+			let _ = key;
+			package
+		};
+	};
+	let hidden = |key: &str| {
+		documents.iter().any(|doc| doc.lands_at(key)) || unpublished(key)
 	};
 	let method = *cx.input.method();
 	match method {
@@ -284,17 +263,8 @@ async fn write_blobs(
 	let method = *request.method();
 	match (method, folder) {
 		(HttpMethod::Put, true) => {
-			let content_type = request
-				.headers()
-				.first_raw("content-type")
-				.unwrap_or_default()
-				.to_string();
-			let body = request.into_parts().1.into_bytes().await?;
-			let entries = StoreBatch::decode(&content_type, &body)
-				.map_err(|err| {
-					HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
-				})?
-				.into_entries()
+			let entries = folder_entries(request)
+				.await?
 				.into_iter()
 				.map(|(key, bytes)| {
 					let key = path.join(&key);
@@ -343,6 +313,31 @@ async fn write_blobs(
 			}
 		}
 	}
+}
+
+/// The blobs of the [`StoreBatch`] a folder's `PUT` holds, by their path in it.
+#[cfg(feature = "json")]
+async fn folder_entries(request: Request) -> Result<Vec<(FwdPath, Bytes)>> {
+	let content_type = request
+		.headers()
+		.first_raw("content-type")
+		.unwrap_or_default()
+		.to_string();
+	let body = request.into_parts().1.into_bytes().await?;
+	StoreBatch::decode(&content_type, &body)
+		.map_err(|err| {
+			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
+		})?
+		.into_entries()
+		.xok()
+}
+
+/// A batch's formats ride the `json` feature.
+#[cfg(not(feature = "json"))]
+async fn folder_entries(_request: Request) -> Result<Vec<(FwdPath, Bytes)>> {
+	bevybail!(
+		"a folder is written from a batch, which this build leaves out (the `json` feature)"
+	)
 }
 
 /// The condition a write's `If-Match` or `If-None-Match: *` names.

@@ -42,7 +42,6 @@ pub mod prelude {
 	pub use crate::client_io::*;
 	#[cfg(feature = "std")]
 	pub use crate::diagnostics::*;
-	#[cfg(feature = "std")]
 	pub use crate::extra::*;
 	#[cfg(feature = "std")]
 	pub use crate::launch::entry_build;

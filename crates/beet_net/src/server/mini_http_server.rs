@@ -229,7 +229,14 @@ where
 
 	// 2. the body, as far as one buffer
 	let buffer = Body::MAX_BUFFER_SIZE.min(guard.max_body_bytes());
-	let mut incoming = IncomingBody::new(&buf, arrived);
+	let mut incoming = match IncomingBody::new(&buf, arrived) {
+		Ok(incoming) => incoming,
+		Err(err) => {
+			let response =
+				stream_sniff::malformed_body_response(&bevyhow!("{err}"));
+			return stream_sniff::write_and_close(stream, response).await;
+		}
+	};
 	let declared = incoming.remaining();
 	let mut first = bytes::BytesMut::new();
 	let is_whole = loop {
@@ -702,6 +709,18 @@ mod test {
 		exchange("hello world\r\n")
 			.await
 			.xpect_starts_with("HTTP/1.1 400");
+	}
+
+	/// A length that is no number is refused, never read as no body.
+	#[beet_core::test]
+	async fn a_malformed_length_reaches_no_route() {
+		let port = serve_with(ServerLimits::default(), holding());
+		raw_exchange(
+			port,
+			b"PUT / HTTP/1.1\r\nhost: x\r\ncontent-length: many\r\n\r\nhello",
+		)
+		.await
+		.xpect_starts_with("HTTP/1.1 400");
 	}
 
 	/// A client hanging up part way through the body it declared reaches no

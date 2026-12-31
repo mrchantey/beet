@@ -9,7 +9,7 @@ pub struct ListBlobsProps {
 	pub path: FwdPath,
 }
 
-/// List all blobs in the given subfolder of the nearest ancestor [`BlobStore`].
+/// List all blobs in the given subfolder of the [nearest](StoreRef::nearest) [`BlobStore`].
 ///
 /// Outputs a [`Vec<FwdPath>`] of blob paths relative to the given subfolder.
 #[action]
@@ -17,12 +17,7 @@ pub struct ListBlobsProps {
 pub async fn ListBlobs(
 	cx: ActionContext<ListBlobsProps>,
 ) -> Result<Vec<FwdPath>> {
-	let store = cx
-		.caller
-		.with_state::<AncestorQuery<&BlobStore>, _>(|entity, query| {
-			query.get(entity).cloned()
-		})
-		.await??;
+	let store = StoreRef::nearest::<BlobStore>(&cx.caller).await?;
 	let sub = store.with_subfolder(cx.input.path);
 	// gracefully return empty list if the store folder doesn't exist yet
 	match sub.store_exists().await {

@@ -64,7 +64,7 @@ impl StoreBatch {
 					|multipart, (path, body)| {
 						multipart.with_part(
 							MultipartPart::new(MediaBytes::new(
-								MediaType::from_path(path.as_str()),
+								path.media_type().unwrap_or(MediaType::Bytes),
 								body.clone(),
 							))
 							.with_filename(path.as_str()),

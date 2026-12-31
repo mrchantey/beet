@@ -11,7 +11,7 @@ pub struct WriteBlobProps {
 	pub bytes: Vec<u8>,
 }
 
-/// Completely replace a blob in the nearest ancestor [`BlobStore`] with bytes.
+/// Completely replace a blob in the [nearest](StoreRef::nearest) [`BlobStore`] with bytes.
 ///
 /// Emits a [`BlobEvent`] on success, covering the wasm same-tab gap and giving
 /// s3 reactivity that no external watcher provides. An agent writes through
@@ -33,7 +33,7 @@ pub struct WriteTextProps {
 	pub text: String,
 }
 
-/// Completely replace a blob in the nearest ancestor [`BlobStore`] with text,
+/// Completely replace a blob in the [nearest](StoreRef::nearest) [`BlobStore`] with text,
 /// the agent tool `write-text`: what an agent writes is a document, a spec or
 /// a note, and a model spells text far more reliably than a byte array.
 ///
@@ -53,11 +53,7 @@ impl WriteBlob {
 		path: FwdPath,
 		bytes: Vec<u8>,
 	) -> Result {
-		let store = caller
-			.with_state::<AncestorQuery<&BlobStore>, _>(|entity, query| {
-				query.get(entity).cloned()
-			})
-			.await??;
+		let store = StoreRef::nearest::<BlobStore>(caller).await?;
 		// existence picks Created vs Changed so a new object refreshes the listing
 		let existed = store.exists(&path).await.unwrap_or(false);
 		store.insert(&path, bytes).await?;

@@ -28,12 +28,8 @@ pub(crate) enum IncomingBodyError {
 	Io(#[from] std::io::Error),
 }
 
-/// How a request says where its body ends.
-enum IncomingFraming {
-	/// This many bytes are still to come, its `content-length`.
-	Sized(u64),
-	/// It is `transfer-encoding: chunked`.
-	Chunked(ChunkedDecoder),
+impl IncomingBodyError {
+	fn malformed(err: BevyError) -> Self { Self::Malformed(err.to_string()) }
 }
 
 /// A request's body still arriving on its connection, read a chunk at a time
@@ -41,7 +37,7 @@ enum IncomingFraming {
 pub(crate) struct IncomingBody {
 	/// What arrived with the request's head.
 	arrived: Vec<u8>,
-	framing: IncomingFraming,
+	framing: BodyFraming,
 }
 
 impl IncomingBody {
@@ -50,41 +46,27 @@ impl IncomingBody {
 
 	/// The body `head`, a request's raw head, declares, of which `arrived`
 	/// came with it.
-	pub fn new(head: &[u8], arrived: Vec<u8>) -> Self {
-		Self {
-			framing: match http_ext::is_chunked(head) {
-				true => IncomingFraming::Chunked(default()),
-				false => IncomingFraming::Sized(
-					http_ext::parse_content_length(head) as u64,
-				),
-			},
+	pub fn new(
+		head: &[u8],
+		arrived: Vec<u8>,
+	) -> Result<Self, IncomingBodyError> {
+		Ok(Self {
+			framing: BodyFraming::parse(head)
+				.map_err(IncomingBodyError::malformed)?,
 			arrived,
-		}
+		})
 	}
 
 	/// How many bytes are still to come, `None` for a chunked body, which
 	/// never says.
-	pub fn remaining(&self) -> Option<u64> {
-		match &self.framing {
-			IncomingFraming::Sized(remaining) => Some(*remaining),
-			IncomingFraming::Chunked(_) => None,
-		}
-	}
-
-	/// Whether all of it was read.
-	fn is_done(&self) -> bool {
-		match &self.framing {
-			IncomingFraming::Sized(remaining) => *remaining == 0,
-			IncomingFraming::Chunked(decoder) => decoder.is_done(),
-		}
-	}
+	pub fn remaining(&self) -> Option<u64> { self.framing.remaining() }
 
 	/// The next bytes of it from `stream`, `None` past the last.
 	pub async fn next(
 		&mut self,
 		stream: &mut (impl AsyncRead + Unpin),
 	) -> Result<Option<Bytes>, IncomingBodyError> {
-		while !self.is_done() {
+		while !self.framing.is_done() {
 			let mut chunk = core::mem::take(&mut self.arrived);
 			if chunk.is_empty() {
 				// never past a declared end
@@ -99,21 +81,10 @@ impl IncomingBody {
 				}
 				chunk.truncate(len);
 			}
-			let body = match &mut self.framing {
-				IncomingFraming::Sized(remaining) => {
-					chunk
-						.truncate((*remaining).min(chunk.len() as u64) as usize);
-					*remaining -= chunk.len() as u64;
-					chunk
-				}
-				IncomingFraming::Chunked(decoder) => {
-					let mut body = Vec::with_capacity(chunk.len());
-					decoder.decode(&chunk, &mut body).map_err(|err| {
-						IncomingBodyError::Malformed(err.to_string())
-					})?;
-					body
-				}
-			};
+			let body = self
+				.framing
+				.decode(chunk)
+				.map_err(IncomingBodyError::malformed)?;
 			// a chunk's framing alone is no bytes of the body
 			if !body.is_empty() {
 				return Ok(Some(body.into()));

@@ -2,7 +2,7 @@
 //!
 //! This module is split into three groups:
 //!
-//! - **`no_std` wire helpers** ([`find_header_end`], [`parse_content_length`],
+//! - **`no_std` wire helpers** ([`find_header_end`], [`BodyFraming`],
 //!   [`parse_http_request`], [`serialize_http_response`]): operate only on byte
 //!   buffers and beet's [`Request`]/[`Response`] wire types, so they are
 //!   `no_std` and shared by the std `mini_http_server` and any downstream
@@ -50,25 +50,8 @@ fn split_header_body(buf: &[u8]) -> Option<(&[u8], &[u8])> {
 	None
 }
 
-/// Extract the `Content-Length` value from raw header bytes (0 if absent).
-pub fn parse_content_length(header_bytes: &[u8]) -> usize {
-	raw_header(header_bytes, "content-length")
-		.and_then(|value| value.parse().ok())
-		.unwrap_or(0)
-}
-
-/// Whether raw header bytes declare a chunked body, which a [`ChunkedDecoder`]
-/// reads and which has no `Content-Length`.
-pub fn is_chunked(header_bytes: &[u8]) -> bool {
-	raw_header(header_bytes, "transfer-encoding").is_some_and(|value| {
-		value
-			.split(',')
-			.any(|coding| coding.trim().eq_ignore_ascii_case("chunked"))
-	})
-}
-
 /// The first value `name` has in raw header bytes, trimmed.
-fn raw_header(header_bytes: &[u8], name: &str) -> Option<String> {
+pub(crate) fn raw_header(header_bytes: &[u8], name: &str) -> Option<String> {
 	String::from_utf8_lossy(header_bytes)
 		.lines()
 		.filter_map(|line| line.split_once(':'))
@@ -215,6 +198,11 @@ pub fn encode_request(
 /// The inverse of [`serialize_http_response`]: reads the status line, the
 /// headers, and the remaining bytes as the body. Reuses [`find_header_end`] to
 /// locate the header/body boundary, mirroring [`parse_http_request`].
+///
+/// ## Errors
+/// Errors where the body stops before the end the head declares. One with none
+/// of its body is taken as the answer to a `HEAD`, which declares what a `GET`
+/// would have been sent.
 pub fn parse_response(raw: &[u8]) -> Result<Response> {
 	let (header_bytes, body_bytes) = match find_header_end(raw) {
 		Some(end) => (&raw[..end], &raw[end..]),
@@ -241,7 +229,20 @@ pub fn parse_response(raw: &[u8]) -> Result<Response> {
 		}
 	}
 
-	Ok(Response::new(parts, body_bytes.to_vec().into()))
+	// a body declaring no end is whatever came before the connection closed
+	let mut body = body_bytes.to_vec();
+	let declares_end = ["content-length", "transfer-encoding"]
+		.into_iter()
+		.any(|name| raw_header(header_bytes, name).is_some());
+	if declares_end && !body.is_empty() {
+		let mut framing = BodyFraming::parse(header_bytes)?;
+		body = framing.decode(body)?;
+		if !framing.is_done() {
+			bevybail!("the response ended inside its body");
+		}
+	}
+
+	Ok(Response::new(parts, body.into()))
 }
 
 /// How a response says where its body ends.
@@ -649,6 +650,27 @@ mod test {
 		response.status().as_u16().xpect_eq(200);
 		let body = response.body.try_into_bytes().unwrap();
 		core::str::from_utf8(&body).unwrap().xpect_eq("hello");
+	}
+
+	#[beet_core::test]
+	fn parse_response_whole_or_not_at_all() {
+		let body = |raw: &str| {
+			parse_response(format!("HTTP/1.1 200 OK\r\n{raw}").as_bytes())
+				.map(|response| response.body.try_into_bytes().unwrap())
+		};
+		body("Content-Length: 5\r\n\r\nhello")
+			.unwrap()
+			.xpect_eq("hello");
+		body("Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+			.unwrap()
+			.xpect_eq("hello");
+		body("Content-Length: 9\r\n\r\nhello").unwrap_err();
+		body("Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n").unwrap_err();
+		// the answer to a `HEAD`
+		body("Content-Length: 9\r\n\r\n")
+			.unwrap()
+			.is_empty()
+			.xpect_true();
 	}
 
 	#[beet_core::test]

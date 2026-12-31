@@ -9,19 +9,14 @@ pub struct RemoveBlobProps {
 	pub path: FwdPath,
 }
 
-/// Remove a blob from the nearest ancestor [`BlobStore`].
+/// Remove a blob from the [nearest](StoreRef::nearest) [`BlobStore`].
 ///
 /// Emits a `Removed` [`BlobEvent`] on success, covering the wasm same-tab gap
 /// and giving s3 reactivity that no external watcher provides.
 #[action]
 #[derive(Component, Reflect)]
 pub async fn RemoveBlob(cx: ActionContext<RemoveBlobProps>) -> Result<()> {
-	let store = cx
-		.caller
-		.with_state::<AncestorQuery<&BlobStore>, _>(|entity, query| {
-			query.get(entity).cloned()
-		})
-		.await??;
+	let store = StoreRef::nearest::<BlobStore>(&cx.caller).await?;
 	store.remove(&cx.input.path).await?;
 	cx.caller
 		.world()

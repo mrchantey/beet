@@ -5,12 +5,14 @@
 //! the analytics routes, each opted into where it is declared, and
 //! [`Router::with_defaults`]'s standard middleware.
 
-// the shared static-host serve rules (`serve_blob`) for a [`BlobStore`], used by
-// the std `ServeBlobs`.
-#[cfg(feature = "std")]
+// the static-host serve rules (`serve_blob`) for a [`BlobStore`], and the
+// `ServeBlobs` route over them, which owns its mount prefix and serves from the
+// nearest one. On every target: a wasm Worker serves a site's assets, and a board
+// the blobs on its flash.
 mod blob_store;
-#[cfg(feature = "std")]
 pub(crate) use blob_store::*;
+mod serve_blobs;
+pub use serve_blobs::*;
 // the standard blob-store agent toolset + a markup store mount, composing
 // `exchange_route` with beet_net's blob-store actions.
 #[cfg(feature = "std")]
