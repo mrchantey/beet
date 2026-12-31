@@ -622,6 +622,8 @@ mod seed_source;
 mod thread;
 mod thread_query;
 mod thread_records;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thread_scale;
 mod thread_store;
 #[cfg(feature = "action")]
 pub use seed_source::*;
