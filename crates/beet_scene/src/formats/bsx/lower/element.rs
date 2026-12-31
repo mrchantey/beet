@@ -178,7 +178,7 @@ impl Lowering<'_> {
 		registration: &TypeRegistration,
 		key: &EntityKey,
 	) -> Result {
-		verify_props(el, registration)?;
+		verify_props(el, registration, self.types)?;
 		let props = match registration.type_info() {
 			TypeInfo::Struct(info) => info.field_names(),
 			_ => &[],

@@ -9,7 +9,8 @@
 use beet_core::prelude::*;
 use bevy::reflect::TypeInfo;
 use bevy::reflect::TypeRegistration;
-use core::any::TypeId;
+use bevy::reflect::TypeRegistry;
+use bevy::reflect::std_traits::ReflectDefault;
 
 /// Verify the props supplied to a template tag against its registered schema.
 ///
@@ -20,11 +21,14 @@ use core::any::TypeId;
 pub(super) fn verify_props(
 	el: &BsxElement,
 	registration: &TypeRegistration,
+	types: &TypeRegistry,
 ) -> Result<()> {
 	let Some(schema) = registration.data::<ReflectTemplateSchema>() else {
 		return Ok(());
 	};
+	let mut schema = schema.schema().clone();
 	let mut props = props_value(el);
+	fit_struct_props(registration, types, &mut schema, &mut props);
 	// a Rust template names each prop's type, so an authored spelling (a
 	// `"30s"` duration, a `"guestbook.*"` glob, a `"false"` bool) parses here,
 	// before the structural validation below, which only knows the type's
@@ -32,7 +36,78 @@ pub(super) fn verify_props(
 	// to accept.
 	let mut settled = parse_literal_props(registration, &el.tag, &mut props)?;
 	settled.extend(props_resolved_elsewhere(el));
-	validate_props(&el.tag, schema.schema(), props, &settled)
+	validate_props(&el.tag, schema, props, &settled)
+}
+
+/// Read each struct prop as the lowering does: named by its type,
+/// `body=FrontmatterBody{..}`, it is its fields, and a field it leaves out is
+/// its type's default.
+fn fit_struct_props(
+	registration: &TypeRegistration,
+	types: &TypeRegistry,
+	schema: &mut ValueSchema,
+	props: &mut Value,
+) {
+	let (
+		TypeInfo::Struct(info),
+		ValueSchema::Struct(schema),
+		Value::Map(props),
+	) = (registration.type_info(), schema, props)
+	else {
+		return;
+	};
+	for field in schema.fields.iter_mut() {
+		let Some(info) = info
+			.field(field.key.as_str())
+			.and_then(|field| field.type_info())
+		else {
+			continue;
+		};
+		fill_from_default(&mut field.schema, info, types);
+		let name = some_info(info).type_path_table().short_path();
+		if let Some(value) = props.0.get_mut(field.key.as_str())
+			&& matches!(some_info(info), TypeInfo::Struct(_))
+			&& let Value::Map(named) = value
+			&& named.0.len() == 1
+			&& let Some(fields) = named.remove(name)
+		{
+			*value = fields;
+		}
+	}
+}
+
+/// Require no field of a struct whose type has a default to fill it from,
+/// nor of any struct within it.
+fn fill_from_default(
+	schema: &mut ValueSchema,
+	info: &'static TypeInfo,
+	types: &TypeRegistry,
+) {
+	match (schema, some_info(info)) {
+		(ValueSchema::Optional(inner), info) => {
+			fill_from_default(inner, info, types)
+		}
+		(ValueSchema::List(list), TypeInfo::List(info)) => {
+			if let Some(item) = info.item_info() {
+				fill_from_default(&mut list.item, item, types);
+			}
+		}
+		(ValueSchema::Struct(schema), TypeInfo::Struct(info)) => {
+			let has_default = types
+				.get_type_data::<ReflectDefault>(info.type_id())
+				.is_some();
+			for field in schema.fields.iter_mut() {
+				field.required &= !has_default;
+				if let Some(info) = info
+					.field(field.key.as_str())
+					.and_then(|field| field.type_info())
+				{
+					fill_from_default(&mut field.schema, info, types);
+				}
+			}
+		}
+		_ => {}
+	}
 }
 
 /// Validate `props` against `schema`, skipping the keys that are already
@@ -40,11 +115,10 @@ pub(super) fn verify_props(
 /// means (see [`props_resolved_elsewhere`]).
 fn validate_props(
 	tag: &str,
-	schema: &ValueSchema,
+	mut schema: ValueSchema,
 	mut props: Value,
 	settled: &HashSet<SmolStr>,
 ) -> Result<()> {
-	let mut schema = schema.clone();
 	// a tag may carry attributes beyond its declared props (eg `class`), which are
 	// forwarded rather than rejected, so prop validation permits extra keys.
 	if let ValueSchema::Struct(struct_schema) = &mut schema {
@@ -97,7 +171,7 @@ fn parse_literal_props(
 		let Some(type_id) = info
 			.field(key.as_str())
 			.and_then(|field| field.type_info())
-			.map(prop_target)
+			.map(|info| some_info(info).type_id())
 		else {
 			continue;
 		};
@@ -114,14 +188,14 @@ fn parse_literal_props(
 	Ok(parsed)
 }
 
-/// The [`TypeId`] a prop's authored value must parse into: the field's own
-/// type with any `Option` peeled off, since an optional prop is spelled exactly
-/// as its inner value.
-fn prop_target(mut info: &'static TypeInfo) -> TypeId {
+/// The type a prop's authored value is written as: the field's own with any
+/// `Option` peeled off, since an optional prop is spelled exactly as its inner
+/// value.
+fn some_info(mut info: &'static TypeInfo) -> &'static TypeInfo {
 	while let Some(inner) = reflect_ext::option_some_inner(info) {
 		info = inner;
 	}
-	info.type_id()
+	info
 }
 
 /// Build a [`Value::Map`] of a tag's literal prop attributes. References are

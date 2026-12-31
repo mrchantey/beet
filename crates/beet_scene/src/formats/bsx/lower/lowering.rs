@@ -1391,6 +1391,66 @@ mod group_test {
 			.xpect_eq(vec![member]);
 	}
 
+	/// A struct a template takes, its default telling each field from its zero.
+	#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Shelf {
+		row: u32,
+		label: String,
+	}
+
+	impl Default for Shelf {
+		fn default() -> Self {
+			Self {
+				row: 1,
+				label: "top".into(),
+			}
+		}
+	}
+
+	#[template]
+	fn Stocks(#[prop] shelf: Option<Shelf>) -> impl Bundle {
+		shelf.unwrap_or_default()
+	}
+
+	/// A struct prop reads as a component's field does, named by its type or
+	/// not, what it leaves out its type's default, and is held to its fields.
+	#[beet_core::test]
+	fn a_struct_prop_fills_from_its_default() {
+		let build = |markup: &str| -> Result<Shelf> {
+			let mut app = App::new();
+			app.add_plugins((CorePlugin, ScenePlugin, RecordPlugin))
+				.register_type::<Shelf>()
+				.install_types::<Stocks>();
+			let world = app.world_mut();
+			let body = BsxParser::body(world, markup)?;
+			world
+				.spawn_template(body)?
+				.get::<Shelf>()
+				.unwrap()
+				.clone()
+				.xok()
+		};
+		for markup in
+			["<Stocks shelf=Shelf{row: 3}/>", "<Stocks shelf={row: 3}/>"]
+		{
+			build(markup).unwrap().xpect_eq(Shelf {
+				row: 3,
+				label: "top".into(),
+			});
+		}
+		for (markup, reason) in [
+			("<Stocks shelf=Shelf{rwo: 3}/>", "unknown field `rwo`"),
+			("<Stocks shelf=Tile{row: 3}/>", "unknown field `Tile`"),
+			(r#"<Stocks shelf=Shelf{row: "third"}/>"#, "row"),
+		] {
+			build(markup)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(reason);
+		}
+	}
+
 	/// A `$ref` naming something that never became a group fails when the
 	/// document settles, rather than when the group is later run.
 	#[beet_core::test]
