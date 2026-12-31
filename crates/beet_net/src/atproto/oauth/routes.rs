@@ -205,6 +205,8 @@ pub async fn AtprotoClientMetadata(
 ) -> Result<Response> {
 	let declared = DeclaredAccount::confidential(&cx.caller).await?;
 	let site = declared.site.as_deref().unwrap_or_default();
+	// the client is the site, whichever accounts sign in through it
+	let title = cx.world().resource::<RuntimeConfig>().await.title;
 	let path = OAuthConfidential::KEYS_PATH;
 	let store = package_store(&cx.caller).await?;
 	if !store.exists(&path).await? {
@@ -217,13 +219,8 @@ pub async fn AtprotoClientMetadata(
 		store.get(&path).await?.to_vec(),
 	)?)?;
 	Response::ok_text(
-		OAuthConfidential::metadata(
-			site,
-			&declared.display_name,
-			AtprotoOAuth::SCOPE,
-			keys,
-		)
-		.to_json_string(),
+		OAuthConfidential::metadata(site, &title, AtprotoOAuth::SCOPE, keys)
+			.to_json_string(),
 	)
 	.with_content_type(MediaType::Json)
 	.xok()
@@ -244,7 +241,6 @@ pub async fn AtprotoCallback(_cx: ActionContext<Request>) -> Result<Response> {
 
 /// What a verb reads of one declared account.
 struct DeclaredAccount {
-	display_name: SmolStr,
 	/// The session's secret, read by the login a native server build has.
 	#[cfg_attr(
 		not(all(feature = "server", not(target_arch = "wasm32"))),
@@ -270,7 +266,6 @@ impl DeclaredAccount {
 		account: &AtprotoAccount,
 	) -> Self {
 		Self {
-			display_name: account.display_name().clone(),
 			secret: account.secret().clone(),
 			site: account.client().clone(),
 			client_key: account.client_key().clone(),
@@ -329,7 +324,7 @@ impl DeclaredAccount {
 		caller
 			.world()
 			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
-				let (entity, declared) = accounts.by_handle(&account)?;
+				let (entity, declared, _) = accounts.by_handle(&account)?;
 				DeclaredAccount::new(&accounts, entity, declared).xok()
 			})
 			.await
@@ -343,13 +338,13 @@ impl DeclaredAccount {
 			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
 				let mut clients = accounts
 					.iter()
-					.filter(|(_, account)| account.client().is_some());
-				let Some((entity, first)) = clients.next() else {
+					.filter(|(_, account, _)| account.client().is_some());
+				let Some((entity, first, _)) = clients.next() else {
 					bevybail!(
 						"no `<AtprotoAccount/>` declares a confidential `client`"
 					);
 				};
-				if clients.any(|(_, other)| {
+				if clients.any(|(_, other, _)| {
 					other.client() != first.client()
 						|| other.client_key() != first.client_key()
 				}) {
@@ -431,18 +426,22 @@ mod test {
 	/// secret to read; a second run keeps the key.
 	#[beet_core::test]
 	async fn serves_the_public_key_alone() {
-		let mut world = (AsyncPlugin, AtprotoPlugin).into_world();
+		let mut world =
+			(AsyncPlugin, BootstrapPlugin, AtprotoPlugin).into_world();
+		world.resource_mut::<RuntimeConfig>().title = "Almanac".into();
 		let package = BlobStore::temp();
 		let secrets = SecretStore::new(MemorySecretStore::default());
 		let root = world
 			.spawn((package.clone(), PackageStore, secrets.clone(), children![
-				AtprotoAccount::new(
-					"a.example.com",
-					Did::parse(EmulatorPds::TEST_DID).unwrap(),
-					"Example",
+				(
+					AtprotoAccount::default()
+						.with_client("https://a.example.com")
+						.with_client_key(CLIENT_KEY),
+					AtprotoIdentity::new(
+						"a.example.com",
+						Did::parse(EmulatorPds::TEST_DID).unwrap(),
+					),
 				)
-				.with_client("https://a.example.com")
-				.with_client_key(CLIENT_KEY)
 			]))
 			.id();
 		world.flush();
@@ -468,6 +467,10 @@ mod test {
 			.xnot()
 			.xpect_contains(key.secret().as_str());
 		let metadata = Value::parse_json(&metadata).unwrap();
+		metadata["client_name"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("Almanac");
 		metadata["client_id"]
 			.as_str()
 			.unwrap()

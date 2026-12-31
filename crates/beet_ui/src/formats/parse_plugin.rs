@@ -73,15 +73,13 @@ impl Plugin for DocMetaPlugin {
 			.register_type::<RouteMeta>()
 			.register_type::<DateRange>()
 			.register_type::<Actor>()
-			.register_type::<AtprotoIdentity>()
 			.register_type::<FolderMeta>()
 			.register_type::<FrontmatterBody>()
 			.register_type::<InlineBlob>();
 		// `beet_core`'s, which cannot name frontmatter
 		#[cfg(feature = "scene")]
 		app.register_type_data::<DateRange, ReflectFrontmatter>()
-			.register_type_data::<Actor, ReflectFrontmatter>()
-			.register_type_data::<AtprotoIdentity, ReflectFrontmatter>();
+			.register_type_data::<Actor, ReflectFrontmatter>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// how a listing is ordered, ie `sort="order desc"`
 		app.register_type::<SortOrder>()
