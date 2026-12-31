@@ -653,9 +653,8 @@ impl AsyncSpawner {
 	/// wrapped in is never copied for each.
 	fn spawn_boxed(&self, fut: SpawnFut) -> AsyncTask {
 		let task = AsyncTask::new();
-		// a test's fault on whatever thread polls this is still that test's
 		#[cfg(feature = "testing")]
-		let fut = TestScope::propagate(fut);
+		let fut = Self::attribute(fut);
 		let fut = Box::pin(self.count(&task, task.wrap(fut)));
 		let fut: SpawnFut =
 			Box::pin(WakesFrame::new(fut, self.0.frame.clone()));
@@ -692,7 +691,7 @@ impl AsyncSpawner {
 	fn spawn_local_boxed(&self, fut: SpawnLocalFut) -> AsyncTask {
 		let task = AsyncTask::new();
 		#[cfg(feature = "testing")]
-		let fut = TestScope::propagate(fut);
+		let fut = Self::attribute(fut);
 		let fut = Box::pin(self.count(&task, task.wrap(fut)));
 		let fut: SpawnLocalFut =
 			Box::pin(WakesFrame::new(fut, self.0.frame.clone()));
@@ -702,6 +701,15 @@ impl AsyncSpawner {
 			SpawnBackend::Custom { spawn_local, .. } => spawn_local(fut),
 		}
 		task
+	}
+
+	/// A task whose fault is still that of the test spawning it, on whatever
+	/// thread polls it, its panic told of rather than dropped with the task.
+	#[cfg(feature = "testing")]
+	fn attribute<Fut: Future<Output = ()>>(
+		fut: Fut,
+	) -> impl Future<Output = ()> + use<Fut> {
+		TestScope::propagate(PanicContext::record_panics(fut))
 	}
 
 	/// Wraps `fut` so it counts in flight for as long as it lives, its idle
