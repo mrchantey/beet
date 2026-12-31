@@ -93,6 +93,19 @@ impl AppRequest {
 		)
 	}
 
+	/// Where the app is served, its port with it: its client's address, or for
+	/// one on the person's own machine, whose client is the same `localhost`
+	/// as every other's, where it is sent back to.
+	///
+	/// ## Errors
+	/// Errors where that is no url.
+	pub fn address(&self) -> Result<Url> {
+		Url::parse(match self.client.starts_with(OAuthPublic::ORIGIN) {
+			true => &self.redirect,
+			false => &self.client,
+		})
+	}
+
 	/// How long the app has to send the person here.
 	pub const LIFETIME: Duration = Duration::from_mins(5);
 	/// How long they have once they are here, time enough to begin an

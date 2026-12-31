@@ -332,14 +332,29 @@ impl AuthorizePage {
 			.host
 			.asked_of(request, account, approver.as_str())
 			.await?;
-		let mut words = ScopeGrants::parse(&asked, account)?.words(account);
-		words.insert(0, match member {
-			Some(_) => "know which group it acts as".into(),
-			None => "know who you are".into(),
-		});
-		let words = words
+		let identity = match member {
+			Some(_) => "know which group it acts as",
+			None => "know who you are",
+		};
+		let lines = ScopeGrants::parse(&asked, account)?
+			.lines(account, &request.address()?)
 			.into_iter()
-			.map(|words| rsx! { <li>{words}</li> })
+			.map(|line| {
+				let exact = (!line.exact.is_empty()).then(|| {
+					let calls = line
+						.exact
+						.into_iter()
+						.map(|call| rsx! { <li>{call}</li> })
+						.collect::<Vec<_>>();
+					rsx! {
+						<details>
+							<summary>"Details"</summary>
+							<ul>{calls}</ul>
+						</details>
+					}
+				});
+				rsx! { <li>{line.words}{exact}</li> }
+			})
 			.collect::<Vec<_>>();
 		let sets = request
 			.sets
@@ -397,7 +412,10 @@ impl AuthorizePage {
 				<a href=other>"Sign in as someone else"</a></p>
 			{sets}
 			<p>"It asks to:"</p>
-			<ul>{words}</ul>
+			<ul>
+				<li>{identity}</li>
+				{lines}
+			</ul>
 			{allow}
 			{refuse}
 			<p><small>{ending}</small></p>

@@ -452,6 +452,81 @@ mod test {
 		write().await.unwrap_err();
 	}
 
+	/// The records an app keeps itself are asked for in plain words, each
+	/// call behind `Details`, and one of another's is a line of its own.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn asks_for_kept_records_plainly() {
+		let served = ServedPds::spawn().await;
+		let browser = Browser::new(&served);
+		browser.sign_up(&served, EMAIL, "ada", PASSWORD).await;
+		let encode = |text: &str| percent_ext::encode(text, "");
+		let call = |method: Nsid, host: &str| {
+			format!(
+				" rpc:{method}?aud={}",
+				encode(&RecordsClient::service(host))
+			)
+		};
+		let app = "127.0.0.1:8340";
+		let redirect = format!("http://{app}/callback");
+		let scope = format!(
+			"atproto{}{}{}",
+			call(RecordsClient::GET_RECORD, app),
+			call(RecordsClient::CHANGE_RECORD, app),
+			call(RecordsClient::GET_RECORD, "garden.example"),
+		);
+		let client = format!(
+			"{}?redirect_uri={}&scope={}",
+			OAuthPublic::ORIGIN,
+			encode(&redirect),
+			encode(&scope)
+		);
+		let body = [
+			("client_id", client.as_str()),
+			("redirect_uri", &redirect),
+			("scope", &scope),
+			("response_type", "code"),
+			("code_challenge", "a-challenge"),
+			("code_challenge_method", "S256"),
+		]
+		.map(|(name, value)| format!("{name}={}", encode(value)))
+		.join("&");
+		let answer = Request::post(browser.url("/oauth/par"))
+			.with_body(body)
+			.send()
+			.await
+			.unwrap()
+			.into_result()
+			.await
+			.unwrap()
+			.json::<Value>()
+			.await
+			.unwrap();
+		let page = browser
+			.open(&format!(
+				"{}?request_uri={}&client_id={}",
+				PdsHost::AUTHORIZE_PATH,
+				encode(answer["request_uri"].as_str().unwrap()),
+				encode(&client)
+			))
+			.await
+			.text;
+		let (plain, exact) = page.split_once("<details").unwrap();
+		plain
+			.xpect_contains(
+				"read and change what it keeps for you at 127.0.0.1",
+			)
+			.contains("org.beet.records")
+			.xpect_false();
+		let (exact, others) = exact.split_once("</details>").unwrap();
+		exact
+			.xpect_contains("call org.beet.records.getRecord of")
+			.xpect_contains("call org.beet.records.changeRecord of");
+		others.xpect_contains(
+			"call org.beet.records.getRecord of \
+			 did:web:garden.example#beet_records as you",
+		);
+	}
+
 	/// A key of the person's own is added by the code they are sent, and then
 	/// removed by another.
 	#[beet_core::test(timeout_ms = 60_000)]

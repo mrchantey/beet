@@ -283,6 +283,15 @@ impl RecordsClient {
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
+	/// The methods about the records a service keeps, which writing a file of
+	/// its package is not.
+	pub const KEPT: [Nsid; 5] = [
+		Self::GET_RECORD,
+		Self::LIST_RECORDS,
+		Self::CHANGE_RECORD,
+		Self::SYNC_RECORDS,
+		Self::MANAGE_RUNTIME,
+	];
 	/// The `#fragment` naming a package's records service in its did
 	/// document, and in the `aud` of a token calling it.
 	pub const SERVICE: &'static str = "#beet_records";

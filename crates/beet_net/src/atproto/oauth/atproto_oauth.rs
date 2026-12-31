@@ -426,13 +426,7 @@ mod test {
 	/// A login grants a call of each of the records' methods.
 	#[beet_core::test]
 	fn grants_the_records_methods() {
-		for method in [
-			RecordsClient::GET_RECORD,
-			RecordsClient::LIST_RECORDS,
-			RecordsClient::CHANGE_RECORD,
-			RecordsClient::SYNC_RECORDS,
-			RecordsClient::MANAGE_RUNTIME,
-		] {
+		for method in RecordsClient::KEPT {
 			AtprotoOAuth::SCOPE
 				.split(' ')
 				.any(|scope| scope == format!("rpc:{method}?aud=*"))
