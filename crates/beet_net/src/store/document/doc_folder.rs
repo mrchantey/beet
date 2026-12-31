@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bytes::Bytes;
 
 /// Declares that a store of its own backs the documents beneath `path`, for
 /// what is written too often for the package's own tree, ie a thread:
@@ -23,7 +24,8 @@ use bevy::ecs::system::SystemParam;
 /// for it. A new store begins with what the folder had: its last backup where
 /// it has one ([`FolderBackup`]), else the documents the package authors
 /// beneath the path ([`DocSeed`]). Until it has all of that the folder stays
-/// shut, saying why, and is tried again.
+/// shut, each read and write beneath it refused with the reason, and is tried
+/// again. Every other document of the package is read and written meanwhile.
 #[derive(Debug, Clone, PartialEq, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities, SceneMeta)]
 pub struct DocFolder {
@@ -86,10 +88,11 @@ pub(crate) fn on_insert_doc_folder(
 	ev: On<Insert<DocFolder>>,
 	mut commands: Commands,
 ) {
-	commands.entity(ev.entity).queue_async_local(
-		async |entity: AsyncEntity| -> Result {
+	commands
+		.entity(ev.entity)
+		.insert(FolderState::Opening)
+		.queue_async_local(async |entity: AsyncEntity| -> Result {
 			let folder = entity.get::<DocFolder, _>(Clone::clone).await?;
-			entity.insert(FolderState::Opening).await?;
 			let (documents, tables) = match folder.open(&entity.world()).await {
 				Ok(opened) => opened,
 				// the declaration's own fault, which no other try mends
@@ -113,8 +116,7 @@ pub(crate) fn on_insert_doc_folder(
 			}
 			entity.insert(FolderState::Open(documents)).await?;
 			OK
-		},
-	);
+		});
 }
 
 /// How far a [`DocFolder`] has come, beside it.
@@ -264,9 +266,76 @@ impl DocFolder {
 	}
 }
 
+/// A folder with no store to answer for it: every read and write beneath it
+/// is refused with the `reason`, and those beside it never meet it.
+#[derive(Debug, Clone)]
+struct ShutFolder {
+	path: FwdPath,
+	reason: SmolStr,
+}
+
+impl ShutFolder {
+	fn refuse<T: 'static + Send>(&self) -> SendBoxedFuture<Result<T>> {
+		let refusal = bevyhow!("the folder `{}` {}", self.path, self.reason);
+		Box::pin(async move { Err(refusal) })
+	}
+}
+
+impl StoreBackend for ShutFolder {
+	fn id(&self) -> &'static str { "shut_folder" }
+	fn describe(&self) -> String { format!("the folder `{}`", self.path) }
+	fn region(&self) -> Option<String> { None }
+	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> { self.refuse() }
+	fn store_create(&self) -> SendBoxedFuture<Result> { self.refuse() }
+	fn store_remove(&self) -> SendBoxedFuture<Result> { self.refuse() }
+}
+
+impl DocProvider for ShutFolder {
+	fn supports_documents(&self, _capability: Capability) -> bool { false }
+
+	fn get_document(
+		&self,
+		_path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<StoredDocument>>> {
+		self.refuse()
+	}
+
+	fn list_documents(
+		&self,
+		_scan: DocScan,
+	) -> SendBoxedFuture<Result<TablePage<StoredDocument>>> {
+		self.refuse()
+	}
+
+	fn wants_seed(&self) -> SendBoxedFuture<Result<bool>> { self.refuse() }
+
+	fn find_documents(
+		&self,
+		_find: DocFind,
+	) -> SendBoxedFuture<Result<TablePage<StoredDocument>>> {
+		self.refuse()
+	}
+
+	fn apply_documents(
+		&self,
+		_writes: Vec<DocWrite>,
+	) -> SendBoxedFuture<Result<Vec<Option<Cid>>>> {
+		self.refuse()
+	}
+
+	fn get_document_blob(
+		&self,
+		_path: &FwdPath,
+		_blob: &BlobRef,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		self.refuse()
+	}
+}
+
 /// The documents an entity reads and writes: the nearest [`DocStore`] at or
 /// above it, its package's, with each [`DocFolder`] of that package backed by
-/// the store it names.
+/// the store it names. A folder that is not open answers for its own
+/// documents alone, by refusing them.
 #[derive(SystemParam)]
 pub struct DocStoreQuery<'w, 's> {
 	packages: OwnPackageQuery<'w, 's>,
@@ -282,11 +351,12 @@ impl DocStoreQuery<'_, '_> {
 	/// How often a folder is looked at while it opens.
 	const OPENING_POLL: Duration = Duration::from_millis(20);
 
-	/// The documents of `entity`.
+	/// The documents of `entity`, those of a folder that has yet to open or
+	/// cannot be, or that two stores back, each refused saying so. They are as
+	/// they stand now, so whoever is refused asks again rather than hold them.
 	///
 	/// ## Errors
-	/// Errors where nothing at or above it has any, where a folder has yet to
-	/// open or cannot be, and where two stores back one, each by name.
+	/// Errors where nothing at or above it has any.
 	pub fn get(&self, entity: Entity) -> Result<DocStore> {
 		let package = self.packages.package_root(entity).ok();
 		let mut documents = self.package(entity)?;
@@ -294,25 +364,27 @@ impl DocStoreQuery<'_, '_> {
 			if self.packages.package_root(declared).ok() != package {
 				continue;
 			}
+			let is_backed =
+				documents.backed_folders().any(|path| path == &folder.path);
 			let store = match state {
-				Some(FolderState::Open(store)) => store,
-				Some(FolderState::Shut(reason)) => bevybail!(
-					"the folder `{}` could not be opened: {reason}",
-					folder.path
+				_ if is_backed => Err(
+					"is backed by two stores: declare one `<DocFolder/>` for it"
+						.into(),
 				),
-				Some(FolderState::Opening) | None => {
-					bevybail!("the folder `{}` is still opening", folder.path)
+				Some(FolderState::Open(store)) => Ok(store.clone()),
+				Some(FolderState::Shut(reason)) => {
+					Err(format!("could not be opened: {reason}"))
 				}
-			};
-			if documents.backed_folders().any(|path| path == &folder.path) {
-				bevybail!(
-					"two stores back the folder `{}`: declare one \
-					 `<DocFolder/>` for it",
-					folder.path
-				);
+				Some(FolderState::Opening) => Err("is still opening".into()),
+				None => Err("is declared where nothing opens one".into()),
 			}
-			documents =
-				documents.with_folder(folder.path.clone(), store.clone());
+			.unwrap_or_else(|reason| {
+				DocStore::new(ShutFolder {
+					path: folder.path.clone(),
+					reason: reason.into(),
+				})
+			});
+			documents = documents.with_folder(folder.path.clone(), store);
 		}
 		documents.xok()
 	}
@@ -345,7 +417,8 @@ impl DocStoreQuery<'_, '_> {
 		})
 	}
 
-	/// [`get`](Self::get), waiting for its folders to open.
+	/// [`get`](Self::get), once each of its folders has opened or could not
+	/// be.
 	///
 	/// ## Errors
 	/// Errors as [`get`](Self::get) does once the wait is over.
@@ -358,9 +431,7 @@ impl DocStoreQuery<'_, '_> {
 				})
 				.await?;
 			match found {
-				Err(_) if is_opening => {
-					time_ext::sleep(Self::OPENING_POLL).await
-				}
+				_ if is_opening => time_ext::sleep(Self::OPENING_POLL).await,
 				Err(_) if backoff.next().await.is_some() => {}
 				found => return found,
 			}
@@ -467,6 +538,54 @@ mod test {
 			.backed_folders()
 			.count()
 			.xpect_eq(0);
+	}
+
+	/// Two declarations of one folder fail it and nothing beside it.
+	#[beet_core::test]
+	async fn a_folder_declared_twice_fails_alone() {
+		let mut world = world();
+		let (root, page) = package(&mut world);
+		for path in ["threads", "threads", "notes"] {
+			let store = world
+				.spawn((
+					ChildOf(root),
+					TableStore::new(InMemoryTableStore::new()),
+					BlobStore::temp(),
+				))
+				.id();
+			world.spawn((ChildOf(root), DocFolder {
+				path: FwdPath::new(path).unwrap(),
+				store: Some(store),
+				..default()
+			}));
+		}
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let store = DocStoreQuery::resolve(&world.entity(page)).await?;
+				for path in [fwd_path!("notes/a"), fwd_path!("beside")] {
+					store.create(&path, words("kept")).await?;
+					store.get::<Words>(&path).await?.xpect_some();
+				}
+				for refused in [
+					store.get::<()>(&fwd_path!("threads/a")).await.map(|_| ()),
+					store
+						.create(&fwd_path!("threads/a"), words("lost"))
+						.await
+						.map(|_| ()),
+					store
+						.list::<()>(DocScan::beneath(fwd_path!("threads")))
+						.await
+						.map(|_| ()),
+				] {
+					refused
+						.unwrap_err()
+						.to_string()
+						.xpect_contains("`threads` is backed by two stores");
+				}
+				OK
+			})
+			.await
+			.unwrap();
 	}
 
 	/// Two folders naming one blob store keep their blobs apart, so what one

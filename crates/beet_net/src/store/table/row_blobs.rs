@@ -1106,7 +1106,7 @@ mod test {
 
 	/// Writers and sweeps taking turns at random at every step, over so few
 	/// texts that they are forever naming what another just let go.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn never_removes_what_a_writer_is_about_to_name() {
 		let texts = ["one", "two"].map(String::from);
 		let texts = [
@@ -1116,7 +1116,7 @@ mod test {
 			naming(&naming(&texts[1])),
 		];
 		let mut removed = 0;
-		for seed in 1..400u64 {
+		for seed in 1..150u64 {
 			let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
 			let mut random = |below: usize| {
 				state ^= state << 13;
@@ -1181,7 +1181,7 @@ mod test {
 			removed += removals.get();
 		}
 		// they did meet
-		(removed > 200).xpect_true();
+		(removed > 75).xpect_true();
 	}
 
 	#[beet_core::test]

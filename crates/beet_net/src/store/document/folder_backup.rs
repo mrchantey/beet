@@ -1,6 +1,7 @@
 //! [`FolderBackup`]: a [`DocFolder`] kept in its package's space, and the
 //! operator's verbs over it.
 use crate::prelude::*;
+use crate::store::document::doc_folder::FolderState;
 use beet_core::prelude::*;
 
 /// On a [`DocFolder`] once it is open: what backs it up to its package's space
@@ -223,7 +224,8 @@ pub fn BackupVerbs() -> impl Bundle {
 }
 
 /// Back up each folder with a store of its own, or the one named, answering
-/// what each sent.
+/// what each sent. One that is not open fails this once the rest are backed
+/// up.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -234,7 +236,8 @@ pub async fn BackupNowVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let mut lines = Vec::new();
-	for backup in FolderBackup::declared(&cx.caller, folder).await? {
+	let (backups, shut) = FolderBackup::declared(&cx.caller, folder).await?;
+	for backup in backups {
 		let report = backup.run().await?;
 		let path = &backup.folder().path;
 		lines.push(match report.is_unchanged {
@@ -247,6 +250,10 @@ pub async fn BackupNowVerb(
 				report.sent_bytes
 			),
 		});
+	}
+	if !shut.is_empty() {
+		lines.extend(shut);
+		bevybail!("{}", lines.join("\n"));
 	}
 	Response::ok_text(lines.join("\n")).xok()
 }
@@ -263,9 +270,12 @@ pub async fn BackupAdoptVerb(
 	folder: FwdPath,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	for backup in
-		FolderBackup::declared(&cx.caller, Some(folder.clone())).await?
-	{
+	let (backups, shut) =
+		FolderBackup::declared(&cx.caller, Some(folder.clone())).await?;
+	if !shut.is_empty() {
+		bevybail!("{}", shut.join("\n"));
+	}
+	for backup in backups {
 		backup.backup.adopt().await?;
 	}
 	Response::ok_text(format!(
@@ -275,39 +285,47 @@ pub async fn BackupAdoptVerb(
 }
 
 impl FolderBackup {
-	/// The backups of the package `verb` is of, or the one of `folder`, each
-	/// awaited until its folder is open.
+	/// The backups of the package `verb` is of, or the one of `folder`, once
+	/// each has opened, and a line for each of them that could not be.
 	async fn declared(
 		verb: &AsyncEntity,
 		folder: Option<FwdPath>,
-	) -> Result<Vec<Self>> {
-		// every folder has opened once the documents are whole
+	) -> Result<(Vec<Self>, Vec<String>)> {
+		// every folder has opened, or could not be, once this answers
 		DocStoreQuery::resolve(verb).await?;
-		let found = verb
-			.with_state::<(OwnPackageQuery, Query<(Entity, &FolderBackup)>), _>(
-				move |verb, (packages, backups)| {
-					let package = packages.package_root(verb).ok();
-					backups
-						.iter()
-						.filter(|(entity, backup)| {
-							packages.package_root(*entity).ok() == package
-								&& folder.as_ref().is_none_or(|folder| {
-									folder == &backup.folder().path
-								})
-						})
-						.map(|(_, backup)| backup.clone())
-						.collect::<Vec<_>>()
-				},
-			)
+		let (found, shut) = verb
+			.with_state::<(
+				OwnPackageQuery,
+				Query<(Entity, &DocFolder, &FolderState, Option<&Self>)>,
+			), _>(move |verb, (packages, folders)| {
+				let package = packages.package_root(verb).ok();
+				let (mut found, mut shut) = (Vec::new(), Vec::new());
+				for (entity, declared, state, backup) in &folders {
+					if packages.package_root(entity).ok() != package
+						|| folder.as_ref().is_some_and(|folder| {
+							folder != &declared.path
+						}) {
+						continue;
+					}
+					match state {
+						FolderState::Shut(reason) => shut.push(format!(
+							"{}: could not be opened: {reason}",
+							declared.path
+						)),
+						_ => found.extend(backup.cloned()),
+					}
+				}
+				(found, shut)
+			})
 			.await?;
-		if found.is_empty() {
+		if found.is_empty() && shut.is_empty() {
 			bevybail!(
 				"no folder here is backed up: declare one, ie `<DocFolder \
 				 path=\"threads\" .. backup=\"1d\"/>`, in a package whose \
 				 space this runtime may write to"
 			);
 		}
-		found.xok()
+		(found, shut).xok()
 	}
 }
 
@@ -320,6 +338,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	const SEED: FwdPath = fwd_path!("threads/lobby/index.md");
+	const BESIDE: FwdPath = fwd_path!("index.md");
 	const POST: FwdPath = fwd_path!("threads/lobby/posts/1.md");
 
 	/// A package authoring [`SEED`], read from `pds`, run on `machine` and
@@ -331,6 +350,7 @@ mod test {
 	) -> (World, Entity) {
 		let authored = DocStore::new(TableDocStore::temp());
 		authored.create(&SEED, words("hello")).await.unwrap();
+		authored.create(&BESIDE, words("a page")).await.unwrap();
 		let mut world = (AsyncPlugin, StorePlugin).into_world();
 		let root = world
 			.spawn((
@@ -432,7 +452,8 @@ mod test {
 	}
 
 	/// A folder whose backup cannot be read stays shut, neither seeded nor
-	/// begun empty: whatever was written there next would part from it.
+	/// begun empty: whatever was written there next would part from it. What is
+	/// beside it is read as ever.
 	#[beet_core::test(timeout_ms = 20_000)]
 	async fn an_unreadable_backup_opens_nothing() {
 		let repo = BlobStore::temp();
@@ -451,12 +472,21 @@ mod test {
 		let (mut world, root) = package(&local_in(repo), &lost, daily).await;
 		world
 			.run_async_local_then(async move |world: AsyncWorld| {
-				DocStoreQuery::resolve(&world.entity(root)).await
+				let documents =
+					DocStoreQuery::resolve(&world.entity(root)).await?;
+				documents.get::<Words>(&BESIDE).await?.xpect_some();
+				documents.get::<Words>(&SEED).await
 			})
 			.await
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`threads` could not be opened");
+		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		answer(&mut world, now, "now")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("threads: could not be opened");
 		TableDocStore::new(lost, DocBlobs::Store(BlobStore::temp()))
 			.xmap(DocStore::new)
 			.root()
