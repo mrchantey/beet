@@ -12,8 +12,15 @@ use beet_ui::prelude::*;
 ///
 /// The declaration is the page's own, else its nearest route's, so a route
 /// declares it for its whole url subtree, ie the blog's articles, and a page
-/// overrides it. A folder's index ([`ScenePage::is_folder_index`]) takes only
-/// its own declaration, since it is a listing rather than an article.
+/// overrides it. A folder's index ([`ScenePage::is_folder_index`]) takes
+/// nothing from a route, since it is a listing rather than an article. A page
+/// neither reaches opens with the header's own `body`, so a layout names one
+/// where a folder's index is a page like any other, ie an issue holding the
+/// issues beneath it:
+///
+/// ```bsx
+/// <FrontmatterHeader body=FrontmatterBody{title: true}/>
+/// ```
 ///
 /// Placed in a LAYOUT (`site/templates/Layout.bsx`) rather than in each page.
 /// A layout builds detached from the content it wraps, so the metadata comes
@@ -25,6 +32,10 @@ use beet_ui::prelude::*;
 /// BSX layout places it with `<FrontmatterHeader/>`.
 #[template(system)]
 pub fn FrontmatterHeader(
+	/// What a page opens with where neither it nor its route declares, nothing
+	/// where unset.
+	#[prop]
+	body: Option<FrontmatterBody>,
 	stack: Res<RequestContextStack>,
 	metas: Query<&DocMeta>,
 	bodies: Query<&FrontmatterBody>,
@@ -36,9 +47,12 @@ pub fn FrontmatterHeader(
 	let cx = stack.current()?;
 	let is_index = pages.get(cx.route()).is_ok_and(ScenePage::is_folder_index);
 	let body = bodies.get(cx.content()).ok().copied().or_else(|| {
-		(!is_index)
-			.then(|| routes.get(cx.route()).ok().copied())
-			.flatten()
+		routes
+			.get(cx.route())
+			.ok()
+			.copied()
+			.filter(|_| !is_index)
+			.or(body)
 	});
 	let header = body
 		.zip(metas.get(cx.content()).ok())
@@ -275,28 +289,64 @@ mod test {
 			.xpect_contains("BEET LOVER");
 	}
 
+	/// A header naming its own body opens a folder's index as any other page,
+	/// and gives way to what a page declares.
+	#[beet_core::test]
+	async fn a_layout_opens_every_page_beneath_it() {
+		let (contest, taste) = (page("Contest", ""), page("Taste", ""));
+		let own = page("Rules", "\n[FrontmatterBody]\ndescription = true\n");
+		let (mut world, root) = laid_out(
+			"<FrontmatterHeader body=FrontmatterBody{title: true}/>",
+			&[
+				("routes/index.md", &contest),
+				("routes/judging/taste.md", &taste),
+				("routes/rules.md", &own),
+			],
+		)
+		.await;
+		get(&mut world, root, "")
+			.await
+			.xpect_contains("<h1>Contest</h1>");
+		get(&mut world, root, "judging/taste")
+			.await
+			.xpect_contains("<h1>Taste</h1>");
+		get(&mut world, root, "rules")
+			.await
+			.xpect_contains("<p>all about Rules</p>")
+			.xnot()
+			.xpect_contains("<h1>");
+	}
+
 	/// A page no declaration reaches opens with nothing.
 	#[beet_core::test]
 	async fn an_undeclared_page_opens_with_nothing() {
-		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let post = page("Post", "");
-		let root = test_package::load_files(&mut world, &[
-			(
-				"main.bsx",
-				r#"<Router {Layout(Document("Layout.bsx"))}><RoutesFolder src="routes"/></Router>"#,
-			),
-			(
-				"Layout.bsx",
-				"<html><RouteHead/><body><FrontmatterHeader/><slot/></body></html>",
-			),
-			("routes/post.md", &post),
-			BEET_LOVER,
-		])
-		.await;
+		let (mut world, root) =
+			laid_out("<FrontmatterHeader/>", &[("routes/post.md", &post)])
+				.await;
 		get(&mut world, root, "post")
 			.await
 			.xpect_contains("The body.")
 			.xnot()
 			.xpect_contains("<h1>");
+	}
+
+	/// A site of `files` whose one layout opens each page with `header`, no
+	/// route declaring a body.
+	async fn laid_out(header: &str, files: &[(&str, &str)]) -> (World, Entity) {
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
+		let layout =
+			format!("<html><RouteHead/><body>{header}<slot/></body></html>");
+		let mut files = files.to_vec();
+		files.extend([
+			(
+				"main.bsx",
+				r#"<Router {Layout(Document("Layout.bsx"))}><RoutesFolder src="routes"/></Router>"#,
+			),
+			("Layout.bsx", layout.as_str()),
+			BEET_LOVER,
+		]);
+		let root = test_package::load_files(&mut world, &files).await;
+		(world, root)
 	}
 }
