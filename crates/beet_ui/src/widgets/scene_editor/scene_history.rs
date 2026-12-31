@@ -196,6 +196,7 @@ mod test {
 	/// An editor whose page's heading was renamed twice, `Orchard` then
 	/// `Meadow`: `(world, host, garden, text)`, `garden` the key of the
 	/// heading's text node and `text` its live entity.
+	#[cfg(feature = "keyboard")]
 	async fn renamed_twice() -> (World, Entity, EntityKey, Entity) {
 		let (mut world, host) = test_ext::editor().await;
 		let garden = test_ext::key(&world, host, "\"Garden\"");
