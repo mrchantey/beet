@@ -34,7 +34,7 @@ impl PostFile {
 			.files
 			.into_iter()
 			.enumerate()
-			.map(|(index, Attachment { blob, file_stem })| Self {
+			.map(|(index, AttachedFile { blob, file_stem })| Self {
 				post: post.id(),
 				index,
 				blob,
@@ -122,11 +122,11 @@ impl LoadedPost {
 		mut self,
 		files: impl IntoIterator<Item = (MediaBytes, Option<String>)>,
 	) -> Self {
-		let (files, bytes): (Vec<Attachment>, Vec<Bytes>) = files
+		let (files, bytes): (Vec<AttachedFile>, Vec<Bytes>) = files
 			.into_iter()
 			.map(|(media, file_stem)| {
 				let (media_type, bytes) = media.take();
-				let attachment = Attachment {
+				let attachment = AttachedFile {
 					blob: BlobRef::of(&bytes, media_type),
 					file_stem: file_stem.map(SmolStr::from),
 				};

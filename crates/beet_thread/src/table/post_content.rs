@@ -217,14 +217,14 @@ post_content! {
 	/// post that is a file, and beside a [`ToolOutput`] the files its tool
 	/// answered.
 	pub struct Attachments {
-		pub files: Vec<Attachment>,
+		pub files: Vec<AttachedFile>,
 	} = ContentTraits::SAID, beside;
 }
 
 /// One file of a post's [`Attachments`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 #[reflect(Serialize, Deserialize)]
-pub struct Attachment {
+pub struct AttachedFile {
 	/// The reference to the file's bytes.
 	pub blob: BlobRef,
 	/// The file's name without its extension.
