@@ -33,7 +33,8 @@ use beet_core::prelude::*;
 pub struct FrontmatterBody {
 	/// The `title`, as the page's `<h1>`.
 	pub title: bool,
-	/// The `AUTHOR · DATE` line, from the `authors` and `created`.
+	/// The `AUTHOR · DATE` line, whom the page credits (its `authors`, then
+	/// its `byline`) and its `created`.
 	pub byline: bool,
 	/// The `description`, as the opening paragraph.
 	pub description: bool,

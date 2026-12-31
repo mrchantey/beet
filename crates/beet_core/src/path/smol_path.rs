@@ -168,6 +168,16 @@ impl SmolPath {
 		self.last_segment().map(|segment| segment.to_title_case())
 	}
 
+	/// The title a file declaring none goes by: its stem in title case, or
+	/// its folder's name for an `index`, ie `actors/ada-lovelace.md` and
+	/// `actors/ada-lovelace/index.md` both read `Ada Lovelace`.
+	pub fn file_title(&self) -> Option<String> {
+		match self.file_stem() {
+			Some("index") => self.parent()?.last_segment_title(),
+			_ => self.clone().with_extension("").last_segment_title(),
+		}
+	}
+
 	/// The final segment of the path, if any. Alias for
 	/// [`SmolPath::last_segment`] mirroring [`std::path::Path::file_name`].
 	pub fn file_name(&self) -> Option<&str> { self.last_segment() }
@@ -542,6 +552,17 @@ mod test {
 			.unwrap()
 			.xpect_eq("Text Field");
 		SmolPath::default().last_segment_title().xpect_none();
+	}
+
+	#[crate::test]
+	fn file_title() {
+		for path in ["actors/ada-lovelace.md", "actors/ada-lovelace/index.md"] {
+			SmolPath::new(path)
+				.file_title()
+				.unwrap()
+				.xpect_eq("Ada Lovelace");
+		}
+		SmolPath::new("index.md").file_title().xpect_none();
 	}
 
 	#[crate::test]

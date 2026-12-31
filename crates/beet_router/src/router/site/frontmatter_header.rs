@@ -81,7 +81,9 @@ fn frontmatter_header(
 	let title = meta.title.clone().unwrap_or_default();
 	let heading = (body.title && meta.title.is_some())
 		.then(|| rsx! { <h1>{title.clone()}</h1> });
-	let byline = body.byline.then(|| article_byline(credits, served));
+	let byline = body
+		.byline
+		.then(|| article_byline(credits, meta.created, served));
 	let description = body
 		.description
 		.then(|| meta.description.clone())
@@ -113,22 +115,36 @@ fn frontmatter_header(
 /// same line, so the two cannot drift apart.
 pub(crate) fn article_byline(
 	credits: &Credits,
+	created: Option<PrecisionDate>,
 	served: &HashMap<FwdPath, DocumentPage>,
 ) -> Snippet {
-	// the line cut around each author with a page, what is between them text
+	// each author with a page a link, what is between two of them text
 	let mut parts = Vec::new();
-	let mut rest = credits.line().unwrap_or_default();
-	for author in &credits.authors {
-		let name = author.name().to_uppercase();
-		let Some((page, (before, after))) =
-			served.get(&author.path).zip(rest.split_once(&name))
-		else {
-			continue;
-		};
-		let (before, after) = (before.to_string(), after.to_string());
-		let href = page.url();
-		parts.push(rsx! { {before}<a href=href>{name}</a> });
-		rest = after;
+	let mut rest = String::new();
+	for (index, name) in credits.names().into_iter().enumerate() {
+		let name = name.to_uppercase();
+		if index > 0 {
+			rest.push_str(Credits::BETWEEN_NAMES);
+		}
+		// the names are the authors' first, in order
+		match credits
+			.authors
+			.get(index)
+			.and_then(|author| served.get(&author.path))
+		{
+			Some(page) => {
+				let before = core::mem::take(&mut rest);
+				let href = page.url();
+				parts.push(rsx! { {before}<a href=href>{name}</a> });
+			}
+			None => rest.push_str(&name),
+		}
+	}
+	if let Some(created) = created {
+		if !credits.names().is_empty() {
+			rest.push_str(Credits::BEFORE_DATE);
+		}
+		rest.push_str(&created.format_long().to_uppercase());
 	}
 	if parts.is_empty() && rest.is_empty() {
 		return Snippet::from_bundle(());
@@ -255,6 +271,33 @@ mod test {
 		let feed = get(&mut world, root, "blog/rss.xml").await;
 		feed.matches("<item>").count().xpect_eq(1);
 		feed.as_str().xpect_contains("<title>Post</title>");
+	}
+
+	/// Each author with a page links to their own, though one's name is the
+	/// start of another's, and what stands between the names links nowhere.
+	#[beet_core::test]
+	async fn links_each_author_to_their_own_page() {
+		let actor = |name: &str| {
+			format!(
+				"+++\ntitle = \"{name}\"\n[Actor]\nkind = \"person\"\n+++\n"
+			)
+		};
+		let (annette, ann, bo) = (actor("Annette"), actor("Ann"), actor("Bo"));
+		let post = page("Post", "byline = \"Ann\"\n").replace(
+			"\"actors/beetlover.md\"",
+			"\"actors/bo.md\", \"routes/blog/annette.md\", \"routes/blog/ann.md\"",
+		);
+		let (mut world, root) = blog(&[
+			("actors/bo.md", &bo),
+			("routes/blog/annette.md", &annette),
+			("routes/blog/ann.md", &ann),
+			("routes/blog/post.md", &post),
+		])
+		.await;
+		get(&mut world, root, "blog/post").await.xpect_contains(
+			"BO, <a href=\"/blog/annette\">ANNETTE</a>, \
+			<a href=\"/blog/ann\">ANN</a>, ANN &middot; 1 MAY 2025</p>",
+		);
 	}
 
 	/// A page's own declaration replaces its route's whole: a field the page

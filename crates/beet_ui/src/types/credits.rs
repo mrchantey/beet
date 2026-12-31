@@ -33,13 +33,7 @@ impl ListedActor {
 			.title
 			.as_deref()
 			.map(SmolStr::from)
-			.or_else(|| {
-				self.path
-					.clone()
-					.with_extension("")
-					.last_segment_title()
-					.map(SmolStr::from)
-			})
+			.or_else(|| self.path.file_title().map(SmolStr::from))
 			.unwrap_or_else(|| self.path.as_str().into())
 	}
 }
@@ -67,11 +61,14 @@ pub struct Credits {
 	pub authors: Vec<ListedActor>,
 	/// Whoever it credits by name alone ([`DocMeta::byline`]).
 	pub byline: Option<SmolStr>,
-	/// The day it was published.
-	pub created: Option<PrecisionDate>,
 }
 
 impl Credits {
+	/// What stands between two names.
+	pub const BETWEEN_NAMES: &'static str = ", ";
+	/// What stands between the names and the day of publication.
+	pub const BEFORE_DATE: &'static str = " · ";
+
 	/// Every name credited, each author's then the one credited by name alone.
 	pub fn names(&self) -> Vec<SmolStr> {
 		self.authors
@@ -82,30 +79,27 @@ impl Credits {
 	}
 
 	/// The names as one line, joined by `, `, `None` where nobody is
-	/// credited: the byline a header, a feed item or a social card shows.
-	pub fn byline(&self) -> Option<String> {
+	/// credited: what a feed item or a listing's entry shows.
+	pub fn joined(&self) -> Option<String> {
 		let names = self.names();
-		(!names.is_empty()).then(|| names.join(", "))
+		(!names.is_empty()).then(|| names.join(Self::BETWEEN_NAMES))
 	}
 
-	/// The [byline](Self::byline) and the day of publication, each where
-	/// there is one, ie `Beet Lover` then `11 July 2025`.
-	pub fn parts(&self) -> Vec<String> {
-		[
-			self.byline(),
-			self.created.map(|created| created.format_long()),
-		]
-		.into_iter()
-		.flatten()
-		.collect()
+	/// The [names](Self::joined) and the day of publication, `created`, each
+	/// where there is one, ie `Beet Lover` then `11 July 2025`.
+	pub fn parts(&self, created: Option<PrecisionDate>) -> Vec<String> {
+		[self.joined(), created.map(|created| created.format_long())]
+			.into_iter()
+			.flatten()
+			.collect()
 	}
 
 	/// The [`parts`](Self::parts) as the one uppercase line set beneath a
 	/// title, ie `BEET LOVER · 11 JULY 2025`, `None` where there are none.
 	///
 	/// An article's header, an index entry and a social card all wear it.
-	pub fn line(&self) -> Option<String> {
-		let line = self.parts().join(" · ");
+	pub fn line(&self, created: Option<PrecisionDate>) -> Option<String> {
+		let line = self.parts(created).join(Self::BEFORE_DATE);
 		(!line.is_empty()).then(|| line.to_uppercase())
 	}
 }
@@ -141,7 +135,7 @@ impl ActorQuery<'_, '_> {
 	/// of it or one describing nobody.
 	pub fn get(&self, entity: Entity, path: &DocPath) -> Result<ListedActor> {
 		let (owner, document) = self.linked.get(entity)?.locate(path)?;
-		let document = document.fwd_path()?;
+		let (document, _) = owner.package().scene(&document)?;
 		let scene =
 			owner.package().files().scene(&document).ok_or_else(|| {
 				bevyhow!("`{document}` names no document of the package")
@@ -175,7 +169,6 @@ impl ActorQuery<'_, '_> {
 				.map(|author| self.get(entity, author))
 				.collect::<Result<_>>()?,
 			byline: meta.byline.clone(),
-			created: meta.created,
 		}
 		.xok()
 	}
@@ -206,26 +199,20 @@ mod test {
 				actor(fwd_path!("actors/ada-lovelace.md"), None),
 			],
 			byline: Some("Grace Hopper".into()),
-			created: PrecisionDate::parse("2025-07-11").ok(),
 		};
+		let created = PrecisionDate::parse("2025-07-11").ok();
 		credits
-			.line()
+			.line(created)
 			.unwrap()
 			.xpect_eq("BEET LOVER, ADA LOVELACE, GRACE HOPPER · 11 JULY 2025");
-		Credits {
-			created: credits.created,
-			..default()
-		}
-		.line()
-		.unwrap()
-		.xpect_eq("11 JULY 2025");
-		Credits {
-			created: None,
-			..credits
-		}
-		.line()
-		.unwrap()
-		.xpect_eq("BEET LOVER, ADA LOVELACE, GRACE HOPPER");
-		Credits::default().line().xpect_none();
+		Credits::default()
+			.line(created)
+			.unwrap()
+			.xpect_eq("11 JULY 2025");
+		credits
+			.line(None)
+			.unwrap()
+			.xpect_eq("BEET LOVER, ADA LOVELACE, GRACE HOPPER");
+		Credits::default().line(None).xpect_none();
 	}
 }
