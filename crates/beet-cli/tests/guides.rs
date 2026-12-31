@@ -8,7 +8,6 @@
 beet::test_main!();
 
 use beet::prelude::*;
-use std::path::Path;
 use std::process::Child;
 use std::process::Command;
 
@@ -271,7 +270,7 @@ async fn shares_a_list() {
 
 /// Writes the files `guide` has its reader make for a board into `dir`:
 /// frontmatter opens each, so the page names them in its text alone.
-fn board_documents(guide: &Guide, dir: &Path) {
+fn board_documents(guide: &Guide, dir: &AbsPath) {
 	let documents = [
 		"issues/index.md",
 		"issues/order-paint.md",
