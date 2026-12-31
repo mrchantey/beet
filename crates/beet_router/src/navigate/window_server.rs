@@ -73,8 +73,8 @@ impl WindowServer {
 						entity,
 						Self::LABEL,
 						|request: &Request| {
-							ServerFilter::selects(
-								request.params(),
+							BootParams::selects(
+								request,
 								Self::LABEL,
 								false,
 							)

@@ -72,9 +72,9 @@ impl PluginGroup for BeetPlugins {
 		}
 
 		// beet's tracing-subscriber `LogPlugin` (drop-in for bevy's, which the winit
-		// branch disables), then the error handler + async/exit runtime.
+		// branch disables) at the level of its build, then the error handler + async/exit runtime.
 		builder = builder
-			.add(LogPlugin::new(Level::DEBUG))
+			.add(LogPlugin::default())
 			.add(beet_runtime_plugin)
 			// the tick/entity-count diagnostics, so any entry can ask for a periodic
 			// performance report with a `<PerfLog/>`. Inert without one.

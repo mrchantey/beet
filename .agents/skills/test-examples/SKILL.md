@@ -54,8 +54,8 @@ The guestbook, the tutorial's finished runtime, which reads its scene and its bo
 
 ```sh
 cd examples/guestbook
-cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli sign --body='{"name":"Ada","message":"hello"}'
-cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli list   # expect Ada's entry
+cargo run --example guestbook --features=router,http_server,fs,json -- sign --body='{"name":"Ada","message":"hello"}'
+cargo run --example guestbook --features=router,http_server,fs,json -- list   # expect Ada's entry
 rm guestbook.json && cd ../..
 ```
 
@@ -115,7 +115,7 @@ The `ml` build pulls `winit` and bevy_render, so every scene brings up a wgpu de
 beet --entry=examples/hello                                       # prints "hello world"
 beet --entry=examples/action/behavior_tree.bsx                    # sequence + log
 beet --entry=examples/ml/hello_ml.bsx                             # logs "NearestSentence chose: ..."
-beet --entry=examples/calculator/main.bsx --server=cli add --a=3 --b=4   # result: 7
+beet --entry=examples/calculator/main.bsx add --a=3 --b=4   # result: 7
 ```
 
 The rest of `examples/action/*.bsx` (`hello_world`, `simple_action`, `long_running`, `repeat_while`, `state_machine`, `utility_ai`, `scripting`, `world_script`) are also self-terminating and worth a sweep.

@@ -112,6 +112,23 @@ impl CrateRegistration {
 		.xok()
 	}
 
+	/// Whether this build has every feature its crate has by default: a whole
+	/// one, where a small runtime (`--no-default-features`) leaves some out on
+	/// purpose. `false` where the crate's features are unknown.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let small = CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+	/// 	.with_graph(&[("default", &["scene"]), ("scene", &[]), ("tui", &[])])
+	/// 	.with_feature("tui");
+	/// small.has_default_features().xpect_false();
+	/// small.with_feature("scene").has_default_features().xpect_true();
+	/// ```
+	pub fn has_default_features(&self) -> bool {
+		self.built_with(&["default".into()])
+			.is_ok_and(|default| default.features.is_subset(&self.features))
+	}
+
 	/// The world's primary registration, the binary's own, `None` where the
 	/// binary spawned none.
 	pub fn primary(world: &mut World) -> Option<Self> {

@@ -184,8 +184,8 @@ mod test {
 			.await
 	}
 
-	/// A command line is strict of its help too, whatever server it asks: a
-	/// router listing nothing refuses it, rather than running its root route.
+	/// A command line is strict of its help too, whatever server it asks: an
+	/// entry listing nothing refuses it, rather than running its root route.
 	#[beet_core::test]
 	async fn help_nobody_lists_is_refused() {
 		let ran = Store::<Vec<&'static str>>::default();
@@ -193,6 +193,10 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, RouterPlugin));
 		app.world_mut().spawn((
+			CliServer {
+				help: false,
+				..default()
+			},
 			HttpServer::default().with_backend(move |_, _| {
 				served.push("served");
 				Box::pin(async { Ok(()) })
@@ -218,9 +222,15 @@ mod test {
 	async fn points_at_no_help_nobody_serves() {
 		let mut world = router_world();
 		let root = world
-			.spawn((CliServer::default(), children![(Router, children![
-				route::exchange("deploy", Deploy)
-			])]))
+			.spawn((
+				CliServer {
+					help: false,
+					..default()
+				},
+				children![(Router, children![route::exchange(
+					"deploy", Deploy
+				)])],
+			))
 			.flush();
 		for args in ["--help", "deploy --help", "deploy --elevate", "deplo"] {
 			send(&mut world, root, args)

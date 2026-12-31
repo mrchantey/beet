@@ -136,6 +136,39 @@ pub fn program() -> Option<SmolStr> {
 	}
 }
 
+/// The name a person types to run this process, ie `beet`, [`None`] where
+/// [`program`] is.
+pub fn program_name() -> Option<SmolStr> {
+	program().map(|program| {
+		let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+		name.strip_suffix(".exe").unwrap_or(name).into()
+	})
+}
+
+/// Whether this process was launched by a command line, which its request then
+/// is: everywhere but a browser, where the request is a page's address.
+pub fn is_command_line() -> bool {
+	cfg_if! {
+		if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+			!matches!(
+				js_runtime::environment(),
+				js_runtime::JsEnvironment::Browser
+					| js_runtime::JsEnvironment::ServiceWorker
+			)
+		} else {
+			true
+		}
+	}
+}
+
+/// Whether the person at the terminal takes color there: not where they set
+/// [`NO_COLOR`](https://no-color.org), nor where the terminal has none
+/// (`TERM=dumb`). Says nothing of whether there is a terminal.
+pub fn allows_color() -> bool {
+	var("NO_COLOR").map_or(true, |value| value.is_empty())
+		&& var("TERM").map_or(true, |term| term != "dumb")
+}
+
 /// The name of the machine this process runs on, its kernel's host name, ie
 /// `rainbow-cat`, [`None`] where the platform has none to read: wasm, a
 /// no_std target, or a host the call fails on.

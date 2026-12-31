@@ -61,7 +61,7 @@ impl DomServer {
 				entity,
 				DOM,
 				move |request: &Request| {
-					ServerFilter::selects(request.params(), DOM, default_boot)
+					BootParams::selects(request, DOM, default_boot)
 				},
 				|entity, request, shutdown| {
 					let parts = request.request_parts().clone();

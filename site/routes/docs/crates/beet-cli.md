@@ -7,9 +7,9 @@ visibility = "unlisted"
 
 # beet-cli
 
-`beet-cli` is the `beet` command-line tool, and it is itself a beet runtime whose commands are declared in an entry document. Rather than treating the CLI as a special case, every command is an [`Action`] served as a route on a [beet_router](/docs/crates/beet_router) backed by a `CliServer`. So `beet <command>` dispatches a route, the same dispatch a beet HTTP server would use, and `beet --help` lists them wherever the entry's router spreads `{HelpHandler}`. The command line is just another interface over the same routing tree.
+`beet-cli` is the `beet` command-line tool, and it is itself a beet runtime whose commands are declared in an entry document. Rather than treating the CLI as a special case, every command is an [`Action`] served as a route on a [beet_router](/docs/crates/beet_router) backed by a `CliServer`. So `beet <command>` dispatches a route, the same dispatch a beet HTTP server would use, and `beet --help` lists them, a line each, with `beet <command> --help` for all that one takes. A `CliServer{help:false}` lists nothing. The command line is just another interface over the same routing tree.
 
-The commands are the entry's, so the ones below are there when `beet` runs beet's own `main.bsx`, from a checkout of [the repository](https://github.com/mrchantey/beet). In a directory of your own `beet` has the routes your `main.bsx` declares and no others.
+The commands are the entry's, so the ones below are there when `beet` runs beet's own `main.bsx`, from a checkout of [the repository](https://github.com/mrchantey/beet). In a directory of your own `beet` has the routes your `main.bsx` declares and no others, and where there is no `main.bsx` it says what it is and lists the flags it launches with. `beet --version` prints its version anywhere.
 
 | Command | Description |
 |---|---|

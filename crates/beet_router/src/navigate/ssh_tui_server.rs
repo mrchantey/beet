@@ -75,7 +75,7 @@ impl SshTuiServer {
 				entity,
 				"ssh",
 				move |request: &Request| {
-					ServerFilter::selects(request.params(), "ssh", default_boot)
+					BootParams::selects(request, "ssh", default_boot)
 				},
 				move |entity, request, shutdown| {
 					// the future owns what it needs, so nothing borrows the input

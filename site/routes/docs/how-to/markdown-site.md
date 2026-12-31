@@ -94,10 +94,10 @@ Open `http://127.0.0.1:8080` and leave it open while you write. Each save shows 
 The same pages answer on the command line, where a page is a command:
 
 ```sh
-beet --server=cli birds
+beet birds
 ```
 
-`beet --server=cli --help` lists them all.
+`beet --help` lists them all.
 
 ## Where to go from here
 

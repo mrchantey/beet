@@ -27,8 +27,9 @@ use heck::ToShoutySnakeCase;
 ///
 /// ## The transport rule
 ///
-/// Each field's doc comment is its `--help` description, listed under "Launch"
-/// by the root help, so it is written as plain text.
+/// Each field's doc comment is its `--help` description, so it is written as
+/// plain text, its first sentence alone the line a runtime with nothing to run
+/// lists it by.
 ///
 /// One rule, derived from the reflected fields with no per-field exceptions:
 /// **a knob's flag is its kebab-case field name and its environment variable is
@@ -81,23 +82,23 @@ use heck::ToShoutySnakeCase;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct BootstrapConfig {
-	/// The entry document: a path for a dir-rooted package store, a name within a
-	/// self-rooted one.
+	/// The file to run, or a folder holding a `main.bsx`. A package store
+	/// rooted at itself, ie a bucket, takes the entry's name within it.
 	pub entry: Option<SmolStr>,
-	/// The package store the entry loads through.
+	/// The package to run, ie `at://<did>/<name>`. Any package store the entry
+	/// loads through, ie `s3://<bucket>`.
 	pub package: Option<StoreUri>,
-	/// The cid the package record `package` names must have, refusing to run
-	/// any other: a deployed process runs exactly the release its deploy
-	/// published.
+	/// The one release of the package to run, by its cid. Any other is refused,
+	/// so a deployed process runs exactly the release its deploy published.
 	pub package_cid: Option<Cid>,
-	/// The local store the package store is replicated into: reads fall
-	/// through to the package store, edits land here until pushed, so a
+	/// A local store to keep edits in, ie `fs:edits`. Reads fall
+	/// through to the package store and edits land here until pushed, so a
 	/// process on a remote one keeps its edits rather than writing back.
 	/// Absent, a browser whose package store is remote replicates it into
 	/// IndexedDB; every other launch reads its own directly.
 	// the browser default is `entry_build::default_replica`
 	pub replica: Option<StoreUri>,
-	/// Watch the entry's sources and live-reload.
+	/// Follow each change to the entry's files as it runs.
 	pub watch: bool,
 	/// The page this launch boots in was served by its package's source
 	/// launch, which writes a file of the package its author commits from
@@ -113,33 +114,33 @@ pub struct BootstrapConfig {
 	/// them, empty for its own origin alone: a tab keeps that policy whatever
 	/// its own copy of the package says. Unset where no policy bounds the page.
 	pub page_policy: Option<SmolStr>,
-	/// Which declared servers boot.
+	/// Which of the entry's servers to start, ie `cli,http`.
 	pub server: Option<ServerFilter>,
-	/// The opening route a freshly-opened tui/ssh surface navigates to.
+	/// The route a terminal or an ssh session opens at.
 	pub path: Option<SmolStr>,
-	/// The address servers bind to, usually read through
-	/// [`host_octets`](Self::host_octets).
+	/// The address to listen on, ie `0.0.0.0` for any machine.
+	// usually read through `host_octets`
 	pub host: Option<IpAddress>,
-	/// The http listener port.
+	/// The port an http server listens on.
 	pub port: Option<u16>,
-	/// The ssh listener port.
+	/// The port an ssh server listens on.
 	pub ssh_port: Option<u16>,
-	/// The infrastructure stage this process runs in, defaulting to `dev`.
+	/// The infrastructure stage to run in, `dev` unless named.
 	pub stage: StageName,
-	/// Whether services resolve locally or against the cloud, defaulting to
-	/// `local`.
+	/// Whose services to use, `local` ones here or `remote` ones in the cloud.
+	/// Local unless named.
 	pub service_access: ServiceAccess,
-	/// Force TLS on or off, overriding the managed-platform detection; the
+	/// Turn TLS on or off. Overrides the managed-platform detection, the
 	/// default of a declared `Tls`, which the server's `--tls` overlays.
 	pub tls: Option<bool>,
-	/// Where the cached dev certificate lives; the default of a declared
+	/// The folder the dev certificate is kept in. The default of a declared
 	/// `Tls`, which the server's `--tls-dir` overlays.
 	pub tls_dir: Option<SmolPath>,
-	/// Run terminal surfaces buffered, never touching the real tty.
+	/// Draw terminal pages without touching the terminal, ie in a test.
 	pub headless: bool,
-	/// Capture the first window to this PNG and exit.
+	/// Capture the first window to this png and exit.
 	pub screenshot: Option<SmolPath>,
-	/// The frame the screenshot harness captures on.
+	/// The frame to capture the screenshot on.
 	pub screenshot_frame: Option<u32>,
 }
 
@@ -189,6 +190,11 @@ impl BootstrapConfig {
 	pub const REQUEST_RANK: [&'static str; 7] = [
 		"server", "path", "host", "port", "ssh-port", "tls", "tls-dir",
 	];
+
+	/// The knobs a server writes into a page for the runtime it boots there, as
+	/// flags, which nobody types.
+	pub const PAGE_KNOBS: [&'static str; 3] =
+		["source-origin", "url-mount", "page-policy"];
 
 	/// Parse this process's argv, with the `BEET_*` environment as the fallback for
 	/// every field argv did not set. Strict: a malformed value errors.

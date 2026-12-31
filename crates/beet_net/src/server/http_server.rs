@@ -276,11 +276,7 @@ impl HttpServer {
 				entity,
 				"http",
 				move |request: &Request| {
-					ServerFilter::selects(
-						request.params(),
-						"http",
-						default_boot,
-					)
+					BootParams::selects(request, "http", default_boot)
 				},
 				move |entity, request, shutdown| {
 					// the bind knobs are the request's; the future owns them, so

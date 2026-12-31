@@ -99,7 +99,7 @@ impl AcpServer {
 				entity,
 				"acp",
 				move |request: &Request| {
-					ServerFilter::selects(request.params(), "acp", default_boot)
+					BootParams::selects(request, "acp", default_boot)
 				},
 				move |entity, _request, shutdown| {
 					let transport = transport.clone();

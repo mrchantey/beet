@@ -11,10 +11,10 @@
 //! cd examples/guestbook
 //!
 //! # sign the book, kept in `guestbook.json`
-//! cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli sign --body='{"name":"Ada","message":"hello"}'
+//! cargo run --example guestbook --features=router,http_server,fs,json -- sign --body='{"name":"Ada","message":"hello"}'
 //!
 //! # read it back in a fresh process
-//! cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli list
+//! cargo run --example guestbook --features=router,http_server,fs,json -- list
 //!
 //! # serve it at http://localhost:8080
 //! cargo run --example guestbook --features=router,http_server,fs,json -- --server=http

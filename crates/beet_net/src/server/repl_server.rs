@@ -91,11 +91,7 @@ impl ReplServer {
 				entity,
 				"repl",
 				move |request: &Request| {
-					ServerFilter::selects(
-						request.params(),
-						"repl",
-						default_boot,
-					)
+					BootParams::selects(request, "repl", default_boot)
 				},
 				move |entity, request, shutdown| {
 					// the future owns what it needs, so nothing borrows the input

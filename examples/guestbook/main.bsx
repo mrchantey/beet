@@ -3,7 +3,7 @@ The guestbook of the tutorials, its `sign` route the action `guestbook.rs`
 compiles in, which writes the book to `guestbook.json` beside this file.
 
     cd examples/guestbook
-    cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli list
+    cargo run --example guestbook --features=router,http_server,fs,json -- list
 -->
 <CallOnReady {(CliServer, HttpServer{port:8080})}>
 <Router>

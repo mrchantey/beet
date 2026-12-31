@@ -181,7 +181,7 @@ That is the whole change to the routes: one line. `<Route path="sign">` names th
 ## Sign it, and restart it
 
 ```sh
-cargo run -- --server=cli sign --body='{"name":"Ada","message":"hello"}'
+cargo run -- sign --body='{"name":"Ada","message":"hello"}'
 ```
 
 ```text
@@ -209,8 +209,8 @@ cat guestbook.json
 Sign it once more, then read the book back in a completely fresh process:
 
 ```sh
-cargo run -- --server=cli sign --body='{"name":"Grace","message":"first computer bug"}'
-cargo run -- --server=cli list
+cargo run -- sign --body='{"name":"Grace","message":"first computer bug"}'
+cargo run -- list
 ```
 
 ```text
@@ -231,7 +231,7 @@ One last thing, to see what did not change. Open `main.bsx` and change the path 
 Run it again without rebuilding anything:
 
 ```sh
-cargo run -- --server=cli guests sign --body='{"name":"Alan","message":"hi"}'
+cargo run -- guests sign --body='{"name":"Alan","message":"hi"}'
 ```
 
 ```text

@@ -9,7 +9,8 @@
 //! ```
 //! When omitted the server's own [`accept`](CliServer::accept) applies, and
 //! when that is empty the preference is `text/ansi-term, text/plain,
-//! text/markdown, application/json` for a terminal, and `text/markdown,
+//! text/markdown, application/json` for a terminal, less the ansi where
+//! `NO_COLOR` is set, and `text/markdown,
 //! text/plain, application/json` when stdout is not one, ie piped to an agent
 //! or a file, so a one-shot pipes clean.
 use crate::prelude::*;
@@ -23,7 +24,8 @@ use beet_core::prelude::*;
 ///
 /// This is how every beet binary boots by default: it owns the entry root with
 /// the dispatch host as its child, and the load path (no `--server`, or
-/// `--server=cli`) reaches it.
+/// `--server=cli`) reaches it. A command line naming a route, ie `beet list`,
+/// starts it alone, whatever servers sit beside it ([`RouteCommand`]).
 ///
 /// ```bsx
 /// <CliServer always=true {CallOnReady}>
@@ -39,6 +41,9 @@ use beet_core::prelude::*;
 /// the entity's `Running<Response>`, which signals any co-resident facet: a bare
 /// start of an entity carrying both a `CliServer` and an [`HttpServer`]
 /// dispatches once and exits.
+///
+/// It answers `--help` for every route beneath it unless its [`help`](Self::help)
+/// is cleared, a router's `HelpHandler` or not.
 ///
 /// Its request is this process's argv, strict by requirement
 /// ([`RejectUnknownParams`]): a param nothing on the dispatched route's path
@@ -70,11 +75,17 @@ pub struct CliServer {
 	/// `{(HttpServer, CliServer{default_boot:false})}`, so a bare run serves
 	/// and `--server=cli` renders once.
 	pub default_boot: bool,
+	/// Whether `--help` lists the entry's routes, and `<route> --help` what one
+	/// takes, whatever its router declares. `true` by default; clear it for an
+	/// entry that would rather not say, which then refuses `--help` as it does
+	/// any param nothing declares.
+	pub help: bool,
 }
 
 impl Default for CliServer {
 	fn default() -> Self {
 		Self {
+			help: true,
 			always: false,
 			accept: Vec::new(),
 			default_boot: true,
@@ -104,9 +115,9 @@ impl CliServer {
 				"cli",
 				move |request: &Request| {
 					always
-						|| ServerFilter::selects(
-							request.params(),
-							"cli",
+						|| BootParams::selects(
+							request,
+							RouteCommand::SERVER,
 							default_boot,
 						)
 				},
@@ -131,9 +142,11 @@ impl CliServer {
 		server: &AsyncEntity,
 		request: Request,
 	) -> Result<Response> {
-		// a router that lists nothing refuses `--help` rather than running
-		// whatever it was asked of
-		server.insert(RejectUnknownParams).await?;
+		// an entry of other servers alone is asked as one with a `CliServer`,
+		// which says whether it lists anything and is strict where it does not
+		if !server.contains::<Self>().await {
+			server.insert(Self::default()).await?;
+		}
 		let accept = server
 			.get(|cli: &CliServer| cli.accept.clone())
 			.await
@@ -191,29 +204,23 @@ pub(crate) struct CliParams {
 	accept: Vec<String>,
 }
 
-/// Whether a person reads what this process writes to stdout, rather than a pipe
-/// or a file. True where stdout is a console, ie on wasm.
-pub(super) fn stdout_is_terminal() -> bool {
-	cfg_if! {
-		if #[cfg(all(feature = "std", not(target_arch = "wasm32")))] {
-			std::io::IsTerminal::is_terminal(&std::io::stdout())
-		} else {
-			true
-		}
-	}
-}
-
 /// The negotiation when neither `--accept` nor the server's `accept` is set:
-/// ANSI for a terminal, markdown first when stdout is not one.
+/// ANSI for a terminal, plain text for one that takes no color
+/// ([`env_ext::allows_color`]), markdown first when stdout is not one.
 fn default_accept() -> Vec<MediaType> {
-	match stdout_is_terminal() {
-		true => vec![
+	match (terminal_ext::is_stdout_terminal(), env_ext::allows_color()) {
+		(true, true) => vec![
 			MediaType::AnsiTerm,
 			MediaType::Text,
 			MediaType::Markdown,
 			MediaType::Json,
 		],
-		false => vec![MediaType::Markdown, MediaType::Text, MediaType::Json],
+		(true, false) => {
+			vec![MediaType::Text, MediaType::Markdown, MediaType::Json]
+		}
+		(false, _) => {
+			vec![MediaType::Markdown, MediaType::Text, MediaType::Json]
+		}
 	}
 }
 

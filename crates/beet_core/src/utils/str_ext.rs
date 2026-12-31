@@ -182,3 +182,27 @@ pub fn doc_comment(docs: &str) -> alloc::string::String {
 		.trim()
 		.into()
 }
+
+/// The first sentence of a doc comment, on one line and naming each symbol it
+/// links as its text: what a listing says of a thing its docs describe in
+/// full.
+///
+/// ```rust
+/// # use beet_core::prelude::*;
+/// str_ext::first_sentence(" Reads a [`Record`],\n once. Then waits.\n\n More.")
+/// 	.xpect_eq("Reads a `Record`, once.");
+/// str_ext::first_sentence("Opens `main.bsx`").xpect_eq("Opens `main.bsx`");
+/// ```
+pub fn first_sentence(docs: &str) -> alloc::string::String {
+	let paragraph = docs
+		.trim()
+		.lines()
+		.map(str::trim)
+		.take_while(|line| !line.is_empty())
+		.collect::<Vec<_>>()
+		.join(" ");
+	let end = paragraph
+		.find(". ")
+		.map_or(paragraph.len(), |position| position + 1);
+	unlinked(&paragraph[..end])
+}

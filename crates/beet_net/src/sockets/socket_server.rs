@@ -140,11 +140,7 @@ impl SocketServer {
 				entity,
 				"socket",
 				move |request: &Request| {
-					ServerFilter::selects(
-						request.params(),
-						"socket",
-						default_boot,
-					)
+					BootParams::selects(request, "socket", default_boot)
 				},
 				move |entity, request, shutdown| {
 					let backend = backend.clone();

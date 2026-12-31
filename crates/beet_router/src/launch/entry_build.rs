@@ -40,6 +40,18 @@ use beet_scene::prelude::*;
 /// agree on what an entry document is named.
 pub const ENTRY_NAMES: &[&str] = &["main.bsx", "main.json"];
 
+/// A launch naming no entry, from a folder holding none and with none in any
+/// folder above it: there is nothing to run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"no entry document found: looked for {ENTRY_NAMES:?} in `{start}` and its \
+	 ancestors. Create a `main.bsx` or pass `--entry=<path>`."
+)]
+pub struct NoEntryFound {
+	/// The folder the launch started from.
+	pub start: AbsPath,
+}
+
 /// A resolved entry: the package store its runtime reads plain files through,
 /// and where its package comes from.
 #[derive(Debug, Clone)]
@@ -370,10 +382,7 @@ async fn discover_entry(
 		}
 		dir = current.parent();
 	}
-	bevybail!(
-		"no entry document found: looked for {ENTRY_NAMES:?} in `{start}` and \
-		its ancestors. Create a `main.bsx` or pass `--entry=<path>`."
-	)
+	Err(NoEntryFound { start }.into())
 }
 
 /// Resolve an explicit entry path (the binary's `--entry`, a command's `<entry>`
@@ -917,7 +926,9 @@ pub async fn open_user(world: &AsyncWorld) -> Result<bool> {
 /// package follows it. A package with no source directory to watch, a
 /// record's or a bucket's, watches nothing. A watched launch is the dev loop,
 /// so once its entry settles it logs the render diagnostics a reload would,
-/// and is loud from its first load rather than its first edit.
+/// and is loud from its first load rather than its first edit. An unwatched one
+/// from a source directory, in a runtime with every default feature, still
+/// warns of a name nothing registers ([`UnregisteredReport`]).
 ///
 /// ## Errors
 /// Errors as [`load_entry`] does.
@@ -931,6 +942,22 @@ pub async fn load_launch(
 		watch.then(|| resolved.entry()).flatten().and_then(|entry| {
 			WatchDir::for_entry(&resolved.package_store, entry.as_str())
 		});
+	// the watch reports it otherwise, and a deployed or a small runtime leaves
+	// types out on purpose
+	if !watch
+		&& resolved.entry().is_some()
+		&& resolved.package_store.id() == "fs"
+	{
+		world
+			.with(|world: &mut World| {
+				if CrateRegistration::primary(world).is_some_and(
+					|registration| registration.has_default_features(),
+				) {
+					world.init_resource::<UnregisteredReport>();
+				}
+			})
+			.await;
+	}
 	let root = load_entry(
 		world,
 		resolved,

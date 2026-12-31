@@ -30,6 +30,8 @@ mod frontmatter_header;
 // the browser half of server islands: vendored fixi, beet's adapter and the
 // managed control options it reads
 #[cfg(feature = "std")]
+mod cli_help;
+#[cfg(feature = "std")]
 mod fixi;
 #[cfg(feature = "std")]
 mod help;
@@ -99,6 +101,8 @@ pub use actor_page::*;
 pub use animated_svg_derivation::*;
 #[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
 pub use audio_mix_derivation::*;
+#[cfg(feature = "std")]
+pub(crate) use cli_help::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
 #[cfg(feature = "std")]

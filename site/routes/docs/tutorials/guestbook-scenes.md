@@ -36,7 +36,10 @@ Now make a directory for the guestbook and move into it:
 ```sh
 mkdir guestbook
 cd guestbook
+beet --help
 ```
+
+There is nothing here to run yet, so `beet` says what it is and lists its flags.
 
 ## Write the smallest tool that runs
 
@@ -67,9 +70,11 @@ Guestbook
 Nobody has signed yet.
 ```
 
-The page goes to stdout and everything else, a log line each, to stderr. Yours prints a few `DEBUG` lines beside the `INFO` one, left out here and in every listing below. To leave them out too, run `export RUST_LOG=info` first. A mistyped tag is named in one of those lines, so if a page of yours comes back as `Not found`, run `unset RUST_LOG` and look again.
+The page goes to stdout and everything else, a log line each, to stderr. If yours prints `DEBUG` lines too, it was built from source without `--release`: run `export RUST_LOG=info` to leave them out, as every listing below does.
 
 Notice that we never told `beet` where to look. It walks up from the current directory until it finds a `main.bsx`, builds it, and lets the tree run itself. Notice too that the heading is drawn large and in color: the page was rendered for a terminal, not converted for one.
+
+Mistype a tag and `beet` says so. Change `<Route path="/" {FixedPage}>` to `<Rout path="/" {FixedPage}>`, its closing tag too, and run it again: a line names the place and the tag it thinks you meant. Change it back before going on.
 
 ## Give the book somewhere to write
 
@@ -143,7 +148,7 @@ beet --server=http
 INFO Mini HTTP server listening on http://127.0.0.1:8080
 ```
 
-The process stays up. `--server` names the servers to start, and without it `beet` starts every one the file lists, so while this one runs, a command beside it names its own: `beet --server=cli list`. Otherwise it tries to listen on 8080 a second time and prints an error saying so.
+The process stays up. `--server` names the servers to start, and without it `beet` starts every one the file lists. A command naming a route, ie `beet list`, starts the command line's alone, so it runs beside this one.
 
 Open a second terminal, leave the first one running, and sign the book twice:
 
@@ -277,8 +282,8 @@ Stop the server, and add one line above the router:
 Now sign the book from the command line and read it back, each a process of its own:
 
 ```sh
-beet --server=cli sign --body='{"name":"Ada","message":"hello"}'
-beet --server=cli list
+beet sign --body='{"name":"Ada","message":"hello"}'
+beet list
 ```
 
 ```text

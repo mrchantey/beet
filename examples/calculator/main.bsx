@@ -1,10 +1,10 @@
 <!--
 A no-code routed package: two scripted routes on a router, served over either a
 one-shot CLI exchange or a long-running HTTP server. The servers own the root and
-the router is their dispatch child; `{CallOnReady}` starts them on load, reading
-`--server` to pick one:
+the router is their dispatch child; `{CallOnReady}` starts them on load, a command
+naming a route the first alone and `--server` whichever it names:
 
-    beet --entry=examples/calculator/main.bsx --server=cli add --a=3 --b=4
+    beet --entry=examples/calculator/main.bsx add --a=3 --b=4
     # result: 7  (one-shot, then exits)
 
     beet --entry=examples/calculator/main.bsx --server=http

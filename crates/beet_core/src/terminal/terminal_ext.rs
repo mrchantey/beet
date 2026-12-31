@@ -192,6 +192,30 @@ pub fn move_to(x: u16, y: u16) -> std::io::Result<()> {
 	Ok(())
 }
 
+/// Whether a person reads what this process writes to stdout, rather than a
+/// pipe or a file. True where stdout is a console, ie on wasm.
+pub fn is_stdout_terminal() -> bool {
+	cfg_if! {
+		if #[cfg(all(feature = "std", not(target_arch = "wasm32")))] {
+			std::io::IsTerminal::is_terminal(&std::io::stdout())
+		} else {
+			true
+		}
+	}
+}
+
+/// Whether a person reads what this process writes to stderr, see
+/// [`is_stdout_terminal`].
+pub fn is_stderr_terminal() -> bool {
+	cfg_if! {
+		if #[cfg(all(feature = "std", not(target_arch = "wasm32")))] {
+			std::io::IsTerminal::is_terminal(&std::io::stderr())
+		} else {
+			true
+		}
+	}
+}
+
 /// Returns the terminal size, defaulting to 80,24 if it could not be determined,
 /// as on wasm or without std.
 ///

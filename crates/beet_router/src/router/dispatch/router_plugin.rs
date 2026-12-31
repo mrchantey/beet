@@ -200,6 +200,7 @@ impl Plugin for RouterPlugin {
 				// reads its request as the page did
 				.install(BuildScope::layer::<RequestContext>())
 				.register_type::<HelpHandler>()
+				.add_observer(CliHelp::declare)
 				.register_type::<NavigateHandler>()
 				// the color scheme a page is themed by, read leniently by
 				// `PageClasses` beneath every extractor rendering through it

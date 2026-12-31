@@ -88,6 +88,7 @@ mod scene_meta_hoist;
 mod scene_reflect;
 mod scene_source;
 mod template_builder;
+mod unregistered_report;
 
 pub use body_components::*;
 pub(crate) use cfg_prune::*;
@@ -108,3 +109,4 @@ pub(crate) use scene_reflect::EntityKeys;
 pub(crate) use scene_reflect::KeySentinels;
 pub use scene_source::*;
 pub use template_builder::*;
+pub use unregistered_report::*;

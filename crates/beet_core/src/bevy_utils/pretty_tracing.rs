@@ -76,8 +76,9 @@ impl Plugin for LogPlugin {
 /// included (`RUST_LOG=info,russh=debug`).
 #[derive(Clone)]
 pub struct PrettyTracing {
-	/// The level the [`own_targets`](Self::own_targets) log at, unless a bare
-	/// level in the environment or [`filter`](Self::filter) says otherwise.
+	/// The level the [`own_targets`](Self::own_targets) log at, the
+	/// [`BUILD_LEVEL`](Self::BUILD_LEVEL) by default, unless a bare level in
+	/// the environment or [`filter`](Self::filter) says otherwise.
 	pub default_level: tracing::Level,
 	/// Target prefixes logging at the resolved level, everything else at
 	/// `warn`. Defaults to `beet`, the prefix of every beet crate's module
@@ -96,12 +97,8 @@ pub struct PrettyTracing {
 
 impl Default for PrettyTracing {
 	fn default() -> Self {
-		#[cfg(test)]
-		let default_level = tracing::Level::WARN;
-		#[cfg(not(test))]
-		let default_level = tracing::Level::DEBUG;
 		Self {
-			default_level,
+			default_level: Self::BUILD_LEVEL,
 			own_targets: Self::default_own_targets(),
 			filter: String::new(),
 			interactive: Self::is_interactive(),
@@ -110,6 +107,15 @@ impl Default for PrettyTracing {
 }
 
 impl PrettyTracing {
+	/// The level this build's own crates log at unless told otherwise: `debug`
+	/// in a debug build, whoever runs it working on it, and `info` in a release
+	/// one, ie an installed `beet` or a deployed box. A test's own is `warn`.
+	pub const BUILD_LEVEL: tracing::Level = match () {
+		_ if cfg!(test) => tracing::Level::WARN,
+		_ if cfg!(debug_assertions) => tracing::Level::DEBUG,
+		_ => tracing::Level::INFO,
+	};
+
 	/// Opinionated tracing defaults for bevy, using the provided level
 	/// if none in environment variables.
 	/// if already initialized, this will do nothing
@@ -156,7 +162,7 @@ impl PrettyTracing {
 			if #[cfg(target_arch = "wasm32")] {
 				false
 			} else {
-				std::io::IsTerminal::is_terminal(&std::io::stderr())
+				terminal_ext::is_stderr_terminal()
 			}
 		}
 	}
@@ -198,6 +204,7 @@ impl PrettyTracing {
 			// a human at a terminal: colored and roomy, and the wall clock is a
 			// glance away so the timestamp is just noise.
 			true => builder
+				.with_ansi(env_ext::allows_color())
 				.pretty()
 				.without_time()
 				.finish()

@@ -63,7 +63,7 @@ impl LocalSurface {
 			entity,
 			label,
 			move |request: &Request| {
-				ServerFilter::selects(request.params(), label, default_boot)
+				BootParams::selects(request, label, default_boot)
 			},
 			move |entity, request, shutdown| {
 				// the future owns what it needs, so nothing borrows the input

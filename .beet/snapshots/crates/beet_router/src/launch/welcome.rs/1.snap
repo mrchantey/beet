@@ -1,0 +1,48 @@
+                      ttttt
+bbbbbbbbbbb    eeee   tttt
+bbbbbbbbbbb   eeeeee  t
+ bbbbbbbbb   eeeeeeee
+  bbbbbbb   eeeeeeeeee         beet 0.1.0
+   bbbbb   eeeeeeeeeeee        A person-centered OS for homegrown tech
+    bbb   eeeeeeeeeeee
+
+        eeeeeeeeeeee
+       eeeeeeeeeeee
+        eeeeeeeeee
+         eeeeeeee
+          eeeeee
+
+beet runs the `main.bsx` in this folder, or in the nearest folder above it.
+
+Start here
+  https://beet.org/docs/tutorials/guestbook-scenes
+
+Commands
+  beet                 Run the file, with every server it declares.
+  beet <route>         Run one of its routes.
+  beet --help          List its routes.
+  beet <route> --help  Say all that a route takes.
+  beet --version       Print the version.
+
+Flags
+  --entry             The file to run, or a folder holding a `main.bsx`.
+  --package           The package to run, ie `at://<did>/<name>`.
+  --package-cid       The one release of the package to run, by its cid.
+  --replica           A local store to keep edits in, ie `fs:edits`.
+  --watch             Follow each change to the entry's files as it runs.
+  --server            Which of the entry's servers to start, ie `cli,http`.
+  --path              The route a terminal or an ssh session opens at.
+  --host              The address to listen on, ie `0.0.0.0` for any machine.
+  --port              The port an http server listens on.
+  --ssh-port          The port an ssh server listens on.
+  --stage             The infrastructure stage to run in, `dev` unless named.
+  --service-access    Whose services to use, `local` ones here or `remote` ones
+                      in the cloud.
+  --tls               Turn TLS on or off.
+  --tls-dir           The folder the dev certificate is kept in.
+  --headless          Draw terminal pages without touching the terminal, ie in a
+                      test.
+  --screenshot        Capture the first window to this png and exit.
+  --screenshot-frame  The frame to capture the screenshot on.
+
+Each is also read from the environment, ie `BEET_ENTRY` for `--entry`.

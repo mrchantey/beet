@@ -13,6 +13,7 @@
 pub mod entry_build;
 pub use entry_build::EntryLink;
 pub use entry_build::EntrySource;
+pub use entry_build::NoEntryFound;
 pub use entry_build::ResolvedEntry;
 #[cfg(feature = "std")]
 mod fetch_world;
@@ -28,3 +29,5 @@ mod package_repo;
 pub use package_repo::*;
 mod serve_handles;
 pub use serve_handles::*;
+mod welcome;
+pub use welcome::*;

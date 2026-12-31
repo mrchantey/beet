@@ -35,8 +35,51 @@ pub struct ServerParams {
 /// its own params so a strict url space accepts `--server`.
 #[derive(Debug, Default, Clone, PartialEq, Reflect)]
 pub struct BootParams {
-	/// Which declared servers boot, comma separated, eg `http,ssh`.
+	/// Which of the entry's servers to start, ie `cli,http`.
 	pub server: Option<ServerFilter>,
+}
+
+impl BootParams {
+	/// Whether the server `name` boots for the start `request`: the command
+	/// line's alone where it [names a route](RouteCommand), else what
+	/// `--server` selects ([`ServerFilter::selects`]), else its own
+	/// `default_boot`.
+	pub fn selects(request: &Request, name: &str, default_boot: bool) -> bool {
+		match request.extensions.get::<RouteCommand>() {
+			Some(_) => name == RouteCommand::SERVER,
+			None => ServerFilter::selects(request.params(), name, default_boot),
+		}
+	}
+}
+
+/// Marks a start request whose command line names a route and no server, ie
+/// `beet list`: the [`CliServer`](crate::prelude::CliServer) answers it and no
+/// server beside it starts, so a command runs beside a process already serving
+/// the same entry. A `beet` naming no route starts them all.
+///
+/// It marks the start alone, never what the
+/// [`CliServer`](crate::prelude::CliServer) dispatches, so a route holding
+/// servers of its own, ie `serve`, starts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteCommand;
+
+impl RouteCommand {
+	/// The one server a route command starts.
+	pub const SERVER: &'static str = "cli";
+
+	/// `request` marked, where it is such a command.
+	pub fn stamp(mut request: Request) -> Request {
+		let names_server = request.has_param(ServerFilter::PARAM)
+			|| BootstrapConfig::get().server.is_some();
+		if env_ext::is_command_line()
+			&& request.arrived_by() == ArrivedBy::CommandLine
+			&& !request.path().is_empty()
+			&& !names_server
+		{
+			request.extensions.insert(Self);
+		}
+		request
+	}
 }
 
 impl ServerParams {

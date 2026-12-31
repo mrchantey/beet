@@ -81,9 +81,23 @@ impl ActionNode {
 	pub(crate) const NO_HELP: &str =
 		"nothing here lists what it takes, which `<Router {HelpHandler}>` adds";
 
-	/// Whether `--help` on this route is answered, a [`HelpHandler`] sitting
-	/// at or above it.
+	/// Whether `--help` on this route is answered, a [`HelpHandler`] or a
+	/// [`CliServer`] sitting at or above it.
 	pub fn serves_help(&self) -> bool { self.params.declares_flag("help") }
+
+	/// Whether `?help` on this route is answered whoever asks, and not the
+	/// command line alone.
+	#[cfg(feature = "std")]
+	pub(crate) fn serves_help_page(&self) -> bool {
+		self.params
+			.flags()
+			.iter()
+			.filter(|param| param.meta.flag() == "help")
+			.flat_map(|param| &param.extractors)
+			.any(|extractor| {
+				extractor.name != TypeName::of::<CliHelp>().short()
+			})
+	}
 
 	/// The line pointing a person refused a param at this route's help, ie
 	/// "`deploy --help` lists the params it takes", scoped to the route's

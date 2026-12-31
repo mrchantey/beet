@@ -8,7 +8,8 @@
 //! links here rather than enumerating the url space to whoever asked. Both go
 //! through [`LivePage::respond`], so an ancestor layout (the document chrome)
 //! wraps them exactly like any other route, and the one listing serves both the
-//! CLI `--help` and the web `?help` view.
+//! CLI `<route> --help` and the web `?help` view. A command line asking it of
+//! the whole entry reads a line per route instead ([`CliHelpPage`]).
 
 use crate::prelude::*;
 use beet_action::prelude::*;
@@ -33,36 +34,54 @@ pub async fn HelpHandler(
 ) -> Result<Response> {
 	let caller = cx.caller.clone();
 	let (request, next) = cx.take();
-
-	if !help {
-		return next.call(request).await;
+	match help {
+		true => HelpHandler::respond(&caller, &request).await,
+		false => next.call(request).await,
 	}
+}
 
-	let path = request.path().clone();
-	let parts = request.parts().clone();
-	let is_root = path.is_empty();
-
-	// the scoped listing: the subtree under the requested path, else the whole
-	// tree, each route beside the params it takes.
-	let mut listing = caller
-		.clone()
-		.with_state::<(
-			AncestorQuery<(Entity, &RouteTree)>,
-			Query<&ChildOf>,
-		), Result<HelpListing>>(move |entity, (trees, ancestors)| {
-			let (root, tree) = trees.get(entity)?;
-			let subtree = tree.find_subtree(&path).unwrap_or(tree);
-			HelpListing::new(subtree, root, &ancestors).xok()
-		})
-		.await??;
-	// the launch knobs belong to the entry, not to a route, so only the root
-	// help lists them
-	if is_root {
-		listing.launch = launch_params();
+impl HelpHandler {
+	/// Answer `request` for the help of the path it names: the subtree of
+	/// `caller`'s url space beneath it, else the whole, each route beside the
+	/// params it takes. A command line asking it of the whole entry reads the
+	/// shorter [`CliHelpPage`].
+	pub(crate) async fn respond(
+		caller: &AsyncEntity,
+		request: &Request,
+	) -> Result<Response> {
+		let path = request.path().clone();
+		let parts = request.parts().clone();
+		if CliHelpPage::is_asked(&parts) {
+			return caller
+				.with_state::<(AncestorQuery<&RouteTree>, Query<&DocMeta>), _>(
+					|entity, (trees, metas)| {
+						CliHelpPage::new(trees.get(entity)?, &metas)
+							.xok::<BevyError>()
+					},
+				)
+				.await??
+				.respond(&Welcome::program(), &parts)
+				.xok();
+		}
+		let is_root = path.is_empty();
+		let mut listing = caller
+			.with_state::<(
+				AncestorQuery<(Entity, &RouteTree)>,
+				Query<&ChildOf>,
+			), Result<HelpListing>>(move |entity, (trees, ancestors)| {
+				let (root, tree) = trees.get(entity)?;
+				let subtree = tree.find_subtree(&path).unwrap_or(tree);
+				HelpListing::new(subtree, root, &ancestors).xok()
+			})
+			.await??;
+		// the launch knobs belong to the entry, not to a route, so only the
+		// root help lists them
+		if is_root {
+			listing.launch = launch_params();
+		}
+		let root = spawn_route_list(caller, &parts, listing).await?;
+		LivePage::respond(root, caller, parts).await
 	}
-
-	let root = spawn_route_list(&caller, &parts, listing).await?;
-	LivePage::respond(root, &caller, parts).await
 }
 
 /// The launch only knobs as the root help lists them: every
@@ -114,6 +133,9 @@ pub struct NotFoundNotice {
 	/// Whether the url space serves that help, the page linking to none
 	/// where no [`HelpHandler`] would answer it.
 	pub serves_help: bool,
+	/// The command listing the routes, ie `beet --help`, for a miss typed on
+	/// the command line, which reads it in place of the link.
+	pub command: Option<String>,
 }
 
 impl NotFoundNotice {
@@ -126,10 +148,12 @@ impl NotFoundNotice {
 		parts: &RequestParts,
 	) -> Result<Entity> {
 		let path = parts.path().clone();
+		let is_typed = parts.arrived_by() == ArrivedBy::CommandLine;
 		let notice = router
 			.with_state::<AncestorQuery<&RouteTree>, Result<_>>(
 				move |entity, query| {
-					nearest_ancestor_notice(query.get(entity)?, &path).xok()
+					nearest_ancestor_notice(query.get(entity)?, &path, is_typed)
+						.xok()
 				},
 			)
 			.await??;
@@ -147,7 +171,7 @@ impl NotFoundNotice {
 /// once under "Inherited params", and one between the root and the route
 /// beneath that route.
 #[derive(Default)]
-struct HelpListing {
+pub(crate) struct HelpListing {
 	/// One row per route, the `help` route itself excluded.
 	entries: Vec<RouteEntry>,
 	/// The params declared at or above the url space root, by the router's
@@ -158,6 +182,16 @@ struct HelpListing {
 }
 
 impl HelpListing {
+	/// Every route in `tree` a help lists: all but the `help` route itself.
+	pub fn routes(tree: &RouteTree) -> Vec<&ActionNode> {
+		tree.flatten_nodes()
+			.into_iter()
+			.filter(|node| {
+				node.path.annotated_path().last_segment() != Some("help")
+			})
+			.collect()
+	}
+
 	/// The listing of every route in `tree`, the `help` route excluded, in the
 	/// url space headed by `root`.
 	fn new(
@@ -168,13 +202,7 @@ impl HelpListing {
 		let above = ancestors
 			.iter_ancestors_inclusive(root)
 			.collect::<HashSet<_>>();
-		let routes = tree
-			.flatten_nodes()
-			.into_iter()
-			.filter(|node| {
-				node.path.annotated_path().last_segment() != Some("help")
-			})
-			.collect::<Vec<_>>();
+		let routes = Self::routes(tree);
 		// an extractor at or above the root is above every listed route, so it
 		// is listed once, beneath them all
 		let mut shared: Vec<(&ParamsExtractor, Vec<&ParamField>)> = Vec::new();
@@ -243,9 +271,17 @@ impl RouteEntry {
 		};
 
 		let mut details: Vec<(String, String)> = Vec::new();
-		if let Some(description) = node.description() {
-			details
-				.push(("description".into(), description.trim().to_string()));
+		// what renders a page says nothing of the page, so only a page's own
+		// description is one
+		let description = match node.is_scene() {
+			true => node.description.as_deref(),
+			false => node.description(),
+		};
+		if let Some(description) = description {
+			details.push((
+				"description".into(),
+				str_ext::unlinked(description.trim()),
+			));
 		}
 		// only show input/output for non-trivial, non-exchange, non-scene
 		// routes, an exchange sequence's step outcome an exchange too
@@ -508,7 +544,11 @@ pub fn NotFoundPage(notice: NotFoundNotice) -> impl Bundle {
 		Some(ancestor) => (format!("/{ancestor}?help"), format!("/{ancestor}")),
 		None => ("/?help".to_string(), "this site".to_string()),
 	};
-	let help = notice.serves_help.then(|| {
+	let command = notice.command.clone().map(|command| {
+		rsx! { <p><code>{command}</code>" lists the routes."</p> }
+	});
+	let is_linked = notice.serves_help && notice.command.is_none();
+	let help = is_linked.then(|| {
 		rsx! {
 			<p>
 				"See the routes "
@@ -526,6 +566,7 @@ pub fn NotFoundPage(notice: NotFoundNotice) -> impl Bundle {
 				" not found."
 			</p>
 			{help}
+			{command}
 		</>
 	}
 }
@@ -742,6 +783,7 @@ fn spawn_page(
 fn nearest_ancestor_notice(
 	tree: &RouteTree,
 	segments: &[SmolStr],
+	is_typed: bool,
 ) -> NotFoundNotice {
 	let ancestor_path = (1..segments.len()).rev().find_map(|length| {
 		let prefix = &segments[..length];
@@ -749,10 +791,16 @@ fn nearest_ancestor_notice(
 			.filter(|node| node.is_scene())
 			.map(|_| prefix.join("/"))
 	});
+	// the command line's own spelling of the same help
+	let command = (is_typed && tree.serves_help()).then(|| {
+		let route = ancestor_path.iter().map(|path| format!(" {path}"));
+		format!("{}{} --help", Welcome::program(), route.collect::<String>())
+	});
 	NotFoundNotice {
 		not_found_path: segments.join("/"),
 		ancestor_path,
-		serves_help: tree.serves_help(),
+		serves_help: tree.serves_help_page(),
+		command,
 	}
 }
 
@@ -936,12 +984,11 @@ mod test {
 	async fn root_help_lists_the_launch() {
 		let mut world = router_world();
 		let router = spawn_cli(&mut world);
-		let body = help_as(&mut world, router, "--help", MediaType::Markdown)
+		let body = help_as(&mut world, router, "--help", MediaType::Html)
 			.await
-			.xpect_contains("## Launch")
-			.xpect_contains("| replica |");
-		body.matches("## Launch").count().xpect_eq(1);
-		body.matches("## Inherited params").count().xpect_eq(1);
+			.xpect_contains("<td>replica");
+		body.matches(">Launch<").count().xpect_eq(1);
+		body.matches(">Inherited params<").count().xpect_eq(1);
 		help_as(&mut world, router, "stack --help", MediaType::Markdown)
 			.await
 			.xnot()
@@ -1285,7 +1332,7 @@ mod test {
 		world
 			.entity_mut(root)
 			.exchange(
-				Request::from_cli_str("nonexistent")
+				Request::get("nonexistent")
 					.with_header::<header::Accept>(vec![MediaType::Html]),
 			)
 			.await

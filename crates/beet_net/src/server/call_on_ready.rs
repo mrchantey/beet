@@ -95,6 +95,10 @@ impl CallOnReady {
 	/// server's dispatch and exits, no server having started: an entry says what
 	/// it takes without binding a port, polling a feed or opening a browser.
 	///
+	/// One naming a route is answered by the entry's [`CliServer`] alone, where
+	/// it has one ([`RouteCommand`]), so `beet list` runs beside the process
+	/// already serving the entry.
+	///
 	/// A long-running action (a parked [`RunningSet`], an endless `Repeat`)
 	/// never resolves, so the await parks here and the process stays up; a
 	/// one-shot resolves, streams, and exits.
@@ -191,7 +195,7 @@ impl CallOnReady {
 		// a console ends each line it is given
 		if cfg!(not(target_arch = "wasm32"))
 			&& last.is_some_and(|last| last != b'\n')
-			&& super::cli_server::stdout_is_terminal()
+			&& terminal_ext::is_stdout_terminal()
 		{
 			cross_log!("");
 		}
@@ -214,11 +218,18 @@ impl CallOnReady {
 		entity: &AsyncEntity,
 		request: Request,
 	) -> Result<Response> {
-		if Self::asks_for_help(&request)
-			&& entity.contains::<RunningSet<Request, Response>>().await
-		{
-			CliServer::answer_help(entity, request).await
-		} else if entity
+		let is_server =
+			entity.contains::<RunningSet<Request, Response>>().await;
+		if is_server && Self::asks_for_help(&request) {
+			return CliServer::answer_help(entity, request).await;
+		}
+		// a command naming a route starts the command line's server alone,
+		// where the entry has one
+		let request = match entity.contains::<CliServer>().await {
+			true => RouteCommand::stamp(request),
+			false => request,
+		};
+		if entity
 			.get(|meta: &ActionMeta| meta.matches::<Request, Response>())
 			.await
 			.unwrap_or(false)
@@ -262,15 +273,7 @@ impl CallOnReady {
 	/// Whether `request` is a command line asking what an entry takes. A browser
 	/// tab's request is its page's address, so a `?help` there is a page to open.
 	fn asks_for_help(request: &Request) -> bool {
-		cfg_if! {
-			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
-				let is_command_line = js_runtime::environment()
-					!= js_runtime::JsEnvironment::Browser;
-			} else {
-				let is_command_line = true;
-			}
-		}
-		is_command_line && request.has_param("help")
+		env_ext::is_command_line() && request.has_param("help")
 	}
 }
 
@@ -377,6 +380,81 @@ mod test {
 			},
 		);
 		app.run_async().await.xpect_eq(AppExit::Success);
+	}
+
+	/// A command line naming a route starts the command line's server alone,
+	/// so it runs beside a process already serving the entry, and one naming
+	/// none, or the server it wants, starts what it did.
+	///
+	/// REGRESSION: `beet list` beside a running `beet` tried to listen on the
+	/// port the first held, and failed.
+	#[beet_core::test]
+	#[cfg(feature = "http")]
+	async fn a_route_command_starts_the_cli_alone() {
+		for (args, expected) in [
+			("list", vec!["listed"]),
+			("list --server=http", vec!["served"]),
+			("--server=cli", vec!["listed"]),
+			("", vec!["listed", "served"]),
+		] {
+			let log = Store::<Vec<&'static str>>::default();
+			let (served, listed) = (log.clone(), log.clone());
+			let is_alone = args.contains("http");
+			let mut app = App::new();
+			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.world_mut().spawn((
+				CliServer::default(),
+				HttpServer::default().with_backend(move |entity, _| {
+					served.push("served");
+					Box::pin(async move {
+						// a real one listens on, so alone it is what ends
+						if is_alone {
+							entity
+								.world()
+								.write_message(AppExit::Success)
+								.await;
+						}
+						Ok(())
+					})
+				}),
+				OnSpawn::new_async_local(move |entity| {
+					CallOnReady::call(entity, Request::from_cli_str(args))
+				}),
+				children![exchange_ext::handler(move |_| {
+					listed.push("listed");
+					Response::ok()
+				})],
+			));
+			app.run_async().await.xpect_eq(AppExit::Success);
+			let mut log = log.get();
+			log.sort();
+			log.xpect_eq(expected);
+		}
+	}
+
+	/// An entry with no command line server is opened at the route by those it
+	/// has.
+	#[beet_core::test]
+	#[cfg(feature = "http")]
+	async fn a_route_command_without_a_cli_starts_the_rest() {
+		let log = Store::<Vec<&'static str>>::default();
+		let served = log.clone();
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, ServerPlugin));
+		app.world_mut().spawn((
+			HttpServer::default().with_backend(move |entity, _| {
+				served.push("served");
+				Box::pin(async move {
+					entity.world().write_message(AppExit::Success).await;
+					Ok(())
+				})
+			}),
+			OnSpawn::new_async_local(|entity| {
+				CallOnReady::call(entity, Request::from_cli_str("list"))
+			}),
+		));
+		app.run_async().await.xpect_eq(AppExit::Success);
+		log.get().xpect_eq(vec!["served"]);
 	}
 
 	/// A server's own `accept` is the negotiation a request with no

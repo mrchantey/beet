@@ -5,7 +5,7 @@ description: Create a beet CLI, ie a CliServer root over a Router whose commands
 
 # Create a beet CLI
 
-A beet CLI is just a router: a [`CliServer`] reads the process args as a [`Request`], the [`Router`] dispatches it to a child route, and the route's response is written to stdout. There is no bespoke arg-parsing layer: a command is a route, its flags are request params, and `--help` is router middleware.
+A beet CLI is just a router: a [`CliServer`] reads the process args as a [`Request`], the [`Router`] dispatches it to a child route, and the route's response is written to stdout. There is no bespoke arg-parsing layer: a command is a route, its flags are request params, and `--help` is middleware the `CliServer` declares.
 
 The canonical example is beet's own entry, `main.bsx` at the root of the checkout holding this skill, served by the `beet` binary (`crates/beet-cli`). Read it alongside this skill, with `crates/beet-cli/README.md` for entries and downstream binaries. Bare paths below are relative to that root.
 
@@ -97,7 +97,7 @@ What each kind declares, how a value is spelled and which types are required, op
 
 ## 4. `--help` is free
 
-`HelpHandler` intercepts `--help`, walks the [`RouteTree`] and renders each route with the params it takes, the same set the strict refusal reads, so the help lists exactly what is accepted. Doc comments on the params become the flag descriptions, so document them. `beet --help` lists everything; `beet qrcode --help` scopes to that subtree. Each route lists its own params beneath it; the middleware and server params at or above the router are listed once under "Inherited params", grouped by extractor; the root help adds "Launch" (the launch only knobs) and "Before the build" (the prescans).
+Every `CliServer` answers `--help` for its command line (`CliServer{help:false}` turns it off), and a router spreading `HelpHandler` answers `?help` for every request beside it. Either walks the [`RouteTree`] and renders each route with the params it takes, the same set the strict refusal reads, so the help lists exactly what is accepted. Doc comments on the params become the flag descriptions, so document them. `beet --help` lists each command and flag on a line; `beet qrcode --help` scopes to that subtree. Each route lists its own params beneath it; the middleware and server params at or above the router are listed once under "Inherited params", grouped by extractor; the root help adds "Launch" (the launch only knobs) and "Before the build" (the prescans).
 
 ## 5. Unknown flags are refused
 

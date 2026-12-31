@@ -865,7 +865,7 @@ mod test {
 			.await
 			.unwrap_str()
 			.await
-			.xpect_contains("Available routes");
+			.xpect_contains("  increment ");
 	}
 
 	#[beet_core::test]
@@ -1068,7 +1068,7 @@ mod test {
 				FieldRef::new("count"),
 				route::exchange("increment", Increment)
 			),]))
-			.exchange(Request::from_cli_str("nonexistent"))
+			.exchange(Request::get("nonexistent"))
 			.await
 			.text()
 			.await
@@ -1118,7 +1118,7 @@ mod test {
 					|| rsx! { <p>"about"</p> }
 				),
 			]))
-			.exchange(Request::from_cli_str("counter nonsense"))
+			.exchange(Request::get("counter/nonsense"))
 			.await
 			.text()
 			.await

@@ -43,7 +43,8 @@ impl Plugin for LaunchPlugin {
 /// `Ready` on the root, where the `CallOnReady` verb fans the process request
 /// out to the entry's servers. The process then stays alive until something
 /// writes `AppExit`, so nothing is held by hand here. A failed resolve or load
-/// logs and exits with an error rather than panicking. Target-agnostic: every
+/// logs and exits with an error rather than panicking, and a command line with
+/// no entry to run answers what the binary is ([`Welcome`]). Target-agnostic: every
 /// runtime loads the same way, differing only in how
 /// [`entry_build::resolve_entry`] finds the package.
 ///
@@ -51,6 +52,14 @@ impl Plugin for LaunchPlugin {
 /// binary's cargo features, which only the binary knows, so it spawns its own
 /// before `run` (see [`LaunchPlugin`]).
 fn load_entry(world: &mut World) {
+	// asked of the binary rather than of anything it runs
+	let args = CliArgs::parse_env();
+	let is_command_line = env_ext::is_command_line() && args.path.is_empty();
+	if is_command_line && args.params.contains("version") {
+		cross_log!("{}", Welcome::new(world).version_line());
+		world.write_message(AppExit::Success);
+		return;
+	}
 	// the process config, parsed strictly once: entry resolution and the build
 	// both read it, and a malformed knob fails the launch rather than warning.
 	// A command running another program takes that program's flags after a
@@ -90,8 +99,35 @@ fn load_entry(world: &mut World) {
 		{
 			Ok(resolved) => resolved,
 			Err(err) => {
-				error!("{err}");
-				world.write_message(AppExit::error()).await;
+				let exit = match err.downcast_ref::<NoEntryFound>() {
+					// a command line with nothing to run is told what the
+					// binary is
+					Some(missing) if is_command_line => {
+						let welcome = world.with(Welcome::new).await;
+						match args.params.contains("help") {
+							true => {
+								cross_log_noline!("{}", welcome.for_stdout())
+									.ok();
+								AppExit::Success
+							}
+							false => {
+								cross_log_error!(
+									"{}",
+									welcome
+										.with_missing(missing.clone())
+										.for_stderr()
+										.trim_end()
+								);
+								AppExit::error()
+							}
+						}
+					}
+					_ => {
+						error!("{err}");
+						AppExit::error()
+					}
+				};
+				world.write_message(exit).await;
 				return;
 			}
 		};

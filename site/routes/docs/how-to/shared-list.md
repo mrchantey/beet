@@ -154,7 +154,7 @@ While you change the page, start it with `beet --server=http --watch` instead, o
 The same list can be read from a terminal, the server running or not:
 
 ```sh
-beet --server=cli xrpc/org.beet.records.listRecords --collection=org.example.bug
+beet xrpc/org.beet.records.listRecords --collection=org.example.bug
 ```
 
 ## Open it from another device

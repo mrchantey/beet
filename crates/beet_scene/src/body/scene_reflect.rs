@@ -116,6 +116,7 @@ impl DynamicTemplate {
 		let def_ids = world.get_resource::<DefIds>().ok_or_else(|| {
 			bevyhow!("a scene body reflects against `DefIds`, add `CorePlugin`")
 		})?;
+		let report = world.get_resource::<UnregisteredReport>();
 		let (body, excluded) = CfgPrune::new(body).prune(world)?;
 		let keys = EntityKeys::new(body.entities.keys().cloned())
 			.with_excluded(excluded);
@@ -139,13 +140,31 @@ impl DynamicTemplate {
 			.entities
 			.iter()
 			.map(|(key, body)| {
-				Self::reflect_entity(key, body, &keys, &registry, def_ids)
-					.map_err(|err| {
-						match source.and_then(|source| source.position(key)) {
-							Some(position) => bevyhow!("{position}: {err}"),
-							None => bevyhow!("entity `{key}`: {err}"),
-						}
-					})
+				let on_unregistered = |name: &str| {
+					debug!(
+						"entity `{key}`: no type registered for `{name}`, left off and held unregistered"
+					);
+					if let Some(report) = report
+						&& let Some(position) =
+							source.and_then(|source| source.position(key))
+					{
+						report.report(&registry, name, &position);
+					}
+				};
+				Self::reflect_entity(
+					key,
+					body,
+					&keys,
+					&registry,
+					def_ids,
+					on_unregistered,
+				)
+				.map_err(|err| {
+					match source.and_then(|source| source.position(key)) {
+						Some(position) => bevyhow!("{position}: {err}"),
+						None => bevyhow!("entity `{key}`: {err}"),
+					}
+				})
 			})
 			.collect::<Result<Vec<_>>>()?;
 
@@ -160,7 +179,8 @@ impl DynamicTemplate {
 		template.xok()
 	}
 
-	/// One entity's components as slots, the unresolved ones held.
+	/// One entity's components as slots, the unresolved ones held and handed
+	/// to `on_unregistered`.
 	///
 	/// The slots' order is the build's: the entity's owner first, so whatever
 	/// a component does as it lands finds its ancestors, then templates, so
@@ -173,6 +193,7 @@ impl DynamicTemplate {
 		keys: &EntityKeys,
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
+		on_unregistered: impl Fn(&str),
 	) -> Result<DynamicTemplateEntity> {
 		let mut components = Vec::new();
 		let mut unregistered = Unregistered::default();
@@ -185,9 +206,7 @@ impl DynamicTemplate {
 				.resolve_key(registry, name)?
 				.filter(|registration| NameKind::of(registration).is_some())
 			else {
-				debug!(
-					"entity `{key}`: no type registered for `{name}`, left off and held unregistered"
-				);
+				on_unregistered(name);
 				unregistered.insert(name.clone(), value.clone());
 				continue;
 			};

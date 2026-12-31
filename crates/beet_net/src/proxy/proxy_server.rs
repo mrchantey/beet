@@ -305,11 +305,7 @@ impl ProxyServer {
 				entity,
 				"proxy",
 				move |request: &Request| {
-					ServerFilter::selects(
-						request.params(),
-						"proxy",
-						default_boot,
-					)
+					BootParams::selects(request, "proxy", default_boot)
 				},
 				move |entity, _request, shutdown| {
 					let backend = backend.clone();

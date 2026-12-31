@@ -56,9 +56,7 @@ impl ChannelHttpServer {
 		RunningSet::<Request, Response>::add(
 			entity,
 			"channel",
-			|request: &Request| {
-				ServerFilter::selects(request.params(), "channel", true)
-			},
+			|request: &Request| BootParams::selects(request, "channel", true),
 			|entity, _request, shutdown| {
 				Box::pin(serve_channel_http(entity, shutdown))
 			},
