@@ -4396,6 +4396,53 @@ mod test {
 		own.tables().await.unwrap().xpect_empty();
 	}
 
+	/// The package's own server reads a caller's standing from the space where
+	/// it is not already known, so a member of a group is admitted to a
+	/// collection its members hold.
+	#[cfg(all(feature = "atproto", feature = "json"))]
+	#[beet_core::test]
+	async fn reads_a_members_standing_from_the_space() {
+		let ada = Did::parse("did:web:ada.example").unwrap();
+		let space = Pds::temp().package_space("todos").unwrap();
+		space.create_space().await.unwrap();
+		space
+			.update_space(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		let group = space.group_members(space.did()).unwrap();
+		group.create_space().await.unwrap();
+		group
+			.put(&Rkeyed::new(
+				MembershipRecord::rkey_of(&ada).unwrap(),
+				MembershipRecord::new(vec![RoleId::MEMBER]),
+			))
+			.await
+			.unwrap();
+		let mut decl =
+			CollectionDecl::table(todos(), RecordKeyKind::Tid, todo_fields());
+		decl.owner = Owner::Package;
+		decl.grants = Grants {
+			read: vec![Grantee::Members],
+			create: vec![Grantee::Members],
+			delete: vec![Grantee::Members],
+			set: None,
+			fields: default(),
+		};
+		let records = records()
+			.with_collections(&Collections(vec![decl]))
+			.with_caller(Caller::Account(ada.clone()), CallerAccess::None)
+			.with_space(SpaceMembers::new(space, Some(tables())));
+		// None until it is read: ada is a member, so the read admits her.
+		records
+			.caller_access(&todos())
+			.await
+			.unwrap()
+			.known()
+			.unwrap()
+			.read
+			.xpect_true();
+	}
+
 	/// Someone connected to the package's own process changes its records as
 	/// the package grants whoever they are signed in as, never as the package.
 	#[beet_core::test]

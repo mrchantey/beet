@@ -1006,6 +1006,37 @@ mod test {
 			.xpect_contains("is no counter");
 	}
 
+	/// A set is refused unless the caller holds every field it names, not the
+	/// first alone: a set bundling a held field with one the caller may not set
+	/// is refused for the field they may not.
+	#[crate::test]
+	fn a_set_holds_every_field_it_names() {
+		let bob = did("did:web:bob.example");
+		// address is a signed-in account's to set, title the author's or a
+		// moderator's: bob is neither, so the set is refused for the title it
+		// also names, though he holds the address beside it.
+		check(
+			RecordOp::Set {
+				value: value!({ "address": "home", "title": "milk" }),
+			},
+			Caller::Account(bob),
+			None,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`title`");
+	}
+
+	/// A set that names no field of the collection is refused, so an empty
+	/// change is never silently taken as held.
+	#[crate::test]
+	fn a_set_that_names_no_field_is_refused() {
+		check(RecordOp::Set { value: value!({}) }, Caller::Package, None)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("names no field");
+	}
+
 	/// `members` admits an account let in to read, a role whoever holds it,
 	/// and neither one the other's.
 	#[crate::test]

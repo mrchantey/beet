@@ -953,6 +953,48 @@ mod test {
 			.xpect_empty();
 	}
 
+	/// A gap catches up every writer, not only the one the next notice names:
+	/// two writers write, both notices are lost, and the notice that reveals
+	/// the gap names one writer alone, yet the other's write arrives too.
+	#[beet_core::test]
+	async fn a_gap_catches_up_every_writer() {
+		let team = Collaborators::new(SpacePolicy::member(false)).await;
+		let syncer = SpaceSyncer::new(
+			team.space.clone(),
+			team.authority.clone(),
+			Pds::temp(),
+		);
+		syncer.sync_all().await.unwrap();
+		let secrets = SecretStore::new(MemorySecretStore::default());
+		let (url, _) = endpoint(&syncer).await;
+		syncer.register(&url, &secrets).await.unwrap();
+		let has = |did: Did, key: &'static str| {
+			let copy = syncer.copy_of(&did).unwrap();
+			async move {
+				copy.get_record(&collection(), &Rkey::parse(key).unwrap())
+					.await
+					.unwrap()
+					.is_some()
+			}
+		};
+		// the authority and the member each write, and both notices are lost
+		team.authority
+			.package_space("todos")
+			.unwrap()
+			.put_record(&collection(), note("todos:host", 6))
+			.await
+			.unwrap();
+		team.member_writes("todos:mem", 7).await;
+		team.host.drop_notices().await;
+		// the next notice names the member alone, and reveals the gap
+		team.member_writes("todos:after", 8).await;
+		team.host.deliver().await.unwrap().xpect_eq(1);
+		// the gap caught the authority's write up too, not the member's alone
+		has(authority(), "todos:host").await.xpect_true();
+		has(member(), "todos:mem").await.xpect_true();
+		has(member(), "todos:after").await.xpect_true();
+	}
+
 	#[beet_core::test]
 	fn mounts_the_routes() {
 		let mut world = World::new();
