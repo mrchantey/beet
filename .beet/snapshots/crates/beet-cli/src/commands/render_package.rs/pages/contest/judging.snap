@@ -1,0 +1,57 @@
+  三 Ｂｅｅｔｍａｎｉａ                  Recipes     Guides     Almanac     ◐
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｊｕｄｇｅ　ｔｈｅ　ｅｎｔｒｉｅｓ
+
+     Nothing is tasted until the entries are checked and everybody knows
+     whether a tin counts. Hazel holds the scores until both pieces are
+     done, then writes the winner here.
+
+     State       Any    Ready    Draft    In progress    Assigned
+                 Broken    To verify    Blocked    Done
+     Assignee    Anybody    Nobody    Hazel Ladle
+     Columns     State    Assignee    Parent
+     Cards       Directly beneath    Every piece of work
+
+     To do (0)                           Doing (0)
+
+     Needs attention (2)                 Done (0)
+
+     ┌─────────────────────────────────┐
+     │    Blocked                      │
+     │  Taste each dish twice          │
+     │  Once hot and once cold, a      │
+     │  clean fork each time.          │
+     │  • Judge the entries, above     │
+     │  it, waits on Gather the        │
+     │  entries, to verify, held by    │
+     │  Beet Lover                     │
+     │  • Judge the entries, above     │
+     │  it, waits on May an entry use  │
+     │  tinned beets?, assigned to     │
+     │  Beetmania                      │
+     │  Hazel Ladle                    │
+     └─────────────────────────────────┘
+
+     ┌─────────────────────────────────┐
+     │    Blocked                      │
+     │  Settle a tie                   │
+     │  Should two dishes score the    │
+     │  same.                          │
+     │  • Waits on Taste each dish     │
+     │  twice, blocked, held by Hazel  │
+     │  Ladle                          │
+     │  • Judge the entries, above     │
+     │  it, waits on Gather the        │
+     │  entries, to verify, held by    │
+     │  Beet Lover                     │
+     │  • Judge the entries, above     │
+     │  it, waits on May an entry use  │
+     │  tinned beets?, assigned to     │
+     │  Beetmania                      │
+     │  Nobody                         │
+     └─────────────────────────────────┘
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

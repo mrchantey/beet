@@ -133,12 +133,16 @@ pub(crate) fn package_name(package: &SmolPath) -> Result<String> {
 /// the inert build keeps the declared servers dormant anyway.
 #[cfg(test)]
 pub(crate) fn render_world() -> World {
-	// pictures drawn as `image/png`, as the binary's `BeetPlugins` draws them
-	#[cfg(feature = "vector")]
-	return (AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
-		.into_world();
-	#[cfg(not(feature = "vector"))]
-	return (AsyncPlugin, BsxDefaultsPlugin, RouterPlugin).into_world();
+	(|app: &mut App| {
+		app.add_plugins((AsyncPlugin, BsxDefaultsPlugin, RouterPlugin));
+		// pictures drawn as `image/png` and a project's boards, as the
+		// binary's `BeetPlugins` draws them
+		#[cfg(feature = "vector")]
+		app.add_plugins(VectorPlugin);
+		#[cfg(feature = "project")]
+		app.add_plugins(ProjectPlugin);
+	})
+	.into_world()
 }
 
 /// A small clean site in a temp dir: a router over its `routes/`, wrapped

@@ -19,7 +19,7 @@ path = "src/main.rs"
 # The native tool build: every `just` recipe, a bare `cargo run -p beet-cli`
 # and the wasm runner share it, so none builds the graph again with a set of
 # its own. A deployed runtime names its features with `--no-default-features`.
-default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra"]
+default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra", "project"]
 # `--watch`'s channel to the pages and runtimes a server serves
 # (`<ClientIoRoute/>`), so a page reloads, and a runtime in the tab follows,
 # an edit on the server. In the default native set; a binary serving no

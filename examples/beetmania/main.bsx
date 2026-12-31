@@ -166,12 +166,12 @@ judge or delete.
 <Package name="beetmania" version="0.1.0">
 	<!-- the hosts its pages reach, which a device showing it includes -->
 	<Export path="hosts.bsx"/>
-	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-ui" platform="browser" features=["web_ui", "project"]/>
 	<Runtime name="beet-thin" platform="thin-web"/>
 	<!-- the server a native compute deploying this package runs, the infra
 	     examples' function, box and task, a lambda-featured binary serving
 	     plainly anywhere but a function. The Worker below is its own build. -->
-	<Runtime name="beetmania-server" platform="linux-x64" features=["lambda", "atproto"]/>
+	<Runtime name="beetmania-server" platform="linux-x64" features=["lambda", "atproto", "project"]/>
 </Package>
 <!-- the borrowed and derived assets are gitignored, and still files of the
      package, so a release serves them -->
@@ -231,11 +231,18 @@ judge or delete.
 			     metadata, naming the public key `atproto/client-key` wrote
 			     to `atproto/client-keys.json`, and the consent's landing page -->
 			<Entity bx:cfg="feature:atproto"><AtprotoClientRoutes/></Entity>
-			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
+			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "contest/**"]}/>
+			<!-- the cook-off, each file a piece of its work and each page
+			     holding the board of what is beneath it: unlisted, being work
+			     rather than something to announce -->
+			<Route path="contest" {Layout(Document("templates/ContestLayout.bsx"))}>
+				<RoutesFolder src="routes/contest" unlisted=true/>
+			</Route>
 			<!-- whoever the pages credit, each a document whose page shows who
-			     they are and what credits them -->
+			     they are and what credits them, reached from a byline and
+			     listed nowhere -->
 			<Route path="actors" {Layout(Document("templates/ActorLayout.bsx"))}>
-				<RoutesFolder src="actors"/>
+				<RoutesFolder src="actors" unlisted=true/>
 			</Route>
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))} {FrontmatterBody{title: true, byline: true, video: true}}>
 				<RoutesFolder src="routes/blog"/>
@@ -271,7 +278,7 @@ judge or delete.
 		     reads through its `PACKAGE` binding. Every byte is rebuilt from
 		     the source of record, so it admits the loss rather than locking. -->
 		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {(PackageStoreBlock, R2Binding("PACKAGE"))}/>
-		<CloudflareWorkerBlock label="site" features=["atproto"] {R2BucketRef($entity:package)}>
+		<CloudflareWorkerBlock label="site" features=["atproto", "project"] {R2BucketRef($entity:package)}>
 			<DnsRecord authority="beetmania.beet.org" stage="prod"/>
 		</CloudflareWorkerBlock>
 		<Group bx:ref="beetmania_up">

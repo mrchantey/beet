@@ -24,7 +24,7 @@ pub async fn build_site(world: &mut World) -> Entity {
 	// declares does build
 	world.spawn(
 		crate_registration!()
-			.with_graph(&[("web_ui", &["web"]), ("web", &[])])
+			.with_graph(&[("web_ui", &["web"]), ("web", &[]), ("project", &[])])
 			.with_skip_prefix(),
 	);
 	let store = BlobStore::new(FsStore::new(

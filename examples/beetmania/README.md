@@ -64,6 +64,15 @@ The site is the router under the `serve` command:
 
 `templates/Layout.bsx` composes registered widgets (`<RouteHead>`, `<Header>`, `<RouteSidebar/>`, `<Stylesheet/>`) with plain markup. A page instantiates another document by its path, eg `<Instance document="templates/widgets/Card" props={title:"Today"}>`, its children filling that document's `<slot/>` (see `routes/counter.bsx`).
 
+## The cook-off
+
+`routes/contest/` is a cooking contest kept as a [project](../../crates/beet_project/README.md): each piece of its work is a document, an entry, the judging, the prize, a question somebody has to answer, holding who has it and what it waits on. `<IssueBoard folder="routes/contest"/>` in `templates/ContestLayout.bsx` shows the work beneath each as cards in columns. Nobody moves a card, where a piece stands being worked out from the documents, so changing one is an edit to its file:
+
+- `routes/contest/tinned-beets.md` waits on Beetmania's answer. Write it beneath an `## Answer` heading with `outcome = "completed"`, and its card moves to Done.
+- `routes/contest/entries/index.md` is to be checked, every entry beneath it being in. End it too and the judging, which waits on both, begins.
+
+The cooks and the judge are documents in `actors/`, beside the site's own two. `routes/contest/next-year.md` is a draft, so the published site leaves it out. The whole folder is `unlisted` where `main.bsx` serves it, so a piece of work is never announced as a post is.
+
 ## Bindings
 
 All interpolation is reactive and prefixed with `$` and its source (the canonical grammar reference is the `beet_scene::formats::bsx` module doc). The site uses two of the sources:

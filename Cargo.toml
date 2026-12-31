@@ -440,7 +440,7 @@ factory = ["router", "ui", "dep:beet_factory"]
 # A project's work as documents (beet_project): a tree of issues, each one's
 # state worked out from it and each mistake in it named by `beet check`, added
 # to `BeetPlugins` as `ProjectPlugin`.
-project = ["router", "ui", "dep:beet_project"]
+project = ["router_render", "ui", "dep:beet_project"]
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime
@@ -1054,13 +1054,13 @@ required-features = ["thread", "router", "fs", "tui_server", "ssh_tui", "testing
 name = "beetmania"
 path = "tests/beetmania.rs"
 harness = false
-required-features = ["router", "style", "markdown", "fs", "http_server", "testing", "compile"]
+required-features = ["router", "style", "markdown", "fs", "http_server", "testing", "compile", "project"]
 
 [[test]]
 name = "beetmania_tui"
 path = "tests/beetmania_tui.rs"
 harness = false
-required-features = ["router", "style", "markdown", "fs", "tui_server", "quickjs", "testing", "compile"]
+required-features = ["router", "style", "markdown", "fs", "tui_server", "quickjs", "testing", "compile", "project"]
 
 # the browser half: the served page boots the wasm binary on the same entry,
 # every route adopts untouched and the counter counts in the tab. Needs the built
@@ -1069,7 +1069,7 @@ required-features = ["router", "style", "markdown", "fs", "tui_server", "quickjs
 name = "beetmania_browser"
 path = "tests/beetmania_browser.rs"
 harness = false
-required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver", "compile", "project"]
 
 # a runtime built from the documents it runs, booted in a tab. Drives a real
 # chromium, so it is `#[ignore]`d: `just test-counter-browser`.

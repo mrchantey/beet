@@ -897,7 +897,7 @@ test-beetmania-browser *args:
 
 _test-beetmania-browser *args:
 	just beetmania assets
-	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver project" {{ args }} -- --include-ignored
 
 # The acceptance suites' feature set: every surface, a terminal, pixels and a
 # tab.

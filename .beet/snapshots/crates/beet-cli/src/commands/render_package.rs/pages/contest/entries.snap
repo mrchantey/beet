@@ -1,0 +1,49 @@
+  三 Ｂｅｅｔｍａｎｉａ                  Recipes     Guides     Almanac     ◐
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｇａｔｈｅｒ　ｔｈｅ　ｅｎｔｒｉｅｓ
+
+     Each entry is a page of its own, holding what the dish is and who
+     cooks it. Once they are all in, read each against the rules before the
+     judging starts.
+
+     State       Any    Ready    Draft    In progress    Assigned
+                 Broken    To verify    Blocked    Done
+     Assignee    Anybody    Nobody    Basil Brine    Clementine Crumb
+     Columns     State    Assignee    Parent
+     Cards       Directly beneath    Every piece of work
+
+     To do (0)                           Doing (0)
+
+     Needs attention (0)                 Done (3)
+
+                                         ┌────────────────────────────────┐
+                                         │    Done                        │
+                                         │  Borscht, the slow way         │
+                                         │  Basil starts this one on      │
+                                         │  Friday night.                 │
+                                         │  Completed                     │
+                                         │  Basil Brine                   │
+                                         └────────────────────────────────┘
+
+                                         ┌────────────────────────────────┐
+                                         │    Done                        │
+                                         │  Chocolate and beetroot cake   │
+                                         │  The one where nobody guesses  │
+                                         │  the ingredient.               │
+                                         │  Completed                     │
+                                         │  Clementine Crumb              │
+                                         └────────────────────────────────┘
+
+                                         ┌────────────────────────────────┐
+                                         │    Done                        │
+                                         │  Beetroot ice cream            │
+                                         │  A fine idea, somewhere with   │
+                                         │  a freezer.                    │
+                                         │  Canceled                      │
+                                         │  Clementine Crumb              │
+                                         └────────────────────────────────┘
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

@@ -1,0 +1,10 @@
+<!--
+The page of a piece of the cook-off's work, nested INSIDE the site `Layout`:
+declared on `<Route path="contest">` in `main.bsx`, it shows the issue's title,
+what it says, then a board of the work beneath it, which `<IssueBoard/>` draws
+only where there is some. Where each piece stands is worked out from the
+documents in `routes/contest/`, so nobody moves a card.
+-->
+<FrontmatterHeader body=FrontmatterBody{title: true}/>
+<slot/>
+<IssueBoard folder="routes/contest"/>

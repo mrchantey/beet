@@ -30,16 +30,26 @@
 
 
 
-       Ｔｈｅ               Ｔｈｅ               Ｎｏ　ｃｏｄｅ
-       ｔａｌｌｙ           ａｌｍａｎａｃ
-                                                 This whole site
-       Keep count of        News from the        is markup files,
-       today's beets on     patch in the         served by beet.
-       the tally, on        almanac, also        See how it is
-       the web or in        published to         built.
-       your terminal.       Bluesky by
-                            @beetmania.beet.
-                            org.
+       Ｔｈｅ               Ｔｈｅ               Ｔｈｅ
+       ｔａｌｌｙ           ａｌｍａｎａｃ       ｃｏｏｋ－ｏｆｆ
+
+       Keep count of        News from the        Three dishes,
+       today's beets on     patch in the         one judge and a
+       the tally, on        almanac, also        golden beet. See
+       the web or in        published to         how it is coming
+       your terminal.       Bluesky by           along, down to
+                            @beetmania.beet.     who is washing
+                            org.                 up.
+
+
+
+       Ｎｏ　ｃｏｄｅ
+
+       This whole site
+       is markup files,
+       served by beet.
+       See how it is
+       built.
 
      Beetmania renders as a full HTML document on the web and as charcell
      in the terminal, from the same files. Run it yourself:

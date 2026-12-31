@@ -1,0 +1,71 @@
+  三 Ｂｅｅｔｍａｎｉａ                  Recipes     Guides     Almanac     ◐
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｔｈｅ　Ｂｅｅｔｍａｎｉａ　ｃｏｏｋ－ｏｆｆ
+
+     Three dishes, one judge and a trophy shaped like a root vegetable.
+     This page is how we run it: each card below is a piece of the work,
+     and opening one shows what is inside it.
+
+     The rules fit on a beer mat:
+
+     1. Beets are the main ingredient, and you can taste them.
+     2. Bring enough for six small plates.
+     3. Whoever cooks a dish does not judge it.
+
+     State       Any    Ready    Draft    In progress    Assigned
+                 Broken    To verify    Blocked    Done
+     Assignee    Anybody    Nobody    Basil Brine    Beet Lover
+                 Beetmania    Clementine Crumb    Hazel Ladle
+     Columns     State    Assignee    Parent
+     Cards       Directly beneath    Every piece of work
+
+     To do (2)                           Doing (2)
+
+     ┌─────────────────────────────────┐ ┌────────────────────────────────┐
+     │    Ready                        │ │    In progress   1 of 2 done   │
+     │  Wash up                        │ │  The golden beet               │
+     │  Three cooks, eighteen plates   │ │  A trophy, a name on it, and   │
+     │  and everything pink.           │ │  a small speech.               │
+     │  Anybody able may take it       │ │  Beet Lover                    │
+     │  Nobody                         │ └────────────────────────────────┘
+     └─────────────────────────────────┘
+                                         ┌────────────────────────────────┐
+     ┌─────────────────────────────────┐ │    Assigned                    │
+     │    Draft                        │ │  May an entry use tinned       │
+     │  Next year, with turnips        │ │  beets?                        │
+     │  Not to be mentioned to         │ │  Basil has asked, and the      │
+     │  anybody yet.                   │ │  rules do not say.             │
+     │  Nobody                         │ │  Beetmania                     │
+     └─────────────────────────────────┘ └────────────────────────────────┘
+
+     Needs attention (2)                 Done (1)
+
+     ┌─────────────────────────────────┐ ┌────────────────────────────────┐
+     │    To verify   3 of 3 done      │ │    Done                        │
+     │  Gather the entries             │ │  Find a kitchen                │
+     │  Every dish written down, with  │ │  Somewhere with three ovens    │
+     │  a cook who has promised to     │ │  and a floor that forgives     │
+     │  turn up.                       │ │  beet juice.                   │
+     │  All beneath it is done, for    │ │  Completed                     │
+     │  Beet Lover to check            │ │  Beet Lover                    │
+     │  Beet Lover                     │ └────────────────────────────────┘
+     └─────────────────────────────────┘
+
+     ┌─────────────────────────────────┐
+     │    Blocked   0 of 2 done        │
+     │  Judge the entries              │
+     │  Taste each dish twice, and     │
+     │  agree on one.                  │
+     │  • Waits on Gather the          │
+     │  entries, to verify, held by    │
+     │  Beet Lover                     │
+     │  • Waits on May an entry use    │
+     │  tinned beets?, assigned to     │
+     │  Beetmania                      │
+     │  Hazel Ladle                    │
+     └─────────────────────────────────┘
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

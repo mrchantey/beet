@@ -16,13 +16,13 @@ use beetmania::build_site;
 
 /// A world with the render substrate the on-disk site loads against, then the built
 /// site root and its dispatch router: `RouterPlugin` brings the BSX engine + spread
-/// server/middleware types (+ `AsyncPlugin`) and the style rules the
+/// server/middleware types (+ `AsyncPlugin`), `ProjectPlugin` the cook-off's board, and the style rules the
 /// `Theme`/`<Rule>` declarations resolve against.
 ///
 /// The entry root is a command dispatcher whose `serve` route holds the servers,
 /// so a render addresses the [`Router`] that serves pages beneath it.
 async fn site_world() -> (World, Entity, Entity) {
-	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	let mut world = (AsyncPlugin, RouterPlugin, ProjectPlugin).into_world();
 	let root = build_site(&mut world).await;
 	let router = world
 		.run_system_cached_with::<_, Result<Entity>, _, _>(find_router, root)
@@ -123,6 +123,28 @@ async fn blog_markdown_route_renders() {
 		.as_str()
 		.xpect_contains("<title>Welcome to Beetmania</title>")
 		.xpect_contains("The first post, served straight");
+}
+
+/// The cook-off's page holds the board of its work, a card in each column, and
+/// a piece with nothing beneath it holds none.
+#[beet::test]
+async fn the_cook_off_has_a_board() {
+	let (mut world, _root, router) = site_world().await;
+	render(&mut world, router, "contest")
+		.await
+		.as_str()
+		.xpect_contains("The Beetmania cook-off</h1>")
+		.xpect_contains("Doing (2)")
+		.xpect_contains("Needs attention (2)")
+		.xpect_contains("Done (1)")
+		.xpect_contains("href=\"/contest/washing-up\"")
+		.xpect_contains("Hazel Ladle");
+	render(&mut world, router, "contest/washing-up")
+		.await
+		.as_str()
+		.xpect_contains("Wash up</h1>")
+		.xnot()
+		.xpect_contains("Needs attention (");
 }
 
 /// The no-code counter page paints its bindings from the committed files: the

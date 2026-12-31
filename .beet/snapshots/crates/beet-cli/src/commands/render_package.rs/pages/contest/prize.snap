@@ -1,0 +1,31 @@
+  三 Ｂｅｅｔｍａｎｉａ                  Recipes     Guides     Almanac     ◐
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｔｈｅ　ｇｏｌｄｅｎ　ｂｅｅｔ
+
+     It is a real beet, dipped in gold paint, on a plinth that used to be a
+     candlestick.
+
+     State       Any    Ready    Draft    In progress    Assigned
+                 Broken    To verify    Blocked    Done
+     Assignee    Anybody    Nobody    Beet Lover
+     Columns     State    Assignee    Parent
+     Cards       Directly beneath    Every piece of work
+
+     To do (0)                           Doing (0)
+
+     Needs attention (1)                 Done (1)
+
+     ┌─────────────────────────────────┐ ┌────────────────────────────────┐
+     │    Blocked                      │ │    Done                        │
+     │  Put the name on it             │ │  Make the trophy               │
+     │  The winner, spelled the way    │ │  One beet, one tin of gold     │
+     │  they spell it.                 │ │  paint.                        │
+     │  Waits on Judge the entries,    │ │  Completed                     │
+     │  blocked, held by Hazel Ladle   │ │  Beet Lover                    │
+     │  Beet Lover                     │ └────────────────────────────────┘
+     └─────────────────────────────────┘
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

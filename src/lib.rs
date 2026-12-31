@@ -148,6 +148,8 @@ pub mod prelude {
 	pub use crate::extra::prelude::*;
 	#[cfg(feature = "factory")]
 	pub use crate::factory::prelude::*;
+	#[cfg(feature = "project")]
+	pub use crate::project::prelude::*;
 	#[cfg(feature = "ml")]
 	pub use crate::ml::prelude::*;
 	#[cfg(feature = "spatial")]

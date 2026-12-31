@@ -41,6 +41,7 @@ impl SiteHost {
 		// the binary's `tui` arm composes them.
 		app.add_plugins((
 			RouterPlugin,
+			ProjectPlugin,
 			CharcellTuiPlugin,
 			NavigatorPlugin,
 			PageHostPlugin,
