@@ -64,6 +64,44 @@ impl CheckReport {
 	}
 }
 
+/// A check of a package that a plugin adds to [`CheckReport::check_routes`],
+/// for a mistake only that plugin can see, installed by value:
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_router::prelude::*;
+/// # use beet_scene::prelude::*;
+/// /// Every package has a readme.
+/// fn has_readme(package: &LoadedPackage) -> Vec<String> {
+/// 	match package.files().0.contains_key(&fwd_path!("README.md")) {
+/// 		true => Vec::new(),
+/// 		false => vec!["the package has no `README.md`".into()],
+/// 	}
+/// }
+///
+/// let mut app = App::new();
+/// app.install(PackageCheck(has_readme));
+/// ```
+///
+/// It answers a message for each mistake, naming the file it is in, each a
+/// [`PackageCheck`](DiagnosticKind::PackageCheck) diagnostic. What the
+/// package's compile refused is reported already, so is not its to repeat.
+#[derive(Debug, Clone, Copy)]
+pub struct PackageCheck(pub fn(&LoadedPackage) -> Vec<String>);
+
+/// Every [`PackageCheck`] installed, in order.
+#[derive(Debug, Default, Resource)]
+struct PackageChecks(Vec<PackageCheck>);
+
+impl Installer for PackageCheck {
+	fn install(self, app: &mut App) {
+		app.world_mut()
+			.get_resource_or_init::<PackageChecks>()
+			.0
+			.push(self);
+	}
+}
+
 /// Triggered once the `--watch` dev loop has logged a pass over every router,
 /// after its launch settles and after each package reload, carrying every
 /// [`Diagnostic`] the pass found: what a surface naming the loop's problems
@@ -129,7 +167,8 @@ impl CheckReport {
 	/// missing or stale one a diagnostic, on the files of an output folder
 	/// its package names before they are made, and on what its package's
 	/// compile warns of, ie a patch whose source changed under it, which a
-	/// narrowed pass skips since no page edit changes them, on each role a
+	/// narrowed pass skips since no page edit changes them, on what each
+	/// [`PackageCheck`] finds wrong with that package, on each role a
 	/// collection grants a verb to that the package's account lacks, where
 	/// that account can be asked, and on the binary's
 	/// registry, two stored types naming one def id an error.
@@ -536,9 +575,10 @@ async fn role_diagnostics(
 /// `root` recorded, of the kind it is ([`DiagnosticKind::from`]), ie a
 /// [`MovedPatch`](DiagnosticKind::MovedPatch) for every patch whose source
 /// changed under it, the count of patches the branch keeps
-/// ([`KeptPatches`](DiagnosticKind::KeptPatches)), and a
+/// ([`KeptPatches`](DiagnosticKind::KeptPatches)), a
 /// [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile) for every file
-/// of an output folder its compile found named but not made yet.
+/// of an output folder its compile found named but not made yet, and what
+/// each [`PackageCheck`] finds.
 fn package_diagnostics(
 	world: &mut World,
 	root: Entity,
@@ -596,6 +636,24 @@ fn package_diagnostics(
 				message,
 			)
 		}));
+	}
+	let found = config.severity(DiagnosticKind::PackageCheck);
+	if found != DiagnosticSeverity::Off
+		&& let Some(checks) = world.get_resource::<PackageChecks>()
+	{
+		diagnostics.extend(
+			checks
+				.0
+				.iter()
+				.flat_map(|PackageCheck(check)| check(linked.package()))
+				.map(|message| {
+					Diagnostic::new(
+						DiagnosticKind::PackageCheck,
+						found,
+						message,
+					)
+				}),
+		);
 	}
 	diagnostics.xok()
 }
@@ -1839,6 +1897,52 @@ mod test {
 			.message
 			.as_str()
 			.xpect_contains("`notes.md` does not compile");
+	}
+
+	/// What a check a plugin adds finds is an error, unless the site turns
+	/// it off.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn reports_what_a_plugin_checks() {
+		fn no_drafts(package: &LoadedPackage) -> Vec<String> {
+			package
+				.files()
+				.0
+				.keys()
+				.filter(|path| path.as_str().contains("draft"))
+				.map(|path| format!("{path} is a draft"))
+				.collect()
+		}
+		let mut world = (AsyncPlugin, RouterPlugin, |app: &mut App| {
+			app.install(PackageCheck(no_drafts));
+		})
+			.into_world();
+		let store = test_package::store(&[
+			("main.bsx", "<Router/>"),
+			("draft.txt", "Soon."),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let report = check(&mut world, root).await;
+		report.has_errors().xpect_true();
+		report
+			.diagnostics
+			.iter()
+			.map(|diagnostic| (diagnostic.kind, diagnostic.message.as_str()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![(
+				DiagnosticKind::PackageCheck,
+				"draft.txt is a draft",
+			)]);
+		world.insert_resource(RenderDiagnostics {
+			package_check: DiagnosticSeverity::Off,
+			..default()
+		});
+		check(&mut world, root)
+			.await
+			.diagnostics
+			.is_empty()
+			.xpect_true();
 	}
 
 	/// An instance a branch's patches leave failing is reported, a warning

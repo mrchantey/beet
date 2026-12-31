@@ -7,6 +7,7 @@ mod board_view;
 mod issue;
 mod issue_board;
 mod issue_card;
+mod issue_check;
 mod issue_fault;
 mod issue_reader;
 mod issue_tree;

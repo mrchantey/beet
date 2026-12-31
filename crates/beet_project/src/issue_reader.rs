@@ -122,7 +122,7 @@ impl ProjectIssues {
 						// one climbing out of the package is the tree's to refuse
 						.and_then(|assignee| assignee.resolve(path).ok())
 						.filter(|assignee| !actors.contains_key(assignee))
-						.map(|assignee| IssueFault::NoActor { assignee }),
+						.map(|assignee| failures.no_actor(assignee)),
 				);
 				document.issue = Some(issue);
 			}
@@ -197,10 +197,19 @@ impl Failures {
 			.get(path)
 			.into_iter()
 			.flatten()
-			.map(|reason| IssueFault::Unread {
+			.map(|reason| IssueFault::NotCompiled {
 				reason: reason.clone(),
 			})
 			.collect()
+	}
+
+	/// What is wrong with naming the document at `assignee`, which declares
+	/// no actor, the page standing in for a failed one declaring nothing.
+	fn no_actor(&self, assignee: FwdPath) -> IssueFault {
+		match self.reasons.contains_key(&assignee) {
+			true => IssueFault::AssigneeNotCompiled { assignee },
+			false => IssueFault::NoActor { assignee },
+		}
 	}
 
 	/// What is wrong with a document declaring no issue where which failed is
@@ -382,6 +391,27 @@ mod test {
 		project.actor_names().len().xpect_eq(2);
 	}
 
+	/// An actor whose own page failed is no mistake of the issue's, so it is
+	/// told which page to mend.
+	#[beet_core::test]
+	async fn an_assignee_that_failed_to_compile_says_so() {
+		let project = read(&[
+			(
+				"contest/actors/ada.md",
+				"+++\n[Actor]\nkin = \"person\"\n+++\n",
+			),
+			("contest/issues/index.md", ISSUE),
+			(
+				"contest/issues/held.md",
+				"+++\n[Issue]\nassignee = \"actors/ada.md\"\n+++\n",
+			),
+		])
+		.await;
+		project
+			.faults("issues/held.md")
+			.xpect_eq("`assignee` names actors/ada.md, which does not compile");
+	}
+
 	/// In its place in the tree, what is beneath it and beside it still read.
 	#[beet_core::test]
 	async fn a_failed_document_is_broken_where_it_is() {
@@ -397,7 +427,7 @@ mod test {
 		.await;
 		project
 			.faults("issues/judging/index.md")
-			.xpect_contains("does not read")
+			.xpect_contains("does not compile")
 			.xpect_contains("asignee");
 		project
 			.named("issues/judging/taste.md")

@@ -1,11 +1,14 @@
 //! [`ProjectPlugin`]: the types a project's documents declare and the spellings
 //! its addresses take.
+use crate::issue_check::check_issues;
 use crate::prelude::*;
+use beet_router::prelude::*;
 use beet_ui::prelude::*;
 
 /// Registers what a project's documents declare, an [`Issue`], how an address
-/// writes a [`BoardView`], how a card looks and is pressed ([`IssueCards`]), and
-/// the board a page shows ([`IssueBoard`]).
+/// writes a [`BoardView`], how a card looks and is pressed ([`IssueCards`]),
+/// the board a page shows ([`IssueBoard`]), and the check by which `beet check`
+/// names each mistake in a package's issues.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProjectPlugin;
 
@@ -25,5 +28,6 @@ impl Plugin for ProjectPlugin {
 			.get_or_init::<RuleSet>()
 			.extend_rules(IssueCards::rules())
 			.extend_rules(IssueBoard::rules());
+		app.install(PackageCheck(check_issues));
 	}
 }

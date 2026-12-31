@@ -6,7 +6,15 @@ use crate::prelude::*;
 /// waits on itself`. An issue with any is [`IssueState::Broken`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IssueFault {
-	/// Its document does not read, ie its frontmatter names an unknown field.
+	/// Its document failed to compile, ie its frontmatter names an unknown
+	/// field, so nothing it declares is known.
+	#[error("does not compile: {reason}")]
+	NotCompiled {
+		/// What refused it.
+		reason: SmolStr,
+	},
+	/// What the package record holds of it does not read, ie another version
+	/// of beet wrote it.
 	#[error("does not read: {reason}")]
 	Unread {
 		/// What refused it.
@@ -18,6 +26,13 @@ pub enum IssueFault {
 	/// Its assignee's document is no actor's.
 	#[error("`assignee` names {assignee}, which is no actor")]
 	NoActor {
+		/// The document named.
+		assignee: FwdPath,
+	},
+	/// Its assignee's document failed to compile, so whether it is an actor's
+	/// is not known.
+	#[error("`assignee` names {assignee}, which does not compile")]
+	AssigneeNotCompiled {
 		/// The document named.
 		assignee: FwdPath,
 	},
@@ -35,6 +50,12 @@ pub enum IssueFault {
 	NoParent {
 		/// The folder.
 		folder: FwdPath,
+	},
+	/// The page of its folder is no issue, so it has no parent.
+	#[error("has no parent, {index} declaring no `[Issue]`")]
+	ParentNoIssue {
+		/// The folder's page.
+		index: FwdPath,
 	},
 	/// A path climbs out of the package.
 	#[error("`{field}` names `{reference}`, which climbs out of the project")]
@@ -113,6 +134,17 @@ pub enum IssueFault {
 		/// Those between, in order.
 		through: Vec<FwdPath>,
 	},
+}
+
+impl IssueFault {
+	/// Whether it only repeats that a document failed to compile, which the
+	/// package's own warnings say already.
+	pub fn is_compile_failure(&self) -> bool {
+		matches!(
+			self,
+			Self::NotCompiled { .. } | Self::AssigneeNotCompiled { .. }
+		)
+	}
 }
 
 /// The paths as a phrase, ie `one.md and two.md`.

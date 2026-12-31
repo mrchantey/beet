@@ -15,8 +15,9 @@ harness = false
 
 [dependencies]
 beet_core = { workspace = true, features = ["std", "serde"] }
-# an issue is frontmatter
+# the check a package is given, and the page a board is on
 beet_router = { workspace = true, features = ["scene"] }
+# an issue is frontmatter
 beet_scene = { workspace = true, features = ["std"] }
 # an issue drawn as a card
 beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "scene"] }
@@ -27,8 +28,9 @@ thiserror = { workspace = true }
 [dev-dependencies]
 beet_core = { workspace = true, features = ["testing"] }
 beet_net = { workspace = true, features = ["std"] }
-beet_router = { workspace = true, features = ["scene", "compile", "markdown", "tui"] }
 # a card painted in a terminal, and clicked there
 beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "scene", "chrome", "tui"] }
+# a package checked as `beet check` does, and its board served and painted
+beet_router = { workspace = true, features = ["scene", "compile", "markdown", "tui"] }
 # an issue read, and compiled, as a document writes it
 beet_scene = { workspace = true, features = ["std", "compile", "bsx", "markdown", "toml"] }
