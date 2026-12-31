@@ -235,32 +235,21 @@ fn parse_node(
 	let spanned = |cursor: &Cursor, text: &str| {
 		Spanned::new(text.to_string(), cursor.span(start))
 	};
-	if cursor.eat("<!--") {
-		let content = cursor.take_until("-->");
-		cursor.eat("-->");
+	// HTML reads one never closed to the end, as it reads a tag
+	let closes = config.pairs_tags();
+	if let Some(content) = cursor.take_enclosed("<!--", "-->", closes)? {
 		return Ok(Some(BsxNode::Comment(spanned(cursor, content))));
 	}
-	if cursor.eat("<![CDATA[") {
-		let content = cursor.take_until("]]>");
-		if !cursor.eat("]]>") {
-			bevybail!("unterminated `<![CDATA[..]]>` section");
-		}
+	if let Some(content) = cursor.take_enclosed("<![CDATA[", "]]>", true)? {
 		return Ok(Some(BsxNode::CData(spanned(cursor, content))));
 	}
-	if cursor.eat("<?") {
-		let content = cursor.take_until("?>");
-		if !cursor.eat("?>") {
-			bevybail!("unterminated `<?..?>` processing instruction");
-		}
+	if let Some(content) = cursor.take_enclosed("<?", "?>", true)? {
 		return Ok(Some(BsxNode::ProcessingInstruction(spanned(
 			cursor, content,
 		))));
 	}
-	if cursor.starts_with("<!") {
-		cursor.eat("<!");
+	if let Some(raw) = cursor.take_enclosed("<!", ">", closes)? {
 		// drop the leading `DOCTYPE` keyword, keep the value.
-		let raw = cursor.take_until(">");
-		cursor.eat(">");
 		let value = raw
 			.trim()
 			.strip_prefix("DOCTYPE")
@@ -961,6 +950,11 @@ mod test {
 		// a void element holds nothing, so nothing closes it
 		refused("<div>\n<input></input>\n</div>").0.xpect_eq(2);
 		refused("<a>\n</a\n<b/>").0.xpect_eq(2);
+		// REGRESSION: a comment left open took the rest of the document
+		let (line, message) = refused("<a>\n<!-- note\n<b/>\n</a>");
+		line.xpect_eq(2);
+		message.xpect_contains("`<!--` is never closed: write its `-->`");
+		refused("<a/>\n<!DOCTYPE html\n").0.xpect_eq(2);
 		// what pairs still reads, a literal closed by its type's name
 		BsxNode::parse_document(
 			"<p>a<br>b</p><LogLike::Message(\"hi\")>c</LogLike>",
@@ -982,6 +976,7 @@ mod test {
 		count("<p>one").xpect_eq(1);
 		count("<div><p>one</div>").xpect_eq(1);
 		count("<div>one</dvi><p>two").xpect_eq(2);
+		count("<p>one</p><!-- two <p>").xpect_eq(2);
 	}
 
 	/// HTML decodes an attribute's references, so a renderer escaping it on

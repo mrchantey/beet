@@ -156,16 +156,11 @@ fn parse_fragment_token<'a>(
 	cursor: &mut Cursor<'a>,
 	config: &BsxFragmentConfig,
 ) -> Result<Option<BsxFragmentToken<'a>>> {
-	if cursor.starts_with("<!--") {
-		cursor.eat("<!--");
-		let content = cursor.take_until("-->");
-		cursor.eat("-->");
+	let closes = config.markup.pairs_tags();
+	if let Some(content) = cursor.take_enclosed("<!--", "-->", closes)? {
 		return Ok(Some(BsxFragmentToken::Comment(content)));
 	}
-	if cursor.starts_with("<!") {
-		cursor.eat("<!");
-		let raw = cursor.take_until(">");
-		cursor.eat(">");
+	if let Some(raw) = cursor.take_enclosed("<!", ">", closes)? {
 		let value = raw
 			.trim()
 			.strip_prefix("DOCTYPE")

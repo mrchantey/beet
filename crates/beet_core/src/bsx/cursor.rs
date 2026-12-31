@@ -140,6 +140,33 @@ impl<'a> Cursor<'a> {
 		}
 		&self.source[start..self.offset]
 	}
+
+	/// Consume `open`, all up to the `close` after it and that `close`,
+	/// returning what they enclose, `None` where the remainder does not start
+	/// with `open`. Without a `close` that is the rest of the input, refused
+	/// where `closes` is.
+	///
+	/// ## Errors
+	/// Errors at `open` where it is never closed and `closes` says it must be.
+	pub fn take_enclosed(
+		&mut self,
+		open: &str,
+		close: &str,
+		closes: bool,
+	) -> Result<Option<&'a str>> {
+		let start = self.offset;
+		if !self.eat(open) {
+			return Ok(None);
+		}
+		let content = self.take_until(close);
+		if !self.eat(close) && closes {
+			return Err(SourceError::located(
+				bevyhow!("`{open}` is never closed: write its `{close}`"),
+				start,
+			));
+		}
+		Ok(Some(content))
+	}
 }
 
 #[cfg(test)]

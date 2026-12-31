@@ -409,18 +409,30 @@ mod test {
 			.xpect_starts_with("a.mdx:5:1: `</dvi>` closes no open tag");
 		mdx("some prose</b> here\n")
 			.xpect_starts_with("a.mdx:1:11: `</b>` closes no open tag");
+		// a comment left open, on a line of its own and in prose
+		mdx("# Hi\n\n<!-- note\n\nprose\n")
+			.xpect_starts_with("a.mdx:3:1: `<!--` is never closed");
+		mdx("some <!-- note\n\nprose --> here\n")
+			.xpect_starts_with("a.mdx:1:6: `<!--` is never closed");
 		// the paragraph's end is not the tag's
 		mdx("<div>\n\nprose</div>\n")
 			.xpect_starts_with("a.mdx:3:6: `</div>` is within a `<p>`");
 		for source in [
 			"<div>\n\n*prose*\n\n- <b>a</b>\n\n</div>\n",
 			"some <b>bold *and*</b> prose<br>\n",
+			"<!-- a note\n\nof two -->\n\nsome <!-- short --> `<!--` \\<!-- prose\n",
 		] {
 			ScenePlugin::parsers()
 				.body(&MediaBytes::new_str(MediaType::Mdx, source))
 				.unwrap();
 		}
-		for source in ["<div>\n\nprose\n", "a <b>bold\n", "prose</b>\n"] {
+		for source in [
+			"<div>\n\nprose\n",
+			"a <b>bold\n",
+			"prose</b>\n",
+			"prose\n\n<!-- note\n",
+			"some <!-- note\n",
+		] {
 			ScenePlugin::parsers()
 				.body(&MediaBytes::new_markdown(source))
 				.unwrap();

@@ -553,6 +553,7 @@ impl<'a> MdTreeBuilder<'a> {
 					fence.push(&text, &range);
 				} else if self.fragment.markup.is_bsx() && !self.in_code_block()
 				{
+					self.check_comments(&range)?;
 					self.push_text_with_expressions(self.slice(&range))?;
 				} else {
 					self.push_leaf(text_node(source, range));
@@ -1043,6 +1044,33 @@ impl<'a> MdTreeBuilder<'a> {
 	fn pop_table(&mut self) {
 		self.pop();
 		self.pop();
+	}
+
+	/// Check that the prose at `range` opens no comment, which it does where
+	/// the paragraph ends before the comment: markdown reads that as text.
+	///
+	/// ## Errors
+	/// Errors where the comment opens, one escaped (`\<!--`) being text.
+	fn check_comments(&self, range: &Range<usize>) -> Result {
+		let opened =
+			self.slice(range)
+				.match_indices('<')
+				.find_map(|(offset, _)| {
+					let start = range.start + offset;
+					(self.text[start..].starts_with("<!--")
+						&& !self.text[..start].ends_with('\\'))
+					.then_some(start)
+				});
+		match opened {
+			Some(start) => Err(SourceError::located(
+				bevyhow!(
+					"`<!--` is never closed in its paragraph: write its `-->`, \
+					 or begin the comment on a line of its own"
+				),
+				start,
+			)),
+			None => Ok(()),
+		}
 	}
 
 	/// Refuse a tag markup left open here, where its dialect

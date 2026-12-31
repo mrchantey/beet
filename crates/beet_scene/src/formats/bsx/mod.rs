@@ -29,6 +29,7 @@
 //! is closed by its own name, and one that is not refuses the document at the
 //! line to mend ([`OpenTag`]), where HTML lets a `</p>` be left out: a tag here
 //! may be a route or a server, which a missing close would move into another.
+//! A `<!--` with no `-->` is refused alike, or it would take all that follows.
 //! An uppercase tag or a spread
 //! nothing is registered under is not an error:
 //! it is held with its value in the entity's [`Unregistered`] and, for
