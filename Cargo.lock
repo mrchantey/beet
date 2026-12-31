@@ -638,9 +638,9 @@ dependencies = [
 
 [[package]]
 name = "ascii-dag"
-version = "0.9.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd898d2dcffeeb51015c511a2849a8637c894b833afc946936d48b1e5c8aa6ec"
+checksum = "c4b39df9b298a34bc644332c381bc3740e2eb95ff755b6c5318bbd86f5a4c536"
 
 [[package]]
 name = "ash"
@@ -1572,6 +1572,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_fork_mermaid-text"
+version = "0.58.0-beet.1"
+dependencies = [
+ "ascii-dag",
+ "chrono",
+ "unicode-width 0.2.2",
+]
+
+[[package]]
 name = "beet_fork_rquickjs-core"
 version = "0.14.0-beet.1"
 dependencies = [
@@ -1832,6 +1841,7 @@ dependencies = [
  "beet_action",
  "beet_core",
  "beet_fork_alacritty_terminal",
+ "beet_fork_mermaid-text",
  "beet_fork_vte",
  "beet_net",
  "beet_scene",
@@ -1851,7 +1861,6 @@ dependencies = [
  "libm",
  "material-colors",
  "mermaid-rs-renderer",
- "mermaid-text",
  "resvg",
  "serde",
  "streaming-iterator",
@@ -9793,17 +9802,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "ttf-parser",
-]
-
-[[package]]
-name = "mermaid-text"
-version = "0.57.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "830067de2eb67eff2201ad257af77099a32de25126dd06b0848f677589e13862"
-dependencies = [
- "ascii-dag",
- "chrono",
- "unicode-width 0.2.2",
 ]
 
 [[package]]

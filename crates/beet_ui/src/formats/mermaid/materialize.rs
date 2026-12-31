@@ -261,6 +261,48 @@ mod test {
 			.xpect_snapshot();
 	}
 
+	/// Nodes tied for a place are ordered by the source, never by a hash map
+	/// seeded afresh for each picture.
+	#[beet_core::test]
+	fn draws_one_picture_every_time() {
+		let mut app = App::new();
+		app.add_plugins(StylePlugin);
+		let pictures = [
+			"stateDiagram-v2
+direction LR
+state Composite {
+    S1 --> S2
+}
+X --> Composite
+Composite --> Y",
+			"flowchart RL
+N0(N0)
+subgraph S
+N4
+end
+N0 --> N4
+N4 --> N5
+N2 --> N6
+N5 --> N0
+N1 --> N4",
+		]
+		.map(|source| {
+			(0..40)
+				.map(|_| {
+					let root = app.world_mut().spawn_empty().id();
+					parse_md(
+						app.world_mut(),
+						root,
+						&format!("```mermaid form=text\n{source}\n```"),
+					);
+					html(&mut app, root)
+				})
+				.collect::<HashSet<_>>()
+				.len()
+		});
+		pictures.xpect_eq([1, 1]);
+	}
+
 	#[beet_core::test]
 	fn renders_text_in_cells() {
 		let mut world = CharcellPlugin::world();
