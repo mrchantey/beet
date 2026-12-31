@@ -646,9 +646,11 @@ mod test {
 		] {
 			// the task list's own bindings: a field in an input's value and
 			// in text
-			let page = || rsx! {
-				<TextField field={FieldRef::new("title")}/>
-				<p>{(Value::default(), FieldRef::new("title"))}</p>
+			let page = || {
+				rsx! {
+					<TextField field={FieldRef::new("title")}/>
+					<p>{(Value::default(), FieldRef::new("title"))}</p>
+				}
 			};
 			// the live DOM renderer, which sets attributes through the dom api
 			let mut app = dom_app();

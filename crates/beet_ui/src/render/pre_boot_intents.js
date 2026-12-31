@@ -17,7 +17,7 @@ const isClaimed = ({ key, code, target }, held) => {
 	if (isBare && isTyped) return false;
 	const control = /^[a-z]$/i.test(key)
 		? `Key${key.toUpperCase()}`
-		: code.replace(/^NumpadEnter$/, "Enter");
+		: (code || key).replace(/^NumpadEnter$/, "Enter");
 	const keys = [...held, control].join("+");
 	return !!document.querySelector(
 		`[${KEY_INTENTS}~=${JSON.stringify(keys)}]`,

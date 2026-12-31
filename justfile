@@ -840,7 +840,7 @@ test-browser *args:
 		step just _test-island-browser {{ args }}
 	fi
 	step just test-counter-browser {{ args }}
-	step just test-view-browser {{ args }}
+	step just test-dom-browser {{ args }}
 	step just test-shell-browser {{ args }}
 	step just test-shell-remote
 	step just test-thread-browser {{ args }}
@@ -988,10 +988,10 @@ test-counter-browser *args:
 	just build-wasm-counter
 	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
 
-# What a page paints of a view and hears in it, under a browser's own layout and
+# What a page paints, adopts, follows and hears, under a browser's own layout and
 # events. Needs the test-browser PATH deps.
-test-view-browser *args:
-	just test-wasm-browser beet_ui $(just _core-features beet_ui "cloudflare|sqlite|rust") {{ args }} -- --include '*dom_view*'
+test-dom-browser *args:
+	just test-wasm-browser beet_ui $(just _core-features beet_ui "cloudflare|sqlite|rust") {{ args }}
 
 # A shell of this machine worked from two browsers, and an account's: build the
 # fixture's runtime, then each case.
