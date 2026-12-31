@@ -1,7 +1,6 @@
 //! [`Issue`]: a piece of work somebody can take, declared by its document's
 //! frontmatter, and [`IssueOutcome`], how one ended.
 use crate::prelude::*;
-use beet_scene::prelude::*;
 
 /// A piece of work somebody can take, declared by the `[Issue]` table of its
 /// document's frontmatter:
@@ -31,11 +30,14 @@ use beet_scene::prelude::*;
 )]
 // naming a document is no reason to load it with this one
 #[reflect(Component, Default, LexiconDef, Frontmatter, LazyReferences)]
+// a record another version wrote says what this one cannot read, never drops it
+#[serde(deny_unknown_fields)]
 pub struct Issue {
 	/// The actor holding it, by its document, at most one at a time.
 	pub assignee: Option<DocPath>,
 	/// The issues to be completed before it can go on. One beneath an issue
 	/// that waits waits with it.
+	#[serde(default)]
 	pub waits: Vec<DocPath>,
 	/// How it ended, `None` while it is open.
 	pub outcome: Option<IssueOutcome>,

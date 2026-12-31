@@ -6,6 +6,7 @@ beet_core::test_main!();
 mod board_view;
 mod issue;
 mod issue_fault;
+mod issue_reader;
 mod issue_tree;
 mod project_plugin;
 
@@ -14,6 +15,7 @@ pub mod prelude {
 	pub use crate::board_view::*;
 	pub use crate::issue::*;
 	pub use crate::issue_fault::*;
+	pub use crate::issue_reader::*;
 	pub use crate::issue_tree::*;
 	pub use crate::project_plugin::*;
 	pub(crate) use beet_core::prelude::*;
