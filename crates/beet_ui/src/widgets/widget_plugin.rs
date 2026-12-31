@@ -47,6 +47,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// where the runtime keeps what its user saves, told as they do
 	#[cfg(feature = "scene")]
 	app.add_observer(super::SavePlaceTold::tell);
+	#[cfg(feature = "scene")]
+	app.add_observer(super::save_place_told::SaveFailureTold::tell);
 	// what the user set of a component, bound by `$user:` and reached by a script
 	#[cfg(feature = "scene")]
 	app.add_observer(super::UserPlace::answer).add_systems(

@@ -615,6 +615,34 @@ impl Records {
 		}
 	}
 
+	/// Whether `other` writes the record `id` to the very place these do, the
+	/// package's tables for one of its own, so a write of it through either is
+	/// one of the same record. One kept in memory is its entity's alone, while
+	/// one with nowhere to live is refused by either alike.
+	pub fn same_place(&self, id: &RecordId, other: &Self) -> bool {
+		match (self.kept_in(id), other.kept_in(id)) {
+			(Some(a), Some(b)) => a.same(b),
+			(None, None) => !self.in_memory(id) && !other.in_memory(id),
+			_ => false,
+		}
+	}
+
+	/// The store a write of `id` lands in, `None` where it has none.
+	fn kept_in(&self, id: &RecordId) -> Option<&TableStore> {
+		let kept = match self.requested(id) {
+			Some((_, requested)) => match requested.from {
+				CollectionSource::Home => return self.home.as_ref(),
+				CollectionSource::Public => self.public.as_ref()?,
+			},
+			None if self.owner(id).ok()? == Owner::Package => &self.package,
+			None => return self.user_writes(),
+		};
+		match kept {
+			LayerStore::Store(store) => Some(store),
+			_ => None,
+		}
+	}
+
 	/// The store a write of the user's lands in: the session where one
 	/// scopes these records, else the user's space.
 	fn user_writes(&self) -> Option<&TableStore> {
@@ -1079,8 +1107,8 @@ impl Records {
 			.await
 	}
 
-	/// Write `next` as the record `id` for whoever last read it as `read`,
-	/// `None` where it was absent: a sync or another tab may have changed it
+	/// Write `next` as the record `id` for whoever last read it as `read`
+	/// ([`RecordRead`]): a sync or another tab may have changed it
 	/// since, so what is written of a record of the user's is what they
 	/// changed, laid over what is there now, a declared collection's by its
 	/// fields ([`RecordOp::merge`]) and any other field by field
@@ -1090,21 +1118,37 @@ impl Records {
 	/// whole.
 	///
 	/// ## Errors
-	/// Errors as [`put`](Self::put) and [`remove`](Self::remove) do.
+	/// Errors as [`put`](Self::put) and [`remove`](Self::remove) do, and with
+	/// [`RemovedMeanwhile`] where a package's record was held when it was read
+	/// and is no longer, so an edit brings back for nobody what another person
+	/// removed.
 	pub async fn change_from(
 		&self,
 		id: &RecordId,
-		read: Option<&Value>,
+		read: impl Into<RecordRead>,
 		next: Option<Value>,
 	) -> Result {
+		let RecordRead {
+			value: read,
+			is_held,
+		} = read.into();
+		let read = read.as_ref();
 		if let (Layer::Package, Some(decl), Some(_)) =
 			(self.layer(id)?, self.decl(id), read)
-			// one shown by its defaults alone is created by its first write
-			&& self.stored(id).await?.is_some()
 		{
-			return self
-				.change(id, RecordOp::diff(decl, read, next.as_ref())?)
-				.await;
+			match (self.stored(id).await?.is_some(), is_held) {
+				(true, _) => {
+					return self
+						.change(id, RecordOp::diff(decl, read, next.as_ref())?)
+						.await;
+				}
+				(false, true) if next.is_some() => {
+					return Err(RemovedMeanwhile(id.clone()).into());
+				}
+				// one shown by its defaults alone is created by its first
+				// write
+				(false, _) => {}
+			}
 		}
 		ConflictRetry::default()
 			.run(|| async {
@@ -5135,7 +5179,14 @@ mod test {
 			records.change_from(&id, Some(&read), next.xsome()).await
 		};
 		// one shown by its defaults alone is created
-		change(read.clone()).await.unwrap();
+		records
+			.change_from(
+				&id,
+				RecordRead::unheld(read.clone()),
+				read.clone().xsome(),
+			)
+			.await
+			.unwrap();
 		// one page ticks it, another renames it, each since it read it
 		change(value!({ "title": "plant", "done": true }))
 			.await
@@ -5146,6 +5197,14 @@ mod test {
 		records.stored(&id).await.unwrap().xpect_eq(Some(
 			value!({ "title": "plant the beans", "done": true }),
 		));
+		// removed by one, it is brought back by no other's edit
+		records.remove(&id).await.unwrap();
+		change(value!({ "title": "plant the peas", "done": false }))
+			.await
+			.unwrap_err()
+			.downcast_ref::<RemovedMeanwhile>()
+			.xpect_some();
+		records.stored(&id).await.unwrap().xpect_none();
 	}
 
 	/// A sync landing as a home's record is changed is changed too.

@@ -1356,6 +1356,89 @@ mod test {
 		]);
 	}
 
+	/// A row another person removed is brought back by no edit of a page still
+	/// showing it: the edit stays there, marked unsaved, and is told, as a
+	/// create under a key already held is. Once it is back, an edit lands.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn tells_what_was_not_saved() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.todo" owner="package" key="tid"
+		read="anyone" create="anyone" set="anyone" delete="anyone">
+		<StringField name="title"/>
+	</Collection>
+	<InMemoryTableStore {PackageTableStore}/>
+	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+</main>"#;
+		let mut world = boot(&[("main.bsx", entry)], &Device::default()).await;
+		let failed = Store::<Vec<String>>::default();
+		world.add_observer({
+			let failed = failed.clone();
+			move |ev: On<UserSaveFailed>| failed.push(ev.error.to_string())
+		});
+		let list = list(&mut world);
+		let create = |world: &mut World| {
+			world.entity_mut(list).trigger(|entity| CreateRecord {
+				entity,
+				collection: Nsid::parse(TODO).unwrap(),
+				value: value!({ "title": "plant" }),
+				key: Some(Rkey::parse(PLANT).unwrap()),
+			});
+		};
+		create(&mut world);
+		settle(&mut world).await;
+		failed.get().xpect_empty();
+		create(&mut world);
+		settle(&mut world).await;
+		failed.pop().unwrap().xpect_contains("held already");
+
+		let (row, layered) = world
+			.query_once::<(Entity, &RecordRow, &LayeredRecord)>()
+			.into_iter()
+			.map(|(row, _, layered)| (row, layered.records().clone()))
+			.next()
+			.unwrap();
+		let id = RecordId::named(
+			Nsid::parse(TODO).unwrap(),
+			Rkey::parse(PLANT).unwrap(),
+		);
+		let retitle = |world: &mut World, title: &str| {
+			world
+				.get_mut::<Record>(row)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("title")], title)
+				.unwrap();
+		};
+		// another person removes it, this page still showing it
+		layered.remove(&id).await.unwrap();
+		retitle(&mut world, "plant the beans");
+		settle(&mut world).await;
+		failed.pop().unwrap().xpect_contains("was removed");
+		layered.stored(&id).await.unwrap().xpect_none();
+		world.entity(row).contains::<UnsavedRecord>().xpect_true();
+		world
+			.get::<Record>(row)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!({ "title": "plant the beans" }));
+
+		layered
+			.put(&id, value!({ "title": "plant" }))
+			.await
+			.unwrap();
+		retitle(&mut world, "plant the peas");
+		settle(&mut world).await;
+		failed.get().xpect_empty();
+		layered
+			.stored(&id)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "plant the peas" })));
+		world.entity(row).contains::<UnsavedRecord>().xpect_false();
+		RaisedErrors::take().len().xpect_eq(2);
+	}
+
 	/// Grants are parsed and stored on the package record, an ungranted verb
 	/// read back as `nobody`.
 	#[beet_core::test(timeout_ms = 30_000)]

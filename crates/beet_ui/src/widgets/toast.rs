@@ -67,6 +67,26 @@ impl Toast {
 			children![Value::str(message.into())],
 		));
 	}
+
+	/// Pop a toast under `surface` as [`show`](Self::show) does, saying
+	/// something went wrong: it lingers long enough to read
+	/// ([`ACTION_DURATION`](Self::ACTION_DURATION)) and is an `alert`, so a
+	/// screen reader says it at once.
+	pub fn alert(
+		commands: &mut Commands,
+		surface: Entity,
+		message: impl Into<String>,
+	) {
+		commands.run_system_cached_with(despawn_toasts, surface);
+		commands.spawn((
+			ChildOf(surface),
+			Toast,
+			toast_style(),
+			DespawnAfter::new(Self::ACTION_DURATION),
+			Attribute::bundle("role", "alert"),
+			children![Value::str(message.into())],
+		));
+	}
 }
 
 /// The toast's overlay style, at the viewport's bottom right.

@@ -44,4 +44,5 @@ pub use scene_layers::SceneLayers;
 pub use scene_target::*;
 pub(crate) use space_verbs::SpaceVerbs;
 pub use user_fields::*;
+pub use user_saved::UserSaveFailed;
 pub use user_saved::UserSaved;
