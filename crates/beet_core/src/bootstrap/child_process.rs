@@ -175,7 +175,16 @@ impl ChildHandle {
 	/// Let the child outlive this handle, ie a desktop opener (`xdg-open`)
 	/// that hands a url to the browser and must not die with the process
 	/// that asked. The child is still reaped when it exits.
-	pub fn detach(mut self) { self.detached = true; }
+	pub fn detach(mut self) {
+		// ended before it is dropped, which closes the pipe it waits on: a
+		// guard still running takes that for this process's end, and ends the
+		// group being let go of
+		#[cfg(unix)]
+		if let Some(guard) = &mut self.guard {
+			guard.kill().ok();
+		}
+		self.detached = true;
+	}
 
 	/// Take the child's piped stdin, `None` unless spawned with
 	/// [`spawn_piped`](ChildProcess::spawn_piped) or already taken.
