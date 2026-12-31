@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use alloc::string::String;
+#[cfg(feature = "serde")]
 use alloc::string::ToString;
 use core::fmt;
 
@@ -35,6 +36,7 @@ impl Decimal {
 	/// The digits held after the point.
 	pub(super) const PLACES: u32 = 6;
 	/// The millionths in one.
+	#[cfg(feature = "serde")]
 	const ONE: i128 = 10i128.pow(Self::PLACES);
 
 	/// A count of millionths, ie `2_500_000` for `2.5`.

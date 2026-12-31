@@ -204,6 +204,7 @@ impl Prefab {
 	///
 	/// A `target` gone by then clones nothing: a generator within another's
 	/// clone is despawned with it, in the same flush where both change.
+	#[cfg(feature = "serde")]
 	pub(crate) fn queue_content_under<T>(
 		commands: &mut Commands,
 		prefab: Entity,
