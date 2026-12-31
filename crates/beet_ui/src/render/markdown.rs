@@ -50,7 +50,8 @@ pub struct MarkdownParams {
 /// unless the [`HtmlPassthrough`] names it, by default the embedded ones
 /// (`video`, `iframe`, `svg`, ..): that element and everything inside it is
 /// written whole as raw HTML through an [`HtmlRenderer`], a block of its own
-/// between blocks and inline among words.
+/// between blocks and inline among words. One saying it is decoration, ie an
+/// icon with `aria-hidden="true"`, is skipped as a `hidden` element is.
 ///
 /// A tree read from a richer format reads as a person would write it: an
 /// inline wrapper's edge whitespace sits outside its marker, two adjacent
@@ -132,13 +133,15 @@ impl HtmlPassthrough {
 	}
 }
 
-/// A passthrough element being written as raw HTML.
+/// A passthrough element being written as raw HTML, or walked past.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Passthrough {
 	/// The element, whose leave ends the passthrough.
 	root: Entity,
 	/// Every visit from entering the element until leaving it.
 	html: HtmlRenderer,
+	/// Whether it is decoration, written nowhere.
+	decoration: bool,
 	/// Whether it is a block of its own rather than inline among words.
 	block: bool,
 }
@@ -543,6 +546,7 @@ impl MarkdownRenderer {
 		self.passthrough = Some(Passthrough {
 			root: cx.entity,
 			html,
+			decoration: false,
 			block,
 		});
 	}
@@ -552,6 +556,9 @@ impl MarkdownRenderer {
 		let Some(passthrough) = self.passthrough.take() else {
 			return;
 		};
+		if passthrough.decoration {
+			return;
+		}
 		self.push_str(&passthrough.html.into_string());
 		if passthrough.block {
 			self.state.ensure_newline();
@@ -681,6 +688,18 @@ impl NodeVisitor for MarkdownRenderer {
 			return;
 		}
 		let name = view.tag();
+		if !self.write_hidden
+			&& self.html_passthrough.passes(name)
+			&& view.attribute_string("aria-hidden") == "true"
+		{
+			self.passthrough = Some(Passthrough {
+				root: cx.entity,
+				html: HtmlRenderer::new(),
+				decoration: true,
+				block: false,
+			});
+			return;
+		}
 		let value = view.value;
 		let inline = InlineWrapper::of(name);
 		// whether the block around has written nothing yet
@@ -1382,6 +1401,18 @@ mod test {
 	fn passes_inline_html_through() {
 		render_unescaped("<p>see <svg><text>x &amp; y</text></svg> here</p>")
 			.xpect_eq("see <svg><text>x &amp; y</text></svg> here\n");
+	}
+
+	/// An embedded element that is decoration writes nothing, its link left
+	/// with its words, unless hidden elements are asked for.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn skips_decoration() {
+		const ICON: &str = r#"<p><a href="/docs"><svg aria-hidden="true"><path d="M4 6h16"/></svg>Docs</a></p>"#;
+		render_html_with(ICON, MarkdownRenderer::new())
+			.xpect_eq("[Docs](/docs)\n");
+		render_html_with(ICON, MarkdownRenderer::new().with_hidden())
+			.xpect_contains("<svg aria-hidden=\"true\">");
 	}
 
 	/// A `hidden` element writes nothing, as the web and the terminal show
