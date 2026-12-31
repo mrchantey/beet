@@ -1,7 +1,6 @@
 //! [`PackageCompiler`]: a branch compiled into scenes and one package record,
 //! in the package's space.
 use super::entry_user_store::UserStoreHoist;
-use super::schema_defs::SchemaDefsRead;
 use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
@@ -25,6 +24,11 @@ use bytes::Bytes;
 /// instance's props are checked against its target's [`DocumentSchema`], an instance cycle
 /// is refused, one [`LoadSet`] is computed per document, and every
 /// [`PackageMeta`] runs.
+///
+/// A document that fails, by itself or by crediting an author who is no
+/// [`Actor`], fails alone: the scene of its last good version stands in for it,
+/// else a page saying why ([`StandIn`]), and one the package is refused with
+/// is set aside, so no version kept is ever why a package fails.
 ///
 /// Nothing is rewritten that did not change: a scene is keyed by its
 /// content and carries no time, so an unchanged document keeps its record and
@@ -96,7 +100,7 @@ pub struct PackageCompiler {
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
 	/// Where a shape another package publishes is read.
-	lexicons: PublishedLexicons,
+	pub(super) lexicons: PublishedLexicons,
 	/// Resolve every dependency by address again rather than keep its pin.
 	update: bool,
 	/// The compiling binary's own registration, which a declared runtime's
@@ -138,50 +142,6 @@ struct PackageDocuments {
 	/// The types the package declared, which every document was read against.
 	declared: BTreeMap<DefId, ValueSchema>,
 	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
-}
-
-/// What a branch last compiled, whose versions stand in for the documents
-/// that fail this time.
-struct LastCompiled<'a> {
-	/// The package's space, holding every blob its record names.
-	space: &'a Pds,
-	/// The files its package record lists.
-	files: &'a FileIndex,
-	/// What it warned of, a document that failed then among it.
-	warnings: CompileWarnings,
-}
-
-impl LastCompiled<'_> {
-	/// The document at `path` from the last source of it that compiled, and
-	/// that source, `None` where there is none or it no longer compiles
-	/// against `namespace`, ie one naming a file since removed.
-	async fn compile(
-		&self,
-		parsers: &DocParsers,
-		namespace: &Namespace,
-		path: &FwdPath,
-	) -> Result<Option<(CompiledDocument, BlobRef)>> {
-		// one that failed last time too is listed as it was written then
-		let source = match self.warnings.failed_document(path) {
-			Some((_, standing)) => standing,
-			None => self.files.blob(path),
-		};
-		let Some(source) = source else {
-			return None.xok();
-		};
-		let Some(bytes) = self.space.get_blob(&source.cid).await? else {
-			return None.xok();
-		};
-		CompiledDocument::compile(
-			parsers,
-			namespace,
-			path,
-			&MediaBytes::new(source.mime_type.clone(), bytes),
-		)
-		.ok()
-		.map(|document| (document, source.clone()))
-		.xok()
-	}
 }
 
 impl PackageCompiler {
@@ -1079,183 +1039,70 @@ impl PackageCompiler {
 				})?;
 			}
 
-			// every document into a scene, then what needs them all
+			// every document into a scene, then what needs them all, each that
+			// failed stood in for by what the package takes
+			let previous_warnings =
+				match previous_package.try_get::<CompileWarnings>() {
+					Ok(warnings) => Some(warnings.unwrap_or_default()),
+					Err(err) => {
+						warn!(
+							"what `{entry}` last failed to compile does not read, \
+						 so no last version of a document stands in: {err}"
+						);
+						None
+					}
+				};
+			let derivation = PackageDerivation {
+				compiler: self,
+				last: LastCompiled {
+					parsers,
+					namespace: &namespace,
+					space: &space,
+					files: previous_package.files(),
+					warnings: previous_warnings,
+				},
+				source: &source,
+				entry: &entry_path,
+				declarations: &declarations,
+				dependencies: &resolved,
+				previous_defs: previous_package
+					.try_get::<SchemaDefs>()?
+					.unwrap_or_default(),
+				patches: BranchPatches::read(&space, &self.branch).await?,
+			};
 			let documents = self
 				.compile_documents(
-					parsers,
-					&entry_path,
 					&package_entry,
-					&namespace,
 					&source,
-					&LastCompiled {
-						space: &space,
-						files: previous_package.files(),
-						warnings: previous_package
-							.try_get::<CompileWarnings>()?
-							.unwrap_or_default(),
-					},
-					&mut warnings,
+					&entry_path,
+					&derivation.last,
 				)
 				.await?;
-			// a file named before it is derived is a warning, as a stale one is
-			let missing = MissingDerivedFiles(
-				documents
-					.iter()
-					.filter(|document| !document.missing.is_empty())
-					.map(|document| {
-						(document.path.clone(), document.missing.clone())
-					})
-					.collect(),
-			);
+			let DerivedPackage {
+				documents,
+				failed,
+				missing,
+				patched,
+				mut load_sets,
+				package_meta,
+				declarations: derived_declarations,
+				warnings: derived_warnings,
+			} = derivation.settle(documents).await?;
+			for warning in &failed {
+				error!("{warning}");
+			}
 			for message in missing.messages() {
 				warn!("{message}");
 			}
-			let document_paths = documents
-				.iter()
-				.map(|document| document.path.clone())
-				.collect::<Vec<_>>();
-			let mut scenes = SceneSet {
-				records: default(),
-				files: source.files.clone(),
-				dependency_sets: default(),
-				dependencies: default(),
-				schema_defs: default(),
-			};
-			for document in &documents {
-				scenes
-					.records
-					.insert(document.path.clone(), document.record.clone());
-			}
-			self.dependency_scenes(
-				&documents,
-				&namespace,
-				&resolved,
-				&mut scenes,
-			)
-			.await?;
-			// every shape named by its def id, read again once patches change
-			// what a document names
-			let previous_defs = previous_package
-				.try_get::<SchemaDefs>()?
-				.unwrap_or_default();
-			let read_defs = async |scenes: &SceneSet| {
-				SchemaDefsRead {
-					parsers,
-					documents: &documents,
-					scenes,
-					entry: &entry_path,
-					declarations: &declarations,
-					dependencies: &resolved,
-					lexicons: &self.lexicons,
-					previous: &previous_defs,
-				}
-				.read()
-				.await
-			};
-			scenes.schema_defs = read_defs(&scenes).await?;
-			scenes.check_props(&types.read(), &documents)?;
-			scenes.check_cycles()?;
-			// the branch's patches laid over the scenes its sources compile
-			// to, everything the record derives below derived from them
-			let patched = {
-				let patches = BranchPatches::read(&space, &self.branch).await?;
-				let mut compiled = BTreeMap::new();
-				for document in documents
-					.iter()
-					.filter(|document| !patches.of(&document.path).is_empty())
-				{
-					compiled.insert(
-						document.path.clone(),
-						(document.record.clone(), document.body()?),
-					);
-				}
-				// every other document, where a patch enters an instance
-				let mut bodies = BTreeMap::new();
-				if patches.enters_instances() {
-					for document in documents.iter().filter(|document| {
-						!compiled.contains_key(&document.path)
-					}) {
-						bodies.insert(document.path.clone(), document.body()?);
-					}
-				}
-				PatchedScenes::resolve(
-					parsers, &space, &patches, &compiled, &bodies,
-				)?
-			};
-			if !patched.is_empty() {
-				let paths = patched.records.keys().cloned().collect::<Vec<_>>();
-				patched.apply_to(&mut scenes);
-				scenes.schema_defs = read_defs(&scenes).await?;
-				let mut read = BTreeMap::new();
-				for path in scenes.patched_readers(&paths) {
-					let body = match patched.bodies.get(&path) {
-						Some(body) => body.clone(),
-						None => documents
-							.iter()
-							.find(|document| document.path == path)
-							.map(|document| document.body())
-							.transpose()?
-							.unwrap_or_default(),
-					};
-					read.insert(path, body);
-				}
-				let mut raised = patched.warnings.clone();
-				raised
-					.extend(scenes.patch_diagnostics(parsers, &paths, &read)?);
-				PatchedScenes::log(&raised);
-				warnings.extend(raised);
-			} else {
-				PatchedScenes::log(&patched.warnings);
-				warnings.extend(patched.warnings.clone());
-			}
-			let mut load_sets = scenes.load_sets(&document_paths)?;
-			let sources = documents
-				.iter()
-				.filter(|document| patched.records.contains_key(&document.path))
-				.map(|document| {
-					(document.path.clone(), document.record.clone())
-				})
-				.collect();
-			let (package_meta, refused) =
-				scenes.package_meta(&types, &document_paths, sources)?;
-			PatchedScenes::log(&refused);
-			warnings.extend(refused);
+			PatchedScenes::log(&derived_warnings);
+			warnings.extend(failed);
+			warnings.extend(derived_warnings);
+			declarations = derived_declarations;
 			let entry_record = documents
 				.iter()
 				.find(|document| document.path == entry_path)
 				.map(|document| document.record.clone())
 				.expect("the entry is a document");
-			Self::gather_typed_tables(&scenes, &entry_path, &mut declarations)?;
-			if !scenes.schema_defs.0.is_empty() {
-				declarations.insert(&scenes.schema_defs)?;
-			}
-			let collections = Self::fill_collection_fields(
-				&scenes,
-				&entry_path,
-				&mut declarations,
-			)?;
-			// each seed's bytes, read once for the check
-			let mut seeds = BTreeMap::new();
-			for decl in &collections.0 {
-				let Some(seed) = &decl.seed else {
-					continue;
-				};
-				let path = seed.resolve(&entry_path)?;
-				if let Some(blob) = source.files.blob(&path) {
-					let bytes = source.read_file(&path, blob).await?;
-					seeds.insert(path, bytes);
-				}
-			}
-			let leftover = Self::check_collections(
-				&documents,
-				&collections,
-				&scenes,
-				&entry_path,
-				&seeds,
-			)
-			.await?;
-			PatchedScenes::log(&leftover);
-			warnings.extend(leftover);
 
 			// the writes, each only where its content moved, and none where the
 			// server would refuse one part way through
@@ -1789,7 +1636,7 @@ impl PackageCompiler {
 	/// naming another of the dependency's documents under a name no file of
 	/// this package can take (`.<prefix>/<path>`), one of the dependency's
 	/// own dependencies being any value, which its own compile checked.
-	async fn dependency_scenes(
+	pub(super) async fn dependency_scenes(
 		&self,
 		documents: &[Arc<CompiledDocument>],
 		namespace: &Namespace,
@@ -1946,20 +1793,20 @@ impl PackageCompiler {
 			.xok()
 	}
 
-	/// Compile every document of `source`, the package entered at `entry`,
-	/// against `parsers`, which read the types it declares, reusing each this
-	/// compiler compiled before from the same source whose references
-	/// `namespace` answers alike, and keeping only those compiled this time.
+	/// Compile every document of `source`, the package of `package_entry`,
+	/// reusing each this compiler compiled before from the same source whose
+	/// references resolve alike, and keeping only those compiled this time.
+	/// One that fails is stood in for by what `last` holds of it.
 	async fn compile_documents(
 		&self,
-		parsers: &DocParsers,
-		entry_path: &FwdPath,
 		package_entry: &PackageEntry,
-		namespace: &Namespace,
 		source: &PackageSource,
+		entry_path: &FwdPath,
 		last: &LastCompiled<'_>,
-		warnings: &mut Vec<CompileWarning>,
-	) -> Result<Vec<Arc<CompiledDocument>>> {
+	) -> Result<DocumentSet> {
+		let LastCompiled {
+			parsers, namespace, ..
+		} = last;
 		let declared = parsers.def_ids().declared();
 		let previous = self
 			.compiled
@@ -1969,7 +1816,7 @@ impl PackageCompiler {
 			.get(package_entry)
 			.filter(|held| held.declared == *declared)
 			.cloned();
-		let mut documents = Vec::new();
+		let mut documents = DocumentSet::default();
 		let mut kept = HashMap::default();
 		for (path, blob) in source.files.blobs() {
 			if !parsers.reads(&blob.mime_type) || source.runtimes.contains(path)
@@ -1983,7 +1830,7 @@ impl PackageCompiler {
 				.filter(|document| document.stands_in(namespace))
 			{
 				kept.insert(id, document.clone());
-				documents.push(document.clone());
+				documents.insert(document.clone());
 				continue;
 			}
 			let bytes = MediaBytes::new(
@@ -1994,7 +1841,7 @@ impl PackageCompiler {
 				Ok(document) => {
 					let document = Arc::new(document);
 					kept.insert(id, document.clone());
-					documents.push(document);
+					documents.insert(document);
 				}
 				// the entry declares the package, so nothing serves without it
 				Err(err) if path == entry_path => return Err(err),
@@ -2006,27 +1853,7 @@ impl PackageCompiler {
 				// a failed document is never cached, so the next compile
 				// raises it again until it is fixed
 				Err(err) => {
-					let (document, standing) =
-						match last.compile(parsers, namespace, path).await? {
-							Some((document, blob)) => (document, Some(blob)),
-							None => (
-								CompiledDocument::compile(
-									parsers,
-									namespace,
-									path,
-									&Self::failed_page(path, &err),
-								)?,
-								None,
-							),
-						};
-					let warning = CompileWarning::FailedDocument {
-						document: path.clone(),
-						reason: err.to_string().into(),
-						standing,
-					};
-					error!("{warning}");
-					documents.push(Arc::new(document));
-					warnings.push(warning);
+					documents.fail(last, path, err.to_string().into()).await?;
 				}
 			}
 		}
@@ -2038,17 +1865,6 @@ impl PackageCompiler {
 			}),
 		);
 		documents.xok()
-	}
-
-	/// The page standing in for the document at `path`, which failed to
-	/// compile with `err` and has no version that did: the refusal where its
-	/// content would be, so a reader of the page sees why. It declares no
-	/// metadata, since what the document says of itself is not known.
-	fn failed_page(path: &FwdPath, err: &BevyError) -> MediaBytes {
-		MediaBytes::new_string(
-			MediaType::Markdown,
-			format!("# `{path}` does not compile\n\n~~~~text\n{err}\n~~~~\n"),
-		)
 	}
 
 	/// The digest of every type the package's own documents hold, as this
@@ -2197,7 +2013,7 @@ pub(super) struct DependencyPackage {
 	pin: ResolvedDependency,
 	loader: PackageLoader,
 	pub(super) package: LoadedPackage,
-	names: ExportedNames,
+	pub(super) names: ExportedNames,
 	/// Its own compile, for a path dependency.
 	report: Option<CompileReport>,
 }
@@ -4677,17 +4493,14 @@ pub(super) mod test {
 		let failed = |warnings: &CompileWarnings, path: &str| {
 			warnings
 				.failed_document(&FwdPath::new(path).unwrap())
-				.map(|(_, standing)| standing.cloned())
+				.map(|(_, stand_in)| stand_in.clone())
 		};
 		// broken twice, each a compiler of its own
 		for text in ["+++\ntitle = [\n+++", "+++\ncreated = \"someday\"\n+++"] {
 			let (warnings, scene) = compile_text(text).await;
 			failed(&warnings, "note.md")
 				.unwrap()
-				.xpect_eq(Some(BlobRef::of(
-					GOOD.as_bytes(),
-					MediaType::Markdown,
-				)));
+				.xpect_eq(StandIn::LastGood);
 			scene.xpect_eq(good_scene.clone());
 			warnings
 				.0
@@ -4697,7 +4510,9 @@ pub(super) mod test {
 				.join("\n")
 				.xpect_contains("`note.md` does not compile, its last")
 				.xpect_contains("`new.md` does not compile, its page");
-			failed(&warnings, "new.md").unwrap().xpect_none();
+			failed(&warnings, "new.md")
+				.unwrap()
+				.xpect_eq(StandIn::Refusal);
 		}
 		good_scene.get::<DocMeta>().unwrap().draft.xpect_true();
 		scene(&source, &good, "new.md")

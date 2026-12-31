@@ -15,8 +15,9 @@ use core::any::TypeId;
 pub(super) struct CompiledDocument {
 	/// The document's path in its package.
 	pub path: FwdPath,
-	/// Where its entities were written, for an error's position.
-	pub positions: DocumentPositions,
+	/// Where its entities were written, for an error's position, `None` for
+	/// one read from the scene it compiled to, which keeps no source.
+	pub positions: Option<DocumentPositions>,
 	/// The scene body's blob, postcard bytes of the resolved body: the one
 	/// form of the document kept, a later read of its scene decoding it.
 	pub blob: Bytes,
@@ -100,7 +101,8 @@ impl CompiledDocument {
 	/// has none.
 	pub fn position(&self, key: &EntityKey) -> String {
 		self.positions
-			.position(key)
+			.as_ref()
+			.and_then(|positions| positions.position(key))
 			.map(|position| position.to_string())
 			.unwrap_or_else(|| format!("{} at `{key}`", self.path))
 	}
@@ -355,9 +357,8 @@ impl CompiledDocument {
 				None => bevyhow!("{path} at `{key}`: {err}"),
 			};
 
-		// resolve every reference, recording each edge and every instance
+		// resolve every reference, recording each edge
 		let mut imports = Imports::default();
-		let mut instances = Vec::new();
 		let mut references = Vec::new();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
 		let in_templates = SceneMetaHoist::in_templates(&body);
@@ -368,11 +369,9 @@ impl CompiledDocument {
 				&keys,
 				namespace,
 				path,
-				key,
 				entity,
 				in_templates.contains(key),
 				&mut imports,
-				&mut instances,
 				&mut references,
 			)
 			.map_err(|err| located(key, err))?;
@@ -383,43 +382,11 @@ impl CompiledDocument {
 		let mut record = SceneMetaHoist::new(&types, def_ids)
 			.meta(&body, path)
 			.map_err(|err| Self::placed(&positions, path, err))?;
-		let kept = references
-			.iter()
-			.map(|(_, resolved)| resolved)
-			.filter(|resolved| namespace.is_kept(resolved))
-			.cloned()
-			.collect();
-		let missing = imports
-			.0
-			.keys()
-			.filter(|path| !namespace.exists(path))
-			.cloned()
-			.collect();
 		if !imports.0.is_empty() {
 			record.insert(&imports)?;
 		}
-		let mut bound = SceneMetaHoist::bound_props(&registry, def_ids, &body)?;
-		for instance in instances.iter_mut() {
-			instance.bound = bound.remove(&instance.key).unwrap_or_default();
-		}
 		Self::refuse_row_records(&registry, def_ids, &body)
 			.map_err(|(key, err)| located(&key, err))?;
-		let reads = Self::reads(&registry, def_ids, &body)?;
-		let field_documents = SceneMetaHoist::components::<DocumentField>(
-			&registry, def_ids, &body,
-		)?
-		.into_iter()
-		.filter_map(|(key, field)| {
-			let document = field.document?.fwd_path().ok()?;
-			(key, field.name.unwrap_or_else(|| "root".into()), document).xsome()
-		})
-		.collect();
-		let types = Self::types(&registry, def_ids, &body)?;
-		let attributes =
-			SceneMetaHoist::components::<Attribute>(&registry, def_ids, &body)?
-				.into_iter()
-				.map(|(_, name)| SmolStr::new(name.as_str()))
-				.collect();
 		// boxed, so what it grew past its length is given back
 		let blob = MediaType::Postcard
 			.serialize(&body)?
@@ -427,20 +394,112 @@ impl CompiledDocument {
 			.xmap(Bytes::from);
 		record.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
 		let heads = Self::heads(bytes)?;
+		let kept = references
+			.iter()
+			.map(|(_, resolved)| resolved)
+			.filter(|resolved| namespace.is_kept(resolved))
+			.cloned()
+			.collect();
 		Self {
-			path: path.clone(),
-			positions,
-			blob,
-			record,
-			instances,
-			reads,
-			field_documents,
-			types,
-			attributes,
-			missing,
+			positions: Some(positions),
 			references,
 			kept,
 			heads,
+			..Self::of_body(parsers, namespace, path, &body, blob, record)?
+		}
+		.xok()
+	}
+
+	/// The document at `path` that compiled to `scene`, whose `record` and
+	/// `blob` its space holds, as it was then: nothing is lowered or resolved
+	/// again, so it stands however its source or the files around it moved.
+	///
+	/// ## Errors
+	/// Errors where either does not read, and where it makes an instance of a
+	/// document gone since, or takes one's schema, which nothing can render.
+	pub fn of_scene(
+		parsers: &DocParsers,
+		namespace: &Namespace,
+		path: &FwdPath,
+		scene: &SceneRef,
+		record: EntityBodyRecord,
+		blob: Bytes,
+	) -> Result<Self> {
+		let body = MediaType::Postcard.deserialize::<SceneBody>(&blob)?;
+		let document =
+			Self::of_body(parsers, namespace, path, &body, blob, record)?;
+		for named in document
+			.instances
+			.iter()
+			.map(|instance| &instance.document)
+			.chain(document.field_documents.iter().map(|(_, _, named)| named))
+		{
+			namespace.complete(path, &named.clone().into())?;
+			if namespace.is_kept(named) {
+				bevybail!("`{named}` is kept by its folder's own store now");
+			}
+		}
+		Self {
+			heads: scene.heads.clone(),
+			..document
+		}
+		.xok()
+	}
+
+	/// The document at `path` of a `body` whose references are resolved, its
+	/// `record` over its `blob`: what the package checks of it, read off
+	/// both.
+	fn of_body(
+		parsers: &DocParsers,
+		namespace: &Namespace,
+		path: &FwdPath,
+		body: &SceneBody,
+		blob: Bytes,
+		record: EntityBodyRecord,
+	) -> Result<Self> {
+		let registry = parsers.types().read();
+		let def_ids = parsers.def_ids();
+		// a file gone since is no output folder's to make
+		let missing = record
+			.try_get::<Imports>()?
+			.unwrap_or_default()
+			.0
+			.into_keys()
+			.filter(|named| {
+				!namespace.exists(named)
+					&& namespace.complete(path, &named.clone().into()).is_ok()
+			})
+			.collect();
+		let field_documents = SceneMetaHoist::components::<DocumentField>(
+			&registry, def_ids, body,
+		)?
+		.into_iter()
+		.filter_map(|(key, field)| {
+			let document = field.document?.fwd_path().ok()?;
+			(key, field.name.unwrap_or_else(|| "root".into()), document).xsome()
+		})
+		.collect();
+		let attributes =
+			SceneMetaHoist::components::<Attribute>(&registry, def_ids, body)?
+				.into_iter()
+				.map(|(_, name)| SmolStr::new(name.as_str()))
+				.collect();
+		Self {
+			path: path.clone(),
+			positions: None,
+			blob,
+			record,
+			instances: SceneMetaHoist::instances(
+				&registry, def_ids, body, path,
+			)?,
+			reads: Self::reads(&registry, def_ids, body)?,
+			field_documents,
+			types: Self::types(&registry, def_ids, body)?,
+			attributes,
+			missing,
+			references: default(),
+			kept: default(),
+			heads: default(),
 		}
 		.xok()
 	}
@@ -669,11 +728,9 @@ impl CompiledDocument {
 		keys: &EntityKeys,
 		namespace: &Namespace,
 		path: &FwdPath,
-		key: &EntityKey,
 		entity: &mut EntityBody,
 		in_template: bool,
 		imports: &mut Imports,
-		instances: &mut Vec<BodyInstance>,
 		references: &mut Vec<(DocPath, FwdPath)>,
 	) -> Result {
 		let kind = match (
@@ -739,20 +796,6 @@ impl CompiledDocument {
 			};
 			ReferenceWalk::new(&mut found)
 				.walk(reflected.as_ref(), Some(value))?;
-			if is_instance
-				&& let Some(instance) = reflected
-					.try_as_reflect()
-					.and_then(|reflected| reflected.downcast_ref::<Instance>())
-			{
-				let document = namespace.complete(path, &instance.document)?;
-				references.push((instance.document.clone(), document.clone()));
-				instances.push(BodyInstance {
-					key: key.clone(),
-					document,
-					props: instance.props.clone(),
-					bound: Vec::new(),
-				});
-			}
 		}
 		Ok(())
 	}

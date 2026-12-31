@@ -125,7 +125,7 @@ impl ScenePage {
 		let broken = documents
 			.iter()
 			.filter_map(|document| match broken.failed_document(document) {
-				Some((reason, Some(_))) => Some(reason.clone()),
+				Some((reason, StandIn::LastGood)) => Some(reason.clone()),
 				_ => None,
 			})
 			.collect::<Vec<_>>();

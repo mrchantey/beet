@@ -108,17 +108,15 @@ pub enum CompileWarning {
 		/// Each verb granted to `signed-in`, ie `create`.
 		verbs: Vec<SmolStr>,
 	},
-	/// A document that failed to compile, its last version that did standing
-	/// in for it, or a page naming the refusal where none did, while every
-	/// other document serves as written.
+	/// A document that failed to compile, another scene standing in for it
+	/// while every other document serves as written.
 	FailedDocument {
 		/// The document.
 		document: FwdPath,
 		/// Why it failed, placed where it was written.
 		reason: SmolStr,
-		/// The source of the version standing in for it, kept by this
-		/// reference until the document compiles again.
-		standing: Option<BlobRef>,
+		/// What its package lists in its place.
+		stand_in: StandIn,
 	},
 	/// An instance the schemas refuse as a branch's patches leave them, of a
 	/// patched document or made by one, written whatever the check finds,
@@ -131,19 +129,36 @@ pub enum CompileWarning {
 	},
 }
 
+/// What a package lists in place of a document that failed to compile.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub enum StandIn {
+	/// A page saying why it failed, no version of it having compiled.
+	Refusal,
+	/// The scene its last good version compiled to, as it was then.
+	LastGood,
+	/// The page saying why it failed, the package being refused with its last
+	/// good version among its other documents. That version is kept here, to
+	/// stand once the package takes it.
+	SetAside {
+		/// The scene its last good version compiled to.
+		scene: SceneRef,
+	},
+}
+
 impl CompileWarnings {
-	/// Why the document at `path` failed to compile and the source standing
-	/// in for it, `None` where it compiled.
+	/// Why the document at `path` failed to compile and what stands in for
+	/// it, `None` where it compiled.
 	pub fn failed_document(
 		&self,
 		path: &FwdPath,
-	) -> Option<(&SmolStr, Option<&BlobRef>)> {
+	) -> Option<(&SmolStr, &StandIn)> {
 		self.0.iter().find_map(|warning| match warning {
 			CompileWarning::FailedDocument {
 				document,
 				reason,
-				standing,
-			} if document == path => Some((reason, standing.as_ref())),
+				stand_in,
+			} if document == path => Some((reason, stand_in)),
 			_ => None,
 		})
 	}
@@ -249,13 +264,16 @@ impl core::fmt::Display for CompileWarning {
 			Self::FailedDocument {
 				document,
 				reason,
-				standing,
+				stand_in,
 			} => write!(
 				f,
 				"`{document}` does not compile, {}: {reason}",
-				match standing {
-					Some(_) => "its last version that did stands",
-					None => "its page shows why",
+				match stand_in {
+					StandIn::LastGood => "its last version that did stands",
+					StandIn::Refusal => "its page shows why",
+					StandIn::SetAside { .. } =>
+						"its page shows why, the package refusing its last \
+						 version that did",
 				}
 			),
 			Self::FailingInstance { message, .. } => write!(f, "{message}"),

@@ -496,11 +496,32 @@
       "type": "array"
     },
     "compileWarningsItemFailedDocument": {
-      "nullable": [
-        "standing"
-      ],
       "org.beet.core#shape": {
-        "closed": true
+        "closed": true,
+        "untyped": {
+          "stand_in": {
+            "description": "What its package lists in its place.",
+            "org.beet.core#shape": {
+              "required": true,
+              "variants": [
+                {
+                  "name": "Refusal"
+                },
+                {
+                  "name": "LastGood"
+                },
+                {
+                  "name": "SetAside",
+                  "payload": {
+                    "ref": "org.beet.core#compileWarningsItemFailedDocumentStandInSetAside",
+                    "type": "ref"
+                  }
+                }
+              ]
+            },
+            "type": "unknown"
+          }
+        }
       },
       "properties": {
         "document": {
@@ -510,15 +531,27 @@
         "reason": {
           "description": "Why it failed, placed where it was written.",
           "type": "string"
-        },
-        "standing": {
-          "description": "The source of the version standing in for it, kept by this reference until the document compiles again.",
-          "type": "blob"
         }
       },
       "required": [
         "document",
         "reason"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemFailedDocumentStandInSetAside": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "scene": {
+          "description": "The scene its last good version compiled to.",
+          "ref": "org.beet.core#sceneRef",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "scene"
       ],
       "type": "object"
     },
