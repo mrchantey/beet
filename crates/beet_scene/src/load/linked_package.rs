@@ -232,7 +232,10 @@ impl SourceCompile {
 	}
 
 	/// Link the package record `report` is of.
-	async fn open(&self, report: CompileReport) -> Result<LinkedPackage> {
+	pub(crate) async fn open(
+		&self,
+		report: CompileReport,
+	) -> Result<LinkedPackage> {
 		let name = report.package.name.clone();
 		LinkedPackage::open(
 			self.compiler.loader(name.as_str(), self.cache.clone())?,

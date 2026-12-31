@@ -2937,7 +2937,7 @@ mod test {
 				.map(|diagnostic| diagnostic.message.clone())
 				.collect::<Vec<_>>()
 				.join("\n")
-				.xpect_contains("unregistered `RoutesDir`");
+				.xpect_contains("this runtime has no `RoutesDir`");
 		}
 	}
 

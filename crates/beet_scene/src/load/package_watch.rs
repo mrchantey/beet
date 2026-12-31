@@ -379,6 +379,9 @@ async fn reload_package(
 	root: Entity,
 	compile: bool,
 ) -> Result<Entity> {
+	// the package as compiled under another name than it is linked by
+	#[cfg_attr(not(feature = "compile"), allow(unused_mut))]
+	let mut renamed = None;
 	#[cfg(feature = "compile")]
 	if compile {
 		let source = world
@@ -393,8 +396,11 @@ async fn reload_package(
 				})
 				.await;
 			match linked {
-				Some(_) => {
-					source.compile_changed().await?;
+				Some(linked) => {
+					let report = source.compile_changed().await?;
+					if report.package.name != linked.package().package().name {
+						renamed = Some(source.open(report).await?);
+					}
 				}
 				// the first compile failed: this one links and builds
 				None => {
@@ -406,7 +412,7 @@ async fn reload_package(
 	}
 	#[cfg(not(feature = "compile"))]
 	let _ = compile;
-	match PackageReload::read(world, root).await? {
+	match PackageReload::read(world, root, renamed).await? {
 		Some(reload) => {
 			world
 				.with(move |world: &mut World| reload.land(world))
@@ -438,8 +444,14 @@ struct PackageReload {
 
 impl PackageReload {
 	/// Read the package of `root` again and every scene it changed, `None`
-	/// where it holds none or nothing moved.
-	async fn read(world: &AsyncWorld, root: Entity) -> Result<Option<Self>> {
+	/// where it holds none or nothing moved. A package its sources now name
+	/// otherwise is another record, so it is given as `renamed`, and every live
+	/// use of the one linked is built from it.
+	async fn read(
+		world: &AsyncWorld,
+		root: Entity,
+		renamed: Option<LinkedPackage>,
+	) -> Result<Option<Self>> {
 		let (linked, writes) = world
 			.with(move |world: &mut World| {
 				(
@@ -451,9 +463,15 @@ impl PackageReload {
 		let Some(linked) = linked else {
 			return Ok(None);
 		};
-		let Some(relinked) = linked.reread().await? else {
-			return Ok(None);
+		let is_renamed = renamed.is_some();
+		let relinked = match renamed {
+			Some(renamed) => renamed,
+			None => match linked.reread().await? {
+				Some(relinked) => relinked,
+				None => return Ok(None),
+			},
 		};
+		let (former, own) = (linked.key(), relinked.key());
 		// each package of the graph by its key, what changed in it
 		let graph = relinked.graph();
 		let changed = graph
@@ -465,12 +483,7 @@ impl PackageReload {
 					.find(|old| old.key() == new.key())
 				{
 					Some(old) => changed_paths(old.package(), new.package()),
-					None => new
-						.package()
-						.files()
-						.scenes()
-						.map(|(path, _)| path.clone())
-						.collect(),
+					None => new.package().files().paths().cloned().collect(),
 				};
 				(new.key(), paths)
 			})
@@ -490,19 +503,23 @@ impl PackageReload {
 		let mut imports = HashMap::<(PackageKey, FwdPath), bool>::default();
 		let mut targets = Vec::new();
 		for (site, package, path, cid) in live {
-			let key = (package, path);
-			let Some(owner) = member(&key.0) else {
-				continue;
-			};
+			let mut key = (package, path);
 			if editing.contains(&key) {
 				continue;
 			}
+			let of_renamed = is_renamed && key.0 == former;
+			if of_renamed {
+				key.0 = own.clone();
+			}
+			let Some(owner) = member(&key.0) else {
+				continue;
+			};
 			let Ok((_, new_cid)) =
 				owner.package().scene(&DocPath::from(key.1.clone()))
 			else {
 				continue;
 			};
-			let reload = match new_cid != cid {
+			let reload = match of_renamed || new_cid != cid {
 				true => true,
 				false => match imports.get(&key) {
 					Some(references) => *references,
@@ -540,7 +557,6 @@ impl PackageReload {
 		// a changed document the located index holds loads again, a schema-only
 		// one nothing instantiates among them, so a seed validating
 		// against it follows the change
-		let own = relinked.key();
 		let located = {
 			let (changed, editing, own) =
 				(changed[&own].clone(), editing.clone(), own.clone());
@@ -588,6 +604,14 @@ impl PackageReload {
 			.flat_map(|(key, paths)| {
 				paths.into_iter().map(move |path| (key.clone(), path))
 			})
+			.chain(
+				linked
+					.package()
+					.files()
+					.paths()
+					.filter(|_| is_renamed)
+					.map(|path| (former.clone(), path.clone())),
+			)
 			.collect();
 		Self {
 			root,
@@ -964,6 +988,43 @@ mod test {
 		edit(&mut world, &source, "main.bsx", "<b>two</b>").await;
 		world.query_once::<&ReloadFailure>().xpect_empty();
 		RaisedErrors::take().xpect_empty();
+	}
+
+	/// A package named otherwise, or for the first time, is reloaded as the
+	/// one its sources now make, and each edit after it is followed.
+	#[beet_core::test]
+	async fn a_renamed_package_is_followed() {
+		let main =
+			|name: &str| format!(r#"{name}<Instance document="Card.bsx"/>"#);
+		let (mut world, source, _root) = load(
+			&[("main.bsx", &main("")), ("Card.bsx", "<i>one</i>")],
+			Launched,
+		)
+		.await;
+		edit(
+			&mut world,
+			&source,
+			"main.bsx",
+			&main(r#"<Package name="todos"/>"#),
+		)
+		.await;
+		let card = |world: &mut World| {
+			let root = root(world);
+			world
+				.get::<LinkedPackage>(root)
+				.unwrap()
+				.package()
+				.package()
+				.name
+				.as_str()
+				.xpect_eq("todos");
+			let built = built(world, "Card.bsx");
+			built.len().xpect_eq(1);
+			outline(world, built[0])
+		};
+		card(&mut world).xpect_contains("one");
+		edit(&mut world, &source, "Card.bsx", "<i>two</i>").await;
+		card(&mut world).xpect_contains("two");
 	}
 
 	/// A runtime is of the version its package declares, an edit of it
@@ -1412,7 +1473,7 @@ mod test {
 					.write_patches(&parsers, &fwd_path!("Card.bsx"), &body)
 					.await
 					.unwrap();
-				PackageReload::read(&world, root).await
+				PackageReload::read(&world, root, None).await
 			})
 			.await
 			.unwrap()
