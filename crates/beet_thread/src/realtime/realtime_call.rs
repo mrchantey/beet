@@ -1485,11 +1485,8 @@ pub(crate) fn forward_progress(
 	for mut call in calls.iter_mut().filter(|call| !call.delegates.is_empty()) {
 		let mut items = Vec::new();
 		for (entry, records) in windows.iter() {
-			let Some(delegate) = entry
-				.params()
-				.spawned_by
-				.as_ref()
-				.and_then(|delegating| {
+			let Some(delegate) =
+				entry.params().spawned_by.as_ref().and_then(|delegating| {
 					call.delegates
 						.values_mut()
 						.find(|delegate| &delegate.path == delegating)

@@ -1922,6 +1922,61 @@ mod test {
 		within.root().xpect_eq(Some(root));
 	}
 
+	/// A document is named as the dependent would write it, one its dependency
+	/// keeps to itself having no name there.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn names_a_document_as_its_dependent_does() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		let directory = directory(&[&alice, &bob]);
+		alice
+			.write(&[
+				(
+					"todos/main.bsx",
+					&todos(
+						r#"<Dependency package="@bob.test/widgets@1"/>"#,
+						r#"<Instance document="ui/Badge.bsx"/><Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
+					),
+				),
+				("todos/ui/Badge.bsx", "<b>mine</b>"),
+			])
+			.await
+			.compile("todos/main.bsx", &directory)
+			.await
+			.unwrap();
+		let (mut world, root) = boot_world(
+			alice.pds.package_space("todos").unwrap(),
+			MAIN,
+			&directory,
+		)
+		.await
+		.unwrap();
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let mut named = world
+			.query_once::<&Activation>()
+			.into_iter()
+			.map(|activation| {
+				(
+					activation.path.to_string(),
+					linked
+						.name_document(&activation.package, &activation.path)
+						.map(|name| name.to_string()),
+				)
+			})
+			.collect::<Vec<_>>();
+		named.sort();
+		named.xpect_eq(vec![
+			("ui/Badge.bsx".to_string(), None),
+			("ui/Badge.bsx".to_string(), Some("ui/Badge.bsx".to_string())),
+			(
+				"ui/Card.bsx".to_string(),
+				Some("widgets/Card.bsx".to_string()),
+			),
+		]);
+	}
+
 	/// One path in two packages is two documents, each held apart.
 	#[cfg(feature = "bsx")]
 	#[beet_core::test]

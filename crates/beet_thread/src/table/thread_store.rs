@@ -2025,6 +2025,86 @@ pub(crate) mod thread_store_test {
 		store.posts(id).await.unwrap().len().xpect_eq(3);
 	}
 
+	/// An actor its package holds is named by that document in every thread,
+	/// which keeps no copy of it, so what it is called there is what it is
+	/// called here.
+	#[beet_core::test]
+	async fn an_actor_of_its_package() {
+		let memory = || {
+			TableDocStore::new(
+				TableStore::new(InMemoryTableStore::new()),
+				DocBlobs::None,
+			)
+			.xmap(DocStore::new)
+		};
+		let package = memory();
+		let path = fwd_path!("actors/coach.md");
+		let titled = |title: &str| {
+			DocumentRecord::default()
+				.with(&DocMeta {
+					title: title.to_string().xsome(),
+					..default()
+				})
+				.unwrap()
+		};
+		package.set(&path, titled("Coach")).await.unwrap();
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let id = ActorId::of_package(&path).unwrap();
+		let coach =
+			ThreadActor::new_with_id(id.clone(), "Coach", ActorRole::Agent);
+		let threads = [Thread::new("One"), Thread::new("Two")];
+		for thread in &threads {
+			store
+				.store_thread(thread, vec![coach.clone()], vec![post(
+					&id,
+					thread.id(),
+					"go",
+				)])
+				.await
+				.unwrap();
+		}
+		package.set(&path, titled("Mentor")).await.unwrap();
+		let named = store.clone().with_package(package);
+		for thread in &threads {
+			let said = &store.posts(thread.id()).await.unwrap()[0];
+			said.author().xpect_eq(id.clone());
+			let document = store
+				.documents()
+				.get::<()>(&ThreadPaths::post(thread.id(), said.id()).unwrap())
+				.await
+				.unwrap()
+				.unwrap();
+			document
+				.meta()
+				.authors
+				.clone()
+				.xpect_eq(vec![path.clone().into()]);
+			named
+				.open(thread, Reach::Whole)
+				.await
+				.unwrap()
+				.actor(&id)
+				.unwrap()
+				.xmap(|actor| (actor.name().to_string(), actor.role()))
+				.xpect_eq(("Mentor".to_string(), ActorRole::Agent));
+			// where no package is there to ask, by its file
+			for (store, name) in [(&named, "Mentor"), (&store, "coach")] {
+				store
+					.actors(thread.id())
+					.await
+					.unwrap()
+					.iter()
+					.map(ThreadActor::name)
+					.collect::<Vec<_>>()
+					.xpect_eq(vec![name]);
+			}
+		}
+	}
+
 	/// A post too long for its row reads back whole from its blob, and one
 	/// with nowhere to put it from its row, so what somebody said is stored
 	/// either way.

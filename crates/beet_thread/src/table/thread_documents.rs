@@ -199,7 +199,10 @@ impl ThreadPaths {
 		thread: ThreadId,
 		post: PostId,
 	) -> Result<DocPath> {
-		mount.join(&Self::post(thread, post)?).xinto::<DocPath>().xok()
+		mount
+			.join(&Self::post(thread, post)?)
+			.xinto::<DocPath>()
+			.xok()
 	}
 	/// The post the path `reference` names, and the thread holding it.
 	pub fn parse_post(reference: &DocPath) -> Result<(ThreadId, PostId)> {

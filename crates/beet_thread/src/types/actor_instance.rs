@@ -325,7 +325,7 @@ mod test {
 		/// The gate of the warrior in the thread named `name`.
 		fn gate(&mut self, name: &str) -> MockGate {
 			let thread = self.thread(name);
-			let warrior = ActorId::from_name("Warrior").unwrap();
+			let warrior = actor_id!("/actors/warrior.bsx");
 			let world = self.app.world_mut();
 			world
 				.entity_mut(thread)

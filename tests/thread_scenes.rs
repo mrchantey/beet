@@ -305,7 +305,7 @@ async fn two_caves_share_an_agent_and_no_context() {
 	})
 	.await
 	.xpect_true();
-	let warrior = actor_id!("warrior");
+	let warrior = actor_id!("/actors/warrior.bsx");
 	for (name, own, other) in [
 		("cave", "red beet", "turnips"),
 		("cellar", "turnips", "red beet"),

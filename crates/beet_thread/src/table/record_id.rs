@@ -109,7 +109,15 @@ tid_id!(
 /// ([`Post`](crate::prelude::Post)'s authors,
 /// [`Participants`](crate::prelude::Participants)).
 #[derive(
-	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, Serialize,
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Hash,
+	Reflect,
+	Serialize,
 	Deserialize,
 )]
 #[serde(try_from = "SmolStr", into = "SmolStr")]
@@ -122,12 +130,10 @@ impl ActorId {
 	/// path's.
 	pub const fn check(text: &str) -> Result<(), &'static str> {
 		match text.as_bytes() {
-			[b'/', _, ..] => {
-				match FwdPath::is_canonical(text.split_at(1).1) {
-					true => Ok(()),
-					false => Err("is no path of a package's document"),
-				}
-			}
+			[b'/', _, ..] => match FwdPath::is_canonical(text.split_at(1).1) {
+				true => Ok(()),
+				false => Err("is no path of a package's document"),
+			},
 			_ => Rkey::check(text),
 		}
 	}
@@ -199,10 +205,6 @@ impl ActorId {
 			}
 		}));
 	}
-}
-
-impl From<ActorId> for TableKey {
-	fn from(id: ActorId) -> Self { id.0.as_str().into() }
 }
 
 impl TryFrom<SmolStr> for ActorId {

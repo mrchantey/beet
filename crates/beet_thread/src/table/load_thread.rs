@@ -368,9 +368,9 @@ impl ThreadEntry {
 			true => store.thread(parent).await?,
 			false => None,
 		};
-		let is_listed = parent
-			.as_ref()
-			.is_some_and(|parent| parent.post_path(post).ok().as_ref() == Some(point));
+		let is_listed = parent.as_ref().is_some_and(|parent| {
+			parent.post_path(post).ok().as_ref() == Some(point)
+		});
 		let parent = parent.filter(|_| is_listed).ok_or_else(|| {
 			bevyhow!(
 				"`--branch-of={point}` names a thread the mount `{}` lacks",

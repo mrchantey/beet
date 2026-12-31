@@ -369,7 +369,9 @@ impl Peer {
 		let (to_peer, lines) = async_channel::unbounded::<String>();
 		let (outgoing, from_peer) = async_channel::unbounded::<String>();
 		let harness = AcpHarness::new("peer")
-			.with_transport(move || (from_peer.clone(), to_peer.clone()));
+			.with_transport(move || (from_peer.clone(), to_peer.clone()))
+			// never up while the suite's other tests hold the thread
+			.with_cancel_wait(Duration::from_secs(60 * 60));
 		let client = Client::spawn(&mut app, harness, seed);
 		(app, client, Self {
 			lines,
@@ -473,7 +475,9 @@ impl Peer {
 			app.update();
 			time_ext::sleep_millis(2).await;
 		}
-		self.lines.is_empty().xpect_true();
+		core::iter::from_fn(|| self.lines.try_recv().ok())
+			.collect::<Vec<_>>()
+			.xpect_empty();
 	}
 }
 
@@ -609,6 +613,28 @@ async fn an_interrupt_ends_all_its_turn_asked() {
 		.iter()
 		.any(|post| post.text().is_some_and(|text| text.contains("the tail")))
 		.xpect_false();
+}
+
+/// A harness that never ends the turn it was told to cancel is replaced once
+/// its wait is up, the next prompt going to another.
+#[beet_core::test]
+async fn a_harness_that_never_cancels_is_replaced() {
+	let (mut app, client, peer) = Peer::serve("clean up");
+	peer.open(&mut app);
+	peer.asked(&mut app, "session/prompt");
+	app.world_mut()
+		.get_mut::<AcpHarness>(client.agent)
+		.unwrap()
+		.cancel_wait = Duration::from_millis(1);
+	app.world_mut().trigger(InterruptTurn::new(client.agent));
+	match peer.next(&mut app) {
+		AcpMessage::Notification { method, .. } => {
+			method.as_str().xpect_eq("session/cancel")
+		}
+		other => panic!("unexpected {other:?}"),
+	};
+	client.post(&mut app, "stop there");
+	peer.asked(&mut app, "initialize");
 }
 
 /// A turn that ends having said nothing answers its prompt, which is not sent
