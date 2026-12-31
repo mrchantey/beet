@@ -154,4 +154,20 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![("a\u{200d}".into(), 0, 1), ("b".into(), 1, 1)]);
 	}
+
+	/// [`drops_control_and_bidi_characters`] over every input rather than one:
+	/// whatever text a page carries, no character that could reach the
+	/// terminal as itself and escape or reorder the line, a control or a bidi
+	/// override, is ever placed as a symbol. The guard that no later change
+	/// reopens the Trojan-source hole.
+	#[beet_core::test]
+	fn no_text_ever_places_a_control_or_bidi_character() -> Result<(), String> {
+		check(|text: &String| {
+			for (symbol, ..) in place_symbols(text) {
+				for ch in symbol.chars() {
+					is_terminal_hidden(ch).xpect_false();
+				}
+			}
+		})
+	}
 }

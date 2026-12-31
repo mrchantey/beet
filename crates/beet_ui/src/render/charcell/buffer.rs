@@ -612,4 +612,93 @@ mod tests {
 		)]));
 		out.xpect_contains("\x1b[5m");
 	}
+
+	/// A buffer of a bounded size, a signed origin that may sit off any edge, a
+	/// clip rect that may be anywhere, and arbitrary text to lay from there.
+	#[derive(Clone, Debug)]
+	struct PaintCase {
+		size: UVec2,
+		pos: IVec2,
+		clip: Clip,
+		text: String,
+	}
+
+	impl Arbitrary for PaintCase {
+		fn arbitrary(source: &mut PropGen) -> Self {
+			let size = UVec2::new(
+				source.below(16) as u32 + 1,
+				source.below(16) as u32 + 1,
+			);
+			let pos = IVec2::new(
+				source.below(32) as i32 - 8,
+				source.below(32) as i32 - 8,
+			);
+			// a quarter of the time no clip, else a rect that may fall partly
+			// or wholly off the buffer.
+			let clip = if source.ratio(1, 4) {
+				Clip::NONE
+			} else {
+				let min = IVec2::new(
+					source.below(32) as i32 - 8,
+					source.below(32) as i32 - 8,
+				);
+				let max = min
+					+ IVec2::new(
+						source.below(20) as i32,
+						source.below(20) as i32,
+					);
+				Clip(IRect { min, max })
+			};
+			Self {
+				size,
+				pos,
+				clip,
+				text: String::arbitrary(source),
+			}
+		}
+
+		fn shrink(&self) -> Vec<Self> {
+			// the text is the richest axis; cut it down, hold the geometry.
+			self.text
+				.shrink()
+				.into_iter()
+				.map(|text| Self {
+					text,
+					..self.clone()
+				})
+				.collect()
+		}
+	}
+
+	/// Whatever text, from whatever origin, under whatever clip the renderer
+	/// lays, no cell it writes lands outside that clip, over every input and
+	/// not one example. A clip off by one, or a write that skipped it, would
+	/// put a glyph where another box owns the screen.
+	#[beet_core::test]
+	fn no_write_lands_outside_its_clip() -> Result<(), String> {
+		check(|case: &PaintCase| {
+			let mut buffer = Buffer::new(case.size);
+			buffer.write_text(
+				case.pos,
+				&case.text,
+				VisualStyle::DEFAULT,
+				Entity::PLACEHOLDER,
+				case.clip,
+			);
+			for y in 0..case.size.y {
+				for x in 0..case.size.x {
+					let written = buffer
+						.get(UVec2::new(x, y))
+						.and_then(|cell| cell.entity)
+						.is_some();
+					if written {
+						case.clip
+							.cell(IVec2::new(x as i32, y as i32))
+							.is_some()
+							.xpect_true();
+					}
+				}
+			}
+		})
+	}
 }

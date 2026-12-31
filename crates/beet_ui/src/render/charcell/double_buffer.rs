@@ -209,4 +209,54 @@ mod test {
 		buffer.take_needs_clear().xpect_true();
 		buffer.take_needs_clear().xpect_false();
 	}
+
+	/// Replaying only the changed cells onto the frame on screen reproduces
+	/// the whole next frame, for any pair of frames and not one example: the
+	/// promise that drawing just the diff shows what a full redraw would. A
+	/// wide glyph paints both its columns, so the diff carries its owner and
+	/// the replay mirrors that.
+	#[beet_core::test]
+	fn the_diff_replayed_onto_the_last_frame_is_the_whole_frame()
+	-> Result<(), String> {
+		use crate::render::Clip;
+		const SIZE: UVec2 = UVec2::new(8, 3);
+		// A frame is one coherent line of text per row, laid as the renderer
+		// lays a frame: a single write a row, never overlapping writes that
+		// could leave a wide glyph without its trailing column.
+		type Frame = Vec<String>;
+		let lay = |rows: &Frame, double: &mut DoubleBuffer| {
+			for (y, text) in rows.iter().enumerate().take(SIZE.y as usize) {
+				double.write_text(
+					IVec2::new(0, y as i32),
+					text,
+					VisualStyle::DEFAULT,
+					Entity::PLACEHOLDER,
+					Clip::NONE,
+				);
+			}
+		};
+		check(move |(first, second): &(Frame, Frame)| {
+			let size = SIZE;
+			let mut double = DoubleBuffer::new(size);
+			lay(first, &mut double); // the first frame
+			double.swap_buffers(); // now the frame on screen
+			lay(second, &mut double); // the second, into the back buffer
+			// replay the diff onto a copy of what is on screen
+			let mut screen = double.front_buffer().clone();
+			for (pos, cell) in double.diff() {
+				screen.set(pos, cell.clone());
+				if cell.cell_width() == 2 {
+					// the wide glyph paints its trailing column too
+					screen.set(pos + UVec2::new(1, 0), Cell::BLANK);
+				}
+			}
+			// the replayed screen is the whole second frame, cell for cell
+			screen
+				.cells()
+				.iter()
+				.zip(double.current_buffer().cells())
+				.all(|(replayed, whole)| replayed.visual_eq(whole))
+				.xpect_true();
+		})
+	}
 }
