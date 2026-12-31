@@ -592,4 +592,111 @@ mod test {
 			.xref()
 			.xpect_eq(long("a"));
 	}
+
+	/// What a write, a window and a start cost a thread of ten thousand and
+	/// of a hundred thousand posts in SQLite, in milliseconds.
+	#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 600_000)]
+	#[ignore = "a measurement"]
+	async fn times_a_large_folder() {
+		let time =
+			async |count: u32,
+			       work: &dyn Fn(u32) -> BoxedFuture<'static, ()>| {
+				let start = Instant::now();
+				for index in 0..count {
+					work(index).await;
+				}
+				start.elapsed().as_secs_f64() * 1000. / count as f64
+			};
+		for len in [10_000, 100_000] {
+			let dir = TempDir::new_ws().unwrap();
+			let open = {
+				let path = dir.join("threads.db");
+				move || {
+					DocStore::new(
+						TableDocStore::new(
+							TableStore::new(SqliteStore::new(path.clone())),
+							DocBlobs::Store(BlobStore::temp()),
+						)
+						.with_partition(DocPartition::Child),
+					)
+				}
+			};
+			let store = open();
+			let post = |index: usize| {
+				FwdPath::new(format!("chat/posts/{index:08}")).unwrap()
+			};
+			let window = || {
+				DocScan::beneath(fwd_path!("chat/posts"))
+					.reverse()
+					.limit(50)
+			};
+			// the median message of an agent's session, half a kilobyte
+			let text = "a word ".repeat(70);
+			let filling = Instant::now();
+			for batch in (0..len).collect::<Vec<_>>().chunks(1_000) {
+				let writes = batch
+					.iter()
+					.map(|index| {
+						DocWrite::set(
+							post(*index),
+							words(text.clone()),
+							Precondition::Absent,
+						)
+					})
+					.collect();
+				store.apply(writes).await.unwrap();
+			}
+			let filling = filling.elapsed().as_secs_f64();
+			let append = time(100, &|index| {
+				let (store, text) = (store.clone(), text.clone());
+				let path = post(len + index as usize);
+				Box::pin(async move {
+					store.create(&path, words(text)).await.unwrap();
+				})
+			})
+			.await;
+			let spilled = time(20, &|index| {
+				let store = store.clone();
+				let path = post(len + 100 + index as usize);
+				Box::pin(async move {
+					let text = "a word ".repeat(12_000);
+					store.create(&path, words(text)).await.unwrap();
+				})
+			})
+			.await;
+			let edit = time(100, &|_| {
+				let (store, path) = (store.clone(), post(7));
+				Box::pin(async move {
+					store
+						.edit(&path, |record| {
+							record.insert(&doc_test::Progress::new(0.5))
+						})
+						.await
+						.unwrap();
+				})
+			})
+			.await;
+			let read = |store: DocStore, scan: DocScan| {
+				Box::pin(async move {
+					store
+						.list::<Words>(scan)
+						.await
+						.unwrap()
+						.rows
+						.len()
+						.xpect_eq(50);
+				})
+			};
+			let before = window().before(post(len));
+			let listed =
+				time(20, &|_| read(store.clone(), before.clone())).await;
+			let start = time(5, &|_| read(open(), before.clone())).await;
+			cross_log!(
+				"{len} posts: filled in {filling:.1} s, append {append:.2} ms, \
+				 append of 84 KB {spilled:.2} ms, edit {edit:.2} ms, newest \
+				 fifty {listed:.2} ms, opened and read {start:.2} ms"
+			);
+		}
+	}
 }
