@@ -191,17 +191,22 @@ pub(crate) struct CliParams {
 	accept: Vec<String>,
 }
 
+/// Whether a person reads what this process writes to stdout, rather than a pipe
+/// or a file. True where stdout is a console, ie on wasm.
+pub(super) fn stdout_is_terminal() -> bool {
+	cfg_if! {
+		if #[cfg(all(feature = "std", not(target_arch = "wasm32")))] {
+			std::io::IsTerminal::is_terminal(&std::io::stdout())
+		} else {
+			true
+		}
+	}
+}
+
 /// The negotiation when neither `--accept` nor the server's `accept` is set:
 /// ANSI for a terminal, markdown first when stdout is not one.
 fn default_accept() -> Vec<MediaType> {
-	cfg_if! {
-		if #[cfg(all(feature = "std", not(target_arch = "wasm32")))] {
-			let is_terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
-		} else {
-			let is_terminal = true;
-		}
-	}
-	match is_terminal {
+	match stdout_is_terminal() {
 		true => vec![
 			MediaType::AnsiTerm,
 			MediaType::Text,

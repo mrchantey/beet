@@ -88,8 +88,8 @@ mod boot_check_test {
 	use beet_core::prelude::*;
 
 	/// A `--server` naming nothing this entry declares must exit, not park the
-	/// process on a `Running` no server will ever resolve. The set itself fails
-	/// the call, naming every declared facet.
+	/// process on a `Running` no server will ever resolve, as the usage error a
+	/// misspelt flag is.
 	#[beet_core::test]
 	async fn unselected_boot_exits() {
 		let log = Store::<Vec<&'static str>>::default();
@@ -105,7 +105,7 @@ mod boot_check_test {
 				.await
 			},
 		);
-		app.run_async().await.xpect_eq(AppExit::error());
+		app.run_async().await.xpect_eq(AppExit::from_code(64));
 		log.get().xpect_eq(Vec::<&'static str>::new());
 	}
 

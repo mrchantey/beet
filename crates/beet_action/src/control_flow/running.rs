@@ -160,6 +160,13 @@ pub enum ControlFlowError {
 	/// or its entity despawned.
 	#[error("the running action was interrupted")]
 	Interrupted,
+	/// Every facet a [`RunningSet`] declares declined its start, so nothing
+	/// held the run open.
+	#[error("declared facets [{}] all declined this start", labels.join(", "))]
+	NoneStarted {
+		/// The label of each declared facet.
+		labels: Vec<SmolStr>,
+	},
 }
 
 impl ControlFlowError {
@@ -167,6 +174,15 @@ impl ControlFlowError {
 	/// control flow as neither a result nor a fault.
 	pub fn is_interrupted(err: &BevyError) -> bool {
 		matches!(err.downcast_ref::<Self>(), Some(Self::Interrupted))
+	}
+
+	/// The label of each facet declared where `err` is a start they all
+	/// declined, so a caller can say what it could have asked for.
+	pub fn none_started(err: &BevyError) -> Option<&[SmolStr]> {
+		match err.downcast_ref::<Self>() {
+			Some(Self::NoneStarted { labels }) => Some(labels),
+			_ => None,
+		}
 	}
 }
 

@@ -17,7 +17,7 @@ Beet ships as a binary that links a library of capabilities and no behavior at a
 cargo install --locked beet-cli
 ```
 
-This builds a whole engine, so leave it running: about twenty minutes on a machine with four cores. Nothing after it in this lesson compiles. Where the released version does not install, [build it from source](https://github.com/mrchantey/beet#from-source) instead.
+This builds a whole engine, so leave it running: about twenty minutes on a machine with four cores. It needs about 4 GB of disk while it builds. Nothing after it in this lesson compiles. Where the released version does not install, [build it from source](https://github.com/mrchantey/beet#from-source) instead.
 
 Now make a directory for the guestbook and move into it:
 
@@ -55,7 +55,7 @@ Guestbook
 Nobody has signed yet.
 ```
 
-The page goes to stdout and everything else, a log line each, to stderr. Yours prints a few `DEBUG` lines beside the `INFO` one, left out here and in every listing below. To leave them out too, run `export RUST_LOG=info` first.
+The page goes to stdout and everything else, a log line each, to stderr. Yours prints a few `DEBUG` lines beside the `INFO` one, left out here and in every listing below. To leave them out too, run `export RUST_LOG=info` first. A mistyped tag is named in one of those lines, so if a page of yours comes back as `Not found`, run `unset RUST_LOG` and look again.
 
 Notice that we never told `beet` where to look. It walks up from the current directory until it finds a `main.bsx`, builds it, and lets the tree run itself. Notice too that the heading is drawn large and in color: the page was rendered for a terminal, not converted for one.
 
@@ -97,7 +97,7 @@ beet sign --body='{"name":"Ada","message":"hello"}'
 
 ```text
 INFO Get /sign -> 200 OK in 223 µs
-[{"message":"hello","name":"Ada"}]
+[{"name":"Ada","message":"hello"}]
 ```
 
 The route answered with the book, so we can see the signature landed. Now read it back:
@@ -143,8 +143,8 @@ curl -X POST -H 'content-type: application/json' \
 ```
 
 ```text
-[{"message":"hello","name":"Ada"}]
-[{"message":"hello","name":"Ada"},{"message":"first computer bug","name":"Grace"}]
+[{"name":"Ada","message":"hello"}]
+[{"name":"Ada","message":"hello"},{"name":"Grace","message":"first computer bug"}]
 ```
 
 Each signature comes back with the book it joined. Read it back on its own:
@@ -154,7 +154,7 @@ curl localhost:8080/list
 ```
 
 ```text
-[{"message":"hello","name":"Ada"},{"message":"first computer bug","name":"Grace"}]
+[{"name":"Ada","message":"hello"},{"name":"Grace","message":"first computer bug"}]
 ```
 
 Both signatures are there, and this time they stayed. Now ask for the page instead of the data:
@@ -235,7 +235,21 @@ curl localhost:8080/
 <h1>Ada&apos;s Guestbook</h1><p>Leave a note.</p><ul></ul>
 ```
 
-The running tool reshaped itself around the edit. You did not stop it, rebuild it or redeploy it, because there was nothing to rebuild: the tool is the file, and the file changed.
+A browser can follow along. Add two lines, one inside the router and one inside the page, then save and open `http://127.0.0.1:8080`:
+
+```jsx
+<Router>
+	<ClientIoRoute/>
+	<FieldRoute path="sign" field="entries" verb="Push" list/>
+	<FieldRoute path="list" field="entries" verb="Read" list/>
+	<Route path="/" {FixedPage}>
+		<ClientIoScript/>
+		<h1>Ada's Guestbook</h1>
+```
+
+Change the heading again and save. The open page changes by itself: `<ClientIoRoute/>` tells whoever listens that the file changed, and `<ClientIoScript/>` is the page listening.
+
+The running tool reshaped itself around each edit. You did not stop it, rebuild it or redeploy it, because there was nothing to rebuild: the tool is the file, and the file changed.
 
 Notice the other thing that happened. The list is empty. Ada's signature was in memory, the scene was rebuilt from its source, and memory went with it.
 
@@ -247,4 +261,4 @@ Your directory has gained a `.beet` folder beside `main.bsx`. It holds what `bee
 
 You have also found its two edges. The book forgets: entries live in the running process, so they last exactly as long as it does. And the vocabulary ran out somewhere: the guestbook can push, read and render because those are words the engine ships, and it can do nothing the engine has no word for.
 
-Next, [Teach it new words](/docs/tutorials/guestbook-scripts) takes the second edge, adding behavior the scene has no vocabulary for without recompiling anything. The page is plain because nothing styles it yet: [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a whole site made of files like this one, with layouts and a theme.
+Next, [Teach it new words](/docs/tutorials/guestbook-scripts) takes the second edge, adding behavior the scene has no vocabulary for without recompiling anything. The page is plain because nothing styles it yet: [How to make a site from a folder of markdown](/docs/how-to/markdown-site) gives pages a header, a sidebar and a color, and [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a larger site made the same way.

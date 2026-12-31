@@ -1,0 +1,106 @@
++++
+title = "How to make a site from a folder of markdown"
+
+[RouteMeta]
+visibility = "unlisted"
++++
+
+# How to make a site from a folder of markdown
+
+This guide shows you how to serve a folder of markdown files as a site with a header, a sidebar and a color of its own. It needs the `beet` binary, which the [first tutorial](/docs/tutorials/guestbook-scenes) installs.
+
+You will end with this folder:
+
+```text
+field-notes/
+  main.bsx
+  templates/Layout.bsx
+  routes/index.md
+  routes/birds.md
+```
+
+## Write the pages
+
+Every file under `routes` is a page, at the path its name gives it, and `index.md` is its folder's own. The first is `routes/index.md`:
+
+```md
++++
+title = "Home"
++++
+
+# Field Notes
+
+Start with the [birds](/birds).
+```
+
+The second is `routes/birds.md`:
+
+```md
++++
+title = "Birds"
+
+[RouteMeta]
+order = 1
++++
+
+# Birds
+
+- **Magpie**, by the gate
+```
+
+The part between the `+++` lines is optional. `title` is what the sidebar and the browser tab call the page, and `order` places it in the sidebar. To keep an unfinished page out of the published site, write `draft = true` beneath its title.
+
+## Write the layout
+
+The layout is what every page is drawn inside, each page taking the place of `<slot/>`. Write it as `templates/Layout.bsx`:
+
+```jsx
+<PageShell flow=ShellFlow::Document>
+	<Header/>
+	<div class="container">
+		<RouteSidebar/>
+		<main>
+			<slot/>
+		</main>
+	</div>
+	<Footer/>
+</PageShell>
+```
+
+## Serve the folder
+
+Write `main.bsx`:
+
+```jsx
+<RuntimeConfig title="Field Notes" description="What I saw and where"/>
+<CallOnReady {(CliServer, HttpServer{port:8080})}>
+<Router {(HelpHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#2f6f4f"})}>
+	<ClientIoRoute/>
+	<RoutesFolder src="routes"/>
+</Router>
+</CallOnReady>
+```
+
+`<RuntimeConfig>` names the site in its header and footer, and `Theme` draws every color of it from the one you give. Start it:
+
+```sh
+beet --server=http --watch
+```
+
+Open `http://127.0.0.1:8080` and leave it open while you write. Each save shows in the browser by itself, which is what `<ClientIoRoute/>` is for, and a new file under `routes` is a new page. A mistyped tag or a link to a page that isn't there is named in the terminal, with its file and line.
+
+## Read it without a browser
+
+The same pages answer on the command line, where a page is a command:
+
+```sh
+beet --server=cli birds
+```
+
+`beet --server=cli --help` lists them all.
+
+## Where to go from here
+
+- If a page needs more than markdown, name it `.bsx` instead. [Scenes](/docs/scenes) explains what one can hold.
+- If part of the site needs its own layout, a blog or more styling, [beetmania](https://github.com/mrchantey/beet/tree/main/examples/beetmania) is a larger site made the same way, and does each.
+- If the folder is kept in git, add `.beet/` to its `.gitignore`. It holds what `beet` compiles your files into.
