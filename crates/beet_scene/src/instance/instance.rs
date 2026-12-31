@@ -5,6 +5,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::reflect::AppTypeRegistry;
+use bevy::ecs::system::SystemParam;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
@@ -61,6 +62,28 @@ pub struct Activation {
 	pub(crate) launch: Vec<ComponentId>,
 	/// Whether this is the entry's, its site the root its launch spawned.
 	pub(crate) entry: bool,
+}
+
+/// Finds the instance whose document an entity is the root of.
+#[derive(SystemParam)]
+pub struct ActivationQuery<'w, 's> {
+	parents: Query<'w, 's, &'static ChildOf>,
+	activations: Query<'w, 's, &'static Activation>,
+}
+
+impl ActivationQuery<'_, '_> {
+	/// The instance `root` is the document root of, with what it recorded,
+	/// `None` for any other entity.
+	pub fn of_root(&self, root: Entity) -> Option<(Entity, &Activation)> {
+		let site = self.parents.get(root).ok()?.parent();
+		let activation = self.activations.get(site).ok()?;
+		(activation.root == root).then_some((site, activation))
+	}
+
+	/// The instance `entity` is, with what it recorded.
+	pub fn get(&self, entity: Entity) -> Option<&Activation> {
+		self.activations.get(entity).ok()
+	}
 }
 
 /// What a page activated per request keeps of its scene, on its root: the

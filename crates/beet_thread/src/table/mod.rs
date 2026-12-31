@@ -22,7 +22,7 @@
 //!   message, a reasoning step, a tool call, its output, or a log of
 //!   something that happened, which is its content (Posts, below).
 //! - **Seed.** The posts a template opens a new thread with, authored as
-//!   [`<CreatePost>`](CreatePost) children of its actors. It is written once,
+//!   posts beneath its actors, ie `<Text text="be brief"/>`. It is written once,
 //!   by the entry creating the thread, as the thread's first posts, and the
 //!   thread's row names the last of them ([`Thread::seed`]); nothing else
 //!   marks them. A template
@@ -324,7 +324,7 @@
 //! - **Join** ([`Thread::join`]):
 //!   3. claim the thread, refusing a second canonical window, and creating
 //!      it: record `spawned_by` and `branch_of`, and for a fresh thread
-//!      resolve each seed source (`<CreatePost src="..">`, a route's answer)
+//!      write each seed post without its text yet (a document, a route's answer)
 //!      in author order and keep the scene's seed posts;
 //!   4. continuing, or branching, which continues its parent's history:
 //!      drop the scene's seed posts, reading no seed source and calling no
@@ -607,24 +607,20 @@
 mod actor;
 mod create_actor;
 pub use create_actor::*;
-mod create_post;
 mod record_id;
 pub use record_id::*;
 mod load_thread;
-pub use create_post::*;
 pub use load_thread::*;
 #[cfg(feature = "action")]
 mod route_post;
 #[cfg(feature = "action")]
 pub use route_post::*;
-#[cfg(feature = "action")]
-mod seed_source;
+mod seed;
+pub(crate) use seed::*;
 mod thread;
 mod thread_query;
 mod thread_records;
 mod thread_store;
-#[cfg(feature = "action")]
-pub use seed_source::*;
 pub use thread_store::Reach;
 pub use thread_store::SyncedRecords;
 #[cfg(feature = "action")]

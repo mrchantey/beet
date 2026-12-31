@@ -147,15 +147,29 @@ impl<T: PostContent + Component + bevy::reflect::GetTypeRegistration>
 	}
 }
 
-/// Derive what every content component is.
+/// Derive what every content component is: content alone on its entity is a
+/// post's, so it requires the [`Post`] naming it, but for one a post also
+/// carries `beside` another.
 macro_rules! post_content {
 	($(#[$meta:meta])* pub struct $name:ident $body:tt = $traits:expr;) => {
+		post_content! {
+			@ [#[require(Post = Post::new($name::DEF))]]
+			$(#[$meta])* pub struct $name $body = $traits;
+		}
+	};
+	($(#[$meta:meta])* pub struct $name:ident $body:tt = $traits:expr, beside;) => {
+		post_content! {
+			@ [] $(#[$meta])* pub struct $name $body = $traits;
+		}
+	};
+	(@ [$($require:tt)*] $(#[$meta:meta])* pub struct $name:ident $body:tt = $traits:expr;) => {
 		$(#[$meta])*
 		#[derive(
 			Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize,
 			Reflect, Component, LexiconDef,
 		)]
 		#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
+		$($require)*
 		pub struct $name $body
 
 		impl PostContent for $name {
@@ -193,7 +207,7 @@ post_content! {
 	/// answered.
 	pub struct Attachments {
 		pub files: Vec<Attachment>,
-	} = ContentTraits::SAID;
+	} = ContentTraits::SAID, beside;
 }
 
 /// One file of a post's [`Attachments`].

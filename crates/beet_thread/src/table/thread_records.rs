@@ -349,7 +349,7 @@ impl ThreadRecords {
 			.rev()
 			.find(|post| !post.is_log() && post.author() == actor)
 			.is_some_and(|post| {
-				post.kind() == &PostKind::ToolOutput
+				post.is::<ToolOutput>()
 					&& post.status() == PostStatus::Completed
 			})
 	}
@@ -1135,40 +1135,6 @@ impl<'a> ModelPost<'a> {
 pub struct ActorRef(pub ActorId);
 
 // ═══════════════════════════════════════════════════════════════════════
-// SeedPost
-// ═══════════════════════════════════════════════════════════════════════
-
-/// An author-time seed post: an unresolved [`IntoPost`] payload spawned as a
-/// child of its `<CreateActor>`, awaiting reduction.
-///
-/// This is the runtime component the author-to-behavior reduction queries
-/// ([`ThreadRecords::reduce`]): it resolves the seed's author (its actor parent)
-/// and thread, hoists the materialized [`Post`] into the [`ThreadRecords`], and
-/// despawns the entity. An entry continuing its thread despawns it unread
-/// ([`Thread::enter`]).
-///
-/// It is the payload, not the tag. `<CreatePost>` is the `#[template]` that
-/// produces a `SeedPost` from markup; the two cannot be merged: a `#[template]`
-/// expands away at build and leaves no component for the runtime `Query<&SeedPost>`
-/// to read, and `content: IntoPost` is not attribute-coercible so `SeedPost`
-/// itself cannot be a tag. The template adapts a coercible `text` into `IntoPost`;
-/// this component is what the world stores and reduces. (Mirrors the
-/// `<CreateActor>`/[`Actor`] tag/payload pair.) Authored via [`Post::spawn`] /
-/// `<CreatePost>`.
-#[derive(Debug, Clone, Component)]
-pub struct SeedPost {
-	pub content: IntoPost,
-	pub status: PostStatus,
-}
-
-impl SeedPost {
-	/// Resolve into a [`Post`] for the given author and thread.
-	pub fn into_post(self, author: ActorId, thread: ThreadId) -> LoadedPost {
-		self.content.into_post(author, thread, self.status)
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════════════
 // The reduction: author scene -> ThreadRecords + behavior scene
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -1177,13 +1143,13 @@ impl ThreadRecords {
 	/// a lean behavior scene, keeping its seed posts.
 	///
 	/// For each thread lacking records, walk its descendant actors in author order
-	/// and: hoist each [`Actor`] into `records.actors`, hoist each [`SeedPost`] into
+	/// and: hoist each [`Actor`] into `records.actors`, hoist each [`Post`] into
 	/// `records.posts`, then rewrite the actor entity. An actor that carries behavior
 	/// (an [`Action`]) becomes an [`ActorRef`] keeping its behavior and tools; a
 	/// seed-only actor (eg the system prompt) is despawned, leaving no turn behind.
 	///
 	/// A thread mounting a store ([`MountThreadStore`]) or holding a
-	/// [`SeedSource`] waits for its entry, the one place that knows whether
+	/// seed post yet to be written waits for its entry, the one place that knows whether
 	/// its seed is kept ([`Thread::enter`]). So does a window in a page
 	/// ([`PageWindow`]), whose mount is its route's rather than none, in the
 	/// frames between its page's build and its open, after which it holds
@@ -1197,17 +1163,13 @@ impl ThreadRecords {
 			(Without<ThreadRecords>, Without<MountThreadStore>),
 		>,
 		reduction: Reduction,
-		#[cfg(feature = "action")] sources: Query<(), With<SeedSource>>,
 		#[cfg(feature = "action")] pages: Query<(), With<PageWindow>>,
 	) -> Result {
 		for (entity, thread) in threads.iter() {
 			#[cfg(feature = "action")]
 			if pages.contains(entity)
 				|| reduction.is_loading(entity)
-				|| reduction
-					.children
-					.iter_descendants(entity)
-					.any(|child| sources.contains(child))
+				|| reduction.seeds.is_unwritten(entity)
 			{
 				continue;
 			}
@@ -1220,7 +1182,7 @@ impl ThreadRecords {
 
 	/// Reduce the thread at `entity` as its join decides, consuming its
 	/// [`MountThreadStore`]: keeping its seed posts when the join creates
-	/// its thread, else despawning them and every [`SeedSource`] unread. A
+	/// its thread, else despawning them unread. A
 	/// thread already reduced, which mounts no store, is left as it is. An
 	/// opened thread ([`OpenedThread`]) keeps its records, the scene's merged
 	/// under them ([`Self::merge_scene`]), unless `replace`, joining another
@@ -1305,12 +1267,14 @@ impl ThreadRecords {
 			return;
 		};
 		world.entity_mut(actor).insert(ActorRef(id.clone()));
-		for child in world.entity_mut(actor).iter_descendants_inclusive() {
-			if world.get::<SeedPost>(child).is_some()
-				|| world.get::<SeedSource>(child).is_some()
-			{
-				world.entity_mut(child).despawn();
-			}
+		let seeds = world.with_state::<SeedQuery, _>(|seeds| {
+			seeds
+				.iter(actor)
+				.map(|post| seeds.site(post))
+				.collect::<Vec<_>>()
+		});
+		for seed in seeds {
+			world.entity_mut(seed).despawn();
 		}
 		let window = world.with_state::<ThreadRecordsQuery, _>(|query| {
 			query.thread_entity(actor).ok()
@@ -1364,15 +1328,13 @@ impl ThreadRecords {
 pub struct Reduction<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	actors: Query<'w, 's, &'static Actor>,
-	seeds: Query<'w, 's, &'static SeedPost>,
-	#[cfg(feature = "action")]
-	sources: Query<'w, 's, (), With<SeedSource>>,
+	seeds: SeedQuery<'w, 's>,
 	#[cfg(feature = "action")]
 	behaviors: Query<'w, 's, (), With<ActionMeta>>,
 	#[cfg(feature = "action")]
 	parents: Query<'w, 's, &'static ChildOf>,
 	#[cfg(feature = "action")]
-	activations: Query<'w, 's, &'static Activation>,
+	documents: ActivationQuery<'w, 's>,
 	#[cfg(feature = "action")]
 	instances: Query<'w, 's, (), (With<Instance>, Without<Activation>)>,
 	#[cfg(feature = "action")]
@@ -1429,27 +1391,17 @@ impl Reduction<'_, '_> {
 			}
 			let actor_id = records.insert_actor(actor);
 
-			// hoist or drop this actor's seed posts, despawning their entities.
-			// Scan all descendants (not just direct children) so seeds authored
-			// through a markup `<slot/>` are still found; actors never nest, so
-			// every seed under an actor entity is unambiguously its own.
-			for child in
-				self.children.iter_descendants_depth_first(actor_entity)
-			{
-				if let Ok(seed_post) = self.seeds.get(child) {
-					if keep_seeds && !is_again {
-						records.upsert_post(
-							seed_post
-								.clone()
-								.into_post(actor_id.clone(), thread),
-						);
-					}
-					commands.entity(child).despawn();
+			// hoist or drop this actor's seed posts, despawning their entities:
+			// actors never nest, so every one beneath it is its own
+			for post in self.seeds.iter(actor_entity) {
+				if keep_seeds && !is_again {
+					records.upsert_post(self.seeds.read(
+						post,
+						actor_id.clone(),
+						thread,
+					)?);
 				}
-				#[cfg(feature = "action")]
-				if !keep_seeds && self.sources.contains(child) {
-					commands.entity(child).despawn();
-				}
+				commands.entity(self.seeds.site(post)).despawn();
 			}
 
 			// rewrite the actor: behavior -> ActorRef, seed-only -> despawn
@@ -1503,12 +1455,10 @@ impl Reduction<'_, '_> {
 	/// action is the instance's own, `None` for one written in place.
 	#[cfg(feature = "action")]
 	fn instance_of(&self, actor: Entity) -> Option<(Entity, &Activation)> {
-		if let Ok(activation) = self.activations.get(actor) {
-			return Some((actor, activation));
+		match self.documents.get(actor) {
+			Some(activation) => Some((actor, activation)),
+			None => self.documents.of_root(actor),
 		}
-		let site = self.parents.get(actor).ok()?.parent();
-		let activation = self.activations.get(site).ok()?;
-		(activation.root == actor).then_some((site, activation))
 	}
 }
 
@@ -1607,11 +1557,11 @@ mod test {
 	/// seed-only actors, and rewrites behavior actors to id-referencing entities.
 	#[beet_core::test]
 	fn reduction_hoists_and_rewrites() {
-		let mut world = World::new();
+		let mut world = ThreadPlugin::world();
 		let thread = world
 			.spawn((Thread::default(), children![
 				// seed-only actor: hoisted then despawned
-				(Actor::system(), children![Post::spawn("sys prompt")]),
+				(Actor::system(), children![Text::new("sys prompt")]),
 				// behavior actor: kept as an ActorRef
 				(Actor::agent(), MockPostStreamer::default()),
 			]))
@@ -1633,11 +1583,11 @@ mod test {
 			.kind()
 			.xpect_eq(ActorKind::System);
 
-		// behavior scene: exactly one ActorRef (the agent), no Actor or SeedPost
+		// behavior scene: exactly one ActorRef (the agent), no Actor or seed
 		// entities survive, and the survivor keeps its streamer behavior
 		world.query::<&ActorRef>().iter(&world).count().xpect_eq(1);
 		world.query::<&Actor>().iter(&world).count().xpect_eq(0);
-		world.query::<&SeedPost>().iter(&world).count().xpect_eq(0);
+		world.query::<&Post>().iter(&world).count().xpect_eq(0);
 		world
 			.query_filtered::<Entity, (With<ActorRef>, With<MockPostStreamer>)>(
 			)

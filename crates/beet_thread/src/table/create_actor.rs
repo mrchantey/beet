@@ -12,7 +12,7 @@ use beet_core::prelude::*;
 /// Spread behavior and nest seeds as children, and an agent's tools as the
 /// routes of the one `<Router>` beneath it, its own url space, ie
 /// `<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}>
-///   <CreatePost text="hello"/>
+///   <Text text="hello"/>
 ///   <Router><StoreToolset/></Router>
 /// </CreateActor>`.
 #[template]
@@ -82,7 +82,7 @@ mod test {
 		let source = r#"
 <Thread {Sequence}>
 	<TickStep/>
-	<CreateActor name="System" kind="System"><CreatePost text="x"/></CreateActor>
+	<CreateActor name="System" kind="System"><Text text="x"/></CreateActor>
 	<CreateActor name="Camera" kind="User" {TickStep}/>
 	<CreateActor name="Bot" kind="Agent" {ModelStreamer{provider:Ollama}}>
 		<Router><Route path="probe-tool" {ProbeTool}/></Router>
@@ -184,7 +184,7 @@ mod test {
 		let source = "
 <Thread>
 	<CreateActor name=\"System\" kind=\"System\">
-		<CreatePost text='line one
+		<Text text='line one
 respond: \"I open the door..\"
 line three'/>
 	</CreateActor>
@@ -200,7 +200,7 @@ line three'/>
 	}
 
 	/// A `.bsx` author scene reduces into a `ThreadRecords` + behavior scene just
-	/// like a Rust one: `<CreateActor>` actors, `<CreatePost>` seeds, a spread
+	/// like a Rust one: `<CreateActor>` actors, `<Text>` seeds, a spread
 	/// `{ModelStreamer}` behavior.
 	#[beet_core::test]
 	fn bsx_author_scene_reduces() {
@@ -214,7 +214,7 @@ line three'/>
 		let source = r#"
 <Thread>
 	<CreateActor name="System" kind="System">
-		<CreatePost text="be helpful"/>
+		<Text text="be helpful"/>
 	</CreateActor>
 	<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama}}/>
 </div>

@@ -107,12 +107,6 @@ impl ActorInstance {
 		TemplatePending::settle_root(site).await;
 		Ok(())
 	}
-
-	/// The instance `actor` is the root of the document of, if any.
-	fn site_of(world: &World, actor: Entity) -> Option<Entity> {
-		let site = world.get::<ChildOf>(actor)?.parent();
-		(world.get::<Activation>(site)?.root == actor).then_some(site)
-	}
 }
 
 /// Observer: an actor landing as the root of an instanced document makes its
@@ -127,7 +121,11 @@ pub(crate) fn link_actor_instance(
 	commands.queue(move |world: &mut World| {
 		// its action lands beside it
 		EntityBuild::when_whole(world, actor, move |world| {
-			let Some(site) = ActorInstance::site_of(world, actor) else {
+			let Some(site) =
+				world.with_state::<ActivationQuery, _>(|documents| {
+					documents.of_root(actor).map(|(site, _)| site)
+				})
+			else {
 				return;
 			};
 			let instance = world.get::<ActorInstance>(site).cloned();
@@ -200,7 +198,9 @@ mod test {
 				fwd_path!("main.bsx"),
 				BlobCache::new(BlobStore::temp()),
 			);
-			let root = world.spawn(compile.clone()).id();
+			let root = world
+				.spawn((compile.clone(), PackageFiles::new(source.clone())))
+				.id();
 			world
 				.run_async_local_then(async move |world| {
 					compile.link().await?.build_entry(&world, root).await
@@ -333,7 +333,7 @@ mod test {
 		let thread = |name: &str, text: &str| {
 			format!(
 				r#"<Thread name="{name}" {{Sequence}}>
-	<CreateActor name="Ann" kind="User"><CreatePost text="{text}"/></CreateActor>
+	<CreateActor name="Ann" kind="User"><Text text="{text}"/></CreateActor>
 	<Instance document="actors/echo.bsx"/>
 	<Instance document="actors/warrior.bsx"/>
 </Thread>"#
@@ -534,5 +534,46 @@ mod test {
 		launched
 			.actors("late")
 			.xpect_eq(vec!["Warrior".to_string()]);
+	}
+
+	/// A document declaring `[Post]` is a seed beneath the actor it is
+	/// instanced under, its text its Markdown as written.
+	#[beet_core::test]
+	async fn a_document_seeds_a_thread() {
+		let mut launched = Launched::new(&[
+			(
+				"main.bsx",
+				r#"<Thread name="cave" {Sequence}>
+	<CreateActor name="System" kind="System">
+		<Text text="be brief"/>
+		<Instance document="seeds/procedure.md"/>
+		<Text text="be kind"/>
+	</CreateActor>
+</Thread>"#,
+			),
+			(
+				"seeds/procedure.md",
+				"+++\n[Post]\n+++\n\nWe open at **nine**.\n\n- never late\n",
+			),
+		])
+		.await;
+		let thread = launched.thread("cave");
+		let world = launched.app.world_mut();
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				Thread::enter(
+					world,
+					thread,
+					ThreadEntry::parse(Request::get("cave").parts().clone())?,
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		launched.said("cave").xpect_eq(vec![
+			"System: be brief".to_string(),
+			"System: We open at **nine**.\n\n- never late\n".to_string(),
+			"System: be kind".to_string(),
+		]);
 	}
 }

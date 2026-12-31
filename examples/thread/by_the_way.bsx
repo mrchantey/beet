@@ -34,7 +34,7 @@ answers it.
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>
 				<CreateActor name="System" kind="System">
-					<CreatePost text="You look after a beet field. Survey it with your survey tool only when asked to. Text posted while you were working is a note: answer the newest one."/>
+					<Text text="You look after a beet field. Survey it with your survey tool only when asked to. Text posted while you were working is a note: answer the newest one."/>
 				</CreateActor>
 				<CreateActor name="Farmer" kind="User" {UserInput}/>
 				<RepeatWhileFunctionCallOutput>

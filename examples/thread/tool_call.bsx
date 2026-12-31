@@ -18,7 +18,7 @@ complete and the terminal holds it until Ctrl+C.
 		<RepeatTimes total_times=2 {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>
 				<CreateActor name="System" kind="System">
-					<CreatePost text='
+					<Text text='
 This is a tool call test. You will get two responses.
 
 For the first, respond in the first person:

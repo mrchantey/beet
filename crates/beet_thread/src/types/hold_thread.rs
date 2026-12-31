@@ -899,7 +899,7 @@ mod test {
 	/// A person and an agent echoing each of their posts, the person first.
 	const ECHO: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
 	<Repeat><Sequence>
 		<CreateActor name="Person" kind="User" {UserInput}/>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
@@ -910,7 +910,7 @@ mod test {
 	/// An agent streaming a reply held until its gate is released.
 	const STREAM: &str = r#"
 <Thread {Sequence}>
-	<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+	<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
 	<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
 </Thread>
 "#;
@@ -1407,7 +1407,7 @@ mod test {
 		for window in [ann, bob] {
 			let actor = app.world().get::<Children>(window).unwrap()[0];
 			app.world_mut()
-				.spawn((ChildOf(actor), SeedSource::route("slow")));
+				.spawn((ChildOf(actor), RoutePost::new("slow")));
 		}
 		app.world_mut()
 			.run_async_local_then(async move |world: AsyncWorld| -> Result {

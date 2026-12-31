@@ -20,7 +20,7 @@ Every word of the model, from seed and session to window, turn, editing, compact
 # use beet_thread::prelude::*;
 # async fn run() -> Result {
 let replies = Post::run_oneshot(children![
-	(Actor::user(), children![Post::spawn("hi")]),
+	(Actor::user(), children![Text::new("hi")]),
 	(Actor::agent(), MockPostStreamer::default()),
 ])
 .await?;

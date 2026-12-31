@@ -351,7 +351,7 @@ pub(crate) mod voice_test {
 		format!(
 			r#"<RepeatTimes total_times={times} {{RunThread}}>
 	<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
-		<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+		<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
 		<CreateActor name="Person" kind="User" {{UserInput}}/>
 		<CreateActor name="Agent" kind="Agent" {{{agent}}}>{children}</CreateActor>
 	</Thread>
@@ -364,7 +364,7 @@ pub(crate) mod voice_test {
 	pub fn call() -> String {
 		r#"<RepeatTimes total_times=1 {RunThread}>
 	<Thread {(Race, MountThreadStore{path:"chat"})}>
-		<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+		<CreateActor name="System" kind="System"><Text text="be brief"/></CreateActor>
 		<Parallel>
 			<CreateActor name="Person" kind="User" {UserInput}/>
 			<CreateActor name="Agent" kind="Agent" {(MockPostStreamer, RealtimeStreamer{respond:Provider})}/>

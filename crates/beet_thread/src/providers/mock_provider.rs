@@ -564,7 +564,7 @@ mod test {
 	#[beet_core::test]
 	async fn echoes_input_without_tools() {
 		Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("Hello world!")]),
+			(Actor::user(), children![Text::new("Hello world!")]),
 			(Actor::agent(), MockPostStreamer::default()),
 		])
 		.await
@@ -594,7 +594,7 @@ mod test {
 		.into();
 
 		let (name, args) = Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("Greet someone")]),
+			(Actor::user(), children![Text::new("Greet someone")]),
 			(Actor::agent(), MockPostStreamer::default(), children![(
 				Router,
 				children![tool]
@@ -637,7 +637,7 @@ mod test {
 		let mut world = (AsyncPlugin, ThreadPlugin::default()).into_world();
 		let agent = world
 			.spawn((Thread::default(), children![
-				(Actor::user(), children![Post::spawn("go")]),
+				(Actor::user(), children![Text::new("go")]),
 				(
 					Actor::agent(),
 					MockPostStreamer::with_script([
@@ -701,7 +701,7 @@ mod test {
 	#[beet_core::test]
 	async fn custom_response_overrides_echo() {
 		Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("Hello!")]),
+			(Actor::user(), children![Text::new("Hello!")]),
 			(
 				Actor::agent(),
 				MockPostStreamer::with_response("Custom answer")
@@ -747,7 +747,7 @@ mod test {
 		.into();
 
 		let args = Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("place one")]),
+			(Actor::user(), children![Text::new("place one")]),
 			(Actor::agent(), MockPostStreamer::default(), children![(
 				Router,
 				children![tool]
