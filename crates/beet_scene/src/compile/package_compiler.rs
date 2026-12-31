@@ -111,14 +111,24 @@ pub struct PackageCompiler {
 	/// The member whose repo within each space it writes, the handle's own
 	/// account when `None`.
 	author: Option<Did>,
-	/// Every document compiled so far, shared by clones.
-	compiled: Arc<Mutex<CompiledDocuments>>,
+	/// What each package compiled so far left to compile it again from, shared
+	/// by clones.
+	compiled: Arc<Mutex<CompiledPackages>>,
 }
 
-/// The documents a [`PackageCompiler`] compiled, per package by its entry,
-/// each by its path and the cid of its source.
+/// What a [`PackageCompiler`] holds of each package it compiled, by the
+/// package's entry in its source directory.
 #[derive(Default)]
-struct CompiledDocuments(HashMap<FwdPath, Arc<PackageDocuments>>);
+struct CompiledPackages {
+	/// Each document, by its path and the cid of its source.
+	documents: HashMap<PackageEntry, Arc<PackageDocuments>>,
+	/// What each file of the package was named by, so the next compile reads
+	/// what changed.
+	files: HashMap<PackageEntry, Arc<KnownBlobRefs>>,
+	/// The folders of each repo it compiled into, by its account and scope, so
+	/// the next compile reads those that changed.
+	folders: HashMap<(Did, RepoScope), FolderStore>,
+}
 
 /// One package's compiled documents, by path and source cid, each reused
 /// while its references resolve alike and the package declares the types it
@@ -315,6 +325,17 @@ impl PackageCompiler {
 
 	/// The PDS it compiles into.
 	pub fn pds(&self) -> &Pds { &self.pds }
+
+	/// The folders of the repo `space` is a handle on, kept across compiles.
+	fn folders_of(&self, space: &Pds) -> FolderStore {
+		self.compiled
+			.lock()
+			.unwrap()
+			.folders
+			.entry((space.did().clone(), space.scope().clone()))
+			.or_insert_with(|| FolderStore::new(space.clone()))
+			.through(space.clone())
+	}
 
 	/// This compiler over [`Pds::dry`], so a compile says what it would write
 	/// and writes nothing, neither into the repo nor beside it
@@ -755,10 +776,10 @@ impl PackageCompiler {
 		&self,
 		directory: BlobStore,
 		entry: FwdPath,
-		mut visiting: Vec<VisitedEntry>,
+		mut visiting: Vec<PackageEntry>,
 	) -> LifetimeSendBoxedFuture<'_, Result<CompileReport>> {
 		Box::pin(async move {
-			let visited = VisitedEntry::new(&directory, &entry);
+			let visited = PackageEntry::new(&directory, &entry);
 			if visiting.contains(&visited) {
 				let first = visiting[0].directory.clone();
 				visiting.push(visited);
@@ -771,6 +792,7 @@ impl PackageCompiler {
 						.join(" depends on ")
 				);
 			}
+			let package_entry = visited.clone();
 			visiting.push(visited);
 			let folder = entry.parent().unwrap_or_default();
 			let (store, entry_path) = Self::package_root(&directory, &entry);
@@ -838,7 +860,16 @@ impl PackageCompiler {
 				GitIgnore::parse(&ignore.paths.join("\n")),
 			)
 			.await?;
-			let mut source = PackageSource::index(
+			let known = self
+				.compiled
+				.lock()
+				.unwrap()
+				.files
+				.get(&package_entry)
+				.cloned()
+				.unwrap_or_default();
+			let (mut source, known) = PackageSource::index(
+				&known,
 				store,
 				parsers,
 				&ignore,
@@ -846,6 +877,11 @@ impl PackageCompiler {
 				derived.files(),
 			)
 			.await?;
+			self.compiled
+				.lock()
+				.unwrap()
+				.files
+				.insert(package_entry.clone(), Arc::new(known));
 			// a declared runtime with no build is compiled without it, and
 			// said so
 			let mut warnings = built
@@ -890,7 +926,7 @@ impl PackageCompiler {
 			let space = self.space_of(package.name.as_str())?;
 			let sync = SourceSync::new(&directory, &entry, branch.clone());
 			let synced = sync.synced().await?;
-			let mut writer = SpaceWriter::open(space.clone()).await?;
+			let mut writer = SpaceWriter::open(self.folders_of(&space)).await?;
 			let previous_branch =
 				writer.previous::<BranchRecord>(&branch.rkey()).await?;
 			let previous_package =
@@ -1048,7 +1084,7 @@ impl PackageCompiler {
 				.compile_documents(
 					parsers,
 					&entry_path,
-					&entry,
+					&package_entry,
 					&namespace,
 					&source,
 					&LastCompiled {
@@ -1657,7 +1693,7 @@ impl PackageCompiler {
 		folder: &FwdPath,
 		key: &PackageName,
 		path: &SmolPath,
-		visiting: &[VisitedEntry],
+		visiting: &[PackageEntry],
 	) -> Result<DependencyPackage> {
 		let (dependency_directory, dependency_folder) =
 			directory.package_at(folder, path).map_err(|err| {
@@ -1918,7 +1954,7 @@ impl PackageCompiler {
 		&self,
 		parsers: &DocParsers,
 		entry_path: &FwdPath,
-		entry: &FwdPath,
+		package_entry: &PackageEntry,
 		namespace: &Namespace,
 		source: &PackageSource,
 		last: &LastCompiled<'_>,
@@ -1929,8 +1965,8 @@ impl PackageCompiler {
 			.compiled
 			.lock()
 			.unwrap()
-			.0
-			.get(entry)
+			.documents
+			.get(package_entry)
 			.filter(|held| held.declared == *declared)
 			.cloned();
 		let mut documents = Vec::new();
@@ -1994,8 +2030,8 @@ impl PackageCompiler {
 				}
 			}
 		}
-		self.compiled.lock().unwrap().0.insert(
-			entry.clone(),
+		self.compiled.lock().unwrap().documents.insert(
+			package_entry.clone(),
 			Arc::new(PackageDocuments {
 				declared: declared.clone(),
 				documents: kept,
@@ -2121,18 +2157,18 @@ impl PackageCompiler {
 	}
 }
 
-/// A package's entry as the path dependency cycle check compares it, with the
-/// source directory it is read from, since every checkout's entry is its own
-/// `main.bsx`.
-#[derive(Debug, Clone, PartialEq)]
-struct VisitedEntry {
+/// A package's entry with the source directory it is read from, since every
+/// checkout's entry is its own `main.bsx`: what tells one package compiled
+/// from another, and a path dependency cycle.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PackageEntry {
 	/// The store's root and subfolder, ie `fs:/home/me/beet_linux/`.
 	directory: SmolStr,
 	/// The entry within it.
 	entry: FwdPath,
 }
 
-impl VisitedEntry {
+impl PackageEntry {
 	fn new(directory: &BlobStore, entry: &FwdPath) -> Self {
 		Self {
 			directory: format!(
@@ -2197,8 +2233,9 @@ pub(super) struct PackageSource {
 
 impl PackageSource {
 	/// Indexes the package's files, each named by reading it through once and
-	/// never held. Walks one
-	/// folder at a time so nothing outside the package is read:
+	/// never held, or as `known`, the last index's, where it has not changed
+	/// since, answering what this one knows too. Walks one folder at a time so
+	/// nothing outside the package is read:
 	///
 	/// - never a hidden path (a dot file or folder, `.git`, `.beet`'s
 	///   compiled form, an `.env`, an editor's settings), the machine's;
@@ -2215,12 +2252,14 @@ impl PackageSource {
 	/// `derived`, a manifest a declared derivation wrote or a file it lists,
 	/// is a file wherever it exists too, whatever the ignores say.
 	async fn index(
+		known: &KnownBlobRefs,
 		store: BlobStore,
 		parsers: &DocParsers,
 		ignore: &PackageIgnore,
 		runtimes: Vec<FwdPath>,
 		derived: Vec<FwdPath>,
-	) -> Result<Self> {
+	) -> Result<(Self, KnownBlobRefs)> {
+		let mut named = KnownBlobRefs::default();
 		let mut files = BTreeMap::<FwdPath, BlobRef>::new();
 		let gitignore = Self::gitignore(&store, ignore)?;
 		let paths = GitIgnore::parse(&ignore.paths.join("\n"));
@@ -2263,7 +2302,8 @@ impl PackageSource {
 				}
 			}
 			for path in included {
-				let blob = Self::blob_ref(&store, &path).await?;
+				let blob =
+					Self::blob_ref(&mut named, known, &store, &path).await?;
 				files.insert(path, blob);
 			}
 		}
@@ -2271,26 +2311,32 @@ impl PackageSource {
 		for path in runtimes.iter().chain(&derived) {
 			if !files.contains_key(path) && store.exists(path).await? {
 				ignored.push(path.clone());
-				let blob = Self::blob_ref(&store, path).await?;
+				let blob =
+					Self::blob_ref(&mut named, known, &store, path).await?;
 				files.insert(path.clone(), blob);
 			}
 		}
 		ignored.sort();
-		Self {
+		let source = Self {
 			store,
 			files: files.into_iter().collect(),
 			held: default(),
 			runtimes: runtimes.into_iter().collect(),
 			ignored,
-		}
-		.xok()
+		};
+		(source, named).xok()
 	}
 
-	/// The reference the file at `path` in `store` hashes to, refusing with
-	/// [`SourceMoved`] one written while it was read.
-	async fn blob_ref(store: &BlobStore, path: &FwdPath) -> Result<BlobRef> {
-		let named = BlobSource::open_sized(store, path).await?.blob_ref().await;
-		match named {
+	/// The reference the file at `path` in `store` hashes to, put in `named`
+	/// ([`KnownBlobRefs::name`]), refusing with [`SourceMoved`] one written
+	/// while it was read.
+	async fn blob_ref(
+		named: &mut KnownBlobRefs,
+		known: &KnownBlobRefs,
+		store: &BlobStore,
+		path: &FwdPath,
+	) -> Result<BlobRef> {
+		match named.name(known, store, path).await {
 			Err(err) if BlobAltered::of(&err).is_some() => {
 				Err(SourceMoved { path: path.clone() }.into())
 			}
@@ -2753,7 +2799,8 @@ pub(super) mod test {
 			.insert(&path, Bytes::from_owner(original.clone()))
 			.await
 			.unwrap();
-		let index = PackageSource::index(
+		let (index, _) = PackageSource::index(
+			&default(),
 			store.clone(),
 			&DocParsers::of(&world()),
 			&PackageIgnore::default(),
@@ -2822,6 +2869,58 @@ pub(super) mod test {
 				.unwrap();
 		}
 		whole_reads().await.xpect_eq(without);
+	}
+
+	/// Compiling again after an edit reads the edited file and the few every
+	/// compile does, ie its entry, as many for a package of forty files as for
+	/// one of four, the files beside it named as they last were.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn an_edit_reads_the_file_it_changed() {
+		let reads_of = async |files: usize| {
+			let dir = TempDir::new().unwrap();
+			let counting =
+				CountingBlobStore::new(FsStore::new(dir.path().clone()));
+			let source = BlobStore::new(counting.clone());
+			let entry = fwd_path!("main.bsx");
+			let page = fwd_path!("page0.bsx");
+			source
+				.insert(&entry, r#"<Package name="todos" version="0.1.0"/>"#)
+				.await
+				.unwrap();
+			for idx in 0..files {
+				for (path, text) in [
+					(format!("page{idx}.bsx"), format!("<p>{idx}</p>")),
+					(format!("song{idx}.bin"), format!("la {idx}")),
+				] {
+					let path = FwdPath::new(path).unwrap();
+					source.insert(&path, text).await.unwrap();
+				}
+			}
+			// a file is known once it is at rest
+			let last = dir.path().join(format!("song{}.bin", files - 1));
+			while !fs_ext::FileMark::of(&last).unwrap().is_settled() {
+				time_ext::sleep_millis(50).await;
+			}
+			let device = BlobStore::temp();
+			let compiler = compiler(&device);
+			let compile = async || {
+				let reads = || {
+					counting.calls(BlobOp::Get)
+						+ counting.calls(BlobOp::GetRange)
+				};
+				let before = reads();
+				compiler.compile(&source, &entry).await.unwrap();
+				reads() - before
+			};
+			compile().await.xpect_greater_than(files);
+			let unchanged = compile().await;
+			source.insert(&page, "<p>edited</p>").await.unwrap();
+			(unchanged, compile().await)
+		};
+		let few = reads_of(2).await;
+		reads_of(20).await.xpect_eq(few);
+		few.1.xpect_greater_than(few.0);
 	}
 
 	/// A folder of entries, each compiled as a package of them all, so one

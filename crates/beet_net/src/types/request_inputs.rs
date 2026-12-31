@@ -321,6 +321,37 @@ impl RequestInputs {
 	pub fn get(&self, path: &FwdPath) -> Option<&DocumentInputs> {
 		self.0.get(path)
 	}
+
+	/// What the document at `path` reads by the package record `package`,
+	/// where it reads anything: that document's entry alone is read, so a
+	/// route declaring its own costs the same however many the package has.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let path = fwd_path!("routes/index.md");
+	/// let inputs = DocumentInputs::default();
+	/// let package = EntityBodyRecord::new(PackageRecord::COLLECTION)
+	/// 	.with(&RequestInputs([(path.clone(), inputs.clone())].into()))
+	/// 	.unwrap();
+	/// RequestInputs::read(&package, &path).unwrap().xpect_eq(Some(inputs));
+	/// RequestInputs::read(&package, &fwd_path!("about.md"))
+	/// 	.unwrap()
+	/// 	.xpect_none();
+	/// ```
+	///
+	/// ## Errors
+	/// Errors where its entry does not read.
+	pub fn read(
+		package: &EntityBodyRecord,
+		path: &FwdPath,
+	) -> Result<Option<DocumentInputs>> {
+		package
+			.get_value(&Self::DEF)
+			.and_then(|inputs| inputs.get(path.as_str()))
+			.map(|inputs| AtprotoValue::from_wire(inputs.clone())?.into_serde())
+			.transpose()
+	}
 }
 
 #[cfg(feature = "serde")]

@@ -107,10 +107,11 @@ impl SpaceWriter {
 	/// neither the size of the files nor their number.
 	const IN_FLIGHT: usize = 16;
 
-	/// The writer into `space`, created first if it does not exist where it
+	/// The writer into the space whose `folders` it reads and edits, created first if it does not exist where it
 	/// is the authority's own repo, since the authority's space must exist
 	/// before its first write; a member's repo is created by its first write.
-	pub async fn open(space: Pds) -> Result<Self> {
+	pub async fn open(folders: FolderStore) -> Result<Self> {
+		let space = folders.pds().clone();
 		if let RepoScope::Space {
 			space: space_ref,
 			author,
@@ -121,7 +122,7 @@ impl SpaceWriter {
 			space.create_package_space().await?;
 		}
 		Self {
-			folders: FolderStore::new(space.clone()),
+			folders,
 			space,
 			written: default(),
 			unchanged: default(),

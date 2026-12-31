@@ -109,17 +109,36 @@ impl Installer for PackageCheck {
 #[derive(Debug, Clone, Event)]
 pub struct RoutesChecked(pub CheckReport);
 
+/// Which static routes [`CheckReport::check_routes_in`] checks.
+#[derive(Debug, Clone)]
+pub enum RouteSelection {
+	/// Every one.
+	All,
+	/// Every one with no [`RouteFindings`], the findings of those with some
+	/// joining it: a pass over every page going on from where another ended.
+	Unchecked,
+	/// These alone.
+	Only(HashSet<Entity>),
+}
+
+/// On a route, what its last check found, so a pass over every page that was
+/// cancelled goes on rather than starting over
+/// ([`RouteSelection::Unchecked`]). A route a reload spawned again has none, and
+/// a change backing no page directly takes it from every route.
+#[derive(Debug, Clone, Component)]
+pub struct RouteFindings(pub Vec<Diagnostic>);
+
 /// Run [`CheckReport::check_routes_in`] over every router in the world, log
 /// each [`Diagnostic`] loudly and announce the pass as [`RoutesChecked`], the
 /// dev-serve surfacing path: once a watched launch settles and after each
 /// package reload, every render problem prints to the console at its
-/// severity. `routes` narrows the pass as [`CheckReport::check_routes_in`] does.
+/// severity.
 ///
 /// A best-effort console pass: a router that fails to scan is logged and skipped
 /// rather than aborting, so a transient build error never kills the dev loop.
 pub(crate) async fn log_all_render_diagnostics(
 	world: &AsyncWorld,
-	routes: Option<HashSet<Entity>>,
+	routes: RouteSelection,
 ) {
 	let routers = world
 		.with(|world: &mut World| {
@@ -176,7 +195,8 @@ impl CheckReport {
 		world: &AsyncWorld,
 		root: Entity,
 	) -> Result<CheckReport> {
-		let mut report = Self::check_routes_in(world, root, None).await?;
+		let mut report =
+			Self::check_routes_in(world, root, RouteSelection::All).await?;
 		report
 			.diagnostics
 			.extend(world.with(registry_diagnostics).await);
@@ -261,8 +281,7 @@ impl CheckReport {
 		self.release = Some(next);
 	}
 
-	/// [`Self::check_routes`] narrowed to the `routes` entities, every static
-	/// route when `None`: a content reload knows which files changed, so a
+	/// [`Self::check_routes`] narrowed to `routes`: a content reload knows which files changed, so a
 	/// markdown edit re-checks its one page rather than the whole site.
 	///
 	/// Each route is checked by its own world task (see `check_route`), so a
@@ -276,7 +295,7 @@ impl CheckReport {
 	pub async fn check_routes_in(
 		world: &AsyncWorld,
 		root: Entity,
-		routes: Option<HashSet<Entity>>,
+		routes: RouteSelection,
 	) -> Result<CheckReport> {
 		// the static GET routes worth checking, plus the route tree + config snapshot
 		// every per-route scan validates against, the document's own inert tags
@@ -293,12 +312,22 @@ impl CheckReport {
 					.into_iter()
 					.filter(|node| {
 						checkable(node)
-							&& routes.as_ref().is_none_or(|routes| {
-								routes.contains(&node.entity)
-							})
+							&& match &routes {
+								RouteSelection::Only(routes) => {
+									routes.contains(&node.entity)
+								}
+								_ => true,
+							}
 					})
 					.map(|node| {
-						(node.entity, node.path.annotated_path().clone())
+						let checked = match &routes {
+							RouteSelection::Unchecked => {
+								world.get::<RouteFindings>(node.entity).cloned()
+							}
+							_ => None,
+						};
+						let path = node.path.annotated_path().clone();
+						(node.entity, path, checked)
 					})
 					.collect::<Vec<_>>();
 				let mut unserved = unregistered_tags(world, root, &config);
@@ -309,7 +338,12 @@ impl CheckReport {
 
 		let mut report = CheckReport::default();
 		report.diagnostics.extend(unserved);
-		for (entity, path) in route_entities {
+		for (entity, path, checked) in route_entities {
+			if let Some(RouteFindings(diagnostics)) = checked {
+				report.diagnostics.extend(diagnostics);
+				report.checked.push(path);
+				continue;
+			}
 			PackageWatchPlugin::settle(world).await;
 			let diagnostics = check_route(
 				world,
@@ -319,6 +353,15 @@ impl CheckReport {
 				config.clone(),
 			)
 			.await;
+			let checked = RouteFindings(diagnostics.clone());
+			world
+				.with(move |world: &mut World| {
+					// a reload may have taken the route as it was checked
+					if let Ok(mut route) = world.get_entity_mut(entity) {
+						route.insert(checked);
+					}
+				})
+				.await;
 			report.diagnostics.extend(diagnostics);
 			report.checked.push(path);
 		}
@@ -1151,7 +1194,7 @@ mod test {
 				CheckReport::check_routes_in(
 					&world,
 					router,
-					Some([about].into_iter().collect()),
+					RouteSelection::Only([about].into_iter().collect()),
 				)
 				.await
 			})

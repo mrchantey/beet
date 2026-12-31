@@ -350,6 +350,29 @@ impl LinkedPackage {
 	}
 }
 
+#[cfg(feature = "compile")]
+impl SourceCompile {
+	/// [`compile`](Self::compile) sources known to have changed, which is
+	/// almost always something to write: compiled once, under the hold, rather
+	/// than dry first to learn whether to take it. Beside a process serving
+	/// the package its write is waited for, as [`compile`](Self::compile)
+	/// does.
+	async fn compile_changed(&self) -> Result<CompileReport> {
+		let _writer = match &self.lock {
+			None => None,
+			Some(lock) => match lock.write().await {
+				Err(err) if PdsHeld::of(&err).is_some() => {
+					return self.compile().await;
+				}
+				writer => Some(writer?),
+			},
+		};
+		self.compiler
+			.compile_current(&self.source, &self.entry)
+			.await
+	}
+}
+
 /// See [`LinkedPackage::reload`], answering the entry's root after it.
 async fn reload_package(
 	world: &AsyncWorld,
@@ -371,7 +394,7 @@ async fn reload_package(
 				.await;
 			match linked {
 				Some(_) => {
-					source.compile().await?;
+					source.compile_changed().await?;
 				}
 				// the first compile failed: this one links and builds
 				None => {
@@ -1753,6 +1776,61 @@ mod test {
 		edit(&mut world, &source, "main.bsx", "<main>fixed</main>").await;
 		let root = root(&mut world);
 		outline(&world, root).xpect_eq("<main>fixed</main>");
+	}
+
+	/// An edit to a package other processes may write compiles it once, its
+	/// sources listed as often as one compile lists them.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn an_edit_compiles_once() {
+		let mut world =
+			(AsyncPlugin, RecordPlugin, StorePlugin, SceneStorePlugin)
+				.into_world();
+		let dir = TempDir::new().unwrap();
+		let directory = FsStore::new(dir.path().clone());
+		let counting = CountingBlobStore::new(directory.clone());
+		let source = BlobStore::new(counting.clone());
+		let entry = fwd_path!("main.bsx");
+		source.insert(&entry, "<main>one</main>").await.unwrap();
+		let (pds, lock) = PackageLoader::shared_pds(&BlobStore::new(directory))
+			.await
+			.unwrap();
+		lock.is_some().xpect_true();
+		let compile = SourceCompile::new(
+			PackageCompiler::new(DocParsers::of(&world).clone(), pds),
+			source.clone(),
+			entry.clone(),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.with_lock(lock);
+		let root = world.spawn((Launched, compile.clone())).id();
+		world
+			.run_async_local_then({
+				let compile = compile.clone();
+				async move |world| {
+					compile.link().await?.build_entry(&world, root).await
+				}
+			})
+			.await
+			.unwrap();
+		let lists = || counting.calls(BlobOp::List);
+		source.insert(&entry, "<main>two</main>").await.unwrap();
+		let before = lists();
+		compile.compiler.compile(&source, &entry).await.unwrap();
+		let one = lists() - before;
+		one.xpect_greater_than(0);
+
+		source.insert(&entry, "<main>three</main>").await.unwrap();
+		let before = lists();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+		(lists() - before).xpect_eq(one);
+		let root = self::root(&mut world);
+		outline(&world, root).xpect_eq("<main>three</main>");
 	}
 
 	/// A change that leaves every scene as it was reloads nothing.

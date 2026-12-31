@@ -331,11 +331,19 @@ macro_rules! scope_list {
 			/// does), so `On<Insert<..>>` fires for every declaration rather
 			/// than only the first: the route tree rebuilds on that insert, and
 			/// a step's declaration landing after its route joined the tree
-			/// would otherwise go unlisted.
+			/// would otherwise go unlisted. One the list holds already leaves
+			/// it as it is, so declaring again what did not change rebuilds
+			/// nothing.
 			fn push_on(
 				entity: &mut EntityWorldMut,
 				declaration: ParamsDeclaration,
 			) {
+				if entity
+					.get::<Self>()
+					.is_some_and(|list| list.0.contains(&declaration))
+				{
+					return;
+				}
 				let mut list = entity.take::<Self>().unwrap_or_default();
 				list.push(declaration);
 				entity.insert(list);
@@ -343,11 +351,14 @@ macro_rules! scope_list {
 
 			/// Remove the declaration by the extractor `name` from the list
 			/// on `entity`, re-inserted as [`push_on`](Self::push_on) does
-			/// so the route tree rebuilds.
+			/// so the route tree rebuilds, or left as it is where it holds none.
 			fn retract_on(entity: &mut EntityWorldMut, name: &str) {
-				let Some(mut list) = entity.take::<Self>() else {
+				if !entity.get::<Self>().is_some_and(|list| {
+					list.0.iter().any(|existing| existing.name == name)
+				}) {
 					return;
-				};
+				}
+				let mut list = entity.take::<Self>().unwrap_or_default();
 				list.0.retain(|existing| existing.name != name);
 				entity.insert(list);
 			}
@@ -509,6 +520,31 @@ mod test {
 	#[derive(Component)]
 	#[component(on_add = SubtreeParams::declare::<Gate, DeployParams>)]
 	struct Gate;
+
+	/// The list is inserted again as it changes, what rebuilds the route tree,
+	/// and left alone by a declaration or a retraction changing nothing.
+	#[beet_core::test]
+	fn inserts_a_list_that_changed() {
+		let mut world = World::new();
+		let inserts = Store::<usize>::default();
+		let counted = inserts.clone();
+		world.add_observer(move |_: On<Insert<RouteParams>>| {
+			counted.set(counted.get() + 1);
+		});
+		let mut entity = world.spawn_empty();
+		let verbose = ParamsDeclaration::new::<Gate, VerboseParams>();
+		let mut declare = |declaration: &ParamsDeclaration| {
+			ParamsScope::Route.push(&mut entity, declaration.clone());
+			inserts.get()
+		};
+		declare(&verbose).xpect_eq(1);
+		declare(&verbose).xpect_eq(1);
+		declare(&ParamsDeclaration::new::<Gate, DeployParams>()).xpect_eq(2);
+		ParamsScope::Route.retract(&mut entity, "Absent");
+		inserts.get().xpect_eq(2);
+		ParamsScope::Route.retract(&mut entity, verbose.name());
+		inserts.get().xpect_eq(3);
+	}
 
 	fn names(world: &World, entity: Entity) -> Vec<SmolStr> {
 		world

@@ -13,9 +13,11 @@
 //! the feed know every page without fetching one, and a page's body is
 //! activated per request from its cached prefab.
 //!
-//! A relinked package (a content reload's recompile) spawns every folder's
-//! routes again, retiring the old before the new ones show, so a request in
-//! flight keeps its route.
+//! A relinked package (a content reload's recompile) spawns again the routes
+//! of the pages that came or whose metadata moved, retiring those they replace
+//! before they show, so a request in flight keeps its route. Every other page
+//! keeps the route it has, its body read from the package now linked, so an
+//! edit costs the page it changed however many are served beside it.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -81,6 +83,35 @@ pub struct RoutesFolder {
 	/// whatever it declares, ie a folder of work rather than of posts, so no
 	/// document repeats it.
 	pub unlisted: bool,
+}
+
+/// On a [`RoutesFolder`], the routes it last spawned and what each was spawned
+/// from, so a relink spawns again only those it would spawn differently.
+#[derive(Default, Component)]
+struct FolderRoutes {
+	/// The declaration they were spawned by.
+	folder: RoutesFolder,
+	/// Each page's route, by its document, with the metadata it carries.
+	pages: HashMap<FwdPath, (Entity, Map)>,
+	/// Each gathered folder's route, by its path, with the documents it reads.
+	gathered: HashMap<FwdPath, (Entity, Vec<FwdPath>)>,
+}
+
+impl FolderRoutes {
+	/// The route in `found` where it was spawned from `source` and still
+	/// serves: here, not retired, and with no failure a respawn would clear.
+	fn standing<T: PartialEq>(
+		world: &World,
+		found: Option<&(Entity, T)>,
+		source: &T,
+	) -> Option<Entity> {
+		let (route, spawned_from) = found?;
+		let entity = world.get_entity(*route).ok()?;
+		(spawned_from == source
+			&& !entity.contains::<Retired>()
+			&& !entity.contains::<TemplateError>())
+		.then_some(*route)
+	}
 }
 
 /// The page file extensions a [`RoutesFolder`] serves: markup, a patch, and an
@@ -163,7 +194,7 @@ impl RoutesFolder {
 	}
 
 	/// Observer: a package linked again, ie recompiled by a content reload,
-	/// respawns every folder beneath it. A first link has no folder beneath it yet,
+	/// follows it in every folder beneath it. A first link has no folder beneath it yet,
 	/// so this is the relink alone.
 	pub(crate) fn respawn_on_relink(
 		ev: On<Insert<LinkedPackage>>,
@@ -179,8 +210,8 @@ impl RoutesFolder {
 		}
 	}
 
-	/// Spawn a route per page of `folder` and swap out the set before them. A
-	/// page whose url cannot apply (a slug on an index) gets no route and is
+	/// Spawn a route per page of `folder` that has none standing
+	/// ([`FolderRoutes`]) and swap out those no longer among them. A page whose url cannot apply (a slug on an index) gets no route and is
 	/// raised by name, its siblings serving.
 	fn spawn_routes(world: &mut World, folder: Entity) -> Result {
 		let Ok(entity) = world.get_entity(folder) else {
@@ -195,6 +226,17 @@ impl RoutesFolder {
 			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(folder))
 			.map_err(|err| bevyhow!("{label}: {err}"))?;
 		let package = linked.package();
+		// what stands from the spawn before, none of it under another
+		// declaration
+		let previous = world
+			.entity_mut(folder)
+			.take::<FolderRoutes>()
+			.filter(|previous| previous.folder == declaration)
+			.unwrap_or_default();
+		let mut current = FolderRoutes {
+			folder: declaration.clone(),
+			..default()
+		};
 		let mut spawned = Vec::new();
 		let mut failed = Vec::new();
 		let mut gathered =
@@ -202,15 +244,26 @@ impl RoutesFolder {
 		for (document, within, scene) in
 			declaration.pages(package.files(), package.entry())
 		{
-			match Self::spawn_page(
+			let route = match FolderRoutes::standing(
 				world,
-				folder,
-				document,
-				&within,
+				previous.pages.get(document),
 				&scene.meta,
 			) {
+				Some(route) => Ok(route),
+				None => Self::spawn_page(
+					world,
+					folder,
+					document,
+					&within,
+					&scene.meta,
+				),
+			};
+			match route {
 				Ok(route) => {
 					spawned.push(route);
+					current
+						.pages
+						.insert(document.clone(), (route, scene.meta.clone()));
 					let parent = within.parent().unwrap_or_default();
 					if !declaration.gathered.is_empty()
 						&& declaration.gathered.passes(parent.as_str())
@@ -235,23 +288,38 @@ impl RoutesFolder {
 			documents.sort_by_key(|(order, attachment, path)| {
 				(order.is_none(), *order, *attachment, path.clone())
 			});
-			match Self::spawn_gathered(
-				world,
-				folder,
-				&within,
-				documents.into_iter().map(|(_, _, document)| document),
-				&spawned,
-			) {
-				Ok(route) => spawned.push(route),
+			let documents = documents
+				.into_iter()
+				.map(|(_, _, document)| document)
+				.collect::<Vec<_>>();
+			let route =
+				Self::check_gathered(world, &within, &spawned).map(|()| {
+					FolderRoutes::standing(
+						world,
+						previous.gathered.get(&within),
+						&documents,
+					)
+					.unwrap_or_else(|| {
+						Self::spawn_gathered(world, folder, &within, &documents)
+					})
+				});
+			match route {
+				Ok(route) => {
+					spawned.push(route);
+					current.gathered.insert(within, (route, documents));
+				}
 				Err(err) => failed.push(format!("`{within}/`: {err}")),
 			}
 		}
 		for route in spawned.iter().filter(|_| declaration.unlisted) {
-			if let Some(mut meta) = world.get_mut::<RouteMeta>(*route) {
+			if let Some(mut meta) = world.get_mut::<RouteMeta>(*route)
+				&& meta.visibility != RouteVisibility::Unlisted
+			{
 				meta.visibility = RouteVisibility::Unlisted;
 			}
 		}
 		Self::swap_routes(world, folder, &spawned);
+		world.entity_mut(folder).insert(current);
 		match failed.is_empty() {
 			true => Ok(()),
 			// reported, never fatal: the healthy siblings are already serving
@@ -341,22 +409,17 @@ impl RoutesFolder {
 		route.id().xok()
 	}
 
-	/// Spawn the folder `within` as one hidden [`FolderPage`] route child of
-	/// `folder` reading `documents`, for [`swap_routes`](Self::swap_routes)
-	/// to unhide, its order the folder name's number.
+	/// Check that no page of `spawned` serves the url of the gathered folder
+	/// `within`, ie its `index.md`.
 	///
 	/// ## Errors
-	/// Errors when a page of `spawned` already serves the folder's url, ie
-	/// its `index.md`.
-	fn spawn_gathered(
-		world: &mut World,
-		folder: Entity,
+	/// Errors where one does.
+	fn check_gathered(
+		world: &World,
 		within: &FwdPath,
-		documents: impl IntoIterator<Item = FwdPath>,
 		spawned: &[Entity],
-	) -> Result<Entity> {
-		let path = within.clone();
-		let partial = PathPartial::new(path.as_str());
+	) -> Result {
+		let partial = PathPartial::new(within.as_str());
 		if spawned
 			.iter()
 			.any(|route| world.get::<PathPartial>(*route) == Some(&partial))
@@ -366,33 +429,48 @@ impl RoutesFolder {
 				 gathered into one"
 			);
 		}
+		Ok(())
+	}
+
+	/// Spawn the folder `within` as one hidden [`FolderPage`] route child of
+	/// `folder` reading `documents`, for [`swap_routes`](Self::swap_routes)
+	/// to unhide, its order the folder name's number.
+	fn spawn_gathered(
+		world: &mut World,
+		folder: Entity,
+		within: &FwdPath,
+		documents: &[FwdPath],
+	) -> Entity {
 		world
 			.spawn((
 				ChildOf(folder),
-				route::new(path.as_str(), FolderPage::new(documents)),
+				route::new(
+					within.as_str(),
+					FolderPage::new(documents.iter().cloned()),
+				),
 				HttpMethod::Get,
 				PageRoute,
 				RouteHidden,
 				RouteMeta::default().with_file_defaults(within),
 			))
 			.id()
-			.xok()
 	}
 
-	/// Swap `folder`'s routes for the ones just `spawned`: every route a previous
+	/// Swap `folder`'s routes for those in `spawned`: every other route a previous
 	/// spawn left (a child carrying a [`PathPartial`] not among them) is
-	/// retired first, then the new set is unhidden, so old and new paths never
+	/// retired first, then the new ones are unhidden, so old and new paths never
 	/// coexist in the tree (a duplicate fails the rebuild). Runs in one world
 	/// access, so no request observes the window between; a route already
 	/// [`Retired`] by an earlier swap is left to its sweep.
 	fn swap_routes(world: &mut World, folder: Entity, spawned: &[Entity]) {
+		let kept = spawned.iter().collect::<HashSet<_>>();
 		let previous = world
 			.entity(folder)
 			.get::<Children>()
 			.map(|children| {
 				children
 					.iter()
-					.filter(|child| !spawned.contains(child))
+					.filter(|child| !kept.contains(child))
 					.filter(|child| {
 						let child = world.entity(*child);
 						child.contains::<PathPartial>()
@@ -405,7 +483,11 @@ impl RoutesFolder {
 			Retired::retire(world, route);
 		}
 		for route in spawned {
-			world.entity_mut(*route).remove::<RouteHidden>();
+			// one standing is shown already, and touching it rebuilds the tree
+			let mut route = world.entity_mut(*route);
+			if route.contains::<RouteHidden>() {
+				route.remove::<RouteHidden>();
+			}
 		}
 	}
 
@@ -1027,7 +1109,7 @@ new file mode 100644
 		world.resource::<PrefabCache>().len().xpect_eq(1);
 	}
 
-	/// A folder's pages land as one batch, so respawning them rebuilds the url
+	/// A folder's pages land as one batch, so spawning them again rebuilds the url
 	/// space once, where each page used to rebuild it twice, spawned and
 	/// unhidden.
 	#[beet_core::test]
@@ -1050,21 +1132,29 @@ new file mode 100644
 			.map(|(folder, declaration)| (folder, declaration.clone()))
 			.unwrap();
 		RouteTree::count_rebuilds(&mut world);
-		world.entity_mut(folder).insert(declaration);
+		// every route stands, so there is nothing to rebuild
+		world.entity_mut(folder).insert(declaration.clone());
+		world.flush();
+		RouteTree::rebuilds(&world).xpect_eq(0);
+		world.entity_mut(folder).insert(declaration.with_unlisted());
 		world.flush();
 		RouteTree::rebuilds(&world).xpect_eq(1);
 		paths(&world, root).len().xpect_eq(10);
 	}
 
-	/// A page added swaps the routes as the package is linked again: the new page
-	/// serves, and a route a request still holds outlives its retirement, hidden
-	/// from dispatch, until that request answers.
+	/// A package linked again swaps the routes of the pages that came or whose
+	/// metadata moved: a new page serves, a route a request still holds
+	/// outlives its retirement, hidden from dispatch, until that request
+	/// answers, and a page whose body alone changed answers it at the route it
+	/// had.
 	#[beet_core::test]
 	async fn a_relink_swaps_the_routes() {
 		let mut world =
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		let store = test_package::store(&[
 			("routes/about.md", "# About"),
+			("routes/news.md", "# News"),
+			("routes/team.md", "# Team"),
 			(
 				"main.bsx",
 				r#"<Router><RoutesFolder src="routes"/></Router>"#,
@@ -1072,13 +1162,24 @@ new file mode 100644
 		])
 		.await;
 		let root = test_package::load(&mut world, &store).await;
+		let news = route(&world, root, &["news"]);
+		let team = route(&world, root, &["team"]);
 		let about = route(&world, root, &["about"]);
 		let in_flight = world.get::<RouteInFlight>(about).unwrap().begin();
 
-		store
-			.insert(&fwd_path!("routes/new.md"), "# New page")
-			.await
-			.unwrap();
+		for (path, text) in [
+			("routes/new.md", "# New page"),
+			(
+				"routes/about.md",
+				"+++\ntitle = \"About us\"\n+++\n\n# About",
+			),
+			("routes/news.md", "# Fresh news"),
+		] {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
+		}
 		world
 			.run_async_local_then(async move |world| {
 				LinkedPackage::reload(&world, root, true).await
@@ -1089,6 +1190,11 @@ new file mode 100644
 		get(&mut world, root, "new")
 			.await
 			.xpect_contains("New page");
+		get(&mut world, root, "news")
+			.await
+			.xpect_contains("Fresh news");
+		route(&world, root, &["news"]).xpect_eq(news);
+		route(&world, root, &["team"]).xpect_eq(team);
 		route(&world, root, &["about"]).xpect_not_eq(about);
 		world.entity(about).contains::<Retired>().xpect_true();
 		drop(in_flight);

@@ -372,9 +372,9 @@ impl RequestPropsPlugin {
 		linked: &LinkedPackage,
 		document: &DocPath,
 	) -> Result<Option<DocumentInputs>> {
-		let (path, inputs) =
-			linked.package_meta_of::<RequestInputs>(document)?;
-		inputs.and_then(|mut inputs| inputs.0.remove(&path)).xok()
+		let (owner, local) = linked.locate(document)?;
+		let (path, _) = owner.package().scene(&local)?;
+		RequestInputs::read(owner.package().body(), &path)
 	}
 
 	/// Whether `entity` is held, content of a [`Prefab`], beside the nearest
@@ -1109,22 +1109,30 @@ mod test {
 	}
 
 	/// A reload declares every page again as one batch, so its router
-	/// rebuilds its url space once, where it rebuilt it once a page.
+	/// rebuilds its url space once where what they read moved, rather than
+	/// once a page, and not at all where none did.
 	#[beet_core::test]
 	async fn a_reload_rebuilds_once() {
 		let mut world =
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		let mut files = (0..10)
-			.map(|index| (format!("page-{index}.md"), format!("# {index}")))
+			.map(|index| {
+				(
+					format!("page-{index}.bsx"),
+					r#"<Instance document="./Card" props={title:"Hi"} {RequestProps}/>"#
+						.to_string(),
+				)
+			})
 			.collect::<Vec<_>>();
 		let routes = (0..10)
 			.map(|index| {
 				format!(
-					r#"<Route path="page-{index}" {{ScenePage{{document:"page-{index}.md"}}}}/>"#
+					r#"<Route path="page-{index}" {{ScenePage{{document:"page-{index}.bsx"}}}}/>"#
 				)
 			})
 			.collect::<String>();
 		files.push(("main.bsx".into(), format!("<Router>{routes}</Router>")));
+		files.push(("Card.bsx".into(), CARD.into()));
 		let files = files
 			.iter()
 			.map(|(path, body)| (path.as_str(), body.as_str()))
@@ -1132,19 +1140,21 @@ mod test {
 		let store = test_package::store(&files).await;
 		let root = test_package::load(&mut world, &store).await;
 
-		store
-			.insert(&fwd_path!("page-0.md"), "# zero")
-			.await
-			.unwrap();
-		RouteTree::count_rebuilds(&mut world);
-		world
-			.run_async_local_then(async move |world| {
-				LinkedPackage::reload(&world, root, true).await
-			})
-			.await
-			.unwrap();
-		world.flush();
-		RouteTree::rebuilds(&world).xpect_eq(1);
+		for (card, rebuilds) in [
+			(format!("{CARD}<p>more</p>"), 0),
+			(format!(r#"<StringField name="kicker"/>{CARD}"#), 1),
+		] {
+			store.insert(&fwd_path!("Card.bsx"), card).await.unwrap();
+			RouteTree::count_rebuilds(&mut world);
+			world
+				.run_async_local_then(async move |world| {
+					LinkedPackage::reload(&world, root, true).await
+				})
+				.await
+				.unwrap();
+			world.flush();
+			RouteTree::rebuilds(&world).xpect_eq(rebuilds);
+		}
 	}
 
 	/// Someone living on a street.

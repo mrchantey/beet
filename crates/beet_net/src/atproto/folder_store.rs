@@ -155,6 +155,15 @@ impl FolderStore {
 		}
 	}
 
+	/// This store reading and writing through `pds`, another handle on the
+	/// same repo, ie a [dry](Pds::dry) one, sharing what is kept.
+	pub fn through(&self, pds: Pds) -> Self {
+		Self {
+			pds,
+			..self.clone()
+		}
+	}
+
 	/// The repo read.
 	pub fn pds(&self) -> &Pds { &self.pds }
 

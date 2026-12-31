@@ -9,6 +9,7 @@ mod blob_source;
 mod blob_store;
 #[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 mod file_digests;
+mod known_blob_refs;
 // the store-agnostic mirror, over the provider trait's `list_stats`.
 mod blob_sync;
 // two blob stores compared object for object, read only
@@ -30,6 +31,7 @@ pub use blob_sync::*;
 pub use blob_verify::*;
 #[cfg(any(test, feature = "testing"))]
 pub use counting_blob_store::*;
+pub use known_blob_refs::*;
 // the suite every provider passes, a board's among them
 #[cfg(any(test, feature = "testing", feature = "testing_embedded"))]
 pub mod store_test;

@@ -40,8 +40,19 @@ impl PageReloadTail {
 		world.get_resource_or_init::<Self>().task = Some(task);
 	}
 
-	/// Follow a reload that changed the files at `changed`.
+	/// Follow a reload that changed the files at `changed`. A pass over every
+	/// page it cancels goes on after it from the pages it had left, unless the
+	/// change is to every page.
 	fn reloaded(world: &mut World, changed: Vec<FwdPath>) {
+		if changed_routes(world, &changed).is_none() {
+			let checked = world
+				.query_filtered::<Entity, With<RouteFindings>>()
+				.iter(world)
+				.collect::<Vec<_>>();
+			for route in checked {
+				world.entity_mut(route).remove::<RouteFindings>();
+			}
+		}
 		let task = world.run_task_local(async move |world: AsyncWorld| {
 			// a pass over every page is long, so its change shows before it too
 			let every = world
@@ -87,6 +98,10 @@ impl PageReloadTail {
 				(routes, unchecked[first..].to_vec())
 			})
 			.await;
+		let routes = match routes {
+			Some(routes) => RouteSelection::Only(routes),
+			None => RouteSelection::Unchecked,
+		};
 		log_all_render_diagnostics(world, routes).await;
 		// by value, a change latched meanwhile being another
 		world
@@ -257,5 +272,53 @@ mod test {
 		let tail = world.resource::<PageReloadTail>();
 		tail.unchecked.xpect_empty();
 		tail.task.is_none().xpect_true();
+	}
+	/// An edit to one page during the pass over every page checks that page,
+	/// then the pages the pass had left: none it had checked again.
+	#[cfg(all(feature = "compile", feature = "markdown"))]
+	#[beet_core::test]
+	async fn a_pass_goes_on_after_an_edit() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let checked = Store::<Vec<FwdPath>>::default();
+		let seen = checked.clone();
+		// the first page checked is edited at once
+		world.add_observer(
+			move |ev: On<Insert<RouteFindings>>,
+			      pages: Query<&ScenePage>,
+			      mut commands: Commands| {
+				let Ok(page) = pages.get(ev.entity) else {
+					return;
+				};
+				let document = page.document.clone();
+				seen.push(document.clone());
+				if seen.get().len() == 1 {
+					commands.queue(move |world: &mut World| {
+						PageReloadTail::reloaded(world, vec![document])
+					});
+				}
+			},
+		);
+		test_package::load_files(&mut world, &[
+			(
+				"main.bsx",
+				r#"<Router><RoutesFolder src="routes"/></Router>"#,
+			),
+			("routes/index.md", "# Home"),
+			("routes/one.md", "# One"),
+			("routes/two.md", "# Two"),
+		])
+		.await;
+		PageReloadTail::launched(&mut world);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		let mut checked = checked.get();
+		let first = checked[0].clone();
+		checked[..2]
+			.to_vec()
+			.xpect_eq(vec![first.clone(), first.clone()]);
+		checked[2..].contains(&first).xpect_false();
+		checked.sort();
+		checked.dedup();
+		checked.len().xpect_eq(3);
+		world.resource::<PageReloadTail>().unchecked.xpect_empty();
 	}
 }
