@@ -490,6 +490,10 @@ impl EntryLink {
 	/// that never stops changing is reported rather than waited on for ever.
 	#[cfg(feature = "compile")]
 	const COMPILES: usize = 5;
+	/// How long an overtaken load waits for the process serving its package to
+	/// compile the edit.
+	#[cfg(feature = "compile")]
+	const FOLLOW: Duration = Duration::from_millis(500);
 
 	/// Decide how `resolved` links, reading a compiled form a read-only
 	/// source store holds.
@@ -548,7 +552,7 @@ impl EntryLink {
 								};
 								(
 									Some(compile(pds, None).await),
-									Some(PreparedCompile::Stale(None)),
+									Some(PreparedCompile::Due(None)),
 								)
 							}
 						}
@@ -637,13 +641,20 @@ impl EntryLink {
 			None => match self.compile {
 				Some(compile) => {
 					let mut prepared = self.prepared;
-					for _ in 1..Self::COMPILES {
+					for attempt in 1..Self::COMPILES {
 						let linked = match prepared.take() {
 							Some(prepared) => {
 								compile.link_prepared(prepared).await
 							}
 							None => compile.link().await,
 						};
+						if attempt > 1
+							&& let Err(err) = &linked
+							&& PdsHeld::of(err).is_some()
+						{
+							time_ext::sleep(Self::FOLLOW).await;
+							continue;
+						}
 						let Some(path) = SourceMoved::of(&linked) else {
 							return linked;
 						};
@@ -1495,10 +1506,11 @@ mod test {
 			BlobStore::new(FsStore::new(self.dir.path().clone()))
 		}
 
-		/// Another process's hold on the package, `note`d as it notes it.
-		fn held(&self, note: &str) -> std::fs::File {
-			let path = self.dir.join(".beet/pds.lock");
-			fs_ext::write(&path, note).unwrap();
+		/// Another process's hold on the package's `file`, `pds.lock` as it
+		/// writes it and `pds.serving` as it serves it.
+		fn held(&self, file: &str) -> std::fs::File {
+			let path = self.dir.join(".beet").join(file);
+			fs_ext::write(&path, "7").unwrap();
 			let file = std::fs::File::open(&path).unwrap();
 			file.try_lock().unwrap();
 			file
@@ -1542,8 +1554,8 @@ mod test {
 	async fn an_unchanged_entry_opens_beside_any_other() {
 		let package = SharedPackage::new();
 		drop(package.launch().await.unwrap());
-		for note in ["7", "7 serving"] {
-			let held = package.held(note);
+		for file in ["pds.lock", "pds.serving"] {
+			let held = package.held(file);
 			let (world, root) = package.launch().await.unwrap();
 			let (pds, has_route) = linked_from(&world, root, "first");
 			pds.xpect_contains(package.dir.as_str());
@@ -1565,7 +1577,7 @@ mod test {
 		let package = SharedPackage::new();
 		drop(package.launch().await.unwrap());
 		package.author("second");
-		let held = package.held("7");
+		let held = package.held("pds.lock");
 		let released = Arc::new(AtomicBool::new(false));
 		let compiling = std::thread::spawn({
 			let released = released.clone();
@@ -1605,47 +1617,374 @@ mod test {
 			let (world, _root) = package.launch().await.unwrap();
 			let (pds, _lock) =
 				PackageLoader::shared_pds(&package.store()).await.unwrap();
-			PackageReleaser::new(DocParsers::of(&world), pds)
+			let pruned = PackageReleaser::new(DocParsers::of(&world), pds)
 				.prune(&name, 0)
 				.await
-				.unwrap()
-				.folders
-				.is_empty()
-				.xpect_false();
-			space.list_blobs().await.unwrap()
+				.unwrap();
+			(
+				pruned.folders.len(),
+				space.list_blobs().await.unwrap(),
+				space.list_refs().await.unwrap(),
+			)
 		};
 		let opened = space.list_blobs().await.unwrap();
+		// every record but the branch's own, which each compile rewrites
+		let records = async || {
+			let mut records = Vec::new();
+			for collection in
+				[&FolderRecord::COLLECTION, &SceneRecord::COLLECTION]
+			{
+				records.extend(space.list_records(collection).await.unwrap());
+			}
+			records
+				.iter()
+				.map(RecordEntry::strong_ref)
+				.collect::<Vec<_>>()
+		};
+		let named = records().await;
+		named.is_empty().xpect_false();
 		// another process that opened the first form
 		let reader =
 			std::fs::File::open(package.dir.join(".beet/pds.readers")).unwrap();
 		reader.try_lock_shared().unwrap();
-		let kept = replace("second").await;
+		let (folders, kept, refs) = replace("second").await;
+		folders.xpect_eq(0);
 		opened.iter().all(|blob| kept.contains(blob)).xpect_true();
+		named
+			.iter()
+			.all(|record| refs.contains(record))
+			.xpect_true();
 
 		reader.unlock().unwrap();
-		let left = replace("third").await;
+		let (folders, left, _) = replace("third").await;
+		folders.xpect_greater_than(0);
 		opened.iter().all(|blob| left.contains(blob)).xpect_false();
 	}
 
-	/// A process whose server listens keeps the package, so another is refused
-	/// as a second writer.
+	/// Let `world` run until this process claims its package, as it `claims`,
+	/// or has let it go. A parked server never settles, so nothing here waits
+	/// for the world to.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	async fn until_claimed(world: &mut World, claims: bool) {
+		world
+			.run_async_local_then(async move |world| {
+				poll_ext::poll_async(async || {
+					let is_empty = world
+						.with(|world: &mut World| {
+							world.resource::<ServedPackages>().is_empty()
+						})
+						.await;
+					Ok(match is_empty != claims {
+						true => ControlFlow::Break(()),
+						false => ControlFlow::Continue(()),
+					})
+				})
+				.await
+			})
+			.await
+			.unwrap();
+	}
+
+	/// Let `world` run for `duration`.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	async fn run_for(world: &mut World, duration: Duration) {
+		world
+			.run_async_local_then(async move |_| {
+				time_ext::sleep(duration).await
+			})
+			.await;
+	}
+
+	/// A process showing pages claims its package until it stops, so another is
+	/// refused as a second writer, while a listener for something else claims
+	/// none.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn a_served_package_refuses_a_second_writer() {
 		let package = SharedPackage::new();
 		let (mut world, _root) = package.launch().await.unwrap();
-		let path = package.dir.join(".beet/pds.lock");
-		let other = std::fs::File::open(&path).unwrap();
-		other.try_lock().unwrap();
-		other.unlock().unwrap();
+		let path = package.dir.join(".beet/pds.serving");
 
-		world.spawn(Listening(
-			core::net::SocketAddr::from(([127, 0, 0, 1], 0)).into(),
-		));
-		AsyncRunner::settle_async_tasks(&mut world).await;
-		world.resource::<ServedPackages>().is_empty().xpect_false();
+		test_server::serve(&mut world, "proxy").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		fs_ext::exists(&path).unwrap().xpect_false();
+
+		let server = test_server::serve_pages(&mut world, "http").await;
+		until_claimed(&mut world, true).await;
+		let other = std::fs::File::open(&path).unwrap();
 		other.try_lock().is_err().xpect_true();
-		fs_ext::LockHolder::read(&path).note.xpect_eq("serving");
+		world.entity_mut(server).despawn();
+		until_claimed(&mut world, false).await;
+		other.try_lock().unwrap();
+	}
+
+	/// A process starting to serve a package another serves takes no edit
+	/// until that one ends, then claims it, and no longer says an edit was
+	/// refused for it.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_second_server_takes_over() {
+		let package = SharedPackage::new();
+		let (mut world, root) = package.launch().await.unwrap();
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let main = DocPath::from(fwd_path!("main.bsx"));
+		let prefab = linked.held(&mut world, &main).unwrap().unwrap();
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(&mut world, host, &prefab).unwrap();
+		let (_, lock) =
+			PackageLoader::shared_pds(&package.store()).await.unwrap();
+		let lock = lock.unwrap();
+		let first = package.held("pds.serving");
+		test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+		let err = lock.write().await.unwrap_err();
+		let refusal = PdsHeld::of(&err).unwrap().clone();
+		SceneDocument::refuse(&mut world, host, refusal).unwrap();
+		let is_refused = |world: &World| {
+			world
+				.get::<SceneDocument>(host)
+				.unwrap()
+				.refusal()
+				.is_some()
+		};
+		is_refused(&world).xpect_true();
+
+		first.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		is_refused(&world).xpect_false();
+		lock.write().await.xpect_ok();
+	}
+
+	/// A watched launch beside the process serving its package checks every
+	/// page though its sources change meanwhile, which it leaves to that
+	/// process, and once that one ends takes over and shows the change.
+	#[cfg(all(
+		feature = "compile",
+		feature = "markdown",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_launch_check_ends_beside_another_server() {
+		const PAGES: usize = 10;
+		const EDITED: &str = "routes/page-7.md";
+		let package = SharedPackage::new();
+		let write = |path: &str, text: &str| {
+			fs_ext::write(package.dir.join(path), text).unwrap();
+		};
+		write(
+			"main.bsx",
+			r#"<Router><RoutesFolder src="routes"/></Router>"#,
+		);
+		for idx in 0..PAGES {
+			write(&format!("routes/page-{idx}.md"), &format!("page {idx}"));
+		}
+		drop(package.launch().await.unwrap());
+		let first = package.held("pds.serving");
+
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		// whether the edit was noted, and what each finished pass checked
+		let noted = Store::<Option<bool>>::default();
+		let passes = Store::<Vec<Vec<FwdPath>>>::default();
+		let (edit_noted, source) = (noted.clone(), package.store());
+		let edited = package.dir.join(EDITED);
+		world.add_observer(
+			move |_: On<Add<PageRoot>>, mut commands: Commands| {
+				// the first page the check builds brings the edit
+				if edit_noted.get().is_some() {
+					return;
+				}
+				edit_noted.set(Some(false));
+				fs_ext::write(&edited, "edited").unwrap();
+				let (edit_noted, source) = (edit_noted.clone(), source.clone());
+				commands.queue(move |world: &mut World| {
+					world.trigger(BlobEvent::new(
+						source,
+						FwdPath::new(EDITED).unwrap(),
+						BlobEventKind::Changed,
+					));
+					world.flush();
+					edit_noted
+						.set(Some(!PackageWatchPlugin::is_settled(world)));
+				});
+			},
+		);
+		let collected = passes.clone();
+		world.add_observer(move |ev: On<RoutesChecked>| {
+			collected.push(ev.event().0.checked.clone());
+		});
+		// a parked server never settles, so each step waits for its own pass
+		let until_passes = async |world: &mut World, count: usize| {
+			let passes = passes.clone();
+			world
+				.run_async_local_then(async move |_| {
+					poll_ext::poll(|| {
+						Ok(match passes.get().len() >= count {
+							true => ControlFlow::Break(()),
+							false => ControlFlow::Continue(()),
+						})
+					})
+					.await
+				})
+				.await
+				.unwrap();
+		};
+
+		// serving from the start, so it waits as the check runs
+		test_server::serve_pages(&mut world, "http").await;
+		let resolved =
+			ResolvedEntry::source(package.store(), fwd_path!("main.bsx"));
+		world
+			.run_async_local_then(async move |world| {
+				load_launch(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					true,
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		until_passes(&mut world, 1).await;
+		noted.get().xpect_eq(Some(true));
+		passes.get()[0].len().xpect_eq(PAGES);
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+
+		first.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		until_passes(&mut world, 2).await;
+		passes.get()[1].clone().xpect_eq(vec![fwd_path!("page-7")]);
+	}
+
+	/// A package renamed beside the process serving it is followed once that
+	/// process has compiled it, though it is another record than the one linked.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_rename_is_followed_beside_another_server() {
+		let package = SharedPackage::new();
+		let (mut world, _root) = package.launch().await.unwrap();
+		let first = package.held("pds.serving");
+		test_server::serve_pages(&mut world, "http").await;
+		let name = |world: &mut World| {
+			world
+				.query_filtered::<&LinkedPackage, With<SourceCompile>>()
+				.single(world)
+				.unwrap()
+				.package()
+				.package()
+				.name
+				.to_string()
+		};
+		let settle = async |world: &mut World| {
+			world
+				.run_async_local_then(async move |world| {
+					PackageWatchPlugin::settle(&world).await
+				})
+				.await;
+		};
+		let former = name(&mut world);
+
+		fs_ext::write(
+			package.dir.join("main.bsx"),
+			r#"<Package name="todos"/><Router><Route path="first" {Status}/></Router>"#,
+		)
+		.unwrap();
+		world.trigger(BlobEvent::new(
+			package.store(),
+			fwd_path!("main.bsx"),
+			BlobEventKind::Changed,
+		));
+		world.flush();
+		PackageWatchPlugin::is_settled(&mut world).xpect_false();
+		settle(&mut world).await;
+		name(&mut world).xpect_eq(former);
+
+		// the serving process compiles it, its hold let go for the write alone
+		first.unlock().unwrap();
+		drop(package.launch().await.unwrap());
+		let _first = package.held("pds.serving");
+		let root = world
+			.query_filtered::<Entity, With<SourceCompile>>()
+			.single(&world)
+			.unwrap();
+		PackageWatchPlugin::changed_above(&mut world, root);
+		settle(&mut world).await;
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+		name(&mut world).xpect_eq("todos".to_string());
+	}
+
+	/// An edit made as a process takes over, from a page it has yet to reload,
+	/// is laid over what the first process saved.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn an_edit_at_a_takeover_keeps_the_first_servers() {
+		let package = SharedPackage::new();
+		fs_ext::write(
+			package.dir.join("main.bsx"),
+			"<Router><i>one</i><b>two</b></Router>",
+		)
+		.unwrap();
+		let (mut world, root) = package.launch().await.unwrap();
+		let path = fwd_path!("main.bsx");
+		let document = DocPath::from(path.clone());
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let prefab = linked.held(&mut world, &document).unwrap().unwrap();
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(&mut world, host, &prefab).unwrap();
+		let base = world.get::<SceneDocument>(host).unwrap().cid().clone();
+		let retype = |scene: &mut Value, from: &str, to: &str| {
+			let value = DefId::of::<Value>();
+			let entities = SceneEntities::of(scene).unwrap();
+			let key = entities
+				.keys()
+				.unwrap()
+				.into_iter()
+				.find(|key| {
+					entities.component(key.clone(), &value)
+						== Some(&Value::from(from))
+				})
+				.unwrap();
+			SceneEntities::of_mut(scene)
+				.unwrap()
+				.insert_component(key, &value, to)
+				.unwrap();
+		};
+
+		// the first server's page saves an edit this process has not read
+		let mut saved = world.get::<Record>(host).unwrap().value.clone();
+		retype(&mut saved, "one", "first");
+		let saved = SceneBody::from_value(saved).unwrap();
+		let parsers = DocParsers::of(&world);
+		let written = path.clone();
+		world
+			.run_async_local_then(async move |_| {
+				linked.write_patches(&parsers, &written, &saved).await
+			})
+			.await
+			.unwrap();
+		let first = package.held("pds.serving");
+		test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+
+		first.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		let scene = world.get::<SceneDocument>(host).unwrap();
+		scene.cid().xpect_eq(base);
+		retype(
+			&mut world.get_mut::<Record>(host).unwrap().value,
+			"two",
+			"second",
+		);
+		RecordSync::settle(&mut world);
+		run_for(&mut world, Duration::from_millis(500)).await;
+
+		let (mut reader, root) = package.launch().await.unwrap();
+		let linked = reader.get::<LinkedPackage>(root).unwrap().clone();
+		let shown = linked.held(&mut reader, &document).unwrap().unwrap();
+		let shown = format!("{:?}", shown.body().to_value().unwrap());
+		shown.xpect_contains("first").xpect_contains("second");
 	}
 
 	/// A package another process serves compiles in memory where its sources

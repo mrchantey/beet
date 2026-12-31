@@ -40,8 +40,9 @@ rust = ["std", "dep:ra_ap_parser", "dep:ra_ap_syntax", "dep:rowan"]
 # The compiler: a branch of a package compiled into scene records and a
 # package record in the package's space, a scene body's blob being its
 # postcard and every record DAG-CBOR in an `EmulatorPds`. The loader needs no
-# feature: every build reads a package record and its scene bodies.
-compile = []
+# feature: every build reads a package record and its scene bodies. A process
+# showing pages claims the package it compiles, so its servers are read.
+compile = ["beet_net/action"]
 
 [lib]
 harness = false

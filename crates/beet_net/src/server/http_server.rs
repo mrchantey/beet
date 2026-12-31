@@ -272,6 +272,7 @@ impl HttpServer {
 		let default_boot = self.default_boot;
 		let backend = self.backend.clone();
 		move |entity: &mut EntityCommands| {
+			PageServers::declare(entity, "http");
 			RunningSet::<Request, Response>::add(
 				entity,
 				"http",

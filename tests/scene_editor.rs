@@ -287,6 +287,102 @@ on_every_surface!(
 	a_created_document_serves_as_a_route,
 );
 
+// ── Beside another process ──────────────────────────────────────────────────
+
+/// The example on disk in `dir`, its form compiled and its package claimed by
+/// another process until the answer drops. Another process is another open
+/// file here, which is what the kernel tells apart.
+async fn served_elsewhere(dir: &TempDir) -> (BlobStore, std::fs::File) {
+	let store = BlobStore::new(FsStore::new(dir.path().clone()));
+	let example = BlobStore::new(ExampleStore::disk(ENTRY_DIR));
+	for path in SEEDED {
+		let path = FwdPath::new(*path).unwrap();
+		let bytes = example.get(&path).await.unwrap();
+		store.insert(&path, bytes).await.unwrap();
+	}
+	let mut first =
+		TuiHost::boot(store.clone(), ENTRY, UVec2::new(220, 60)).await;
+	first.wait_for("carrots").await;
+	first.close().await;
+	let path = dir.path().join(".beet/pds.serving");
+	fs_ext::write(&path, "7").unwrap();
+	let server = std::fs::File::open(&path).unwrap();
+	server.try_lock().unwrap();
+	(store, server)
+}
+
+/// An edit of a package another process serves goes back to what is saved, the
+/// editor saying which process has it, and one made once that ends is kept.
+async fn a_refused_edit_goes_back(
+	mut host: impl SurfaceHost,
+	server: std::fs::File,
+) {
+	host.wait_for("carrots").await;
+	open_editor(&mut host).await;
+	select(&mut host, "#0/h1.0/#text.0 \"Garden\"").await;
+	host.click_control("Garden").await;
+	host.type_text("!").await;
+	host.wait_for("Edit not kept: another process (pid 7)")
+		.await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden\"").await;
+	host.wait_for_absence("Garden!").await;
+	host.shows("Discard edit").await.xpect_false();
+
+	drop(server);
+	host.click_control("Garden").await;
+	host.type_text("!").await;
+	host.wait_for("Discard edit").await;
+	host.wait_for_absence("Edit not kept").await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden!\"").await;
+	host.reload().await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden!\"").await;
+	host.close().await;
+}
+
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_refused_edit_goes_back_in_a_terminal() {
+	let dir = TempDir::new().unwrap();
+	let (store, server) = served_elsewhere(&dir).await;
+	let host = TuiHost::boot(store, ENTRY, UVec2::new(220, 60)).await;
+	a_refused_edit_goes_back(host, server).await;
+}
+
+/// On the pixels a window presents.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_refused_edit_goes_back_in_a_window() {
+	let dir = TempDir::new().unwrap();
+	let (store, server) = served_elsewhere(&dir).await;
+	let host = PixelHost::boot(store, ENTRY, UVec2::new(1600, 1000)).await;
+	a_refused_edit_goes_back(host, server).await;
+}
+
+/// A refused edit beside a newer one goes to the scene the other process saved,
+/// still saying that it was not kept.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_refused_edit_is_said_over_a_newer_scene() {
+	let dir = TempDir::new().unwrap();
+	let (store, server) = served_elsewhere(&dir).await;
+	server.unlock().unwrap();
+	let size = UVec2::new(220, 60);
+	let mut first = TuiHost::boot(store.clone(), ENTRY, size).await;
+	let mut second = TuiHost::boot(store, ENTRY, size).await;
+	for host in [&mut first, &mut second] {
+		host.wait_for("carrots").await;
+		open_editor(host).await;
+		select(host, "#0/h1.0/#text.0 \"Garden\"").await;
+		host.click_control("Garden").await;
+	}
+	first.type_text("!").await;
+	first.wait_for("Discard edit").await;
+	first.close().await;
+
+	server.try_lock().unwrap();
+	second.type_text("?").await;
+	second.wait_for("#0/h1.0/#text.0 \"Garden!\"").await;
+	second.wait_for("Edit not kept").await;
+	second.close().await;
+}
+
 // ── The terminal alone ──────────────────────────────────────────────────────
 
 /// The live entity the page's use built at `key`.

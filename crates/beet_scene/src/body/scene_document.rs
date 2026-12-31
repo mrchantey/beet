@@ -20,7 +20,7 @@
 //! prefab, recorded on every instance it was applied to, and written as the
 //! patches it needs over the scene its source compiles to, patch records on
 //! the branch in the store the runtime writes to
-//! ([`LinkedPackage::write_patches`]), so every other runtime reading the
+//! ([`LinkedPackage::write_edit`]), so every other runtime reading the
 //! package reloads it while the instances here, already showing it, sit out
 //! the reload their own write signals.
 //!
@@ -35,6 +35,10 @@
 //! component a load held ([`Unregistered`]) is not a write: it stays in the
 //! document untouched until an edit removes it.
 //!
+//! So is an edit the package does not take, another process serving it
+//! ([`PdsHeld`]): the document goes back to the scene the package holds, and
+//! keeps the reason for its editor to show ([`SceneDocument::refusal`]).
+//!
 //! Every applied edit is kept in the document's [`EditHistory`], beside it on
 //! its host, so [`SceneDocument::undo`] and [`SceneDocument::redo`] seek it:
 //! the scene sampled at the edit before or after, applied as the document's
@@ -48,11 +52,40 @@ use super::write_resource;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use bevy::ecs::entity::EntityMapper;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy_reflect::PartialReflect;
 use bevy_reflect::TypeRegistry;
 use core::time::Duration;
+
+/// Why an edit is not in the scene its editor shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditRefusal {
+	/// Another process holds the package.
+	Held(PdsHeld),
+	/// The document moved under the edit, and these of its changes no longer
+	/// apply ([`WrittenEdit::dropped`]).
+	Moved(Vec<SmolStr>),
+}
+
+impl core::fmt::Display for EditRefusal {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Held(held) => write!(
+				f,
+				"another process{} serves this package, so edit it there or \
+				 stop it",
+				held.holder
+			),
+			Self::Moved(dropped) => write!(
+				f,
+				"the scene was changed elsewhere meanwhile: {}",
+				dropped.join(", ")
+			),
+		}
+	}
+}
 
 /// The scene of the document at [`path`](Self::path) as an editable
 /// [`Record`] every live instance of it follows, landed by
@@ -74,6 +107,11 @@ pub struct SceneDocument {
 	unwritten: bool,
 	/// Whether a write is in flight.
 	writing: bool,
+	/// The scene the package holds by the last write that landed, and its
+	/// content id: what the document goes back to when one is refused.
+	kept: (Value, Cid),
+	/// Why the last edit was not kept.
+	refusal: Option<EditRefusal>,
 }
 
 impl SceneDocument {
@@ -96,9 +134,11 @@ impl SceneDocument {
 				package: prefab.package().clone(),
 				path: prefab.path().clone(),
 				cid: prefab.cid().clone(),
+				kept: (value.clone(), prefab.cid().clone()),
 				synced: value,
 				unwritten: false,
 				writing: false,
+				refusal: None,
 			},
 		));
 		Ok(())
@@ -116,6 +156,56 @@ impl SceneDocument {
 	/// Whether every applied edit has been written, none waiting and none in
 	/// flight, so the package's scene is this one.
 	pub fn is_written(&self) -> bool { !self.unwritten && !self.writing }
+
+	/// Why the package did not take the last edit, `None` once it takes one or
+	/// this process claims the package.
+	pub fn refusal(&self) -> Option<&EditRefusal> { self.refusal.as_ref() }
+
+	/// The same document opened again, ie on the newer scene the refused edit
+	/// found: keep saying why that edit is gone.
+	pub fn keep_refusal(&mut self, refusal: EditRefusal) {
+		self.refusal = Some(refusal);
+	}
+
+	/// This process claimed the package, so what refused an edit has ended.
+	#[cfg(all(feature = "compile", feature = "std"))]
+	pub(crate) fn clear_refusals(world: &mut World) {
+		for mut scene in world.query::<&mut Self>().iter_mut(world) {
+			if matches!(scene.refusal, Some(EditRefusal::Held(_))) {
+				scene.refusal = None;
+			}
+		}
+	}
+
+	/// Go back to the scene the package holds, every edit since dropped with
+	/// its history, and keep `refusal` as the reason.
+	///
+	/// ## Errors
+	/// Errors where the scene the package holds no longer applies.
+	pub fn refuse(world: &mut World, host: Entity, refusal: PdsHeld) -> Result {
+		let Some(mut scene) = world.get_mut::<Self>(host) else {
+			return OK;
+		};
+		warn!("`{}` was not edited: {refusal}", scene.path);
+		scene.refusal = Some(EditRefusal::Held(refusal));
+		let (value, cid) = scene.kept.clone();
+		if !scene.changed(&value) {
+			return OK;
+		}
+		world
+			.get_mut::<Record>(host)
+			.ok_or_else(|| bevyhow!("entity {host} holds no scene document"))?
+			.value = value.clone();
+		Self::apply(world, host, value.clone(), false)?;
+		let mut scene = world.get_mut::<Self>(host).unwrap();
+		scene.unwritten = false;
+		let applied = scene.cid.clone();
+		Self::shown_as(world, host, &applied, cid);
+		world
+			.entity_mut(host)
+			.insert(EditHistory::new(SceneBody::from_value(value)?));
+		OK
+	}
 
 	/// Hold a write in flight that never lands: how a test stands in the
 	/// window between an editor's writes.
@@ -321,7 +411,7 @@ impl SceneDocument {
 
 impl SceneDocument {
 	/// Name the scene `edited` by `shown`, the content id its written patches
-	/// give it ([`LinkedPackage::write_patches`]), where no edit has moved it
+	/// give it ([`LinkedPackage::write_edit`]), where no edit has moved it
 	/// since: the document, its prefab and each live instance showing it, so
 	/// the reload its write signals finds them already showing it.
 	fn shown_as(world: &mut World, host: Entity, edited: &Cid, shown: Cid) {
@@ -369,7 +459,7 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 
 /// System: write each scene document holding an applied edit as the patches
 /// it needs over its scene, into the package linked above it
-/// ([`LinkedPackage::write_patches`]), one write in flight per document, so
+/// ([`LinkedPackage::write_edit`]), one write in flight per document, so
 /// a burst of keystrokes is a write or two and never one per key. Each write
 /// is followed as a store change is ([`PackageWatchPlugin::changed_above`]),
 /// so the package relinks and reads the patches, the instances already
@@ -409,30 +499,63 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 		};
 		scene.writing = true;
 		let edited = scene.cid.clone();
+		let sent = scene.synced.clone();
+		let (base, seen) = scene.kept.clone();
 		// a reload already reading may read what this replaces
 		PackageReloading::overtake(world);
 		let parsers = DocParsers::of(world);
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
-			let written =
-				linked.0.write_patches(&parsers, &path, &linked.1).await;
+			let written = match SceneBody::from_value(base) {
+				Ok(base) => {
+					linked
+						.0
+						.write_edit(&parsers, &path, (&base, &seen), &linked.1)
+						.await
+				}
+				Err(err) => Err(err),
+			};
 			let shown = written.as_ref().ok().cloned();
+			let refusal = written.as_ref().err().and_then(PdsHeld::of).cloned();
+			let is_refused = refusal.is_some();
 			world
-				.with(move |world: &mut World| {
+				.with(move |world: &mut World| -> Result {
 					if let Some(mut scene) =
 						world.get_mut::<SceneDocument>(host)
 					{
 						scene.writing = false;
+						if let Some(written) = &shown {
+							scene.refusal =
+								(!written.dropped.is_empty()).then(|| {
+									EditRefusal::Moved(written.dropped.clone())
+								});
+							// a merged scene is opened by the reload below
+							if !written.is_merged {
+								scene.kept = (sent, written.shown.clone());
+							}
+						}
 					}
-					if let Some(shown) = shown {
+					if let Some(WrittenEdit {
+						shown,
+						is_merged: false,
+						..
+					}) = shown
+					{
 						SceneDocument::shown_as(world, host, &edited, shown);
+					}
+					if let Some(refusal) = refusal {
+						SceneDocument::refuse(world, host, refusal)?;
 					}
 					// relinked, so the package lists the patches
 					if world.get_entity(host).is_ok() {
 						PackageWatchPlugin::changed_above(world, host);
 					}
+					OK
 				})
-				.await;
-			written.map(|_| ())
+				.await?;
+			match is_refused {
+				true => OK,
+				false => written.map(|_| ()),
+			}
 		});
 	}
 }
@@ -1114,6 +1237,14 @@ mod test {
 	/// A world of `documents`, `main.bsx` built onto a root, with the test
 	/// types registered.
 	async fn load(documents: &[(&str, &str)]) -> (World, BlobStore, Entity) {
+		load_in(BlobStore::temp(), documents).await
+	}
+
+	/// [`load`] with the package in `store`.
+	async fn load_in(
+		store: BlobStore,
+		documents: &[(&str, &str)],
+	) -> (World, BlobStore, Entity) {
 		let mut app = App::new();
 		app.add_plugins((AsyncPlugin, RecordPlugin, SceneStorePlugin))
 			.register_type::<Health>()
@@ -1121,7 +1252,6 @@ mod test {
 			.register_type::<Name>()
 			.install_types::<Badge>();
 		let mut world = core::mem::take(app.world_mut());
-		let store = BlobStore::temp();
 		for (path, text) in documents {
 			store
 				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
@@ -1150,15 +1280,16 @@ mod test {
 
 	/// Two instances of [`CARD`].
 	async fn two_cards() -> (World, BlobStore, Entity) {
-		load(&[
-			("Card.bsx", CARD),
-			(
-				"main.bsx",
-				r#"<main><Instance document="./Card"/><Instance document="./Card"/></main>"#,
-			),
-		])
-		.await
+		load(&TWO_CARDS).await
 	}
+
+	const TWO_CARDS: [(&str, &str); 2] = [
+		("Card.bsx", CARD),
+		(
+			"main.bsx",
+			r#"<main><Instance document="./Card"/><Instance document="./Card"/></main>"#,
+		),
+	];
 
 	/// Open the scene of `path` on a host under `root`, as the editor does.
 	fn open(world: &mut World, root: Entity, path: &str) -> Entity {
@@ -1613,6 +1744,143 @@ mod test {
 		SceneDocument::undo(&mut world, host).unwrap();
 		settle(&mut world).await;
 		compiled(&world).xpect_eq(found);
+	}
+
+	/// An edit another process's hold on the package refuses goes back to the
+	/// last one kept, in every instance, saying why, and one made once that
+	/// process ends is kept.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn an_edit_beside_a_server_goes_back() {
+		let dir = TempDir::new().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let (mut world, _, root) = load_in(store, &TWO_CARDS).await;
+		let host = open(&mut world, root, "Card.bsx");
+		let set = async |world: &mut World, health: u64| {
+			edit(world, host, move |scene| {
+				entities(scene)
+					.insert_component(key(B), &HEALTH, health)
+					.unwrap();
+			})
+			.unwrap();
+			for _ in 0..8 {
+				world.update_local();
+				AsyncRunner::settle_async_tasks(world).await;
+			}
+			instances(world, "Card.bsx")
+				.into_iter()
+				.map(|site| {
+					world.get::<Health>(entity(world, site, B)).unwrap().0
+				})
+				.collect::<Vec<_>>()
+		};
+		set(&mut world, 5).await.xpect_eq(vec![5, 5]);
+		let kept = world.get::<SceneDocument>(host).unwrap().cid().clone();
+
+		// another process is another open file, which the kernel tells apart
+		let path = dir.path().join(".beet/pds.serving");
+		fs_ext::write(&path, "7").unwrap();
+		let server = std::fs::File::open(&path).unwrap();
+		server.try_lock().unwrap();
+		set(&mut world, 9).await.xpect_eq(vec![5, 5]);
+		let scene = world.get::<SceneDocument>(host).unwrap();
+		scene
+			.refusal()
+			.unwrap()
+			.to_string()
+			.xpect_contains("another process (pid 7)");
+		scene.is_written().xpect_true();
+		scene.cid().xpect_eq(kept);
+		world
+			.get::<EditHistory>(host)
+			.unwrap()
+			.can_undo()
+			.xpect_false();
+
+		server.unlock().unwrap();
+		set(&mut world, 9).await.xpect_eq(vec![9, 9]);
+		world
+			.get::<SceneDocument>(host)
+			.unwrap()
+			.refusal()
+			.xpect_none();
+	}
+
+	/// An edit made from a scene another runtime has moved since is laid over
+	/// what that one saved, never written in its place.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn an_edit_keeps_what_it_never_saw() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		// another runtime's edit of `a`, which this document never opens
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let parsers = DocParsers::of(&world);
+		let other = parsers
+			.body(&MediaBytes::new_bsx(CARD.replace("Health(1)", "Health(7)")))
+			.unwrap();
+		world
+			.run_async_local_then(async move |_| {
+				linked
+					.write_patches(&parsers, &fwd_path!("Card.bsx"), &other)
+					.await
+			})
+			.await
+			.unwrap();
+		edit(&mut world, host, |scene| {
+			entities(scene)
+				.insert_component(key(B), &HEALTH, 9u64)
+				.unwrap();
+		})
+		.unwrap();
+		for _ in 0..8 {
+			world.update_local();
+			AsyncRunner::settle_async_tasks(&mut world).await;
+		}
+		for site in instances(&mut world, "Card.bsx") {
+			[A, B]
+				.map(|name| {
+					world.get::<Health>(entity(&world, site, name)).unwrap().0
+				})
+				.xpect_eq([7, 9]);
+		}
+	}
+
+	/// An edit of an entity another runtime removed is left out, saying so.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn an_edit_of_what_is_gone_is_said_to_be() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let parsers = DocParsers::of(&world);
+		let other = parsers
+			.body(&MediaBytes::new_bsx("<section><a {Health(1)}/></section>"))
+			.unwrap();
+		world
+			.run_async_local_then(async move |_| {
+				linked
+					.write_patches(&parsers, &fwd_path!("Card.bsx"), &other)
+					.await
+			})
+			.await
+			.unwrap();
+		edit(&mut world, host, |scene| {
+			entities(scene)
+				.insert_component(key(B), &HEALTH, 9u64)
+				.unwrap();
+		})
+		.unwrap();
+		for _ in 0..8 {
+			world.update_local();
+			AsyncRunner::settle_async_tasks(&mut world).await;
+		}
+		world
+			.get::<SceneDocument>(host)
+			.unwrap()
+			.refusal()
+			.unwrap()
+			.to_string()
+			.xpect_contains("changed elsewhere")
+			.xpect_contains(B);
 	}
 
 	/// An edit made as its runtime ends is written before it has.

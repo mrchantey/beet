@@ -1,12 +1,25 @@
-//! [`LinkedPackage::write_patches`] and [`LinkedPackage::discard_patches`]:
-//! an edited scene written as the patches it needs over the scene its
-//! source compiles to, kept on the branch until discarded, and
+//! [`LinkedPackage::write_edit`], [`LinkedPackage::write_patches`] and
+//! [`LinkedPackage::discard_patches`]: an edited scene written as the patches
+//! it needs over the scene its source compiles to, kept on the branch until
+//! discarded, and
 //! [`LinkedPackage::patch_report`], what each makes of its scene.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
+
+/// What [`LinkedPackage::write_edit`] left a document showing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenEdit {
+	/// The content id the document now shows ([`LoadedPackage::scene`]).
+	pub shown: Cid,
+	/// Whether the document had moved since the edit's base, so it shows more
+	/// than the scene the editor sent.
+	pub is_merged: bool,
+	/// Why each change left out of a merged edit no longer applied.
+	pub dropped: Vec<SmolStr>,
+}
 
 impl LinkedPackage {
 	/// Write `edited`, the document at `path` as edited, as the patches it
@@ -34,6 +47,9 @@ impl LinkedPackage {
 	/// Every runtime reading the package hears the change as any store
 	/// change, and reloads the instances not already showing the edit.
 	///
+	/// `edited` replaces whatever the document showed. An edit made from a
+	/// scene another may have moved since is [`write_edit`](Self::write_edit)'s.
+	///
 	/// ## Errors
 	/// Errors for a release, which is never patched in place, when `path` is
 	/// no document of the package, and when the edit makes a change no patch
@@ -44,6 +60,43 @@ impl LinkedPackage {
 		path: &FwdPath,
 		edited: &SceneBody,
 	) -> Result<Cid> {
+		self.write_scene(parsers, path, None, edited)
+			.await?
+			.shown
+			.xok()
+	}
+
+	/// Write the changes `edited` makes to `base`, the document at `path` as
+	/// its editor last knew it, shown as `seen`, as
+	/// [`write_patches`](Self::write_patches) writes a whole scene. Where
+	/// another edit or a compile moved the document since, the changes are laid
+	/// over what it shows now, so an edit the editor never saw is kept, the
+	/// later winning where both change one field. A change that no longer
+	/// applies there is left out and listed ([`WrittenEdit::dropped`]).
+	///
+	/// ## Errors
+	/// Errors as [`write_patches`](Self::write_patches) does.
+	pub async fn write_edit(
+		&self,
+		parsers: &DocParsers,
+		path: &FwdPath,
+		(base, seen): (&SceneBody, &Cid),
+		edited: &SceneBody,
+	) -> Result<WrittenEdit> {
+		self.write_scene(parsers, path, Some((base, seen)), edited)
+			.await
+	}
+
+	/// Write `edited` whole, or where a `base` is given and the document has
+	/// moved from it, the changes made to that base.
+	async fn write_scene(
+		&self,
+		parsers: &DocParsers,
+		path: &FwdPath,
+		base: Option<(&SceneBody, &Cid)>,
+		edited: &SceneBody,
+	) -> Result<WrittenEdit> {
+		let _holding = self.loader().pds().hold().await?;
 		let record = BranchRecordEdit::read(self).await?;
 		let compiled = record.scene(path)?;
 		let body = self.scene_body(&record.files, path).await?;
@@ -59,7 +112,12 @@ impl LinkedPackage {
 				stored.scene_patch().ok().map(|patch| (stored, patch))
 			})
 			.collect::<Vec<_>>();
-		let applied = {
+		let moved_from = base
+			.filter(|(_, seen)| {
+				**seen != patches.shown(path, &compiled.record.body)
+			})
+			.map(|(base, _)| base);
+		let (applied, merged) = {
 			let registry = parsers.types().read();
 			let schemas = SchemaRegistry::default();
 			let layer =
@@ -69,17 +127,32 @@ impl LinkedPackage {
 				&[layer],
 				SchemaResolver::new(&schemas, &registry),
 			);
-			applying
+			let applied = applying
 				.iter()
 				.zip(resolved.statuses()[0].iter())
 				.filter(|(_, status)| **status == PatchStatus::Applied)
 				.map(|((stored, _), _)| stored.record().uri.rkey().clone())
-				.collect::<HashSet<_>>()
+				.collect::<HashSet<_>>();
+			let merged = moved_from.map(|base| {
+				Self::merge_edit(
+					path,
+					base,
+					edited,
+					resolved.body(),
+					SchemaResolver::new(&schemas, &registry),
+				)
+			});
+			(applied, merged)
 		};
+		let is_merged = merged.is_some();
+		let (merged, dropped) = merged.unzip();
 
 		// the patches the edit spells over the compiled scene, an entity it
 		// adds keyed as an insert keys one
-		let edited = SceneDiff::insert_keys(&body, edited.clone());
+		let edited = SceneDiff::insert_keys(
+			&body,
+			merged.unwrap_or_else(|| edited.clone()),
+		);
 		let diff = SceneDiff::new(&body, &edited).patches(path.as_str());
 		if !diff.unspellable.is_empty() {
 			bevybail!(
@@ -150,7 +223,50 @@ impl LinkedPackage {
 			patches.of(path).len(),
 			pds.describe()
 		);
-		shown.xok()
+		WrittenEdit {
+			shown,
+			is_merged,
+			dropped: dropped.unwrap_or_default(),
+		}
+		.xok()
+	}
+
+	/// The changes `edited` makes to `base`, laid over `shown`, the document at
+	/// `path` as it now stands, beside why each one left out does not apply
+	/// there.
+	fn merge_edit(
+		path: &FwdPath,
+		base: &SceneBody,
+		edited: &SceneBody,
+		shown: &SceneBody,
+		resolver: SchemaResolver,
+	) -> (SceneBody, Vec<SmolStr>) {
+		let edited = SceneDiff::insert_keys(base, edited.clone());
+		let changes = SceneDiff::new(base, &edited).patches(path.as_str());
+		let resolved = ResolvedScene::resolve(
+			shown.clone(),
+			core::slice::from_ref(&changes.patches),
+			resolver,
+		);
+		let unapplied =
+			resolved.unapplied().filter_map(|(_, index, status)| {
+				match (status, changes.patches[index].op()) {
+					// placed last, or already gone as it asks
+					(PatchStatus::Orphaned(Orphan::Sibling(_)), _)
+					| (_, PatchOp::Remove) => None,
+					(status, _) => {
+						Some(KeptStatus::from(status.clone()).to_string())
+					}
+				}
+			});
+		let dropped = changes
+			.unspellable
+			.iter()
+			.map(|(change, reason)| format!("{change} ({reason})"))
+			.chain(unapplied)
+			.map(SmolStr::from)
+			.collect();
+		(resolved.body().clone(), dropped)
 	}
 
 	/// The scene body `files` names at `path`, the scene its source
@@ -177,7 +293,10 @@ impl LinkedPackage {
 	/// patch as the record now keeps it.
 	///
 	/// A patch that would not apply is refused rather than kept, so an
-	/// address that reaches nothing is never written as an orphan.
+	/// address that reaches nothing is never written as an orphan. It is
+	/// written only over the version it was merged with: where another write
+	/// moved that since, it is merged with what that write left, so neither
+	/// is lost.
 	///
 	/// ## Errors
 	/// Errors for a release, when the target names no document of the
@@ -186,6 +305,29 @@ impl LinkedPackage {
 		&self,
 		parsers: &DocParsers,
 		patch: PatchRecord,
+	) -> Result<KeptPatch> {
+		let _holding = self.loader().pds().hold().await?;
+		for attempt in 1.. {
+			match self.try_put_patch(parsers, &patch).await {
+				Err(err)
+					if RecordConflict::of(&err).is_some()
+						&& attempt < BranchRecordEdit::MAX_ATTEMPTS => {}
+				put => return put,
+			}
+		}
+		unreachable!("the last attempt answers")
+	}
+
+	/// [`put_patch`](Self::put_patch) once.
+	///
+	/// ## Errors
+	/// Errors as [`put_patch`](Self::put_patch) does, and with a
+	/// [`RecordConflict`] where another write moved the patch since it was
+	/// read.
+	async fn try_put_patch(
+		&self,
+		parsers: &DocParsers,
+		patch: &PatchRecord,
 	) -> Result<KeptPatch> {
 		let record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
@@ -246,12 +388,16 @@ impl LinkedPackage {
 			);
 		}
 
-		let written = pds
-			.apply_writes(vec![Self::patch_write(&patch, held.is_some())?])
+		let version = pds
+			.put_record_if(
+				&PatchRecord::COLLECTION,
+				Self::patch_body(&patch)?,
+				Precondition::over(
+					held.as_ref().map(|held| &held.record().cid),
+				),
+			)
 			.await?;
-		if let Some(Some(version)) = written.into_iter().next() {
-			patches.insert(StoredPatch::new(version, patch))?;
-		}
+		patches.insert(StoredPatch::new(version, patch))?;
 		record
 			.settle(self, parsers, &mut patches, &[document])
 			.await?
@@ -266,15 +412,24 @@ impl LinkedPackage {
 	/// ## Errors
 	/// Errors when the patch does not serialize as a record.
 	fn patch_write(patch: &PatchRecord, exists: bool) -> Result<RecordWrite> {
-		let record = Rkeyed::new(
-			patch.rkey(),
-			AtprotoValue::try_from(Value::from_serde(patch)?)?,
-		);
+		let record = Self::patch_body(patch)?;
 		let collection = PatchRecord::COLLECTION;
 		match exists {
 			true => RecordWrite::Update { collection, record },
 			false => RecordWrite::Create { collection, record },
 		}
+		.xok()
+	}
+
+	/// `patch` as the record its key holds.
+	///
+	/// ## Errors
+	/// Errors when the patch does not serialize as a record.
+	fn patch_body(patch: &PatchRecord) -> Result<Rkeyed<AtprotoValue>> {
+		Rkeyed::new(
+			patch.rkey(),
+			AtprotoValue::try_from(Value::from_serde(patch)?)?,
+		)
 		.xok()
 	}
 
@@ -291,6 +446,7 @@ impl LinkedPackage {
 		parsers: &DocParsers,
 		target: &str,
 	) -> Result<usize> {
+		let _holding = self.loader().pds().hold().await?;
 		let record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
 		let patches = BranchPatches::read(pds, &record.branch).await?;
@@ -353,6 +509,7 @@ impl LinkedPackage {
 		parsers: &DocParsers,
 		records: &Records,
 	) -> Result<usize> {
+		let _holding = self.loader().pds().hold().await?;
 		let record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
 		let mut patches = BranchPatches::read(pds, &record.branch).await?;
