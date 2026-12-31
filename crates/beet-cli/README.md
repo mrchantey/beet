@@ -49,8 +49,9 @@ site (eg `examples/beetmania`) declares its own servers and commands in markup, 
 | `secrets/*` | The entry's secrets document (`ls`, `get`, `set`, `rm`, `rekey`, `check`, `exec`); `vault` feature, see [Secrets](https://beet.org/docs/secrets) |
 
 ```sh
-# links the capabilities; beet's own main.bsx wires the dev commands as routes
-cargo install --path crates/beet-cli
+# links the capabilities; beet's own main.bsx wires the dev commands as routes.
+# needs https://github.com/mrchantey/beet_fork cloned beside this repository
+cargo install --locked --path crates/beet-cli
 
 beet run-wasm -- <module.wasm>            # eg the wasm test runner
 cd examples/beetmania && beet serve --server=http

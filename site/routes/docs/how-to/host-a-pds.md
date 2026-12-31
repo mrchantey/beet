@@ -14,7 +14,7 @@ It is one entry, `examples/pds/main.bsx`, and one binary, `beet` with its `pds_h
 ## Install the binary and take the entry
 
 ```sh
-cargo install beet-cli --features pds_host
+cargo install --locked beet-cli --features pds_host
 ```
 
 Copy `examples/pds/main.bsx` into a folder of its own, ie `my-pds/main.bsx`, and run the rest from there, since `data/` and `backups/` are made wherever the server is started.

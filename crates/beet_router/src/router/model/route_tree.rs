@@ -284,6 +284,13 @@ impl RouteTree {
 			.any(|node| node.is_page_route)
 	}
 
+	/// Whether `--help` answers for this whole url space, a [`HelpHandler`]
+	/// at or above its root reaching every route in it.
+	pub fn serves_help(&self) -> bool {
+		let nodes = self.flatten_nodes();
+		!nodes.is_empty() && nodes.iter().all(|node| node.serves_help())
+	}
+
 	/// All nodes of the tree in depth-first pre-order (reading order): each node
 	/// before its children, children in their sorted order. The natural order
 	/// for rendering a route tree as a document.

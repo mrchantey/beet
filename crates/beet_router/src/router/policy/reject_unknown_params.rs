@@ -57,8 +57,20 @@ impl RouteTree {
 	/// route it means rather than not found: the one taking the rest of it
 	/// after a `--` ([`before_tail`](Self::before_tail)), else the one it most
 	/// plausibly misspells ([`closest`](Self::closest)), so `serv` answers `did
-	/// you mean serve?`.
-	pub(crate) fn unreachable(&self, path: &[SmolStr]) -> Option<HttpError> {
+	/// you mean serve?`. One that [`asks_help`](RouteTree::serves_help) of a
+	/// tree serving none is told so, whatever its path.
+	pub(crate) fn unreachable(
+		&self,
+		path: &[SmolStr],
+		asks_help: bool,
+	) -> Option<HttpError> {
+		if asks_help && !self.serves_help() {
+			return HttpError::bad_request(format!(
+				"unknown param `--help`\n{}\n",
+				ActionNode::NO_HELP
+			))
+			.xsome();
+		}
 		if let Some(node) = self.before_tail(path) {
 			let route = node.path.annotated_path();
 			return HttpError::bad_request(format!(
@@ -68,8 +80,12 @@ impl RouteTree {
 			.xsome();
 		}
 		let near = self.closest(path)?;
+		let help = match self.serves_help() {
+			true => "`--help` lists the routes",
+			false => ActionNode::NO_HELP,
+		};
 		HttpError::bad_request(format!(
-			"unknown route `{}`, did you mean `{near}`?\n`--help` lists the routes\n",
+			"unknown route `{}`, did you mean `{near}`?\n{help}\n",
 			path.join("/")
 		))
 		.xsome()
@@ -196,6 +212,28 @@ mod test {
 		ran.get().xpect_empty();
 	}
 
+	/// A router serving no help never sends a person to `--help`, which it
+	/// would refuse too: each refusal names what adds it.
+	#[beet_core::test]
+	async fn points_at_no_help_nobody_serves() {
+		let mut world = router_world();
+		let root = world
+			.spawn((CliServer::default(), children![(Router, children![
+				route::exchange("deploy", Deploy)
+			])]))
+			.flush();
+		for args in ["--help", "deploy --help", "deploy --elevate", "deplo"] {
+			send(&mut world, root, args)
+				.await
+				.text()
+				.await
+				.unwrap()
+				.xpect_contains("`<Router {HelpHandler}>` adds")
+				.xnot()
+				.xpect_contains("--help` lists");
+		}
+	}
+
 	#[beet_core::test]
 	async fn rejects_an_unknown_param_naming_the_closest() {
 		let mut world = router_world();
@@ -250,10 +288,10 @@ mod test {
 	async fn names_the_tail_a_positional_belongs_in() {
 		let mut world = router_world();
 		let root = world
-			.spawn((CliServer::default(), children![(Router, children![(
-				PathPartial::new("exec"),
-				Exec,
-			)])]))
+			.spawn((CliServer::default(), children![(
+				(Router, HelpHandler::default()),
+				children![(PathPartial::new("exec"), Exec)]
+			)]))
 			.flush();
 		let response = send(&mut world, root, "exec ./app.wasm").await;
 		response.status().xpect_eq(StatusCode::BAD_REQUEST);
