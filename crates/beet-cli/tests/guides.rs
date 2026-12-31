@@ -2,8 +2,8 @@
 //! each page is code that runs.
 //!
 //! A [`Guide`] takes its page's fences in order, in a directory of its own. A
-//! markup fence led by a comment naming a path is written there, and each
-//! `beet` line of a shell fence is run by the `beet` this package builds,
+//! markup or script fence led by a comment naming a path is written there, and
+//! each `beet` line of a shell fence is run by the `beet` this package builds,
 //! refused where it fails.
 beet::test_main!();
 
@@ -50,11 +50,14 @@ impl Guide {
 	/// Writes `body` where its leading comment names, answering whether it
 	/// names one.
 	fn write(&self, body: &str) -> bool {
-		let Some(path) = body
+		let markup = body
 			.strip_prefix("<!-- ")
-			.and_then(|rest| rest.split_once(" -->"))
-			.map(|(path, _)| path)
-		else {
+			.and_then(|rest| rest.split_once(" -->"));
+		let script = body
+			.strip_prefix("// ")
+			.and_then(|rest| rest.split_once('\n'))
+			.filter(|(path, _)| path.ends_with(".js"));
+		let Some((path, _)) = markup.or(script) else {
 			return false;
 		};
 		fs_ext::write(self.dir.path().join(path), body).unwrap();
@@ -220,7 +223,7 @@ async fn animates_a_picture() {
 async fn shares_a_list() {
 	let guide = Guide::new("site/routes/docs/how-to/shared-list.md");
 	for (lang, body) in guide.fences() {
-		if matches!(lang, "jsx" | "html") {
+		if matches!(lang, "jsx" | "html" | "js") {
 			guide.write(body).xpect_true();
 		}
 	}
@@ -238,7 +241,12 @@ async fn shares_a_list() {
 		.get("/")
 		.await
 		.xpect_contains(r#"<form id="add">"#)
-		.xpect_contains(r#"name="title""#);
+		.xpect_contains(r#"name="title""#)
+		.xpect_contains(r#"src="/scripts/list.js""#);
+	server
+		.get("/scripts/list.js")
+		.await
+		.xpect_contains("setInterval(show, 3000)");
 	Request::post(server.url(
 		"/xrpc/org.beet.records.changeRecord?collection=org.example.bug&rkey=a",
 	))

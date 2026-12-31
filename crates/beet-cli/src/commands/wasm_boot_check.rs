@@ -32,7 +32,7 @@ use beet::prelude::*;
 /// failing on a panic or the deadline; the log so far and the still-open
 /// browser are returned for further assertions.
 async fn boot_until(
-	page: String,
+	page: CheckPage,
 	linked: LinkedPackage,
 	needle: &str,
 ) -> (String, DrivenPage) {

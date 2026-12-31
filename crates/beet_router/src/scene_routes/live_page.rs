@@ -377,21 +377,31 @@ impl LivePage {
 			})
 			.await;
 		let route_id = route.id();
-		let bytes = Self::prepare_with(page, route, parts, default(), islands)
-			.await?
-			.release_after(async |live| {
-				if media_type == MediaType::Html {
-					let (page, path) = (live.page, live.request.path_string());
-					live.world
-						.with(move |world: &mut World| {
-							UnansweredScript::tell(world, route_id, page, &path)
-						})
-						.await;
-				}
-				live.render(&media_type).await
-			})
-			.await?;
-		Response::ok().with_media(bytes).with_status(status).xok()
+		let (bytes, scripts) =
+			Self::prepare_with(page, route, parts, default(), islands)
+				.await?
+				.release_after(async |live| {
+					if media_type == MediaType::Html {
+						let (page, path) =
+							(live.page, live.request.path_string());
+						live.world
+							.with(move |world: &mut World| {
+								UnansweredScript::tell(
+									world, route_id, page, &path,
+								)
+							})
+							.await;
+					}
+					let bytes = live.render(&media_type).await?;
+					let scripts = live.root_component::<PageScripts>().await;
+					(bytes, scripts).xok()
+				})
+				.await?;
+		let mut response = Response::ok().with_media(bytes).with_status(status);
+		if let Some(scripts) = scripts {
+			response.parts.extensions.insert(scripts);
+		}
+		response.xok()
 	}
 
 	/// The media type `parts` negotiates from the registered render targets,

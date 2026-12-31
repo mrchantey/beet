@@ -44,6 +44,8 @@ const ENTRY: &str = "main.bsx";
 const SERVE: &str = "serve";
 /// The site's thin page.
 const COUNTER: &str = "/docs/design/counter";
+/// The form whose submit runs a script, which only a full runtime does.
+const FORM: &str = "/docs/design/form";
 /// The page editing the user's theme, the inspector aimed at the site's.
 const COLOR_SCHEMES: &str = "/docs/design/color_schemes";
 /// The logo designer, the published design open beside the user's own.
@@ -356,12 +358,13 @@ mod browser_only {
 
 	/// A link a booted page follows in world loads no document, so the
 	/// origin never sees the page: the page's beacon reports it as a view of
-	/// its own, referred by the page left.
+	/// its own, referred by the page left. The page it opens reaches no host
+	/// the first was not served with, which would load it.
 	#[beet_core::test(timeout_ms = 300_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
 	async fn a_link_followed_in_world_is_a_page_view() {
 		let mut host = browser().await;
-		// wide enough that the header's nav shows
+		// wide enough that the sidebar shows
 		host.set_viewport(1280, 800).await.unwrap();
 		host.load(COLOR_SCHEMES).await;
 		host.painted_clean(COLOR_SCHEMES).await;
@@ -371,9 +374,9 @@ mod browser_only {
 		)
 		.await
 		.unwrap();
-		host.click_link("Blog").await;
-		host.wait_for("The Full Moon Harvest").await;
-		host.location().await.xpect_eq("/blog");
+		host.click_link("Counter").await;
+		host.wait_for("A reactive counter with no rust").await;
+		host.location().await.xpect_eq(COUNTER);
 		let views = BrowserHost::poll_work(async || {
 			let views = host
 				.evaluate(
@@ -390,14 +393,14 @@ mod browser_only {
 		.to_json_string();
 		views
 			.xpect_contains(r#""path":"/docs/design/color_schemes""#)
-			.xpect_contains(r#""path":"/blog""#)
+			.xpect_contains(r#""path":"/docs/design/counter""#)
 			.xpect_contains(r#""referrer":"http"#);
 		host.close().await;
 	}
 
-	/// The sweep over every page the site serves: only the color schemes page
-	/// and the logo designer boot on load, each adopted with nothing replaced
-	/// or patched.
+	/// The sweep over every page the site serves: only the color schemes page,
+	/// the form and the logo designer boot on load, each adopted with nothing
+	/// replaced or patched.
 	#[beet_core::test(timeout_ms = 900_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
 	async fn only_the_live_pages_boot_on_load() {
@@ -413,7 +416,11 @@ mod browser_only {
 			}
 		}
 		booted.sort();
-		booted.xpect_eq(vec![COLOR_SCHEMES.to_string(), LOGO.to_string()]);
+		booted.xpect_eq(vec![
+			COLOR_SCHEMES.to_string(),
+			FORM.to_string(),
+			LOGO.to_string(),
+		]);
 		host.close().await;
 	}
 

@@ -149,10 +149,12 @@ mod browser_test {
 				route::exchange(
 					"open",
 					exchange_ext::handler(|_| {
-						Response::ok_body(
+						let mut response = Response::ok_body(
 							open_document().html(),
 							MediaType::Html,
-						)
+						);
+						response.parts.extensions.insert(OwnPolicy);
+						response
 					})
 				),
 				route::exchange(
@@ -167,6 +169,7 @@ mod browser_test {
 							.set::<header::ContentSecurityPolicy>(
 								document.policy().unwrap(),
 							);
+						response.parts.extensions.insert(OwnPolicy);
 						response
 					})
 				),

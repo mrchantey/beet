@@ -324,7 +324,11 @@ impl PageRecords<'_, '_> {
 			.filter(|attribute| attribute.key() == name)
 			.count() > 1;
 		// what an animation goes through is several addresses in one
-		if is_state || is_repeated || name.eq_ignore_ascii_case("values") {
+		if is_state
+			|| is_repeated
+			|| name.eq_ignore_ascii_case("values")
+			|| html_ext::holds_script(name)
+		{
 			return None;
 		}
 		let node = builder.nodes.place(element)?.path.clone()?;

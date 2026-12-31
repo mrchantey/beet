@@ -291,21 +291,6 @@ pub fn add_script_src_to_head(src: &str) -> Result<HtmlScriptElement, JsValue> {
 	Ok(el)
 }
 
-/// Create a `<script>` with inline JS in the `<body>`.
-///
-/// Returns the created `HtmlScriptElement`.
-pub fn add_script_content_to_body(
-	code: &str,
-) -> Result<HtmlScriptElement, JsValue> {
-	let el = document()
-		.create_element("script")?
-		.dyn_into::<HtmlScriptElement>()?;
-	el.set_type("text/javascript");
-	el.set_inner_html(code);
-	body().append_child(&el)?;
-	Ok(el)
-}
-
 /// Create a `<link rel="stylesheet" href="...">` in the `<head>`.
 ///
 /// Returns the created `HtmlLinkElement`.
@@ -349,16 +334,17 @@ mod tests {
 
 	#[crate::test(browser)]
 	async fn adds_script_and_style() {
-		let _script =
-			document_ext::add_script_content_to_body("window.__beet_flag = 1;")
-				.unwrap();
+		let _script = document_ext::add_script_src_to_head(
+			"data:text/javascript,window.__beet_flag=1",
+		)
+		.unwrap();
 		let _style = document_ext::add_style_src_to_head(
 			"data:text/css,body{outline:0}",
 		)
 		.unwrap();
 
 		let script_el =
-			document_ext::query_selector::<HtmlScriptElement>("body script");
+			document_ext::query_selector::<HtmlScriptElement>("head script");
 		let style_el = document_ext::query_selector::<HtmlLinkElement>(
 			"head link[rel='stylesheet']",
 		);

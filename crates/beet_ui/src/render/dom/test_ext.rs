@@ -127,10 +127,15 @@ pub(super) fn bubbling(name: &str) -> web_sys::Event {
 	web_sys::Event::new_with_event_init_dict(name, &init).unwrap()
 }
 
-/// A bubbling, cancellable `keydown` for `key`.
+/// A bubbling, cancellable `keydown` for `key`, its code as a browser sends it:
+/// a named key's is its name, the space bar's `Space`.
 pub(super) fn keydown(key: &str) -> web_sys::Event {
 	let init = web_sys::KeyboardEventInit::new();
 	init.set_key(key);
+	init.set_code(match key {
+		" " => "Space",
+		named => named,
+	});
 	init.set_bubbles(true);
 	init.set_cancelable(true);
 	web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)

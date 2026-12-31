@@ -132,11 +132,18 @@ impl CheckRuntime {
 	}
 }
 
+/// A page a check opens, and the scripts beet wrote into it.
+#[derive(Clone)]
+pub(crate) struct CheckPage {
+	html: String,
+	scripts: PageScripts,
+}
+
 /// A whole document around `body`, rendered through the router's templates so
 /// the loader contract under test is the one a served page uses. The page's
 /// world holds the service worker [`serve_wasm_page`] serves, so a
 /// `<ServiceWorkerScript/>` in `body` registers it.
-pub(crate) fn wasm_page(body: impl Bundle) -> Result<String> {
+pub(crate) fn wasm_page(body: impl Bundle) -> Result<CheckPage> {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	world.spawn(service_worker());
 	let root = world.spawn_template(Snippet::from_bundle(body))?.id();
@@ -147,9 +154,12 @@ pub(crate) fn wasm_page(body: impl Bundle) -> Result<String> {
 			&RequestParts::default(),
 		))?
 		.to_string();
-	format!(
-		"<!doctype html>\n<html><head><meta charset=\"utf-8\"/></head><body>{body}</body></html>"
-	)
+	CheckPage {
+		html: format!(
+			"<!doctype html>\n<html><head><meta charset=\"utf-8\"/></head><body>{body}</body></html>"
+		),
+		scripts: world.get::<PageScripts>(root).cloned().unwrap_or_default(),
+	}
 	.xok()
 }
 
@@ -175,7 +185,7 @@ fn service_worker() -> ServiceWorker {
 /// canonical one, so several checks serve at once in one test binary without
 /// reading each other's port.
 pub(crate) async fn serve_wasm_page(
-	page: String,
+	page: CheckPage,
 	linked: LinkedPackage,
 ) -> Result<u16> {
 	let workspace = FsStore::new(AbsPath::new_workspace_rel("")?);
@@ -196,7 +206,15 @@ pub(crate) async fn serve_wasm_page(
 					route::new(
 						"/",
 						exchange_ext::handler(move |_| {
-							Response::ok_body(page.clone(), MediaType::Html)
+							let mut response = Response::ok_body(
+								page.html.clone(),
+								MediaType::Html,
+							);
+							response
+								.parts
+								.extensions
+								.insert(page.scripts.clone());
+							response
 						})
 					),
 					ServeRuntimes { cache: default() }.into_snippet_bundle(),

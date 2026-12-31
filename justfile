@@ -855,11 +855,12 @@ test-browser *args:
 	end_steps
 
 # The sandbox a page's script runs in, each of its walls tried in a real browser:
-# the frame a script is run in, then the document a site serves it from.
+# the frame a script is run in, then the document a site serves it from and the
+# rule of which scripts run in the page itself.
 test-sandbox-browser *args:
 	just test-wasm-browser beet_action {{ args }}
 	just test-wasm-browser beet_action --features quickjs {{ args }} -- --include '*quickjs_backend*'
-	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*script_sandbox*'
+	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*script_sandbox*' --include '*page_rule*'
 
 # Animated svgs seeked in headless Chromium, each instant agreeing with the
 # sampler's frame: every ease and every kind of change.

@@ -746,6 +746,27 @@ impl MediaType {
 		}
 	}
 
+	/// Whether a browser opening a file of this type runs the scripts in it:
+	/// html, an svg and any other xml.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// MediaType::from_content_type("application/xhtml+xml")
+	/// 	.holds_scripts()
+	/// 	.xpect_true();
+	/// MediaType::Markdown.holds_scripts().xpect_false();
+	/// ```
+	pub fn holds_scripts(&self) -> bool {
+		match self {
+			MediaType::Html | MediaType::Svg | MediaType::Xml => true,
+			MediaType::Other(name) => {
+				let name = name.split(';').next().unwrap_or_default().trim();
+				name.ends_with("+xml") || name.ends_with("/xml")
+			}
+			_ => false,
+		}
+	}
+
 	/// This type, a [script](Self::is_script)'s as plain bytes: how a file
 	/// whoever asked put there is answered, so no page of the origin runs it.
 	pub fn without_script(self) -> Self {

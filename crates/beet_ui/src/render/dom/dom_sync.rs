@@ -730,6 +730,33 @@ mod test {
 			.xpect_false();
 	}
 
+	/// A handler written onto an element once it is painted is no attribute of
+	/// it, so a click runs nothing.
+	#[beet_core::test(browser)]
+	fn a_handler_written_later_never_runs() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<main><button>"press"</button></main>
+		});
+		let painted = paint(&mut app, host);
+		let button = element(app.world_mut(), "button");
+		app.world_mut().spawn((
+			Attribute::new("onclick"),
+			Value::new("window.beetPressed = 1"),
+			AttributeOf::new(button),
+		));
+		app.update();
+		let button = html_element(app.world(), button);
+		button.has_attribute("onclick").xpect_false();
+		button.click();
+		js_sys::eval("window.beetPressed === undefined")
+			.unwrap()
+			.as_bool()
+			.unwrap()
+			.xpect_true();
+		painted.inner_html().xpect_contains("press");
+	}
+
 	/// A link in what follows its own is told resolved against the page that
 	/// shows, and told again as its url changes, one to another site as written.
 	#[beet_core::test(browser)]

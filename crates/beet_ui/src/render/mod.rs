@@ -123,6 +123,8 @@ mod dom;
 pub use dom::*;
 // the served page's pre-boot pieces: rendered natively into the page, read
 // back by the browser world once it has adopted it.
+mod beet_script;
+pub use beet_script::*;
 mod pre_boot;
 pub use pre_boot::*;
 // the script serving a page that needs no world

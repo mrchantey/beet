@@ -623,6 +623,28 @@ async fn a_call_beyond_it_boots_a_full_runtime() {
 	host.close().await;
 }
 
+/// A handler a sandboxed script writes onto an element is left out of the page,
+/// so the script reaches nothing the sandbox walls off.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_script_writes_no_handler() {
+	let mut host = fresh("/scripts").await;
+	click(&host, "document", "Write a handler", 1).await;
+	host.painted("/scripts").await;
+	wait_says(&host, "last handled").await;
+	host.quiesce().await;
+	host.evaluate(
+		"(document.querySelector('#handler').click(), \
+		 !document.querySelector('#handler').hasAttribute('onclick') \
+		 && document.title !== '1')",
+	)
+	.await
+	.unwrap()
+	.xpect_eq(Value::Bool(true));
+	host.claim_faults("would run a script");
+	host.close().await;
+}
+
 /// A write to a field something else on the page follows is stored, then boots
 /// the runtime which shows it.
 #[beet_core::test(timeout_ms = 300_000)]

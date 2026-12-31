@@ -15,7 +15,9 @@ const isClaimed = ({ key, code, target }, held) => {
 	const isBare = held.every((name) => name === "Shift");
 	const isTyped = target.isContentEditable || target.matches?.(OWNS);
 	if (isBare && isTyped) return false;
-	const control = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : code;
+	const control = /^[a-z]$/i.test(key)
+		? `Key${key.toUpperCase()}`
+		: code.replace(/^NumpadEnter$/, "Enter");
 	const keys = [...held, control].join("+");
 	return !!document.querySelector(
 		`[${KEY_INTENTS}~=${JSON.stringify(keys)}]`,

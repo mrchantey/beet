@@ -17,6 +17,7 @@ bugs/
   main.bsx
   templates/Layout.bsx
   routes/index.bsx
+  scripts/list.js
 ```
 
 If the folder is in a git repository, first add these two lines to its `.gitignore`. Beet makes both folders: `.beet` holds what your files compile into, and `.records` what people write. Leave `.records` out if you want the list itself in your history.
@@ -39,6 +40,7 @@ If the folder is in a git repository, first add these two lines to its `.gitigno
 <JsonTableStore path=".records" {PackageTableStore}/>
 <Router {(HelpHandler, Layout(Document("templates/Layout.bsx")))}>
 	<ServeRecords/>
+	<Route path="scripts" {AssetsFolder{src:"scripts"}}/>
 	<RoutesFolder src="routes"/>
 </Router>
 </CallOnReady>
@@ -48,6 +50,7 @@ If the folder is in a git repository, first add these two lines to its `.gitigno
 - `read`, `create` and `set` say who may do each. Nobody may remove an entry, since no `delete` is written. `anyone` means what it says, so read [who can reach it](#open-it-from-another-device) before you start it for a network.
 - `<JsonTableStore>` keeps the entries in a file, and `{PackageTableStore}` makes it the place for what the package keeps for everybody.
 - `<ServeRecords/>` answers the page's reads and changes.
+- The `scripts` route serves the page's script.
 
 ## Write the page
 
@@ -62,7 +65,7 @@ The layout gives the page beet's own look:
 </PageShell>
 ```
 
-The page is a form, an empty list and a script of the browser's own, which asks for the entries, draws them and sends each change:
+The page is a form, an empty list and a [script file](/docs/scripts) for the browser, the one kind of script a page runs itself:
 
 ```html
 <!-- routes/index.bsx -->
@@ -73,68 +76,73 @@ The page is a form, an empty list and a script of the browser's own, which asks 
 </form>
 <p id="problem" role="alert"></p>
 <div id="list"></div>
-<script>
-	const add = document.getElementById('add');
-	const list = document.getElementById('list');
-	const problem = document.getElementById('problem');
+<script src="/scripts/list.js" defer></script>
+```
 
-	async function ask(method, params, options) {
-		const query = new URLSearchParams({ collection: 'org.example.bug', ...params });
-		const answer = await fetch(`/xrpc/org.beet.records.${method}?${query}`, options);
-		const body = await answer.json();
-		if (!answer.ok) throw new Error(body.message);
-		return body;
-	}
-	const change = (rkey, verb, value) => ask('changeRecord', { rkey }, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ ops: [{ verb, value }] }),
-	});
+The script asks for the entries, draws them and sends each change:
 
-	function entry({ key, value }) {
-		const label = document.createElement('label');
-		label.style = 'flex-direction: row; align-items: center; gap: 0.75rem; padding: 0.5rem 0';
-		const box = document.createElement('input');
-		box.type = 'checkbox';
-		box.checked = value.done;
-		box.onchange = () => show(() => change(key, 'set', { done: box.checked })
-			.catch((err) => { box.checked = value.done; throw err; }));
-		label.append(box, value.title);
-		return label;
-	}
-	// an answer holds a hundred entries at most, and a cursor to the next
-	async function entries(cursor) {
-		const page = await ask('listRecords', cursor ? { cursor } : {});
-		return page.cursor
-			? [...page.records, ...await entries(page.cursor)]
-			: page.records;
-	}
-	let shown;
-	async function show(work) {
-		try {
-			await work?.();
-			const records = await entries();
-			// drawn again only once changed, so a box keeps the focus
-			if (shown !== JSON.stringify(records)) {
-				list.replaceChildren(...records.map(entry));
-				shown = JSON.stringify(records);
-			}
-			problem.textContent = '';
-		} catch (err) {
-			problem.textContent = `Not saved or not up to date: ${err.message}`;
+```js
+// scripts/list.js
+const add = document.getElementById('add');
+const list = document.getElementById('list');
+const problem = document.getElementById('problem');
+
+async function ask(method, params, options) {
+	const query = new URLSearchParams({ collection: 'org.example.bug', ...params });
+	const answer = await fetch(`/xrpc/org.beet.records.${method}?${query}`, options);
+	const body = await answer.json();
+	if (!answer.ok) throw new Error(body.message);
+	return body;
+}
+const change = (rkey, verb, value) => ask('changeRecord', { rkey }, {
+	method: 'POST',
+	headers: { 'content-type': 'application/json' },
+	body: JSON.stringify({ ops: [{ verb, value }] }),
+});
+
+function entry({ key, value }) {
+	const label = document.createElement('label');
+	label.style = 'flex-direction: row; align-items: center; gap: 0.75rem; padding: 0.5rem 0';
+	const box = document.createElement('input');
+	box.type = 'checkbox';
+	box.checked = value.done;
+	box.onchange = () => show(() => change(key, 'set', { done: box.checked })
+		.catch((err) => { box.checked = value.done; throw err; }));
+	label.append(box, value.title);
+	return label;
+}
+// an answer holds a hundred entries at most, and a cursor to the next
+async function entries(cursor) {
+	const page = await ask('listRecords', cursor ? { cursor } : {});
+	return page.cursor
+		? [...page.records, ...await entries(page.cursor)]
+		: page.records;
+}
+let shown;
+async function show(work) {
+	try {
+		await work?.();
+		const records = await entries();
+		// drawn again only once changed, so a box keeps the focus
+		if (shown !== JSON.stringify(records)) {
+			list.replaceChildren(...records.map(entry));
+			shown = JSON.stringify(records);
 		}
+		problem.textContent = '';
+	} catch (err) {
+		problem.textContent = `Not saved or not up to date: ${err.message}`;
 	}
-	add.onsubmit = (event) => {
-		event.preventDefault();
-		show(async () => {
-			await change(Date.now().toString(36), 'create', { title: add.title.value });
-			add.reset();
-		});
-	};
+}
+add.onsubmit = (event) => {
+	event.preventDefault();
+	show(async () => {
+		await change(Date.now().toString(36), 'create', { title: add.title.value });
+		add.reset();
+	});
+};
 
-	show();
-	setInterval(show, 3000);
-</script>
+show();
+setInterval(show, 3000);
 ```
 
 Each entry has a key, here the time it was made, and a change names the key and only the fields it changes, so two devices changing two entries never undo each other. The last line asks again every three seconds, which is how a change made on one device comes to show on the other.

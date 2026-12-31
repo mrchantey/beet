@@ -29,7 +29,7 @@ use beet_core::prelude::*;
 pub fn RenderConsole() -> impl Bundle {
 	rsx! {
 		<div id="beet-console" {Classes::new([CONSOLE_PANEL])}>
-			<script>{include_str!("./render_console.js")}</script>
+			<script {BeetScript::default()}>{include_str!("./render_console.js")}</script>
 		</div>
 	}
 }

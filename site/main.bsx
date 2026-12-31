@@ -71,7 +71,9 @@ against its collection's grants, ie the increment of the visit count the
 layout's recorder sends per page load, counted in the package tables apart
 from analytics, and
 `<ClientIoRoute/>` is the channel `--watch` reloads a browser over, in a binary
-that has one. Two routes are kept to the package's own runtimes, each refusing
+that has one. The router declares the hosts its pages show pictures and videos
+from (`<AllowedHosts/>`), each page allowed those its own documents need, and a page
+needing another refuses the compile. Two routes are kept to the package's own runtimes, each refusing
 a request the runtime key did not sign and recording no analytics:
 `{ServeTables}` at `/_tables` serves the package's tables, which the box
 reads and writes through, and `<PurgeCache path="_cache/purge"/>` purges the
@@ -550,8 +552,12 @@ binary serves the records and the comments (`atproto`).
 		<CounterField name="count" increment="anyone"/>
 	</Collection>
 	<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
-		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
+		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, AllowedHostsPolicy, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
+			<!-- whose pictures and videos the pages show: YouTube's player and
+			     thumbnails, the avatars of a post's comments, and a picture each
+			     that a post, the images page and `@pete` point at -->
+			<AllowedHosts hosts=["www.youtube.com", "i.ytimg.com", "cdn.bsky.app", "imagedelivery.net", "developer.mozilla.org", "static.wikia.nocookie.net", "youtube-stats-card.vercel.app", "github-profile-summary-cards.vercel.app", "stackoverflow.com"]/>
 			<Route path="status" {Status}/>
 			<Route path="analytics" {AnalyticsBeacon}/>
 			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>

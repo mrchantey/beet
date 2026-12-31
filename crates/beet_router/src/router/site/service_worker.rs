@@ -21,6 +21,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_ui::prelude::BeetScript;
 
 /// The origin's service worker: the launch of a browser runtime built for
 /// it (`web_sw`, `just build-wasm-sw`) and declared by the package, whose
@@ -236,7 +237,9 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 	let body = format!(
 		"if(isSecureContext&&\"serviceWorker\"in navigator){{{register}{hear}}}"
 	);
-	rsx! { <script>{body}</script> }.any_snippet().xok()
+	rsx! { <script {BeetScript::default()}>{body}</script> }
+		.any_snippet()
+		.xok()
 }
 
 // every case serves a compiled runtime

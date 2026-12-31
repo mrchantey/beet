@@ -63,6 +63,12 @@ impl BrowserHost {
 	/// was asked, a write, a recolor, a worker's warm read: seconds of a
 	/// debug runtime's computing, generous for a loaded host.
 	pub const WORK_DEADLINE: Duration = Duration::from_secs(60);
+	/// Says on the console what a page's policy refuses it, which a browser tells
+	/// the page alone, so [`close`](SurfaceHost::close) refuses a page breaking
+	/// its own.
+	const REPORT_REFUSALS: &'static str = "() => document.addEventListener(\
+		'securitypolicyviolation', (ev) => console.warn(\
+		`the page's policy refused ${ev.effectiveDirective} ${ev.blockedURI} ${ev.sample}`))";
 	/// The attribute a gesture marks the element it found with, so the
 	/// trusted click aims at exactly that one.
 	const TARGET: &'static str = "data-surface-target";
@@ -165,6 +171,9 @@ impl BrowserHost {
 		store: BlobStore,
 		origin: Store<Vec<String>>,
 	) -> Self {
+		page.add_preload_script(Self::REPORT_REFUSALS)
+			.await
+			.unwrap();
 		let console = page.console().await.unwrap();
 		let responses = page.responses().await.unwrap();
 		Self {

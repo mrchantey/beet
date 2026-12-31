@@ -95,7 +95,7 @@ pub fn NarrowList(
 				<output>{format!("{total} of {total}")}</output>
 			</form>
 			<slot/>
-			<script>{script}</script>
+			<script {BeetScript::default()}>{script}</script>
 		</div>
 	}
 }

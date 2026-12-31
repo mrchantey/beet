@@ -135,12 +135,13 @@ impl Plugin for RouterPlugin {
 		// backend-agnostic `scripting` feature.
 		.register_type::<ExchangeScriptElement>();
 
-		// beet's own files a page loads: the document its scripts run in, and
-		// the worklet its microphone is read by
+		// beet's own files a page loads: the document its scripts run in, the
+		// worklet its microphone is read by, and what its islands are swapped by
 		#[cfg(feature = "std")]
 		{
 			app.register_type::<ScriptSandbox>()
-				.install(beet_av::prelude::CaptureWorklet::file());
+				.install(beet_av::prelude::CaptureWorklet::file())
+				.install(IslandScript::adapter());
 			match SandboxDocument::default().file() {
 				Ok(file) => {
 					app.install(file);
@@ -251,10 +252,10 @@ impl Plugin for RouterPlugin {
 				// what each loads from elsewhere, so a page holding it is
 				// allowed it
 				.register_type_data::<FolderIndex, ReflectReachesHosts>()
-				.register_type_data::<FrontmatterHeader, ReflectReachesHosts>()
 				.register_type_data::<YouTubeEmbed, ReflectReachesHosts>()
-				.register_type_data::<ActorProfile, ReflectReachesHosts>()
-				.register_type_data::<ActorDocuments, ReflectReachesHosts>();
+				.register_type_data::<ActorDocuments, ReflectReachesHosts>()
+				// a page's picture and video, whatever shows them
+				.register_type_data::<DocMeta, ReflectReachesHosts>();
 			// `<RoutesFolder src=".."/>`: its pages read off the package record's
 			// metadata as it lands, and again as its package is linked again
 			app.register_type::<RoutesFolder>()

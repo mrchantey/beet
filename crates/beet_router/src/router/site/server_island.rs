@@ -437,7 +437,10 @@ mod test {
 				IslandScript::src(),
 				IslandScript::INTEGRITY
 			))
-			.xpect_contains("globalThis[GLOBAL]")
+			.xpect_contains(&format!(
+				"<script src=\"{}\" data-beet-islands></script>",
+				IslandScript::adapter_src()
+			))
 			.xnot()
 			.xpect_contains("post visits");
 		builds.load(Ordering::SeqCst).xpect_eq(0);
@@ -450,7 +453,7 @@ mod test {
 		let (mut world, router) = site(&default());
 		let page = html(&mut world, router, "/docs/live").await;
 		page.matches("defer data-beet-fixi").count().xpect_eq(1);
-		page.matches(IslandScript::GLOBAL).count().xpect_eq(1);
+		page.matches("data-beet-islands").count().xpect_eq(1);
 		page.as_str()
 			.xpect_contains("</script></body>")
 			.xpect_contains("<beet-island name=\"where\"")

@@ -387,6 +387,8 @@ impl CompiledDocument {
 		}
 		Self::refuse_row_records(&registry, def_ids, &body)
 			.map_err(|(key, err)| located(&key, err))?;
+		DocumentScripts::refuse(&registry, def_ids, &body)
+			.map_err(|(key, err)| located(&key, err))?;
 		// boxed, so what it grew past its length is given back
 		let blob = MediaType::Postcard
 			.serialize(&body)?

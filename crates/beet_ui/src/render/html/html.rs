@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::PageScripts;
 
 /// Renders an entity tree back to an HTML string via [`NodeVisitor`].
 ///
@@ -43,6 +44,15 @@ pub struct HtmlRenderer {
 	/// [`KeyIntents::ATTRIBUTE`](crate::prelude::KeyIntents::ATTRIBUTE), on a
 	/// page awaiting a runtime.
 	key_intents: HashMap<Entity, String>,
+	/// Each `<script>` of the page beet wrote.
+	beet_scripts: HashMap<Entity, BeetScript>,
+	/// Where the text of each is in the buffer, the last growing until its
+	/// element is left.
+	script_texts: Vec<core::ops::Range<usize>>,
+	/// Each script one of them writes.
+	held_scripts: Vec<String>,
+	/// The one being written.
+	open_script: Option<Entity>,
 	/// Where each node was written, kept only for a page a thin runtime may
 	/// serve ([`ThinPage`]).
 	nodes: Option<PageNodes>,
@@ -90,6 +100,10 @@ impl HtmlRenderer {
 			key_shortcuts: default(),
 			key_intents: default(),
 			select_value: None,
+			beet_scripts: default(),
+			script_texts: default(),
+			held_scripts: default(),
+			open_script: None,
 			nodes: None,
 		}
 	}
@@ -159,14 +173,14 @@ impl HtmlRenderer {
 	}
 
 	/// Whether the attribute `name` of a `tag` is left out for the script its
-	/// `text` would run ([`html_ext::attribute_runs_script`]), saying so. What
-	/// a record holds is written into a page like any other value, so its
-	/// address is no more than an address.
+	/// `text` would run ([`html_ext::attribute_runs_script`]), saying so. A
+	/// document writing one does not compile, but what a record or a script adds
+	/// comes to a page already standing, which shows all else it holds.
 	pub(crate) fn leaves_out(tag: &str, name: &str, text: &str) -> bool {
 		html_ext::attribute_runs_script(tag, name, text).xtap(|runs| {
 			if *runs {
 				warn!(
-					"left out the `{name}` of a `<{tag}>`: its address would run a script"
+					"left out the `{name}` of a `<{tag}>`: it would run a script in the page"
 				);
 			}
 		})
@@ -190,7 +204,11 @@ impl HtmlRenderer {
 
 	/// Write what a page marked for a thin runtime boots by and is served from,
 	/// at the end of its head, or of the page where it has none.
-	fn write_thin_page(&mut self, world: &mut World) -> Result {
+	fn write_thin_page(
+		&mut self,
+		world: &mut World,
+		vouched: &mut PageScripts,
+	) -> Result {
 		let Some(nodes) = self.nodes.take() else {
 			return Ok(());
 		};
@@ -210,8 +228,25 @@ impl HtmlRenderer {
 			}
 		}
 		let end = nodes.head_end().unwrap_or(self.buffer.len());
-		self.buffer.insert_str(end, &scripts.concat());
+		let mut html = String::new();
+		for script in scripts {
+			script.vouch(vouched)?;
+			html.push_str(&script.to_html());
+		}
+		self.buffer.insert_str(end, &html);
 		Ok(())
+	}
+
+	/// Vouch for each script beet wrote, as it stands in the page.
+	fn vouch(&mut self) -> Result<PageScripts> {
+		let mut vouched = PageScripts::default();
+		for text in core::mem::take(&mut self.script_texts) {
+			vouched.vouch(&self.buffer[text])?;
+		}
+		for held in core::mem::take(&mut self.held_scripts) {
+			vouched.vouch(&held)?;
+		}
+		vouched.xok()
 	}
 
 	/// Write indentation for the current depth (only in pretty mode).
@@ -364,6 +399,11 @@ impl NodeVisitor for HtmlRenderer {
 		if is_raw {
 			self.in_raw_text_element = true;
 		}
+		if let Some(script) = self.beet_scripts.get(&cx.entity) {
+			self.held_scripts.extend(script.holds.clone());
+			self.open_script = Some(cx.entity);
+			self.script_texts.push(self.buffer.len()..self.buffer.len());
+		}
 
 		if self.is_pretty() {
 			self.buffer.push('\n');
@@ -378,7 +418,7 @@ impl NodeVisitor for HtmlRenderer {
 		}
 	}
 
-	fn leave_element(&mut self, _cx: &VisitContext, element: &Element) {
+	fn leave_element(&mut self, cx: &VisitContext, element: &Element) {
 		let is_void = self.is_void_element(element.tag());
 		if is_void {
 			return;
@@ -397,6 +437,14 @@ impl NodeVisitor for HtmlRenderer {
 		}
 
 		let written = self.buffer.len();
+		if self
+			.open_script
+			.take_if(|open| *open == cx.entity)
+			.is_some()
+			&& let Some(text) = self.script_texts.last_mut()
+		{
+			text.end = written;
+		}
 		if let Some(nodes) = self.placed_nodes() {
 			nodes.close(written);
 		}
@@ -448,8 +496,17 @@ impl DocRenderer for HtmlRenderer {
 			.iter(cx.world)
 			.next()
 			.map(|_| default());
+		self.beet_scripts = cx
+			.world
+			.query::<(Entity, &Element, &BeetScript)>()
+			.iter(cx.world)
+			.filter(|(_, element, _)| element.tag() == "script")
+			.map(|(entity, _, script)| (entity, script.clone()))
+			.collect();
 		cx.walk(self);
-		self.write_thin_page(cx.world)?;
+		let mut vouched = self.vouch()?;
+		self.write_thin_page(cx.world, &mut vouched)?;
+		cx.entity_mut().insert(vouched);
 		MediaBytes::new_string(
 			MediaType::Html,
 			core::mem::take(&mut self.buffer),
@@ -736,6 +793,14 @@ mod test {
 			}
 			render(tag, name, "https://example.com/beets")
 				.xpect_contains("=\"https://example.com/beets\"");
+		}
+		// a handler and a frame's own document are scripts whatever they hold
+		for (tag, name) in [
+			("button", "onclick"),
+			("svg", "ONLOAD"),
+			("iframe", "srcdoc"),
+		] {
+			render(tag, name, "run()").xpect_eq(format!("<{tag}></{tag}>"));
 		}
 		// a character reference is written as it stands, so spells no scheme
 		render("a", "href", "javascript&#58;run()")

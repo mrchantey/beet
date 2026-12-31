@@ -235,10 +235,11 @@
 //! `<slot>` and `slot="name"` (`<Slot>` is refused with the spelling to use):
 //! a child's `slot` routes it into a `<slot>` in its parent's subtree, and one
 //! whose parent offers no slots at all stays HTML's attribute. A script beet
-//! runs is `<script bx:run>`, run by beet rather than by the browser on load,
-//! under the grant a sibling spread gives it (`beet_action`'s
-//! `ScriptConfig`); a bare `<script>` stays page content the HTML renderer
-//! emits for the browser. An event handler is `<script bx:event:click>`, a
+//! runs is `<script bx:run>`, sandboxed and run wherever beet is, under the
+//! grant a sibling spread gives it (`beet_action`'s `ScriptConfig`). A script
+//! file, `<script src="..">`, is the exception, run by a browser alone with all
+//! its page's access, and markup running a script in the page any other way,
+//! ie an inline `<script>` or an `on*` attribute, doesn't compile. An event handler is `<script bx:event:click>`, a
 //! child of the element it answers for, which the plugin owning the event
 //! runs with the event target bound to `target`: no mirror is lowered onto the
 //! host, the script writing the real record through the same walk a display

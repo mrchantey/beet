@@ -86,6 +86,7 @@ A value is held in the wire form of the [AT Protocol](https://atproto.com/specs/
 
 - An attribute's text is its value's, and a null is the attribute present and empty.
 - A `class` is the words of each text the field holds beside the element's other classes, sorted, each once. With none the attribute is removed.
+- An `on*` attribute and a `srcdoc` are never written, so the thin tier binds neither.
 - An `address` that is a script is removed: its text begins `javascript:` or `vbscript:`, in any case and with control characters and spaces dropped. One left out of the served page was `served` with an empty text.
 - A path is keys joined by dots, `[n]` the index of a list. A read of a path that is not there is nothing. A write makes the maps missing on its way.
 - A number a script writes is an integer where it has no fraction, and a float otherwise. One past 2^53 - 1, or whose text has an exponent, hands over.

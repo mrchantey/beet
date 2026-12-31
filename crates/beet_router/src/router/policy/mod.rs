@@ -1,5 +1,5 @@
-//! The standalone middleware a router wraps its routes in, a page's policy
-//! bounding the hosts it fetches from, the dispatch guard a subtree declares
+//! The standalone middleware a router wraps its routes in, the policy every page
+//! carries, naming its scripts and the hosts it fetches from, the dispatch guard a subtree declares
 //! its required features with, a strict url space's
 //! refusal of undeclared params, a mutation route's refusal of another
 //! site's page, the refusal of an agent by a route that is its user's alone, a
@@ -16,6 +16,7 @@ mod interrupt;
 mod middleware;
 mod no_cache;
 mod page_policy;
+mod page_rule;
 // `OperatorLogin`: a browser known as the person running the process
 #[cfg(all(feature = "std", feature = "json", not(target_arch = "wasm32")))]
 mod operator_login;
@@ -47,6 +48,7 @@ pub use no_cache::*;
 ))]
 pub use operator_login::*;
 pub use page_policy::*;
+pub(crate) use page_rule::*;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use purge_cache::*;
 pub use redirect::*;

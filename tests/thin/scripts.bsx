@@ -1,6 +1,7 @@
 <!-- a script of each kind a click can reach: one refused its write and catching
      it, one that never ends, one that throws after writing, one another click
-     handler is outside of, and one only a full runtime answers -->
+     handler is outside of, one only a full runtime answers, and one writing a
+     handler the page itself would run -->
 <main>
 	<p>planted {$record:count=0} beets, last <b>{$record:last="none"}</b></p>
 	<button bx:token:activate=$token:PrimaryInput bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
@@ -22,4 +23,13 @@
 		const beds = await world.entities('com.example.garden#bed');
 		await target.set_field('last', beds.length + ' bed');
 	}">Dig a bed</button>
+	<button id="handler" title="beets" bx:event:click="{
+		const name = 'org.beet.core#attribute';
+		for (const attribute of await world.entities(name))
+			if (await world.get(attribute, name) === 'title') {
+				await world.insert(attribute, name, 'onclick');
+				await world.insert(attribute, 'org.beet.core#value', 'document.title = 1');
+			}
+		await target.set_field('last', 'handled');
+	}">Write a handler</button>
 </main>
