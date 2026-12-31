@@ -35,6 +35,16 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// today (the charcell clipboard). `install_types` is idempotent, so a
 	// charcell runtime installing it directly still gets exactly one.
 	app.install_types::<ToastPlugin>();
+	// every page carries a sheet, whichever widgets its build holds
+	app.install_types::<super::StylesheetPlugin>();
+	// the theme each terminal session's user set, worn as it arrives
+	#[cfg(feature = "scene")]
+	app.add_systems(
+		RecordSync,
+		crate::style::material::UserTheme::follow
+			.run_if(any_with_component::<crate::style::material::UserTheme>)
+			.in_set(RecordSyncSet::Seed),
+	);
 	// the consent control, drawn wherever a package's ask lands, and what the
 	// runtime itself asks
 	#[cfg(feature = "scene")]
@@ -87,8 +97,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	)>();
 }
 
-/// Registers what frames a page, and keeps its stylesheet current: the `chrome`
-/// widgets.
+/// Registers what frames a page: the `chrome` widgets.
 #[derive(Default)]
 pub struct ChromePlugin;
 
@@ -113,39 +122,10 @@ impl Plugin for ChromePlugin {
 			Table,
 			RepositoryLink,
 			ColorSchemeToggle,
-			Stylesheet,
 		)>();
 		// the scheme toggle is built from its type, so the type says what a page
 		// holding one needs
 		app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>();
-		// a baked `<Stylesheet/>` follows rules registered after it baked; gated on
-		// a sheet existing, as a sheet only bakes where the style resources are
-		// (a world without them, ie a bare markdown parse, has no `StyleQuery`).
-		// The bake cache lives beside the system that invalidates it.
-		app.init_resource::<super::StylesheetBakes>().add_systems(
-			beet_core::prelude::PostParseTree,
-			super::refresh_stylesheets
-				.run_if(any_with_component::<super::BakedStylesheet>)
-				.after(crate::style::ResolveStylesSet),
-		);
-		// a tab never runs `PostParseTree`: its sheets re-bake beside the DOM
-		// pass, which carries them into the served head
-		#[cfg(target_arch = "wasm32")]
-		app.add_systems(
-			PostUpdate,
-			(super::refresh_stylesheets, super::paint_stylesheets)
-				.chain()
-				.run_if(any_with_component::<super::BakedStylesheet>)
-				.before(crate::prelude::DomRenderSet),
-		);
-		// the theme each terminal session's user set, worn as it arrives
-		#[cfg(feature = "scene")]
-		app.add_systems(
-			RecordSync,
-			crate::style::material::UserTheme::follow
-				.run_if(any_with_component::<crate::style::material::UserTheme>)
-				.in_set(RecordSyncSet::Seed),
-		);
 		// register the `RenderConsole` rules into the global entity's rule set at build time, so
 		// `<Stylesheet>` emits them without coupling a generic widget to the material
 		// `classes` module (the line classes are set by `render_console.js`).

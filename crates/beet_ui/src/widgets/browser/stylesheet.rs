@@ -25,6 +25,38 @@ use crate::style::CssTokenMap;
 use crate::style::StyleQuery;
 use beet_core::prelude::*;
 
+/// Registers the [`Stylesheet`] tag and keeps every sheet a page carries
+/// current, a rule registered after a sheet baked reaching it. Every build
+/// holds it, no family of widgets a page might do without.
+#[derive(Default)]
+pub struct StylesheetPlugin;
+
+impl Plugin for StylesheetPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<Stylesheet>();
+		// gated on a sheet existing, as a sheet only bakes where the style
+		// resources are (a world without them, ie a bare markdown parse, has
+		// no `StyleQuery`). The bake cache lives beside the system that
+		// invalidates it.
+		app.init_resource::<StylesheetBakes>().add_systems(
+			beet_core::prelude::PostParseTree,
+			refresh_stylesheets
+				.run_if(any_with_component::<BakedStylesheet>)
+				.after(crate::style::ResolveStylesSet),
+		);
+		// a tab never runs `PostParseTree`: its sheets re-bake beside the DOM
+		// pass, which carries them into the served head
+		#[cfg(target_arch = "wasm32")]
+		app.add_systems(
+			PostUpdate,
+			(refresh_stylesheets, paint_stylesheets)
+				.chain()
+				.run_if(any_with_component::<BakedStylesheet>)
+				.before(crate::prelude::DomRenderSet),
+		);
+	}
+}
+
 /// Emits the CSS built from the rule set its scope resolves as an inline
 /// `<style>` element, so a page under a themed subtree carries that subtree's
 /// tones.
@@ -354,5 +386,38 @@ mod test {
 		let third = spawn_sheet(&mut world);
 		bakes(&world).xpect_eq(baked + 1);
 		html(&mut world, third).xpect_contains("max-width: 42px");
+	}
+
+	/// The widgets' own sheet system follows a late rule, and is marked with no
+	/// cargo feature, so a build holding no family of widgets has it too.
+	///
+	/// REGRESSION: it came with the `chrome` widgets, so a package naming none
+	/// of them ran in a tab whose sheet stayed as it was served, and every
+	/// toast shown there was bare text beneath the page.
+	#[beet_core::test]
+	fn every_build_keeps_its_sheets_current() {
+		let mut world = world_ext::ui_world();
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		ReflectCargoFeature::feature_of(
+			&registry.read(),
+			core::any::TypeId::of::<Stylesheet>(),
+		)
+		.xpect_none();
+		let mut world = (
+			TemplatePlugin,
+			MaterialStylePlugin,
+			StylePlugin,
+			StylesheetPlugin,
+		)
+			.into_world();
+		let sheet = spawn_sheet(&mut world);
+		spawn_late_rule(&mut world);
+		world.run_schedule(beet_core::prelude::PostParseTree);
+		let text = world.get::<Children>(sheet).unwrap()[0];
+		world
+			.get::<Value>(text)
+			.unwrap()
+			.to_string()
+			.xpect_contains("max-width: 42px");
 	}
 }
