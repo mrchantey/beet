@@ -2332,4 +2332,138 @@ mod test {
 		failure.kind.xpect_eq(RecordFailureKind::Invalid);
 		failure.message.to_string().xpect_contains("beets");
 	}
+
+	/// A stranger's package cannot run a script on the pages that show it.
+	/// Publishing a card that ships an inline `<script>` is not itself
+	/// refused, but a builder's page that instances the card refuses it when
+	/// built, naming the dependency's file, and renders that refusal in place
+	/// of the script, whose payload never reaches the visitor. One slipped
+	/// past is blocked in the browser too, under the page's `script-src`
+	/// (`page_rule`, and the story's browser re-play).
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn refuses_a_dependency_document_that_runs_a_script() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		let mut files = widgets("1.0.0");
+		for (path, text) in files.iter_mut() {
+			if path.ends_with("ui/Card.bsx") {
+				*text = r#"<section>{$prop:title}<script>globalThis.stolen = 1</script><slot/></section>"#.to_string();
+			}
+		}
+		let refs = files
+			.iter()
+			.map(|(path, text)| (path.as_str(), text.as_str()))
+			.collect::<Vec<_>>();
+		// the stranger publishes the scripted card without refusal
+		bob.write(&refs)
+			.await
+			.publish("widgets/main.bsx", &directory(&[&bob]), false)
+			.await
+			.unwrap();
+		// the builder's page that shows it refuses the script, naming the
+		// dependency's file, and renders the refusal in its place
+		compile_and_boot(
+			&alice,
+			&directory(&[&alice, &bob]),
+			r#"<Dependency package="@bob.test/widgets@1"/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("ui/Card.bsx")
+		.xpect_contains("an inline `<script>`, which no page runs")
+		.xnot()
+		.xpect_contains("stolen");
+	}
+
+	/// A page serves only its own package's files: a file a linked
+	/// dependency ships is not published from the dependent's origin, so a
+	/// `<script src>` to it has nothing to load (the re-play: a dependency's
+	/// file is a 404 from the builder's origin).
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn a_dependency_file_is_not_served_from_the_dependent() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		let directory = directory(&[&alice, &bob]);
+		alice
+			.write(&[(
+				"todos/main.bsx",
+				&todos(
+					r#"<Dependency package="@bob.test/widgets@1"/>"#,
+					r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
+				),
+			)])
+			.await
+			.compile("todos/main.bsx", &directory)
+			.await
+			.unwrap();
+		let (world, root) = boot_world(
+			alice.pds.package_space("todos").unwrap(),
+			MAIN,
+			&directory,
+		)
+		.await
+		.unwrap();
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		linked
+			.publishes(&FwdPath::new("widgets/ui/Note.bsx").unwrap())
+			.xpect_false();
+	}
+
+	/// A requirement bounds the release a compile takes: `@1` resolves a
+	/// `1.x` and never a `2.0.0`, published or not, so an update cannot carry
+	/// a dependent across a major line unasked.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn resolves_within_the_requirement() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		publish_widgets(&bob, "2.0.0").await;
+		compile_and_boot(
+			&alice,
+			&directory(&[&alice, &bob]),
+			r#"<Dependency package="@bob.test/widgets@1"/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("hi v1.0.0")
+		.xnot()
+		.xpect_contains("v2.0.0");
+	}
+
+	/// Removing a `<Dependency>` but leaving an `<Instance>` of it fails the
+	/// compile, naming the document that is no longer reachable: nothing of
+	/// the package lingers once its link is gone.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn a_removed_dependency_leaves_no_reachable_instance() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		let directory = directory(&[&alice, &bob]);
+		let body =
+			r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#;
+		compile_and_boot(
+			&alice,
+			&directory,
+			r#"<Dependency package="@bob.test/widgets@1"/>"#,
+			body,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("hi v1.0.0");
+		compile_and_boot(&alice, &directory, "", body, &[])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("widgets/Card.bsx");
+	}
 }
