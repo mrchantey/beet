@@ -2365,8 +2365,9 @@ mod test {
 	}
 
 	/// A package run from its folder serves the package's files alone: one it
-	/// ignores, one beside it and one reached by climbing out or through a
-	/// link are not found, nor listed.
+	/// ignores, one beside it, one reached by climbing out or through a link
+	/// and a record its user keeps beside its compiled form are not found,
+	/// nor listed.
 	#[cfg(all(feature = "compile", unix))]
 	#[beet_core::test]
 	async fn a_folder_serves_the_packages_files_alone() {
@@ -2396,6 +2397,10 @@ mod test {
 		TemplatePending::settle_owned(&mut world).await;
 		// what comes to the folder as it runs is no file of the package
 		write("package/later.txt", "later");
+		let records =
+			".beet/pds/space/self/org.beet.space.package/shop/self/records";
+		let note = format!("{records}/com.example.note/a.cbor");
+		write(&format!("package/{note}"), "note");
 		std::os::unix::fs::symlink(
 			folder.path().join("elsewhere"),
 			package.join("link"),
@@ -2426,6 +2431,7 @@ mod test {
 			(".beet/pds/../../ignored/kept.txt", StatusCode::NOT_FOUND),
 			(".beet/pds/%2e%2e/%2e%2e/later.txt", StatusCode::NOT_FOUND),
 			(".beet/pds.lock", StatusCode::NOT_FOUND),
+			(note.as_str(), StatusCode::NOT_FOUND),
 		] {
 			let response = world
 				.entity_mut(router)
@@ -2455,7 +2461,15 @@ mod test {
 				.unwrap_str()
 				.await;
 			list.contains("main.bsx").xpect_eq(listed);
-			for hidden in ["kept.txt", "later.txt", "link", "pds.lock"] {
+			list.contains(&format!("{records}/org.beet.package/"))
+				.xpect_eq(listed);
+			for hidden in [
+				"kept.txt",
+				"later.txt",
+				"link",
+				"pds.lock",
+				"com.example.note",
+			] {
 				(hidden, list.contains(hidden)).xpect_eq((hidden, false));
 			}
 		}

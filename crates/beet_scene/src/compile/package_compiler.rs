@@ -537,6 +537,70 @@ impl PackageCompiler {
 			.xok()
 	}
 
+	/// Where the entry `source` keeps its package's rows
+	/// ([`PackageTableStore`]) within the package in `store`, each a pattern
+	/// ignoring it: beside the package's content, whichever folder that is in.
+	///
+	/// ## Errors
+	/// Errors where the rows are kept at the package's root, among its files.
+	fn table_paths(
+		store: &BlobStore,
+		source: &DocumentSource,
+	) -> Result<Vec<SmolStr>> {
+		let Some(root) = store
+			.base_dir()
+			.map(|base| base.join(store.subfolder().as_str()))
+		else {
+			return Vec::new().xok();
+		};
+		let mut paths = Vec::new();
+		for entity in source.body().entities.values() {
+			let path_of = |label: &str| {
+				entity
+					.iter()
+					.find(|(key, _)| EntityBody::type_label(key) == label)
+					.and_then(|(_, value)| value.get("path"))
+					.and_then(|path| path.as_str().ok())
+			};
+			let holds = |label: &str| {
+				entity
+					.iter()
+					.any(|(key, _)| EntityBody::type_label(key) == label)
+			};
+			if !holds("PackageTableStore") {
+				continue;
+			}
+			let is_file = holds("SqliteStore");
+			let Some(path) = path_of("SqliteStore").or_else(|| {
+				holds("FsStore").then(|| path_of("FsStore").unwrap_or_default())
+			}) else {
+				continue;
+			};
+			let folder = ["JsonTableStore", "RowFileTableStore"]
+				.into_iter()
+				.find_map(path_of)
+				.unwrap_or_default();
+			let path = match path.starts_with('/') {
+				true => AbsPath::new(path)?,
+				false => AbsPath::new_workspace_rel(path)?,
+			}
+			.join(folder);
+			match path.strip_prefix(&root) {
+				Some(within) if within.as_str().is_empty() => bevybail!(
+					"the package keeps its rows in `{path}`, among its own \
+					 files: name a folder of their own, ie `path=\"data\"`"
+				),
+				// beside a database its write ahead log
+				Some(within) if is_file => {
+					paths.push(format!("/{within}*").into())
+				}
+				Some(within) => paths.push(format!("/{within}/").into()),
+				None => {}
+			}
+		}
+		paths.xok()
+	}
+
 	/// Every type the entry `source` declares by its schema alone, each a
 	/// [`DynamicComponent`], so a document of the package writes it in its
 	/// frontmatter, `[Approach]` for `com.example.crm#approach`, with no rust
@@ -694,6 +758,11 @@ impl PackageCompiler {
 					.filter_map(Secrets::within_store)
 					.map(|path| SmolStr::from(format!("/{path}"))),
 			);
+			// nor do the rows it keeps, which are no content of a release,
+			// unless the entry's own patterns name them
+			ignore
+				.paths
+				.splice(0..0, Self::table_paths(&store, &entry_source)?);
 			// the committed pins are the compile's to read and write, never
 			// a file of the package
 			let pins_path =
@@ -3466,6 +3535,56 @@ pub(super) mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["kept.log".to_string(), "main.bsx".to_string()]);
 		report.dependencies.xpect_empty();
+	}
+
+	/// The rows a package keeps in its own folder are no file of it, in a
+	/// folder or a database, whatever the entry says of ignoring.
+	#[beet_core::test]
+	async fn leaves_the_rows_out() {
+		let dir = TempDir::new_ws().unwrap();
+		let folder = dir.join("todos").into_ws_path().unwrap();
+		let write = |path: &str, text: &str| {
+			fs_ext::write(dir.join("todos").join(path), text).unwrap();
+		};
+		write("page.bsx", "<p>hi</p>");
+		write("data/@root.json", "{}");
+		write("data/rows.db", "rows");
+		write("data/rows.db-wal", "rows");
+		write("kept/note.json", "{}");
+		let store = BlobStore::new(FsStore::new((*dir).clone()));
+		let files = async |stores: &str| -> Result<Vec<String>> {
+			write("main.bsx", stores);
+			compile(&store).await?;
+			files_of(&store, &package_record(&store, "todos:main").await)
+				.await
+				.0
+				.into_keys()
+				.map(|path| path.to_string())
+				.collect::<Vec<_>>()
+				.xok()
+		};
+		let json = "(JsonTableStore, PackageTableStore)";
+		files(&format!(r#"<FsStore path="{folder}/data" {{{json}}}/>"#))
+			.await
+			.unwrap()
+			.xpect_eq(vec!["kept/note.json", "main.bsx", "page.bsx"]);
+		files(&format!(
+			r#"<SqliteStore path="{folder}/data/rows.db" {{PackageTableStore}}/>"#
+		))
+		.await
+		.unwrap()
+		.xpect_eq(vec![
+			"data/@root.json",
+			"kept/note.json",
+			"main.bsx",
+			"page.bsx",
+		]);
+		// among the package's own files there is no telling them apart
+		files(&format!(r#"<FsStore path="{folder}" {{{json}}}/>"#))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("among its own files");
 	}
 
 	/// The secrets document an entry declares is no file of its package,

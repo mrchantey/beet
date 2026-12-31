@@ -94,7 +94,7 @@ impl PackageProjection {
 	pub const RECORDS: FwdPath = fwd_path!("records");
 	/// The collections of the compiled package itself, projected by path
 	/// rather than as records.
-	const COMPILED: [Nsid; 5] = [
+	pub const COMPILED: [Nsid; 5] = [
 		SceneRecord::COLLECTION,
 		FolderRecord::COLLECTION,
 		PackageRecord::COLLECTION,
