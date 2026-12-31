@@ -760,7 +760,7 @@ fn activate_site(world: &mut World, site: Entity, author: Option<Entity>) {
 	else {
 		return;
 	};
-	if is_held(world, site) {
+	if hierarchy_ext::is_beneath::<Prefab>(world, site) {
 		return;
 	}
 	// one a scene keys outside its build, ie one a run spawned, is authored
@@ -802,19 +802,6 @@ fn activate_site(world: &mut World, site: Entity, author: Option<Entity>) {
 		}
 		Err(err) => fail(world, site, bevyhow!("{label}: {err}")),
 	}
-}
-
-/// Whether `entity` is content of a prefab, which clones it rather than
-/// building it.
-fn is_held(world: &World, entity: Entity) -> bool {
-	let mut next = Some(entity);
-	while let Some(entity) = next {
-		if world.get::<Prefab>(entity).is_some() {
-			return true;
-		}
-		next = world.get::<ChildOf>(entity).map(ChildOf::parent);
-	}
-	false
 }
 
 /// Load the set of the scene an instance names and activate it inside the `scope`
