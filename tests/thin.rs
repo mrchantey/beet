@@ -18,6 +18,7 @@ const SEEDED: &[&str] = &[
 	"main.bsx",
 	"garden.bsx",
 	"moved.bsx",
+	"files/moved.js",
 	"prose.bsx",
 	"scripts.bsx",
 	"live.bsx",

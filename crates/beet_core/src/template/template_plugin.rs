@@ -98,6 +98,8 @@ impl Plugin for PackageTypesPlugin {
 			.register_type::<AutomergeFiles>()
 			.register_type::<DerivedFolder>()
 			.register_type::<DerivedFolders>()
+			.register_type::<StoredFolders>()
+			.register_type::<FrozenFolders>()
 			.register_type::<Collection>()
 			.register_type::<Collections>()
 			.register_type::<SchemaDef>()

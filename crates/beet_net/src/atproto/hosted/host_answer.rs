@@ -320,7 +320,15 @@ impl PdsHost {
 				.with_status(StatusCode::BAD_GATEWAY)
 				.into(),
 			})?;
-		// nothing of theirs that would speak for this host
+		// nothing of theirs that would speak for this host, nor run as its own
+		if let Some(Ok(media_type)) =
+			response.headers.get::<header::ContentType>()
+			&& media_type.is_script()
+		{
+			response
+				.headers
+				.set_content_type(media_type.without_script());
+		}
 		let kept = [
 			"content-type",
 			"content-language",

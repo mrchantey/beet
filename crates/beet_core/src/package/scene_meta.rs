@@ -16,7 +16,8 @@ use core::any::TypeId;
 /// becomes the scene's record, and calls `apply` for every component with this
 /// data, in body order.
 ///
-/// An `apply` reads the skeleton and the body, writes only its own entity and
+/// An entity a component names is the skeleton's own at that key
+/// ([`SceneMetaContext::key_of`]). An `apply` reads the skeleton and the body, writes only its own entity and
 /// the meta entity, never spawns, despawns or reparents, and never depends on
 /// another `apply` having run, so the result is independent of plugin order:
 /// several writing one meta component accumulate into it, a union whatever

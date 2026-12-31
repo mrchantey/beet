@@ -450,10 +450,9 @@ impl PageRecords<'_, '_> {
 			.nodes
 			.place(handler.host)
 			.and_then(|place| place.path.clone());
-		// a page whose router serves no sandbox, or whose tab keeps its user's
-		// records where no script reads, has a full runtime run them
-		let table = &builder.table;
-		let is_served = table.sandbox.is_some() && table.store.is_some();
+		// a page whose tab keeps its user's records where no script reads has a
+		// full runtime run them
+		let is_served = builder.table.store.is_some();
 		let (Some(node), true) = (node, config.world && is_served) else {
 			builder.needs_full = true;
 			return;

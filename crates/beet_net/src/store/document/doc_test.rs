@@ -16,11 +16,20 @@ pub struct Words(pub String);
 #[derive(
 	Debug, Clone, PartialEq, Reflect, LexiconDef, Serialize, Deserialize,
 )]
+#[reflect(DocIndexes)]
 pub struct Progress {
 	/// From nothing to one.
 	pub done: f64,
 	/// What it is about.
 	pub subject: Option<SmolStr>,
+}
+
+impl DocIndexes for Progress {
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::over("progress_by_subject", &Self::DEF, [
+			"subject",
+		])]
+	}
 }
 
 impl Progress {

@@ -10,6 +10,11 @@
 //! the only index of a package its repo holds: a reader wanting every path at
 //! once builds a [`FileIndex`] of its own.
 //!
+//! A folder with a store of its own is opaque here: its entry names that store
+//! and the folder's backup ([`FolderBacking`]) and none of the documents the
+//! store holds, so what is written there changes nothing of the package. What
+//! its files list is its seed.
+//!
 //! # Parts
 //!
 //! A folder whose entries outgrow [`Folder::PART_SIZE`] is written as parts,
@@ -110,8 +115,82 @@ pub struct FolderRecord {
 pub struct ChildFolder {
 	/// Its name.
 	pub name: PathSegment,
-	/// Its record's cid, which is its rkey.
-	pub folder: Cid,
+	/// Its record's cid, which is its rkey, absent where the package holds no
+	/// file beneath it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub folder: Option<Cid>,
+	/// What holds its documents, for a folder with a store of its own, the
+	/// files beneath it then its seed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub backing: Option<FolderBacking>,
+}
+
+/// The store of a folder with one of its own, as its package's tree names it.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct FolderBacking {
+	/// The store, by the name the package's entry gives it, so one package
+	/// runs on a file at home and in a cloud deployed.
+	pub store: SmolStr,
+	/// Its latest [`BackupRecord`], by the rkey no backup changes, there once
+	/// it is first backed up.
+	pub backup: Rkey,
+}
+
+/// `org.beet.core#storedFolders`, hoisted from the declarations an entry holds
+/// that give a folder a store of its own: each folder and the name of its
+/// store. A compile writes them into the package's tree ([`FolderBacking`]).
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct StoredFolders(pub BTreeMap<FwdPath, SmolStr>);
+
+impl StoredFolders {
+	/// Add the folder at `path`, kept in `store`.
+	///
+	/// ## Errors
+	/// Errors where it is within another, holds another or is one already,
+	/// since a document has one store.
+	pub fn insert(&mut self, path: FwdPath, store: SmolStr) -> Result {
+		if let Some(other) = self.0.keys().find(|other| {
+			path.strip_prefix(other).is_some()
+				|| other.strip_prefix(&path).is_some()
+		}) {
+			bevybail!(
+				"the folders `{other}` and `{path}` each have a store, and a \
+				 document has one: declare one of them"
+			);
+		}
+		self.0.insert(path, store);
+		OK
+	}
+
+	/// What the tree of `package` says of each folder.
+	pub fn backings(
+		&self,
+		package: &PackageName,
+	) -> BTreeMap<FwdPath, FolderBacking> {
+		self.0
+			.iter()
+			.map(|(path, store)| {
+				(path.clone(), FolderBacking {
+					store: store.clone(),
+					backup: BackupFolder::new(package.clone(), path.clone())
+						.rkey(),
+				})
+			})
+			.collect()
+	}
 }
 
 /// A file within a [`FolderRecord`].
@@ -199,10 +278,11 @@ impl FolderRecord {
 
 	/// The records this one names: its child folders' and its parts'.
 	pub fn children(&self) -> impl Iterator<Item = &Cid> {
-		self.parts
-			.iter()
-			.map(|part| &part.part)
-			.chain(self.folders.iter().map(|child| &child.folder))
+		self.parts.iter().map(|part| &part.part).chain(
+			self.folders
+				.iter()
+				.filter_map(|child| child.folder.as_ref()),
+		)
 	}
 }
 
@@ -211,8 +291,33 @@ impl FolderRecord {
 pub enum FolderChild {
 	/// A file.
 	File(PackageFile),
-	/// A folder, by its record's cid.
-	Folder(Cid),
+	/// A folder.
+	Folder(HeldFolder),
+}
+
+/// A folder as the one holding it lists it: its record and its backing, one
+/// of them at least.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct HeldFolder {
+	/// Its record's cid, `None` where the package holds no file beneath it.
+	pub folder: Option<Cid>,
+	/// What holds its documents, where it has a store of its own.
+	pub backing: Option<FolderBacking>,
+}
+
+impl HeldFolder {
+	/// The folder of the package's own tree at `folder`.
+	pub fn new(folder: Cid) -> Self {
+		Self {
+			folder: Some(folder),
+			backing: None,
+		}
+	}
+
+	/// Whether there is nothing to list.
+	pub fn is_empty(&self) -> bool {
+		self.folder.is_none() && self.backing.is_none()
+	}
 }
 
 /// A folder whole, its entries by name whatever parts its records split them
@@ -235,12 +340,15 @@ impl Folder {
 	/// Take in the entries `record` lists itself, its parts the caller's to
 	/// read.
 	pub fn extend(&mut self, record: FolderRecord) {
-		self.0.extend(
-			record
-				.folders
-				.into_iter()
-				.map(|child| (child.name, FolderChild::Folder(child.folder))),
-		);
+		self.0.extend(record.folders.into_iter().map(|child| {
+			(
+				child.name,
+				FolderChild::Folder(HeldFolder {
+					folder: child.folder,
+					backing: child.backing,
+				}),
+			)
+		}));
 		self.0.extend(
 			record
 				.files
@@ -273,10 +381,11 @@ impl Folder {
 					name: name.clone(),
 					file: file.clone(),
 				}),
-				FolderChild::Folder(folder) => {
+				FolderChild::Folder(entry) => {
 					record.folders.push(ChildFolder {
 						name: name.clone(),
-						folder: folder.clone(),
+						folder: entry.folder.clone(),
+						backing: entry.backing.clone(),
 					})
 				}
 			}
@@ -584,12 +693,32 @@ mod test {
 		folder
 	}
 
+	/// A document has one store, so no folder with one is within another.
+	#[crate::test]
+	fn folders_with_stores_stand_apart() {
+		let mut folders = StoredFolders::default();
+		folders.insert(fwd_path!("home/a"), "a".into()).unwrap();
+		folders.insert(fwd_path!("home/ab"), "a".into()).unwrap();
+		for path in [
+			fwd_path!("home"),
+			fwd_path!("home/a"),
+			fwd_path!("home/a/deep"),
+		] {
+			folders
+				.insert(path, "b".into())
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("a document has one");
+		}
+	}
+
 	#[crate::test]
 	fn a_small_folder_is_one_record() {
 		let mut folder = large(3);
-		folder
-			.0
-			.insert(name("sub"), FolderChild::Folder(Cid::raw(b"sub")));
+		folder.0.insert(
+			name("sub"),
+			FolderChild::Folder(HeldFolder::new(Cid::raw(b"sub"))),
+		);
 		let records = folder.records().unwrap();
 		records.records.len().xpect_eq(1);
 		records.records[0].cid().xpect_eq(records.cid.clone());

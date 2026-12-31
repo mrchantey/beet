@@ -11,6 +11,7 @@
 //!   [`DocStoreQuery`], the documents an entity's package has
 //! - [`FolderBackup`], a folder kept in its package's space every so often,
 //!   and [`BackupVerbs`], an operator's verbs over it
+//! - [`DocIndexes`], the indexes a component asks of the folders holding it
 //! - [`DocBlobs`], where a component too large for its row goes
 //! - [`DocRequest`], the one question every read and write asks, of who may
 //!   do what to which document
@@ -24,6 +25,8 @@
 mod doc_blobs;
 #[cfg(feature = "std")]
 mod doc_folder;
+#[cfg(feature = "std")]
+mod doc_index;
 mod doc_key;
 mod doc_provider;
 mod doc_request;
@@ -39,6 +42,8 @@ mod table_doc_store;
 pub use doc_blobs::*;
 #[cfg(feature = "std")]
 pub use doc_folder::*;
+#[cfg(feature = "std")]
+pub use doc_index::*;
 pub(crate) use doc_key::*;
 pub use doc_provider::*;
 pub use doc_request::*;

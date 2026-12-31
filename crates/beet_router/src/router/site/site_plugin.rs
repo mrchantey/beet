@@ -59,11 +59,8 @@ impl Plugin for SitePlugin {
 			// plain `{FsStore{path:..}}`.
 			StoreToolset,
 		)>()
-		// what a page grants its scripts, the document it runs them in and where
-		// that is served: a server with no engine says all three
+		// what a page grants its scripts, said by a server with no engine too
 		.register_type::<ScriptConfig>()
-		.register_type::<ScriptSandbox>()
-		.install_types::<ServeScriptSandbox>()
 		// the runtime's own state at `/status`, html for a person and json
 		// for a probe, opted into like any other route
 		.register_type::<Status>()

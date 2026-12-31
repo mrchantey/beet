@@ -112,6 +112,10 @@ pub async fn Release(
 	/// The branch released, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// A folder with a store of its own whose latest backup the release
+	/// keeps, ie `--freeze=threads`, any other left out.
+	#[param]
+	freeze: Vec<FwdPath>,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
@@ -119,7 +123,11 @@ pub async fn Release(
 	let run =
 		CompileRun::of_account(&cx, &package, &account, branch, false).await?;
 	let compiled = run.compile().await?;
-	let released = run.releaser().release(&compiled.package_record).await?;
+	let released = run
+		.releaser()
+		.with_frozen_folders(freeze)
+		.release(&compiled.package_record)
+		.await?;
 	format!("{compiled}\n{released}").xok()
 }
 
@@ -140,6 +148,10 @@ pub async fn Publish(
 	/// The branch published, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// A folder with a store of its own whose latest backup is
+	/// published with it, ie `--freeze=threads`, any other left out.
+	#[param]
+	freeze: Vec<FwdPath>,
 	/// Write the account's home record naming this package, replacing one
 	/// naming another.
 	#[param]
@@ -154,7 +166,7 @@ pub async fn Publish(
 	let run = CompileRun::of_account(&cx, &package, &account, branch, dry_run)
 		.await?;
 	let compiled = run.compile().await?;
-	let releaser = run.releaser();
+	let releaser = run.releaser().with_frozen_folders(freeze);
 	let released = releaser.release(&compiled.package_record).await?;
 	let published = releaser.publish(&released.record, as_home).await?;
 	format!("{compiled}\n{released}{published}").xok()
@@ -680,6 +692,12 @@ pub(crate) mod test {
 			.xpect_contains("created")
 			.xnot()
 			.xpect_contains("updated");
+		// only a folder with a store of its own is frozen by name
+		call(&mut world, host, "release . --freeze=routes")
+			.await
+			.status()
+			.is_ok()
+			.xpect_false();
 	}
 
 	/// A changed package takes the version its change requires with its

@@ -46,30 +46,6 @@ pub struct BrowserOutput {
 	meter: PeakMeter,
 }
 
-/// The worklet posting the microphone's audio to rust, mono, in runs of
-/// four render quanta.
-const CAPTURE_WORKLET: &str = r#"
-class BeetCapture extends AudioWorkletProcessor {
-	constructor() { super(); this.run = []; this.len = 0; }
-	process(inputs) {
-		const input = inputs[0];
-		if (input && input[0]) {
-			this.run.push(input[0].slice());
-			this.len += input[0].length;
-			if (this.len >= 512) {
-				const samples = new Float32Array(this.len);
-				let offset = 0;
-				for (const block of this.run) { samples.set(block, offset); offset += block.length; }
-				this.port.postMessage(samples, [samples.buffer]);
-				this.run = []; this.len = 0;
-			}
-		}
-		return true;
-	}
-}
-registerProcessor('beet-capture', BeetCapture);
-"#;
-
 /// How far ahead of the context's clock the first write is scheduled, so
 /// it never starts in the past.
 const LEAD: f64 = 0.02;
@@ -246,25 +222,7 @@ impl BrowserInput {
 	/// worklet, whose messages carry the samples.
 	async fn start(stream: MediaStream) -> Result<Capture> {
 		let context = AudioContext::new().map_jserr()?;
-		let blob = web_sys::Blob::new_with_str_sequence_and_options(
-			&js_sys::Array::of1(&CAPTURE_WORKLET.into()),
-			&{
-				let options = web_sys::BlobPropertyBag::new();
-				options.set_type("application/javascript");
-				options
-			},
-		)
-		.map_jserr()?;
-		let url =
-			web_sys::Url::create_object_url_with_blob(&blob).map_jserr()?;
-		let added = context
-			.audio_worklet()
-			.map_jserr()?
-			.add_module(&url)
-			.map_jserr()?;
-		JsFuture::from(added).await.map_jserr()?;
-		web_sys::Url::revoke_object_url(&url).map_jserr()?;
-
+		CaptureWorklet::load(&context).await?;
 		let options = AudioWorkletNodeOptions::new();
 		options.set_number_of_inputs(1);
 		options.set_number_of_outputs(0);
@@ -272,7 +230,7 @@ impl BrowserInput {
 		options.set_channel_count_mode(web_sys::ChannelCountMode::Explicit);
 		let node = AudioWorkletNode::new_with_options(
 			&context,
-			"beet-capture",
+			CaptureWorklet::NAME,
 			&options,
 		)
 		.map_jserr()?;

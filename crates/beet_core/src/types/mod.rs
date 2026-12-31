@@ -13,6 +13,9 @@ mod reflect_name;
 pub use reflect_name::*;
 mod history;
 pub use history::*;
+/// [`BeetFile`], a file of beet's own a page loads from its origin.
+mod beet_file;
+pub use beet_file::*;
 mod on_missing;
 pub use on_missing::*;
 pub mod params;

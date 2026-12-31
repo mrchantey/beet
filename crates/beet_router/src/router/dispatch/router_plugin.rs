@@ -130,6 +130,22 @@ impl Plugin for RouterPlugin {
 		// backend-agnostic `scripting` feature.
 		.register_type::<ExchangeScriptElement>();
 
+		// beet's own files a page loads: the document its scripts run in, and
+		// the worklet its microphone is read by
+		#[cfg(feature = "std")]
+		{
+			app.register_type::<ScriptSandbox>()
+				.install(beet_av::prelude::CaptureWorklet::file());
+			match SandboxDocument::default().file() {
+				Ok(file) => {
+					app.install(file);
+				}
+				Err(err) => {
+					app.world_mut().handle_command_error::<SandboxDocument>(err)
+				}
+			}
+		}
+
 		// std-only: the scene/asset/charcell rendering pipeline (help pages,
 		// markdown/html scenes → ANSI/text) and the reflect registrations for
 		// the help/navigate middleware, which live in the std-only `help` /

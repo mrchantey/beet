@@ -19,8 +19,9 @@ use beet_net::prelude::*;
 /// (`GET /assets/docs?list` answers the keys under `docs` as a JSON array,
 /// relative to it), and the protocol's table is `HttpStore`'s docs. Without
 /// `write` every write answers `405`, so a published site is never written
-/// through its own mount. The package a page's tab boots is published by
-/// [`ServePackage`].
+/// through its own mount. With it a script there is answered as plain bytes,
+/// which no page runs, since whoever asked put it there. The package a page's
+/// tab boots is published by [`ServePackage`].
 ///
 /// ```bsx
 /// <Route path="store" {ServeBlobs{write:true}}/>
@@ -147,8 +148,17 @@ pub(crate) async fn ServeBlobsHandler(
 			if tree && let Some(response) = read_tree(&store, &path).await? {
 				return Ok(response);
 			}
-			read_blob(&store, &path, BlobRead::of(cx.input.request_parts()))
-				.await
+			let response = read_blob(
+				&store,
+				&path,
+				BlobRead::of(cx.input.request_parts()),
+			)
+			.await?;
+			match write {
+				true => without_script(response),
+				false => response,
+			}
+			.xok()
 		}
 		HttpMethod::Put | HttpMethod::Delete if !write => Err(HttpError::new(
 			StatusCode::METHOD_NOT_ALLOWED,
@@ -163,6 +173,16 @@ pub(crate) async fn ServeBlobsHandler(
 			format!("the store protocol has no `{method}`"),
 		)
 		.into()),
+	}
+}
+
+/// `response` with a script's type made plain bytes.
+fn without_script(response: Response) -> Response {
+	match response.headers.get::<header::ContentType>() {
+		Some(Ok(media_type)) if media_type.is_script() => {
+			response.with_content_type(media_type.without_script())
+		}
+		_ => response,
 	}
 }
 
@@ -917,8 +937,8 @@ mod test {
 	#[beet_core::test]
 	async fn an_http_store_writes_a_writable_mount() {
 		let store = BlobStore::temp();
-		let http =
-			BlobStore::new(HttpStore::new(serve_store(store.clone(), true)));
+		let url = serve_store(store.clone(), true);
+		let http = BlobStore::new(HttpStore::new(url.clone()));
 		http.insert(&fwd_path!("scene.json"), "{}").await.unwrap();
 		store
 			.get(&fwd_path!("scene.json"))
@@ -926,6 +946,23 @@ mod test {
 			.unwrap()
 			.to_vec()
 			.xpect_eq(b"{}".to_vec());
+		// a script whoever asked put there is nothing a page of the origin runs
+		http.insert(&fwd_path!("evil.js"), "alert(1)")
+			.await
+			.unwrap();
+		let script =
+			Request::get(format!("{url}/evil.js")).send().await.unwrap();
+		script
+			.headers
+			.get::<header::ContentType>()
+			.unwrap()
+			.unwrap()
+			.xpect_eq(MediaType::Bytes);
+		script
+			.headers
+			.first_raw("x-content-type-options")
+			.xpect_eq(Some("nosniff"));
+		http.remove(&fwd_path!("evil.js")).await.unwrap();
 		// a folder in one request, and out again in another
 		http.insert_many(vec![
 			(fwd_path!("docs/a.md"), "# a".into()),

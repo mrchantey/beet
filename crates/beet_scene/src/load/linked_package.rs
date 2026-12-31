@@ -1378,6 +1378,141 @@ mod test {
 		space.list_refs().await.unwrap().xpect_eq(before);
 	}
 
+	/// The package's tree says which store a folder is in and lists nothing
+	/// that store holds. A release leaves out all but the folder's seed,
+	/// unless it is asked to keep a copy.
+	#[beet_core::test]
+	async fn its_tree_names_a_folders_store() {
+		let (_, pds) = compiled(&[
+			(
+				"main.bsx",
+				r#"
+<Package name="todos" version="1.0.0"/>
+<InMemoryTableStore bx:ref="posts"/>
+<InMemoryBlobStore bx:ref="files" name="threads" subfolder=""/>
+<DocFolder path="threads" store=$entity:posts blobs=$entity:files/>
+"#,
+			),
+			("threads/seed.bsx", "<p>seed</p>"),
+		])
+		.await;
+		let tree = async |pds: &Pds, body: &EntityBodyRecord| {
+			let root = body.try_get::<RootFolder>().unwrap().map(|root| root.0);
+			FolderStore::new(pds.clone())
+				.tree(root.as_ref())
+				.await
+				.unwrap()
+		};
+		let space = space(&pds);
+		let package = space
+			.get_record(&PackageRecord::COLLECTION, &MAIN.rkey(&name()))
+			.await
+			.unwrap()
+			.unwrap();
+		let compiled =
+			tree(&space, &package.value.clone().try_into().unwrap()).await;
+		compiled
+			.backings
+			.iter()
+			.map(|(path, backing)| (path.clone(), backing.clone()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![(fwd_path!("threads"), FolderBacking {
+				store: "posts".into(),
+				backup: BackupFolder::new(name(), fwd_path!("threads")).rkey(),
+			})]);
+		let release = PackageReleaser::new(default(), pds.clone())
+			.release(&package.strong_ref())
+			.await
+			.unwrap();
+		let release = space
+			.get_record(&ReleaseRecord::COLLECTION, release.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap();
+		let released = tree(&space, &release.value.try_into().unwrap()).await;
+		released.backings.is_empty().xpect_true();
+		released
+			.files
+			.paths()
+			.map(|path| path.as_str())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["main.bsx", "threads/seed.bsx"]);
+
+		// a copy of what the folder held as it was last backed up, where one
+		// is asked for by name, and published with it
+		let releaser = PackageReleaser::new(default(), pds.clone());
+		let freezing =
+			releaser.clone().with_frozen_folders([fwd_path!("threads")]);
+		freezing
+			.release(&package.strong_ref())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("never backed up");
+		let folders = FolderStore::new(space.clone());
+		let back_up = async |text: &'static str| {
+			let blob = space.upload_blob(text, MediaType::Text).await.unwrap();
+			let rows = fwd_path!("rows/chat");
+			let edit = folders
+				.edit(None, [(rows, Some(PackageFile::new(blob)))])
+				.await
+				.unwrap();
+			let folder = BackupFolder::new(name(), fwd_path!("threads"));
+			let last = folders
+				.read(&BackupRecord::COLLECTION, &folder.rkey())
+				.await
+				.unwrap();
+			folders
+				.swap::<BackupRecord>(
+					EntityBodyRecord::new(BackupRecord::COLLECTION)
+						.with(&Provenance::default())
+						.unwrap()
+						.with(&folder)
+						.unwrap(),
+					&edit,
+					match last {
+						Some(last) => Precondition::Matches(last.record.cid),
+						None => Precondition::Absent,
+					},
+				)
+				.await
+				.unwrap();
+		};
+		back_up("then").await;
+		let release = freezing.release(&package.strong_ref()).await.unwrap();
+		freezing.publish(&release.record, false).await.unwrap();
+		back_up("since").await;
+		let public = pds.public().unwrap();
+		let published = public
+			.get_record(&ReleaseRecord::COLLECTION, release.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap();
+		let frozen = EntityBodyRecord::try_from(published.value)
+			.unwrap()
+			.get::<FrozenFolders>()
+			.unwrap();
+		let copy = FolderStore::new(public.clone())
+			.tree(frozen.0.get(&fwd_path!("threads")))
+			.await
+			.unwrap();
+		public
+			.get_blob(&copy.files.blob(&fwd_path!("rows/chat")).unwrap().cid)
+			.await
+			.unwrap()
+			.unwrap()
+			.xpect_eq("then".as_bytes().to_vec());
+
+		// the package's own files are in every release
+		releaser
+			.with_frozen_folders([fwd_path!("main.bsx")])
+			.release(&package.strong_ref())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no store of its own");
+	}
+
 	/// One loader boots a branch's package record from the space and its
 	/// published release from the public repo, the same scenes either way.
 	#[beet_core::test]

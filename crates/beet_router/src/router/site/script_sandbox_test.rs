@@ -1,96 +1,57 @@
-//! `<ServeScriptSandbox>`: the document a page runs its scripts in, served
-//! under a policy of its own.
+//! The document a page runs its scripts in ([`ScriptSandbox`]), as every router
+//! answers it.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The document's path, reserved as the server islands' is.
-const PATH: &str = "_script-sandbox";
-
-/// Serves the document a page frames to run a script, for a runtime with no
-/// script engine compiled in ([`ScriptSandbox`], which also names the walls it
-/// stands on). Declared once at a router's root.
-///
-/// A package declares it where its pages carry a `Content-Security-Policy`
-/// forbidding `eval` or inline script: without it a page frames the same
-/// document inline, which such a policy stops from starting. With it a page
-/// needs only to let its own origin be framed (`frame-src 'self'`).
-///
-/// The address names a hash of the document and its policy, so the response is
-/// cached for good.
-///
-/// ```bsx
-/// <Router>
-/// 	<ServeScriptSandbox/>
-/// </Router>
-/// ```
-#[template]
-pub fn ServeScriptSandbox() -> Result<impl Bundle> {
-	let document = SandboxDocument::default();
-	let policy = document.policy()?;
-	let document = document.html();
-	// the policy is cached with the document, so a change to either moves it
-	let version =
-		digest_ext::stable_id(format!("{policy}{document}").as_bytes());
-	let src = format!("/{PATH}?v={version}");
-	(
-		route::exchange(
-			PATH,
-			exchange_ext::handler(move |_| {
-				let mut response = Response::ok_body(document, MediaType::Html)
-					.with_header(
-						"cache-control",
-						"public, max-age=31536000, immutable",
-					);
-				response
-					.parts
-					.headers
-					.set::<header::ContentSecurityPolicy>(policy);
-				response
-			}),
-		),
-		HttpMethod::Get,
-		ScriptSandbox::new(src),
-	)
-		.xok()
-}
-
-#[cfg(test)]
-mod test {
-	use super::*;
-
-	/// The route answers the sandbox's document under its policy, at the address
-	/// its own entity names for a page to frame.
-	#[beet_core::test]
-	async fn serves_the_document_under_its_policy() {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = world
-			.spawn((Router::with_defaults(), children![rsx! {
-				<ServeScriptSandbox/>
-			}]))
-			.flush();
-		let sandbox = world
-			.query::<&ScriptSandbox>()
-			.single(&world)
-			.unwrap()
-			.clone();
-		let response = world
-			.entity_mut(root)
-			.exchange(Request::get(sandbox.src.as_str()))
-			.await;
-		response
-			.headers
-			.get::<header::ContentSecurityPolicy>()
-			.unwrap()
-			.unwrap()
-			.xpect_eq(SandboxDocument::default().policy().unwrap());
-		response
-			.text()
-			.await
-			.unwrap()
-			.xpect_eq(SandboxDocument::default().html());
-	}
+/// A router whose entry never names the sandbox answers its document, under
+/// its own policy, at the address its own entity names for a page to frame,
+/// whatever its routes.
+#[beet_core::test]
+async fn every_router_answers_the_document() {
+	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	let root = world
+		.spawn((Router, children![route::exchange(
+			"*rest?",
+			exchange_ext::handler(|_| Response::ok_text("a route"))
+		)]))
+		.flush();
+	let src = world.get::<ScriptSandbox>(root).unwrap().src.clone();
+	let response = world
+		.entity_mut(root)
+		.exchange(Request::get(src.as_str()))
+		.await;
+	response
+		.headers
+		.get::<header::ContentSecurityPolicy>()
+		.unwrap()
+		.unwrap()
+		.xpect_eq(SandboxDocument::default().policy().unwrap());
+	response
+		.headers
+		.first_raw("cache-control")
+		.unwrap()
+		.xpect_contains("immutable");
+	response
+		.text()
+		.await
+		.unwrap()
+		.xpect_eq(SandboxDocument::default().html());
+	// another build's address is never kept
+	world
+		.entity_mut(root)
+		.exchange(Request::get("/_beet/script-sandbox?v=another"))
+		.await
+		.headers
+		.first_raw("cache-control")
+		.unwrap()
+		.xpect_eq("no-store");
+	world
+		.entity_mut(root)
+		.exchange_str(Request::get("/_beet/nothing"))
+		.await
+		.xpect_eq("a route");
 }
 
 /// The served document in a real browser, a page framing it as a runtime does
@@ -99,7 +60,7 @@ mod test {
 /// ```sh
 /// just test-sandbox-browser
 /// ```
-#[cfg(all(test, feature = "webdriver", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_test {
 	use super::*;
 	use beet_net::prelude::webdriver::*;
@@ -221,7 +182,6 @@ mod browser_test {
 						Response::ok_body("", MediaType::Javascript)
 					})
 				),
-				rsx! { <ServeScriptSandbox/> },
 			]),
 		)
 		.await
@@ -229,20 +189,6 @@ mod browser_test {
 		page.goto("/host").await.unwrap();
 		page.evaluate(HOST).await.unwrap();
 		page
-	}
-
-	/// The address of the served document, as its route's own entity names it.
-	fn sandbox_src() -> String {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world
-			.spawn_template(rsx! { <ServeScriptSandbox/> })
-			.unwrap();
-		world
-			.query::<&ScriptSandbox>()
-			.single(&world)
-			.unwrap()
-			.src
-			.to_string()
 	}
 
 	/// The first event `source` posts from a sandbox `document` (`src` or
@@ -277,13 +223,33 @@ mod browser_test {
 	async fn runs_under_a_page_forbidding_eval() {
 		let page = serve(&default()).await;
 		let program = "typeof fetch";
-		run(&page, ("src", &sandbox_src()), program)
+		run(&page, ("src", &ScriptSandbox::default().src), program)
 			.await
 			.xpect_eq(answered(value!("undefined")));
 		let inline = SandboxDocument::default().inline_html().unwrap();
 		run(&page, ("srcdoc", &inline), program)
 			.await
 			.xpect_eq(Value::Null);
+		page.kill().await.unwrap();
+	}
+
+	/// A page whose own policy runs no script from a `blob:` reads its
+	/// microphone by the worklet every router answers.
+	#[beet_core::test(timeout_ms = 60_000)]
+	#[ignore = "smoketest: chromedriver"]
+	async fn loads_the_capture_worklet() {
+		use beet_av::prelude::CaptureWorklet;
+		let page = serve(&default()).await;
+		page.evaluate(&format!(
+			"(async () => {{ const context = new OfflineAudioContext(1, 128, 48000); \
+			 await context.audioWorklet.addModule('{}'); \
+			 return new AudioWorkletNode(context, '{}').numberOfInputs }})()",
+			CaptureWorklet::file().src(),
+			CaptureWorklet::NAME
+		))
+		.await
+		.unwrap()
+		.xpect_eq(value!(1));
 		page.kill().await.unwrap();
 	}
 
@@ -299,7 +265,7 @@ mod browser_test {
 			.await
 			.unwrap()
 			.xpect_eq(Value::Str(page.url().into()));
-		page.goto(&sandbox_src()).await.unwrap();
+		page.goto(&ScriptSandbox::default().src).await.unwrap();
 		page.evaluate(storage)
 			.await
 			.unwrap()

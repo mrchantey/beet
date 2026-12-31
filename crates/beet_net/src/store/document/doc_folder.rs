@@ -15,16 +15,16 @@ use bevy::ecs::system::SystemParam;
 ///
 /// Whatever is reached by path is reached alike on either side of it
 /// ([`DocStoreQuery`]), and nothing written beneath it changes a record of
-/// the package's. The store named is any [`TableStore`], or a [`DocStore`]
-/// its declaration landed whole.
+/// the package's. The store named is any [`TableStore`], which keeps the
+/// indexes each registered component asks for ([`DocIndexes`]), or a
+/// [`DocStore`] its declaration landed whole.
 ///
 /// It lands its [`DocStore`], rooted at the folder, once the stores it names
 /// have landed. A new store begins with what the folder had: its last backup
 /// where it has one ([`FolderBackup`]), else the documents the package authors
 /// beneath the path ([`DocSeed`]).
 #[derive(Debug, Clone, PartialEq, Component, Reflect, MapEntities)]
-#[reflect(Component, Default, MapEntities)]
-#[component(on_insert = hook_ext::entity_hook(DocFolder::land))]
+#[reflect(Component, Default, MapEntities, SceneMeta)]
 pub struct DocFolder {
 	/// The folder, from the package's root.
 	pub path: FwdPath,
@@ -58,13 +58,35 @@ impl Default for DocFolder {
 	}
 }
 
-impl DocFolder {
-	fn daily() -> Duration { Duration::from_secs(24 * 60 * 60) }
+impl SceneMeta for DocFolder {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		let folder = cx.get::<Self>()?.clone();
+		let asker = folder.asker()?;
+		let store = folder.store()?;
+		let name = match cx.key_of(store) {
+			Some(key) if key.index().is_none() => key.to_string().into(),
+			_ => {
+				return Err(cx.error(format!(
+					"{asker} names a store its entry gives no name: give it \
+					 one, ie `bx:ref=\"threads\"`"
+				)));
+			}
+		};
+		cx.meta_mut::<StoredFolders>()
+			.insert(folder.path, name)
+			.map_err(|err| cx.error(err))
+	}
+}
 
-	/// Land the documents of the stores this names.
-	fn land(entity: &mut EntityCommands) {
-		entity.queue_async_local(async |entity: AsyncEntity| -> Result {
-			let folder = entity.get::<Self, _>(Clone::clone).await?;
+/// Land the documents of the stores a [`DocFolder`] names, an observer and
+/// no hook, so a compile spawning one opens nothing.
+pub(crate) fn on_insert_doc_folder(
+	ev: On<Insert<DocFolder>>,
+	mut commands: Commands,
+) {
+	commands.entity(ev.entity).queue_async_local(
+		async |entity: AsyncEntity| -> Result {
+			let folder = entity.get::<DocFolder, _>(Clone::clone).await?;
 			let (documents, tables) = folder.open(&entity.world()).await?;
 			let is_new = documents.root().wants_seed().await?;
 			#[cfg(feature = "sqlite")]
@@ -92,7 +114,33 @@ impl DocFolder {
 			}
 			entity.insert(documents).await?;
 			OK
-		});
+		},
+	);
+}
+
+impl DocFolder {
+	fn daily() -> Duration { Duration::from_secs(24 * 60 * 60) }
+
+	/// What an error names this as, refused where it names no folder.
+	fn asker(&self) -> Result<String> {
+		if self.path.is_empty() {
+			bevybail!(
+				"a `<DocFolder/>` names the folder it backs, ie \
+				 `path=\"threads\"`"
+			);
+		}
+		format!("the `<DocFolder path=\"{}\"/>`", self.path).xok()
+	}
+
+	fn store(&self) -> Result<Entity> {
+		self.store.ok_or_else(|| {
+			bevyhow!(
+				"the `<DocFolder path=\"{}\"/>` names no store: declare one \
+				 and name it, ie `store=$entity:threads` beside a \
+				 `<SqliteStore bx:ref=\"threads\" path=\"threads.db\"/>`",
+				self.path
+			)
+		})
 	}
 
 	/// The documents of the stores this names, waiting for them to land, and
@@ -101,20 +149,7 @@ impl DocFolder {
 		&self,
 		world: &AsyncWorld,
 	) -> Result<(DocStore, Option<TableDocStore>)> {
-		let asker = format!("the `<DocFolder path=\"{}\"/>`", self.path);
-		if self.path.is_empty() {
-			bevybail!(
-				"a `<DocFolder/>` names the folder it backs, ie \
-				 `path=\"threads\"`"
-			);
-		}
-		let store = self.store.ok_or_else(|| {
-			bevyhow!(
-				"{asker} names no store: declare one and name it, ie \
-				 `store=$entity:threads` beside a \
-				 `<SqliteStore bx:ref=\"threads\" path=\"threads.db\"/>`"
-			)
-		})?;
+		let (asker, store) = (self.asker()?, self.store()?);
 		if let Ok(documents) =
 			world.entity(store).get::<DocStore, _>(Clone::clone).await
 		{
@@ -141,8 +176,9 @@ impl DocFolder {
 				 `<FsStore bx:ref=\"files\" path=\"threads\"/>`"
 			)
 		})?;
-		let tables =
-			TableDocStore::new(tables, blobs).with_partition(self.partition);
+		let tables = TableDocStore::new(tables, blobs)
+			.with_partition(self.partition)
+			.with_indexes(ReflectDocIndexes::of_world(world).await?);
 		(DocStore::new(tables.clone()), Some(tables)).xok()
 	}
 }

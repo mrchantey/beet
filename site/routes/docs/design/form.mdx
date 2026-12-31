@@ -9,7 +9,7 @@ visibility = "unlisted"
 		A form with no custom styling: each field is a label over its input, stacked vertically with the submit button at the bottom.
 	</p>
 	<div bx:token:max-width=Rem(30.0)>
-		<Form name="demo">
+		<Form name="demo" bx:event:submit="target.set_field('submitted', JSON.stringify(input.values, null, 2))">
 			<label>Name</label>
 			<TextField name="name" placeholder="Ada Lovelace"/>
 			<label>Email</label>
@@ -26,12 +26,5 @@ visibility = "unlisted"
 		</Form>
 	</div>
 	<h2>Submitted value</h2>
-	<pre><code id="form-output">Submit the form to see its JSON value.</code></pre>
-	<script>
-document.querySelector('form[name="demo"]').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const data = Object.fromEntries(new FormData(event.target).entries());
-  document.getElementById('form-output').textContent = JSON.stringify(data, null, 2);
-});
-</script>
+	<pre><code>{$record:submitted="Submit the form to see its JSON value."}</code></pre>
 </article>

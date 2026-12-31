@@ -38,6 +38,8 @@ std = [
 	# serde-saturated, mirroring beet_net's `std → serde`
 	"serde",
 	"dep:beet_ui",
+	# the worklet a page reads its microphone by, one of the files every router answers
+	"dep:beet_av",
 	"beet_scene/std",
 	"beet_ui/net",
 	# documents parsed for media negotiation and scenes loaded, saved and managed

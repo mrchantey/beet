@@ -29,7 +29,7 @@ pub struct ThinPage {
 	/// The row naming the package its user's records follow.
 	pub upstream: Option<Value>,
 	/// The address of the document a script is run in.
-	pub sandbox: Option<SmolStr>,
+	pub sandbox: SmolStr,
 }
 
 /// The scripts booting a page's full runtime, composed for the policy it

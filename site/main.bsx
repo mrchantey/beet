@@ -120,7 +120,7 @@ pages" and "The deploy" below).
 A page whose user only sets values, ie the counter (`/docs/design/counter`)
 and the header's scheme toggle on every page, is served by the site's thin
 runtime (`beet-thin`): its scripts run, and what they write is kept, with no
-wasm. `<ServeScriptSandbox/>` serves the document they run in.
+wasm.
 
 A page holding something a live world runs boots the site's runtime on this
 same entry in the tab. The `<Package>` above declares it, `beet-site`, the
@@ -642,8 +642,6 @@ binary serves the records and the comments (`atproto`).
 			     through, and the runtime itself, see "Live pages" above -->
 			<Route path="package" {ServePackage}/>
 			<ServeRuntimes cache="1h"/>
-			<!-- where the thin runtime runs a page's scripts -->
-			<ServeScriptSandbox/>
 			<!-- the origin's service worker, this entry again with no DOM,
 			     registered by the layout's `<ServiceWorkerScript/>`: a user
 			     who set a theme, here or everywhere, is answered by it, the

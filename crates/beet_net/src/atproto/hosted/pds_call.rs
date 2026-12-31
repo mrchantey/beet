@@ -288,9 +288,10 @@ impl PdsAnswer {
 	pub fn done() -> Response { Self::json(value!({})) }
 
 	/// Bytes of `media`, whose type a browser is told to take at its word
-	/// and never to run or show.
+	/// and never to run or show, a script's among them answered as plain bytes:
+	/// a page of this origin may name it, whatever policy these arrive with.
 	pub fn bytes(bytes: impl Into<Body>, media: MediaType) -> Response {
-		Response::ok_body(bytes, media)
+		Response::ok_body(bytes, media.without_script())
 			.with_header("x-content-type-options", "nosniff")
 			.with_header(
 				"content-security-policy",
@@ -348,5 +349,25 @@ impl PdsAnswer {
 			.with_status(status),
 			|response, (name, value)| response.with_header(&name, &value),
 		)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// Bytes uploaded as a script are none to a page of the host's origin.
+	#[beet_core::test]
+	fn answers_no_script() {
+		let media = |name: &str| {
+			PdsAnswer::bytes("run()", MediaType::from_content_type(name))
+				.headers
+				.get::<header::ContentType>()
+				.unwrap()
+				.unwrap()
+		};
+		media("text/javascript").xpect_eq(MediaType::Bytes);
+		media("application/javascript").xpect_eq(MediaType::Bytes);
+		media("image/png").xpect_eq(MediaType::Png);
 	}
 }
