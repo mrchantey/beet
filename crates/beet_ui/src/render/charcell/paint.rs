@@ -24,8 +24,8 @@ use bevy::math::UVec2;
 pub(crate) fn paint_nodes<B: Component<Mutability = Mutable> + AsBuffer>(
 	mut roots: Populated<(Entity, &mut B)>,
 	surfaces: SurfaceContexts,
-	charcell: CharcellQuery,
-	tree: CharcellTree,
+	charcell: LayoutNodeQuery,
+	tree: LayoutTree,
 	graphics: GraphicsQuery,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
@@ -69,8 +69,8 @@ pub(crate) fn paint_nodes<B: Component<Mutability = Mutable> + AsBuffer>(
 }
 
 fn paint_node(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	buffer: &mut impl AsBuffer,
 	cx: PaintContext,
@@ -149,9 +149,9 @@ fn paint_node(
 /// pixels the box a terminal with `graphics` draws the frame over
 /// (`place_kitty_images`), and on any other a line saying what is there.
 fn paint_view_content(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	content: ViewContent,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	buffer: &mut impl AsBuffer,
 	cx: PaintContext,
@@ -203,7 +203,7 @@ fn draw_outline(
 	buffer: &mut impl AsBuffer,
 	border_rect: IRect,
 	box_model: &BoxModel,
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	clip: Clip,
 ) {
 	let Some(outline) = node
@@ -253,7 +253,7 @@ pub(super) fn draw_border(
 	buffer: &mut impl AsBuffer,
 	rect: IRect,
 	sides: BorderSides,
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	clip: Clip,
 ) {
 	let box_style = node.box_style();
@@ -451,8 +451,8 @@ const H_THUMB_THIN: &str = "▄";
 /// `scrollbar-color`, the glyph weight from `scrollbar-width` (`thin` lighter).
 pub(super) fn paint_scrollbar(
 	buffer: &mut impl AsBuffer,
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	screen_offset: IVec2,
 	clip: Clip,

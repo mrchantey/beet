@@ -1585,7 +1585,7 @@
             "linux-x64",
             "linux-arm64",
             "macos-arm64",
-            "esp32"
+            "esp32-s3"
           ],
           "org.beet.core#shape": {
             "closed": true

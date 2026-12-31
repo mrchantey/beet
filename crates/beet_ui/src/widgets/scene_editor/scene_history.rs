@@ -30,16 +30,16 @@ pub fn SceneHistory() -> impl Bundle {
 	}
 }
 
-crate::intent!(
-	/// Reverts the last edit of the claimant.
-	Undo,
-	"undo"
-);
-crate::intent!(
-	/// Applies the edit after the one the claimant shows.
-	Redo,
-	"redo"
-);
+crate::intent_table! {
+	/// The intents stepping an editor's history. A mac's command is `Super`, and
+	/// a terminal sends ctrl+shift+z as ctrl+z, so `KeyY` redoes too.
+	pub(super) HistoryIntents: HistoryAction {
+		/// Reverts the last edit of the claimant.
+		Undo, "undo", HistoryAction::Undo, "Control+KeyZ, Super+KeyZ";
+		/// Applies the edit after the one the claimant shows.
+		Redo, "redo", HistoryAction::Redo, "Control+Shift+KeyZ, Super+Shift+KeyZ, Control+KeyY, Super+KeyY";
+	}
+}
 
 /// A step along the open scene's [`EditHistory`], what a [`SceneHistory`]
 /// button and the editor's keys ask for.
@@ -53,15 +53,6 @@ pub(super) enum HistoryAction {
 }
 
 impl HistoryAction {
-	/// The step `edge` asks for, `None` where its intent is none.
-	fn of(edge: &IntentEdge) -> Option<Self> {
-		match edge {
-			edge if edge.is::<Undo>() => Some(Self::Undo),
-			edge if edge.is::<Redo>() => Some(Self::Redo),
-			_ => None,
-		}
-	}
-
 	/// Whether `history` has a step this way to take.
 	fn can(self, history: &EditHistory) -> bool {
 		match self {
@@ -102,20 +93,13 @@ fn step_on_activate(
 	commands.queue(move |world: &mut World| action.step(world, host));
 }
 
-/// The keys of [`Undo`] and [`Redo`] in an editor. A mac's command is
-/// `Super`, and a terminal sends ctrl+shift+z as ctrl+z, so `KeyY` redoes too.
+/// The keys of [`HistoryIntents`] in an editor.
 pub(super) fn history_bindings() -> Rule {
-	let keys = |keys: &str| Binding::parse(keys).expect("a key's name");
-	Rule::new()
-		.with_selector(Selector::class(SCENE_EDITOR))
-		.with_origin(RuleOrigin::UserAgent)
-		.with_value(Undo, keys("Control+KeyZ, Super+KeyZ"))
-		.with_value(
-			Redo,
-			keys(
-				"Control+Shift+KeyZ, Super+Shift+KeyZ, Control+KeyY, Super+KeyY",
-			),
-		)
+	HistoryIntents::bind(
+		Rule::new()
+			.with_selector(Selector::class(SCENE_EDITOR))
+			.with_origin(RuleOrigin::UserAgent),
+	)
 }
 
 /// Observer: [`Undo`] and [`Redo`] step the open scene of the editor claiming
@@ -128,7 +112,7 @@ pub(super) fn step_on_intent(
 	mut commands: Commands,
 ) {
 	if ev.pressed
-		&& let Some(action) = HistoryAction::of(&ev)
+		&& let Some(action) = HistoryIntents::asked(&ev)
 		&& let Some(record) = tree
 			.iter_ancestors_inclusive(ev.entity)
 			.filter(|entity| !previewed.contains(*entity))

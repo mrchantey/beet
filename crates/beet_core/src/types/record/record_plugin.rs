@@ -168,12 +168,12 @@ impl Plugin for RecordPlugin {
 		app.add_systems(PreUpdate, run_record_sync);
 
 		app.add_message::<RequestFrame>();
-		#[cfg(feature = "std")]
+		#[cfg(feature = "bevy_async")]
 		app.add_systems(
 			Last,
 			request_unsettled_frame.before(FrameWaker::wake_on_request),
 		);
-		#[cfg(not(feature = "std"))]
+		#[cfg(not(feature = "bevy_async"))]
 		app.add_systems(Last, request_unsettled_frame);
 	}
 }

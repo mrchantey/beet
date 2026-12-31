@@ -893,15 +893,24 @@ mod test {
 		)
 		.await
 		.unwrap();
-		// turns enough for the first read to reach the store and park there
-		let turns = async |world: &mut World| {
-			for _ in 0..100 {
-				world.update_local();
-				time_ext::sleep_millis(1).await;
-			}
+		// turns until `is_met`, a read being held meanwhile, so nothing settles
+		let turns = async |world: &mut World,
+		                   is_met: &dyn Fn(&mut World) -> bool| {
+			poll_ext::poll_result_with(
+				|| {
+					world.update_local();
+					is_met(world)
+						.then_some(())
+						.ok_or_else(|| bevyhow!("the held read is not reached"))
+				},
+				Duration::from_secs(60),
+				Duration::from_millis(1),
+			)
+			.await
+			.unwrap();
 		};
-		turns(&mut world).await;
-		visitor.calls(TableOp::Get).xpect_greater_than(0);
+		// the first read reaches the store and parks there
+		turns(&mut world, &|_| visitor.calls(TableOp::Get) > 0).await;
 
 		let user =
 			world.query_filtered_once::<Entity, With<UserTableStore>>()[0];
@@ -911,8 +920,10 @@ mod test {
 		world
 			.global_mut()
 			.trigger(|entity| UserAccountChanged { entity });
-		turns(&mut world).await;
-		motto(&mut world).unwrap().xpect_eq("the user's");
+		turns(&mut world, &|world| {
+			motto(world).as_deref() == Some("the user's")
+		})
+		.await;
 		drop(held);
 		settle(&mut world).await;
 		motto(&mut world).unwrap().xpect_eq("the user's");

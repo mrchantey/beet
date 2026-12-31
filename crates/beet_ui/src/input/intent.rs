@@ -81,8 +81,9 @@ intent!(
 
 token!(
 	/// The binding a document's primary action aliases,
-	/// `bx:token:activate=$token:PrimaryInput`, which every board binds in
-	/// its own rules: a keyboard's `Enter`, a stick's front button.
+	/// `bx:token:activate=$token:PrimaryInput`: a keyboard's `Enter`, a
+	/// stick's front button. A board with no such control binds none, ie one
+	/// that is touched, and what claims it there waits for a press.
 	PrimaryInput,
 	Binding
 );
@@ -93,6 +94,18 @@ token!(
 	SecondaryInput,
 	Binding
 );
+
+impl PrimaryInput {
+	/// The rule of a surface whose focus is walked by its controls: the focused
+	/// element activates on [`PrimaryInput`].
+	pub fn activates_focused() -> Rule {
+		Rule::new()
+			.with_selector(Selector::state(ElementState::Focused))
+			.with_origin(RuleOrigin::UserAgent)
+			.with_token(Activate, PrimaryInput)
+			.expect("both tokens hold a binding")
+	}
+}
 
 impl TypeInstaller for PrimaryInput {
 	fn install(app: &mut App) {
@@ -263,7 +276,7 @@ impl Plugin for IntentTokensPlugin {
 /// [`Claims`] resolved in [`ResolveClaimsSet`], each [`ControlInput`] routed
 /// to the claim winning it, and [`Activate`]'s effect.
 ///
-/// Target-agnostic, so a board's driver, a keyboard or a touch panel, only
+/// Target-agnostic, so a board's driver, a keyboard or a touch screen, only
 /// writes its controls. The bindings are the board's, its rules installed
 /// by whatever declares it.
 #[derive(Default)]
@@ -309,11 +322,7 @@ mod test {
 				.with_value(PrimaryInput, ControlBinding::new("ButtonB"))
 				.with_value(SecondaryInput, ControlBinding::new("ButtonC")),
 		);
-		rule_set.extend_rules([Rule::new()
-			.with_selector(Selector::state(ElementState::Focused))
-			.with_origin(RuleOrigin::UserAgent)
-			.with_token(Activate, PrimaryInput)
-			.unwrap()]);
+		rule_set.extend_rules([PrimaryInput::activates_focused()]);
 		app.add_observer(
 			|ev: On<PointerUp>, mut activated: ResMut<Activated>| {
 				// once, at the activated element, not each ancestor it reaches
@@ -518,7 +527,7 @@ mod test {
 	/// An element claiming an intent needs what answers its key, where one
 	/// that is styled alone needs nothing.
 	#[beet_core::test]
-	fn an_intent_needs_a_full_runtime() {
+	fn an_intent_needs_what_answers_its_key() {
 		InlineTokens::default()
 			.with(
 				style::properties::BackgroundColor,

@@ -632,7 +632,7 @@ fn renders_a_page_as_tall_as_its_content() {
 		.spawn(Classes::new([classes::PAGE]))
 		.with_child(rsx! {
 			<h1>"Beet"</h1>
-			<p>"A page on a panel, its words wrapped at the asked width."</p>
+			<p>"A page on a display, its words wrapped at the asked width."</p>
 		})
 		.id();
 	world.run_schedule(PostParseTree);
@@ -848,6 +848,47 @@ fn reveals_what_its_controls_press() {
 	let (scrolled, visible) = offset(true);
 	(scrolled > 0).xpect_true();
 	visible.xpect_eq(vec![true, true, true]);
+}
+
+/// REGRESSION: what is focused below the fold stopped a pixel from the edge,
+/// its context a terminal's one cell. It keeps a line of text.
+#[beet_core::test]
+fn a_focused_line_keeps_a_line_of_context() {
+	let mut world = world(vec![
+		Rule::new()
+			.with_selector(Selector::class(classes::PAGE))
+			.with_value(OverflowYProp, Overflow::Auto),
+	]);
+	let size = UVec2::new(200, 100);
+	let root = paint(&mut world, size, rsx! {
+		<main>
+			{(0..20)
+				.map(|i| rsx! { <p>{format!("line {i}")}</p> })
+				.collect::<Vec<_>>()}
+		</main>
+	});
+	let line = world
+		.query::<(Entity, &Element)>()
+		.iter(&world)
+		.filter(|(_, element)| element.tag() == "p")
+		.map(|(entity, _)| entity)
+		.nth(12)
+		.unwrap();
+	// a page of its own surface, which its rule scrolls
+	world
+		.entity_mut(root)
+		.insert((Element::new("body"), SurfaceRef(root)));
+	world.entity_mut(line).insert(Focus);
+	for _ in 0..2 {
+		world.run_schedule(PreUpdate);
+		world.run_schedule(PostParseTree);
+	}
+	let offset = world.get::<ScrollPosition>(root).unwrap().offset.y;
+	let below =
+		offset + size.y as i32 - world.get::<LayoutRect>(line).unwrap().0.max.y;
+	let text = world.get::<TextMeasure>(root).unwrap().cell(1).y as i32;
+	(text > 1).xpect_true();
+	below.xpect_eq(text);
 }
 
 /// A terminal's glyphs: a frame of box drawing that joins, wide characters

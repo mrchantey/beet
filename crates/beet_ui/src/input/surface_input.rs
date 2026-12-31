@@ -1,7 +1,6 @@
 use super::disclosure::*;
 use super::pointer_input::place_pointer;
 use super::pointer_input::pointer_input;
-use super::scroll_input::install_scroll_intents;
 use super::scroll_input::scroll_by_intent;
 use super::scroll_input::scroll_input;
 use super::scrollbar_input::scrollbar_input;
@@ -14,7 +13,7 @@ use beet_core::prelude::*;
 /// a select's options, a slider's track and a disclosure's fold.
 ///
 /// Every surface is an entity, and its driver, the terminal's bridge, a window
-/// or a panel's touch controller, writes bevy's own input messages with that
+/// or a display's touch controller, writes bevy's own input messages with that
 /// entity as their `window`, its pointer's by a [`PointerWriter`]. A surface
 /// with a pointer carries a [`Pointer`].
 /// The browser's native controls own all of this, so a page in one installs
@@ -53,7 +52,8 @@ impl Plugin for SurfaceInputPlugin {
 		.add_observer(scrollbar_input)
 		.add_observer(toggle_details_on_click)
 		.add_observer(toggle_aria_controls_on_click);
-		install_scroll_intents(app);
+		app.install_types::<ScrollIntents>();
+		KeyBindings::declare(app.world_mut(), ScrollIntents::bind(Rule::new()));
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 		// a page's native twins of the scripts its served form carries, after

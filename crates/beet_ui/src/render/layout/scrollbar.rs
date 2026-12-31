@@ -28,24 +28,23 @@ use bevy::math::UVec2;
 /// any surface paints, per surface root so its own metrics
 /// drive the box model. A clamped change repaints via change detection.
 pub(crate) fn clamp_scroll_positions(
-	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
-	tree: CharcellTree,
+	mut params: ParamSet<(LayoutNodeQuery, Query<&mut ScrollPosition>)>,
+	tree: LayoutTree,
 	surfaces: SurfaceContexts,
 ) {
 	for (root, surface) in surfaces.iter() {
 		// snapshot the clamp target per container from the read-only node view,
 		// then write back (the borrows can't overlap).
 		let targets: Vec<(Entity, IVec2)> = {
-			let charcell = params.p0();
+			let nodes = params.p0();
 			tree.pre_order(root)
 				.into_iter()
 				.filter_map(|entity| {
-					let node = charcell.unresolved_node(entity).ok()?;
+					let node = nodes.unresolved_node(entity).ok()?;
 					node.is_scroll_container().then(|| {
 						(
 							entity,
-							scroll_state(&node, &charcell, surface)
-								.max_offset(),
+							scroll_state(&node, &nodes, surface).max_offset(),
 						)
 					})
 				})
@@ -68,7 +67,7 @@ pub(crate) fn clamp_scroll_positions(
 	}
 }
 
-/// The scrollable extent of `entity` in cells (its
+/// The scrollable extent of `entity` in units (its
 /// [`max_offset`](ScrollState::max_offset)), or `None` when it is not a scroll
 /// container.
 ///
@@ -78,7 +77,7 @@ pub(crate) fn clamp_scroll_positions(
 #[cfg(feature = "serde")]
 pub(crate) fn scrollable_extent(
 	entity: Entity,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 ) -> Option<IVec2> {
 	query
@@ -98,8 +97,8 @@ pub(crate) fn scrollable_extent(
 /// and defeat scrolling. A container with only inline/text content
 /// (no child boxes) falls back to its own intrinsic content size.
 pub(crate) fn scroll_state(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 ) -> ScrollState {
 	let flow = flow_rect(node, query, surface);
@@ -113,7 +112,7 @@ pub(crate) fn scroll_state(
 	)
 }
 
-/// The natural size of a scroll container's content, in cells: the union of its
+/// The natural size of a scroll container's content, in units: the union of its
 /// children's extents measured from `origin`'s top-left, each child's extent its
 /// laid-out rect grown by what [spills](overflow_width) from it. A raster layout
 /// contains within the port on both axes is never overflow, and is skipped.
@@ -126,8 +125,8 @@ pub(crate) fn scroll_state(
 /// column vertically. A container with only inline/text content (no child boxes)
 /// falls back to the `origin` size.
 pub(crate) fn scroll_content_size(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	origin: IRect,
 	surface: SurfaceContext,
 	placed: Option<&HashMap<Entity, IRect>>,
@@ -161,8 +160,8 @@ pub(crate) fn scroll_content_size(
 /// what it asks past it and cannot be laid out within. Its measure alone is of
 /// the whole surface, whose lines wrap again in a narrower box.
 fn overflow_width(
-	child: &CharcellNodeData,
-	query: &CharcellQuery,
+	child: &LayoutNode,
+	query: &LayoutNodeQuery,
 	width: u32,
 	surface: SurfaceContext,
 ) -> u32 {
@@ -183,8 +182,8 @@ fn overflow_width(
 /// minus the reserved gutter, the window its content shows through, the bar
 /// painting in the gutter just past it.
 pub(crate) fn scrollport_rect(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 ) -> IRect {
 	inset_rect(
@@ -205,7 +204,7 @@ pub(crate) struct ScrollGutters {
 
 impl ScrollGutters {
 	/// The gutters `node` reserves whatever its content, those of `scroll`.
-	pub fn always(node: &CharcellNodeData) -> Self {
+	pub fn always(node: &LayoutNode) -> Self {
 		let layout = node.layout_style();
 		let reserves = node.scrollbar_style().width.reserves_gutter();
 		Self {
@@ -266,8 +265,8 @@ impl ScrollGutters {
 /// [`IntrinsicSize`], which an explicit `height` clamps to the box, from the
 /// rects in `placed` while its children are being laid out.
 pub(crate) fn node_gutters(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	surface: SurfaceContext,
 	placed: Option<&HashMap<Entity, IRect>>,
@@ -299,8 +298,8 @@ pub(crate) fn node_gutters(
 /// bar as a css box does, so the bar never covers the last content row; an
 /// explicit `height` clamps the total as it clamps everything else.
 pub(crate) fn horizontal_gutter_rows(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_width: u32,
 	surface: SurfaceContext,
 ) -> u32 {
@@ -331,8 +330,8 @@ pub(crate) fn horizontal_gutter_rows(
 
 /// The [gutters](node_gutters) of a node once laid out.
 fn laid_out_gutters(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 ) -> ScrollGutters {
 	node_gutters(
@@ -349,8 +348,8 @@ fn laid_out_gutters(
 /// keeps clear of its bar. For a non-scroll node this is the content rect
 /// unchanged.
 pub(crate) fn flow_rect(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 ) -> IRect {
 	inset_rect(
@@ -359,7 +358,7 @@ pub(crate) fn flow_rect(
 	)
 }
 
-/// The on-screen geometry of one scrollbar axis, in buffer cells.
+/// The on-screen geometry of one scrollbar axis, in the surface's units.
 ///
 /// The single source the paint and the mouse hit-test both read, so a click
 /// lands exactly on the painted bar. `line` is the fixed cross-axis coordinate
@@ -372,11 +371,11 @@ pub(crate) struct AxisBar {
 	pub line: i32,
 	/// Along-axis screen start of the track.
 	pub track_start: i32,
-	/// Track length in cells.
+	/// Track length in units.
 	pub track_len: u32,
 	/// Along-axis screen start of the thumb.
 	pub thumb_start: i32,
-	/// Thumb length in cells.
+	/// Thumb length in units.
 	pub thumb_len: u32,
 	/// Maximum scroll offset on this axis (content minus scrollport).
 	pub max_offset: i32,
@@ -390,7 +389,7 @@ impl AxisBar {
 		self.track_len.saturating_sub(self.thumb_len)
 	}
 
-	/// Map an along-axis cursor coordinate (grabbed `grab` cells into the thumb)
+	/// Map an along-axis cursor coordinate (grabbed `grab` units into the thumb)
 	/// to a clamped scroll offset: drag the thumb to the track end to reach
 	/// `max_offset`.
 	pub fn offset_at(&self, along: i32, grab: i32) -> i32 {
@@ -422,8 +421,8 @@ pub(crate) struct ScrollbarGeometry {
 /// [`PaintContext`](super::PaintContext) offset), so the geometry is in the same
 /// screen space the paint draws into and the hit-test reads.
 pub(crate) fn scrollbar_geometry(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
 	screen_offset: IVec2,
 ) -> Option<ScrollbarGeometry> {

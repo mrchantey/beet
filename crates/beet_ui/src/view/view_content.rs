@@ -56,7 +56,7 @@ impl ContentUnit {
 	/// in the view's own font size.
 	pub fn new(
 		content: ViewContent,
-		node: &CharcellNodeData,
+		node: &LayoutNode,
 		surface: SurfaceContext,
 	) -> Self {
 		let on_terminal = surface.text == TextMeasure::Cells;
@@ -116,8 +116,8 @@ pub(crate) struct ContentPlace {
 impl ContentPlace {
 	/// Where the view `node` paints its content in `cx`.
 	pub fn new(
-		node: &CharcellNodeData,
-		query: &CharcellQuery,
+		node: &LayoutNode,
+		query: &LayoutNodeQuery,
 		surface: SurfaceContext,
 		cx: PaintContext,
 	) -> Self {

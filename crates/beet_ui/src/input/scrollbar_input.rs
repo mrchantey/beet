@@ -8,8 +8,8 @@ use super::pointer_input::PointerChange;
 use super::pointer_input::PointerChanged;
 use crate::prelude::*;
 use crate::render::layout::AxisBar;
-use crate::render::layout::CharcellQuery;
-use crate::render::layout::CharcellTree;
+use crate::render::layout::LayoutNodeQuery;
+use crate::render::layout::LayoutTree;
 use crate::render::layout::ScrollbarGeometry;
 use crate::render::layout::resolve_contexts;
 use crate::render::layout::scrollbar_geometry;
@@ -60,8 +60,8 @@ pub(crate) struct ScrollbarDrag {
 /// Resolves a point on a surface to the scrollbar region under it.
 #[derive(SystemParam)]
 pub(crate) struct ScrollbarHitTest<'w, 's> {
-	charcell: CharcellQuery<'w, 's>,
-	tree: CharcellTree<'w, 's>,
+	nodes: LayoutNodeQuery<'w, 's>,
+	tree: LayoutTree<'w, 's>,
 	surfaces: SurfaceContexts<'w, 's>,
 }
 
@@ -80,12 +80,12 @@ impl ScrollbarHitTest<'_, '_> {
 		let contexts = resolve_contexts(
 			surface,
 			&ordered,
-			&self.charcell,
+			&self.nodes,
 			&self.tree,
 			surface_cx,
 		);
 		for entity in ordered {
-			let Ok(node) = self.charcell.unresolved_node(entity) else {
+			let Ok(node) = self.nodes.unresolved_node(entity) else {
 				continue;
 			};
 			let offset = contexts
@@ -93,7 +93,7 @@ impl ScrollbarHitTest<'_, '_> {
 				.map(|cx| cx.offset)
 				.unwrap_or(IVec2::ZERO);
 			if let Some(geometry) =
-				scrollbar_geometry(&node, &self.charcell, surface_cx, offset)
+				scrollbar_geometry(&node, &self.nodes, surface_cx, offset)
 			{
 				map.insert(entity, geometry);
 			}
@@ -210,7 +210,7 @@ fn set_axis_offset(offset: &mut IVec2, axis: ScrollAxis, value: i32) {
 /// and falls through to the normal pointer hit-test.
 pub(crate) fn scrollbar_input(
 	ev: On<PointerChanged>,
-	// the hit-test reads ScrollPosition (via CharcellQuery), so it cannot coexist
+	// the hit-test reads ScrollPosition (via LayoutNodeQuery), so it cannot coexist
 	// with the mutable write query; a ParamSet keeps the accesses disjoint.
 	mut params: ParamSet<(
 		ScrollbarHitTest,

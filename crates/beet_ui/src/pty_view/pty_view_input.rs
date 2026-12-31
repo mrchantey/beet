@@ -8,8 +8,97 @@ use beet_net::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
-use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseScrollUnit;
+
+/// How far a key scrolls a [`PtyView`].
+#[derive(Debug, Clone, Copy)]
+pub enum PtyScroll {
+	/// This many pages, up where negative.
+	Pages(i64),
+	/// To the oldest row kept.
+	Oldest,
+	/// To what the program shows now.
+	Present,
+}
+
+impl PtyScroll {
+	/// The rows it moves a view of `height` rows by.
+	fn rows(self, height: u32) -> i64 {
+		match self {
+			// the last row of one page is the first of the next
+			Self::Pages(pages) => {
+				pages * i64::from(height.saturating_sub(1).max(1))
+			}
+			Self::Oldest => i64::MIN,
+			Self::Present => i64::from(u32::MAX),
+		}
+	}
+}
+
+crate::intent_table! {
+	/// The intents scrolling the history of a [`PtyView`] whose keys are its
+	/// program's.
+	pub PtyScrollIntents: PtyScroll {
+		/// Scrolls a terminal up a page.
+		PtyPageUp, "pty-page-up", PtyScroll::Pages(-1), "Shift+PageUp";
+		/// Scrolls a terminal down a page.
+		PtyPageDown, "pty-page-down", PtyScroll::Pages(1), "Shift+PageDown";
+		/// Scrolls a terminal to the oldest row it keeps.
+		PtyToOldest, "pty-to-oldest", PtyScroll::Oldest, "Shift+Home";
+		/// Scrolls a terminal to what its program shows now.
+		PtyToPresent, "pty-to-present", PtyScroll::Present, "Shift+End";
+	}
+}
+
+crate::intent!(
+	/// Removes the session of a [`PtyView`] whose program has ended.
+	RemoveEnded,
+	"remove-ended"
+);
+
+/// The keys a view holding the lease keeps from its program: those of its
+/// history, and `Enter` once the program has ended.
+pub(super) fn install_pty_bindings(world: &mut World) {
+	let holding = |state: ElementState| {
+		Rule::new()
+			.with_selector(Selector::AllOf(vec![
+				Selector::state(ElementState::Focused),
+				Selector::state(View::HOLDS_LEASE),
+				Selector::state(state),
+			]))
+			.with_origin(RuleOrigin::UserAgent)
+	};
+	world.global_mut().get_or_init::<RuleSet>().extend_rules([
+		PtyScrollIntents::bind(holding(PtyView::SCROLLS)),
+		holding(PtyView::ENDED)
+			.with_value(RemoveEnded, ControlBinding::new("Enter")),
+	]);
+}
+
+/// Observer: a view scrolls its history by its own intents.
+pub(super) fn scroll_by_intent(ev: On<IntentEdge>, mut views: PtyViewQuery) {
+	if ev.pressed
+		&& let Some(by) = PtyScrollIntents::asked(&ev)
+	{
+		views.scroll(ev.entity, by);
+	}
+}
+
+/// Observer: [`RemoveEnded`] ends the subject of the view claiming it.
+pub(super) fn remove_by_intent(
+	ev: On<IntentEdge>,
+	views: Query<&SubjectRef, With<PtyView>>,
+	mut commands: Commands,
+) {
+	if ev.pressed
+		&& ev.is::<RemoveEnded>()
+		&& let Ok(subject) = views.get(ev.entity)
+	{
+		commands
+			.entity(subject.subject())
+			.try_trigger_target(|subject| EndSubject { subject });
+	}
+}
 
 /// The views of PTY sessions and the sessions they show.
 #[derive(SystemParam)]
@@ -64,23 +153,12 @@ impl PtyViewQuery<'_, '_> {
 		let Ok((subject, mut state)) = self.views.get_mut(view) else {
 			return OK;
 		};
-		let Ok((process, running, emulator, screen)) =
+		let Ok((process, running, _, screen)) =
 			self.sessions.get(subject.subject())
 		else {
 			return OK;
 		};
 		if *running != PtySessionState::Running {
-			if key.key_code == KeyCode::Enter {
-				self.commands
-					.entity(subject.subject())
-					.try_trigger_target(|subject| EndSubject { subject });
-			}
-			return OK;
-		}
-		if !screen.modes.contains(TerminalModes::ALTERNATE_SCREEN)
-			&& let Some(rows) = scroll_key(key, emulator.size().y)
-		{
-			state.scroll(emulator, rows);
 			return OK;
 		}
 		if let Some(bytes) = key_bytes(&screen.modes, key) {
@@ -88,6 +166,16 @@ impl PtyViewQuery<'_, '_> {
 			write(process, running, bytes)?;
 		}
 		OK
+	}
+
+	/// Moves `view` through its session's history.
+	fn scroll(&mut self, view: Entity, by: PtyScroll) {
+		if let Ok((subject, mut state)) = self.views.get_mut(view)
+			&& let Ok((_, _, emulator, _)) =
+				self.sessions.get(subject.subject())
+		{
+			state.scroll(emulator, by.rows(emulator.size().y));
+		}
 	}
 
 	/// Types what the program reads `event` as, the view then following it.
@@ -265,23 +353,6 @@ impl PtyViewQuery<'_, '_> {
 	}
 }
 
-/// How many rows `key` scrolls a view of `height` rows by, `None` for any
-/// other key: `Shift` with a key that moves a page.
-fn scroll_key(key: &KeyInput, height: u32) -> Option<i64> {
-	if key.modifiers != Modifiers::SHIFT {
-		return None;
-	}
-	// the last row of one page is the first of the next
-	let page = i64::from(height.saturating_sub(1).max(1));
-	match key.key_code {
-		KeyCode::PageUp => Some(-page),
-		KeyCode::PageDown => Some(page),
-		KeyCode::Home => Some(i64::MIN),
-		KeyCode::End => Some(i64::from(u32::MAX)),
-		_ => None,
-	}
-}
-
 /// The bytes a program in `modes` reads `key` as.
 fn key_bytes(modes: &TerminalModes, key: &KeyInput) -> Option<Vec<u8>> {
 	let is_typed = |text: &str| {
@@ -323,6 +394,7 @@ fn key_modifier(modifiers: Modifiers) -> KeyModifier {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use bevy::input::keyboard::KeyCode;
 
 	fn key(
 		key_code: KeyCode,

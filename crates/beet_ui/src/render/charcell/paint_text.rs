@@ -10,13 +10,13 @@ use bevy::math::IRect;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 
-/// Paint text into the buffer from a [`CharcellNodeData`].
+/// Paint text into the buffer from a [`LayoutNode`].
 ///
 /// Sets the lines of the node's [`own_text`]; a no-op when it has none.
 ///
 /// A focused text control also paints an insertion [`CARET`] past its value.
 pub(super) fn paint_text(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	content_rect: IRect,
 	surface: SurfaceContext,
 	buffer: &mut impl AsBuffer,
@@ -122,7 +122,7 @@ pub(super) fn paint_text(
 /// Paint the [`CARET`] at `pos`, unless the value has already filled the box and
 /// left no cell for it: a typed character is worth more than the caret.
 fn paint_caret(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	content_rect: IRect,
 	pos: IVec2,
 	buffer: &mut impl AsBuffer,
@@ -143,8 +143,8 @@ fn paint_caret(
 /// Paint an inline formatting context into `content_rect`, flowing the
 /// container's descendant runs into wrapped, aligned lines.
 pub(super) fn paint_inline_flow(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_rect: IRect,
 	buffer: &mut impl AsBuffer,
 	clip: Clip,

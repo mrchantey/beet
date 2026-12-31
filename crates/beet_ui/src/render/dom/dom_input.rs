@@ -39,9 +39,9 @@ use wasm_bindgen::JsCast;
 ///   document's focus, and moves it by [`RequestFocus`], or by painting what it
 ///   has focused already.
 /// - In a table cell being typed in ([`CellEdit`]) `input` mirrors the text the
-///   browser edits into its draft, Enter moves the document's focus down a
-///   row and Escape puts back what was there; its focus shows its source as
-///   it is dispatched, so the first key is typed into it.
+///   browser edits into its draft, and the keys it claims ([`CellIntents`]) end
+///   or reset the line; its focus shows its source as it is dispatched, so the
+///   first key is typed into it.
 /// - Enter or Space on a focusable with no native activation (a tree row) is
 ///   the pointer pair, the twin of the terminal's Enter activation; its default
 ///   (Space scrolling the page) is prevented.
@@ -138,8 +138,7 @@ impl DomListeners {
 			})
 			.listen("focusout", target.clone())
 			.listen_filtered("keydown", target.clone(), move |ev| {
-				let is_taken = ends_a_line(ev)
-					|| activates_without_native(ev)
+				let is_taken = activates_without_native(ev)
 					|| shortcut_pressed(ev)
 					|| intent_pressed(ev);
 				if is_taken {
@@ -239,16 +238,6 @@ pub(super) fn owns_its_keys(element: &web_sys::Element) -> bool {
 		|| element
 			.dyn_ref::<web_sys::HtmlElement>()
 			.is_some_and(web_sys::HtmlElement::is_content_editable)
-}
-
-/// Whether a key event ends or resets the line typed in a table cell, the
-/// browser's own line break prevented.
-fn ends_a_line(ev: &web_sys::Event) -> bool {
-	let ends = DomCell::key_of(ev).is_some();
-	if ends {
-		ev.prevent_default();
-	}
-	ends
 }
 
 /// Whether a key event is the shortcut of an element of the page, the
@@ -469,11 +458,6 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 			activate(world, root, target);
 			if let Ok(mut root) = world.get_entity_mut(root) {
 				root.remove::<InWorldLink>();
-			}
-		}
-		"keydown" if let Some(key) = DomCell::key_of(ev) => {
-			if let Some(cell) = DomCell::of_event(ev) {
-				cell.press(world, target, key);
 			}
 		}
 		"click" | "keydown" => activate(world, root, target),

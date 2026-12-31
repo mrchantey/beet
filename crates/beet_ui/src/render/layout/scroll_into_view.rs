@@ -12,11 +12,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
-
-/// Cells of context kept between the focused element and the scrollport edge:
-/// flush against the edge reads as clipped, one cell of margin reads as a
-/// deliberate stop.
-const FOCUS_SCROLL_MARGIN: i32 = 1;
+use core::ops::Range;
 
 /// A surface whose controls press elements of its page and never scroll it, ie
 /// a board of two buttons: the elements newly [claiming](Claims) a control are
@@ -46,9 +42,9 @@ pub(crate) fn scroll_into_view(
 	surfaces: SurfaceQuery,
 	contexts: SurfaceContexts,
 	tree: RenderTreeQuery,
-	// `CharcellQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
+	// `LayoutNodeQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
-	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
+	mut params: ParamSet<(LayoutNodeQuery, Query<&mut ScrollPosition>)>,
 ) {
 	if focused.is_empty() && claimed.is_empty() && bound.is_empty() {
 		return;
@@ -76,18 +72,18 @@ pub(crate) fn scroll_into_view(
 		let Some(surface) = contexts.get(root) else {
 			continue;
 		};
-		let charcell = params.p0();
+		let nodes = params.p0();
 		// the nearest scrollable ancestor, excluding the element itself: scrolling
 		// a focused box's own content cannot bring that box into view.
 		let container =
 			tree.iter_ancestors_inclusive(entity)
 				.skip(1)
 				.find(|ancestor| {
-					scrollable_extent(*ancestor, &charcell, surface)
+					scrollable_extent(*ancestor, &nodes, surface)
 						.is_some_and(|max| max != IVec2::ZERO)
 				});
 		let (Some(container), Ok(focus_node)) =
-			(container, charcell.unresolved_node(entity))
+			(container, nodes.unresolved_node(entity))
 		else {
 			continue;
 		};
@@ -105,27 +101,35 @@ pub(crate) fn scroll_into_view(
 	}
 	let mut targets = Vec::new();
 	for (container, (_, rect, surface)) in revealed {
-		let charcell = params.p0();
-		let Ok(node) = charcell.unresolved_node(container) else {
+		let nodes = params.p0();
+		let Ok(node) = nodes.unresolved_node(container) else {
 			continue;
 		};
 		// the scrollport is the window the container currently shows, in the same
 		// unscrolled layout space the revealed rect is in.
-		let port = scrollport_rect(&node, &charcell, surface);
+		let port = scrollport_rect(&node, &nodes, surface);
 		let offset = node.scroll_offset();
+		let window = IRect::from_corners(port.min + offset, port.max + offset);
+		// flush against the edge reads as clipped, a character of context as a
+		// deliberate stop
+		let margin = surface.text.cell(1).as_ivec2();
 		let delta = IVec2::new(
 			axis_delta(
-				rect.min.x, rect.max.x, port.min.x, port.max.x, offset.x,
+				rect.min.x..rect.max.x,
+				window.min.x..window.max.x,
+				margin.x,
 			),
 			axis_delta(
-				rect.min.y, rect.max.y, port.min.y, port.max.y, offset.y,
+				rect.min.y..rect.max.y,
+				window.min.y..window.max.y,
+				margin.y,
 			),
 		);
 		if delta != IVec2::ZERO {
 			targets.push((
 				container,
 				delta,
-				scroll_state(&node, &charcell, surface),
+				scroll_state(&node, &nodes, surface),
 			));
 		}
 	}
@@ -143,7 +147,7 @@ pub(crate) fn scroll_to_element(
 	surfaces: SurfaceQuery,
 	contexts: SurfaceContexts,
 	tree: RenderTreeQuery,
-	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
+	mut params: ParamSet<(LayoutNodeQuery, Query<&mut ScrollPosition>)>,
 	mut commands: Commands,
 ) {
 	for entity in asked.iter() {
@@ -153,8 +157,8 @@ pub(crate) fn scroll_to_element(
 		else {
 			continue;
 		};
-		let charcell = params.p0();
-		let Ok(node) = charcell.unresolved_node(entity) else {
+		let nodes = params.p0();
+		let Ok(node) = nodes.unresolved_node(entity) else {
 			continue;
 		};
 		let top = node.layout_rect().min.y;
@@ -164,12 +168,12 @@ pub(crate) fn scroll_to_element(
 			.iter_ancestors_inclusive(entity)
 			.skip(1)
 			.filter(|ancestor| {
-				scrollable_extent(*ancestor, &charcell, surface)
+				scrollable_extent(*ancestor, &nodes, surface)
 					.is_some_and(|max| max.y > 0)
 			})
 			.find_map(|container| {
-				let node = charcell.unresolved_node(container).ok()?;
-				let port = scrollport_rect(&node, &charcell, surface);
+				let node = nodes.unresolved_node(container).ok()?;
+				let port = scrollport_rect(&node, &nodes, surface);
 				Some((container, port.min.y))
 			})
 		else {
@@ -181,26 +185,22 @@ pub(crate) fn scroll_to_element(
 	}
 }
 
-/// The minimum scroll delta on one axis that reveals `[min, max)`, plus a
-/// [`FOCUS_SCROLL_MARGIN`] of context; zero when it is already visible.
+/// The minimum scroll delta on one axis that brings `shown` into `window`, plus
+/// `margin` of context where there is room for it on both sides; zero when it is
+/// already visible.
 ///
 /// Layout is unscrolled and paint translates descendants by `-offset`, so the
 /// window a container currently shows is its scrollport shifted by that offset.
 /// An element before the window aligns its near edge, one past it aligns its far
 /// edge, and one larger than the window aligns its near edge (the first branch
 /// wins). Never centered: a minimal scroll keeps the surrounding form put.
-fn axis_delta(
-	min: i32,
-	max: i32,
-	port_min: i32,
-	port_max: i32,
-	offset: i32,
-) -> i32 {
-	let (visible_min, visible_max) = (port_min + offset, port_max + offset);
-	if min - FOCUS_SCROLL_MARGIN < visible_min {
-		min - FOCUS_SCROLL_MARGIN - visible_min
-	} else if max + FOCUS_SCROLL_MARGIN > visible_max {
-		max + FOCUS_SCROLL_MARGIN - visible_max
+fn axis_delta(shown: Range<i32>, window: Range<i32>, margin: i32) -> i32 {
+	let spare = (window.end - window.start) - (shown.end - shown.start);
+	let margin = margin.min(spare / 2).max(0);
+	if shown.start - margin < window.start {
+		shown.start - margin - window.start
+	} else if shown.end + margin > window.end {
+		shown.end + margin - window.end
 	} else {
 		0
 	}

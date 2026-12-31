@@ -1,4 +1,4 @@
-//! A surface of pixels, a panel or a picture, laid out by the one layout
+//! A surface of pixels, a display or a picture, laid out by the one layout
 //! engine the terminal shares ([`SurfaceMetrics::pixel`]) and painted
 //! through zeno's path coverage, composited into the surface's own
 //! [`PixelFormat`].
@@ -6,7 +6,7 @@
 //! Each frame the paint lists the primitives every box draws
 //! ([`DisplayList`]), compares the list with the last frame's, and repaints
 //! only the rectangles that changed, leaving them on the [`PixelBuffer`] as
-//! the damage a panel flushes.
+//! the damage a display flushes.
 // the metrics and layout every surface shares
 use super::layout::*;
 use super::surface::*;

@@ -1,8 +1,8 @@
 //! Scrolling every surface Beet paints, by its wheel and by intent, like a
 //! browser.
 use crate::prelude::*;
-use crate::render::layout::CharcellQuery;
-use crate::render::layout::CharcellTree;
+use crate::render::layout::LayoutNodeQuery;
+use crate::render::layout::LayoutTree;
 use crate::render::layout::scrollable_extent;
 use crate::style::Length;
 use beet_core::prelude::*;
@@ -21,57 +21,36 @@ const STEP_LINES: i32 = 1;
 /// Lines of text a page scrolls.
 const PAGE_LINES: i32 = 10;
 
-/// Declares each scrolling intent, the [`KeyScroll`] it asks for and the key
-/// meaning it.
-macro_rules! scroll_intents {
-	($($(#[$meta:meta])* $intent:ident, $name:literal, $scroll:expr, $key:literal;)*) => {
-		$(crate::intent!($(#[$meta])* $intent, $name);)*
-
-		impl KeyScroll {
-			/// The scroll `edge` asks for, `None` where its intent is none.
-			fn of(edge: &IntentEdge) -> Option<Self> {
-				$(if edge.is::<$intent>() { return Some($scroll); })*
-				None
-			}
-		}
-
-		/// Installs the scrolling intents and the keys meaning each on a page.
-		pub(super) fn install_scroll_intents(app: &mut App) {
-			$(app.install_types::<$intent>();)*
-			KeyBindings::declare(
-				app.world_mut(),
-				Rule::new()$(.with_value($intent, ControlBinding::new($key)))*,
-			);
-		}
-	};
-}
-
 /// How far an intent scrolls.
 #[derive(Debug, Clone, Copy)]
-enum KeyScroll {
+pub enum KeyScroll {
 	/// This many lines each way.
 	Lines(i32, i32),
 	/// To an end, one of [`ScrollPosition`]'s.
 	End(i32),
 }
 
-scroll_intents! {
-	/// Scrolls up a line.
-	ScrollUp, "scroll-up", KeyScroll::Lines(0, -STEP_LINES), "ArrowUp";
-	/// Scrolls down a line.
-	ScrollDown, "scroll-down", KeyScroll::Lines(0, STEP_LINES), "ArrowDown";
-	/// Scrolls left a column.
-	ScrollLeft, "scroll-left", KeyScroll::Lines(-STEP_LINES, 0), "ArrowLeft";
-	/// Scrolls right a column.
-	ScrollRight, "scroll-right", KeyScroll::Lines(STEP_LINES, 0), "ArrowRight";
-	/// Scrolls up a page.
-	ScrollPageUp, "scroll-page-up", KeyScroll::Lines(0, -PAGE_LINES), "PageUp";
-	/// Scrolls down a page.
-	ScrollPageDown, "scroll-page-down", KeyScroll::Lines(0, PAGE_LINES), "PageDown";
-	/// Scrolls to the top.
-	ScrollToTop, "scroll-to-top", KeyScroll::End(ScrollPosition::START), "Home";
-	/// Scrolls to the bottom.
-	ScrollToBottom, "scroll-to-bottom", KeyScroll::End(ScrollPosition::END), "End";
+crate::intent_table! {
+	/// The intents scrolling a surface, bound on a page root to the keys a
+	/// browser scrolls by.
+	pub ScrollIntents: KeyScroll {
+		/// Scrolls up a line.
+		ScrollUp, "scroll-up", KeyScroll::Lines(0, -STEP_LINES), "ArrowUp";
+		/// Scrolls down a line.
+		ScrollDown, "scroll-down", KeyScroll::Lines(0, STEP_LINES), "ArrowDown";
+		/// Scrolls left a column.
+		ScrollLeft, "scroll-left", KeyScroll::Lines(-STEP_LINES, 0), "ArrowLeft";
+		/// Scrolls right a column.
+		ScrollRight, "scroll-right", KeyScroll::Lines(STEP_LINES, 0), "ArrowRight";
+		/// Scrolls up a page.
+		ScrollPageUp, "scroll-page-up", KeyScroll::Lines(0, -PAGE_LINES), "PageUp";
+		/// Scrolls down a page.
+		ScrollPageDown, "scroll-page-down", KeyScroll::Lines(0, PAGE_LINES), "PageDown";
+		/// Scrolls to the top.
+		ScrollToTop, "scroll-to-top", KeyScroll::End(ScrollPosition::START), "Home";
+		/// Scrolls to the bottom.
+		ScrollToBottom, "scroll-to-bottom", KeyScroll::End(ScrollPosition::END), "End";
+	}
 }
 
 /// Observer: a scrolling intent scrolls its claimant's surface.
@@ -81,7 +60,7 @@ pub(super) fn scroll_by_intent(
 	mut scroller: SurfaceScroller,
 ) {
 	if ev.pressed
-		&& let Some(scroll) = KeyScroll::of(&ev)
+		&& let Some(scroll) = ScrollIntents::asked(&ev)
 		&& let Some(surface) = surfaces.surface_of(ev.entity)
 		&& let Some(line) = scroller.line(surface)
 	{
@@ -140,15 +119,15 @@ pub(crate) struct SurfaceScroller<'w, 's> {
 	// container a hovered/focused element scrolls.
 	render_tree: RenderTreeQuery<'w, 's>,
 	// the page scrollport fallback, the first scrollable node of the flow.
-	tree: CharcellTree<'w, 's>,
+	tree: LayoutTree<'w, 's>,
 	contexts: SurfaceContexts<'w, 's>,
-	// `CharcellQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
+	// `LayoutNodeQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
 	params: ParamSet<
 		'w,
 		's,
 		(
-			CharcellQuery<'w, 's>,
+			LayoutNodeQuery<'w, 's>,
 			Query<'w, 's, &'static mut ScrollPosition>,
 		),
 	>,
@@ -156,7 +135,7 @@ pub(crate) struct SurfaceScroller<'w, 's> {
 
 impl SurfaceScroller<'_, '_> {
 	/// The units a column and a line of `surface`'s text take, a terminal's
-	/// cell or a panel's glyph.
+	/// cell or a pixel surface's glyph.
 	fn line(&self, surface: Entity) -> Option<IVec2> {
 		self.contexts
 			.get(surface)
@@ -186,10 +165,10 @@ impl SurfaceScroller<'_, '_> {
 			return;
 		};
 		let container = {
-			let charcell = self.params.p0();
+			let nodes = self.params.p0();
 			// whether `entity` is a scroll container that can move on the delta axis.
 			let can_scroll = |entity: Entity| {
-				scrollable_extent(entity, &charcell, surface_cx).is_some_and(
+				scrollable_extent(entity, &nodes, surface_cx).is_some_and(
 					|max| {
 						(delta.y != 0 && max.y > 0)
 							|| (delta.x != 0 && max.x > 0)

@@ -36,8 +36,8 @@ pub(crate) fn pixels_unpainted(buffers: Query<&PixelBuffer>) -> bool {
 /// What a pixel surface reads of its tree to list the primitives it paints.
 #[derive(SystemParam)]
 pub(crate) struct PixelNodes<'w, 's> {
-	charcell: CharcellQuery<'w, 's>,
-	tree: CharcellTree<'w, 's>,
+	nodes: LayoutNodeQuery<'w, 's>,
+	tree: LayoutTree<'w, 's>,
 	surfaces: SurfaceContexts<'w, 's>,
 	drawings: Query<'w, 's, &'static SvgDrawing>,
 }
@@ -54,13 +54,8 @@ impl PixelNodes<'_, '_> {
 		let surface = self.surfaces.get(root)?;
 		let screen = IRect::from_corners(IVec2::ZERO, surface.size.as_ivec2());
 		let ordered = self.tree.pre_order(root);
-		let contexts = resolve_contexts(
-			root,
-			&ordered,
-			&self.charcell,
-			&self.tree,
-			surface,
-		);
+		let contexts =
+			resolve_contexts(root, &ordered, &self.nodes, &self.tree, surface);
 		// an svg's tree is its drawing, painted whole by the `<svg>`
 		let drawn = ordered
 			.iter()
@@ -68,17 +63,17 @@ impl PixelNodes<'_, '_> {
 			.flat_map(|entity| self.tree.descendants(*entity))
 			.collect::<HashSet<_>>();
 		let mut list = DisplayList::default();
-		for entity in paint_order(root, &self.charcell, &self.tree) {
+		for entity in paint_order(root, &self.nodes, &self.tree) {
 			if drawn.contains(&entity) {
 				continue;
 			}
-			let Ok(node) = self.charcell.unresolved_node(entity) else {
+			let Ok(node) = self.nodes.unresolved_node(entity) else {
 				continue;
 			};
 			let cx = contexts.get(&entity).copied().unwrap_or_default();
 			let clip = cx.clip.intersect(screen);
 			// what a subject gives keeps to its view's own scrollport
-			let place = ContentPlace::new(&node, &self.charcell, surface, cx);
+			let place = ContentPlace::new(&node, &self.nodes, surface, cx);
 			let content_clip = place.clip.intersect(screen);
 			let content = node.view_content().map(|content| {
 				view_paints(&node, content, place.origin, surface, (paper, ink))
@@ -105,7 +100,7 @@ impl PixelNodes<'_, '_> {
 	/// [`view_paints`]).
 	fn node_paints(
 		&self,
-		node: &CharcellNodeData,
+		node: &LayoutNode,
 		surface: SurfaceContext,
 		cx: PaintContext,
 		ink: Rgba8,
@@ -264,9 +259,9 @@ impl PixelNodes<'_, '_> {
 					});
 				}
 			}
-		} else if establishes_inline_flow(node, &self.charcell) {
+		} else if establishes_inline_flow(node, &self.nodes) {
 			let (setting, spans) =
-				place_inline_spans(node, &self.charcell, content_rect, surface);
+				place_inline_spans(node, &self.nodes, content_rect, surface);
 			for placed in spans {
 				text_paints(
 					&mut paints,
@@ -306,7 +301,7 @@ impl PixelNodes<'_, '_> {
 		// 5. a scroll container's track and thumb, fixed in its gutter
 		if node.is_scroll_container()
 			&& let Some(geometry) =
-				scrollbar_geometry(node, &self.charcell, surface, cx.offset)
+				scrollbar_geometry(node, &self.nodes, surface, cx.offset)
 		{
 			scrollbar_paints(
 				&mut paints,
@@ -366,7 +361,7 @@ fn svg_text_paint(
 /// The primitives of what a view's subject gives, from its top left at
 /// `origin`: a frame whole, or a grid's cells as one sheet.
 fn view_paints(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	content: ViewContent,
 	origin: IVec2,
 	surface: SurfaceContext,

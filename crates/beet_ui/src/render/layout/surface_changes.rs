@@ -11,6 +11,29 @@ use beet_net::prelude::RecordParamsStale;
 use bevy::ecs::entity_disabling::Disabled;
 use bevy::ecs::system::SystemParam;
 
+/// The filter of whether anything an `<svg>` is drawn from changed: a node of its
+/// tree, its looks or a theme, or `$own`, what a surface drawing one reads of its
+/// own. One flat [`Or`], since another nested in it is compiled again.
+#[cfg(any(feature = "pixel", feature = "tui"))]
+macro_rules! svg_source_changed {
+	($($own:ty),*) => {
+		Or<(
+			Changed<Element>,
+			Changed<Value>,
+			Changed<Children>,
+			Changed<InlineTokens>,
+			Changed<Classes>,
+			Changed<ElementStateMap>,
+			Changed<RuleSet>,
+			Changed<ThemeTones>,
+			Changed<UserDefaults>,
+			$($own,)*
+		)>
+	};
+}
+#[cfg(any(feature = "pixel", feature = "tui"))]
+pub(crate) use svg_source_changed;
+
 /// Every component the decorations, the layout and a surface's paint read,
 /// each written only where it differs, so a page that stops changing settles.
 ///

@@ -1,15 +1,23 @@
 //! What brings a resting runner back: [`RequestFrame`] from a system,
 //! [`FrameWaker`] from anywhere else.
 use crate::prelude::*;
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
+use atomic_waker::AtomicWaker;
+#[cfg(feature = "bevy_async")]
 use bevy::platform::sync::Arc;
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
+use bevy::platform::sync::OnceLock;
+#[cfg(feature = "bevy_async")]
 use core::pin::Pin;
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
+use core::sync::atomic::AtomicBool;
+#[cfg(feature = "bevy_async")]
+use core::sync::atomic::Ordering;
+#[cfg(feature = "bevy_async")]
 use core::task::Context;
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 use core::task::Poll;
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 use core::task::Waker;
 
 /// Asks the runner for the next frame, written by a system with work left
@@ -29,14 +37,16 @@ pub struct RequestFrame;
 ///
 /// As a [`RequestFrame`] it is written each update the system has work left.
 /// Only the earliest is kept, its frame being an update that asks again.
-#[cfg(feature = "std")]
+///
+/// A board's runner has its own least pace, so none is asked of it.
+#[cfg(all(feature = "bevy_async", feature = "std"))]
 #[derive(Debug, Clone, Copy, Message)]
 pub struct RequestFrameAt {
 	/// When the frame is wanted.
 	pub at: Instant,
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(feature = "bevy_async", feature = "std"))]
 impl RequestFrameAt {
 	/// A frame once `wait` has passed.
 	pub fn after(wait: Duration) -> Self {
@@ -57,7 +67,7 @@ impl RequestFrameAt {
 ///
 /// A runner parked in a loop of the operating system's, which waits on neither,
 /// has each wake [relayed](Self::relay) to it.
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 #[derive(Debug, Clone, Default, Resource)]
 pub struct FrameWaker {
 	frame: Signal,
@@ -66,11 +76,11 @@ pub struct FrameWaker {
 }
 
 /// What a [`FrameWaker`] calls on a wake.
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 #[derive(Clone, Default)]
-struct Relay(Arc<std::sync::OnceLock<Box<dyn 'static + Send + Sync + Fn()>>>);
+struct Relay(Arc<OnceLock<Box<dyn 'static + Send + Sync + Fn()>>>);
 
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 impl core::fmt::Debug for Relay {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		f.debug_tuple("Relay")
@@ -89,7 +99,7 @@ pub(crate) enum Wake {
 	Requests,
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 impl FrameWaker {
 	/// Wake the runner for an update.
 	pub fn wake(&self) { self.send(&self.frame); }
@@ -118,7 +128,7 @@ impl FrameWaker {
 	pub(crate) fn wake_for_requests(&self) { self.send(&self.requests); }
 
 	/// Ready once woken, consuming the wake.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 	pub(crate) async fn woken(&self) -> Wake {
 		futures_lite::future::or(
 			async {
@@ -138,8 +148,12 @@ impl FrameWaker {
 	///
 	/// One for requests stays: the update serves them past the systems ahead
 	/// of its sync point, so what they change is wanted in another.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub fn clear(&self) { self.frame.clear(); }
+	pub fn clear(&self) { self.frame.take(); }
+
+	/// Whether a wake of either kind has come that no update has answered,
+	/// consuming it: what a runner waiting by a [relay](Self::relay) asks as an
+	/// update ends, another being due where one has.
+	pub fn take(&self) -> bool { self.frame.take() | self.requests.take() }
 
 	/// System: wakes the runner for the frames requested this update. It runs
 	/// in [`Last`], so a system requesting one there is ordered before it.
@@ -155,6 +169,7 @@ impl FrameWaker {
 
 	/// System: sleeps until the earliest [`RequestFrameAt`] in a task of the
 	/// world's, whose waking brings the frame.
+	#[cfg(feature = "std")]
 	pub fn wake_at_request(
 		mut commands: Commands,
 		mut requests: MessageReader<RequestFrameAt>,
@@ -181,41 +196,52 @@ impl FrameWaker {
 	}
 }
 
-/// One kind of wake, its pending wakes coalesced into one. The receiving
-/// half serves the native runners alone.
-#[cfg(feature = "std")]
-#[derive(Debug, Clone)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-struct Signal {
-	sender: async_channel::Sender<()>,
-	receiver: async_channel::Receiver<()>,
+/// One kind of wake, its pending wakes coalesced into one. The runner is the
+/// one task ever waiting on it.
+#[cfg(feature = "bevy_async")]
+#[derive(Debug, Clone, Default)]
+struct Signal(Arc<SignalInner>);
+
+#[cfg(feature = "bevy_async")]
+#[derive(Debug, Default)]
+struct SignalInner {
+	pending: AtomicBool,
+	runner: AtomicWaker,
 }
 
-#[cfg(feature = "std")]
-impl Default for Signal {
-	fn default() -> Self {
-		let (sender, receiver) = async_channel::bounded(1);
-		Self { sender, receiver }
-	}
-}
-
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 impl Signal {
 	/// Whether this wake is the one now pending, `false` where one already was.
-	fn send(&self) -> bool { self.sender.try_send(()).is_ok() }
+	fn send(&self) -> bool {
+		let is_first = !self.0.pending.swap(true, Ordering::AcqRel);
+		if is_first {
+			self.0.runner.wake();
+		}
+		is_first
+	}
 
-	#[cfg(not(target_arch = "wasm32"))]
-	async fn recv(&self) { self.receiver.recv().await.ok(); }
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	async fn recv(&self) {
+		core::future::poll_fn(|cx| {
+			// registered first, so a wake sent between the two is seen by one
+			self.0.runner.register(cx.waker());
+			match self.take() {
+				true => Poll::Ready(()),
+				false => Poll::Pending,
+			}
+		})
+		.await
+	}
 
-	#[cfg(not(target_arch = "wasm32"))]
-	fn clear(&self) { self.receiver.try_recv().ok(); }
+	/// Whether a wake was pending, consuming it.
+	fn take(&self) -> bool { self.0.pending.swap(false, Ordering::AcqRel) }
 
-	fn is_pending(&self) -> bool { !self.receiver.is_empty() }
+	fn is_pending(&self) -> bool { self.0.pending.load(Ordering::Acquire) }
 }
 
 /// A world task that wakes the [`FrameWaker`] along with its executor, so a
 /// resting runner updates once the task can run.
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 pub(crate) struct WakesFrame<Fut> {
 	fut: Fut,
 	frame: FrameWaker,
@@ -224,7 +250,7 @@ pub(crate) struct WakesFrame<Fut> {
 	waker: Option<(Waker, Waker)>,
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 impl<Fut> WakesFrame<Fut> {
 	pub(crate) fn new(fut: Fut, frame: FrameWaker) -> Self {
 		Self {
@@ -236,10 +262,10 @@ impl<Fut> WakesFrame<Fut> {
 }
 
 // no field is ever pinned, `fut` being `Unpin` itself
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 impl<Fut: Unpin> Unpin for WakesFrame<Fut> {}
 
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 impl<Fut: Future + Unpin> Future for WakesFrame<Fut> {
 	type Output = Fut::Output;
 
@@ -263,14 +289,14 @@ impl<Fut: Future + Unpin> Future for WakesFrame<Fut> {
 }
 
 /// The waker of a [`WakesFrame`] task.
-#[cfg(feature = "std")]
+#[cfg(feature = "bevy_async")]
 struct FrameWake {
 	inner: Waker,
 	frame: FrameWaker,
 }
 
-#[cfg(feature = "std")]
-impl std::task::Wake for FrameWake {
+#[cfg(feature = "bevy_async")]
+impl alloc::task::Wake for FrameWake {
 	fn wake(self: Arc<Self>) { self.wake_by_ref(); }
 
 	fn wake_by_ref(self: &Arc<Self>) {

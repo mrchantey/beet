@@ -1331,12 +1331,12 @@ dependencies = [
  "async-channel",
  "beet_action",
  "beet_core",
+ "beet_fork_rquickjs-core",
  "bevy",
  "bitflags 2.13.1",
  "extend",
  "futures-lite",
  "js-sys",
- "rquickjs",
  "serde",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -1407,6 +1407,7 @@ dependencies = [
  "async-lock",
  "async-process",
  "async-task",
+ "atomic-waker",
  "automerge",
  "base64 0.22.1",
  "beet_async",
@@ -1567,6 +1568,15 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "beet_fork_rquickjs-core"
+version = "0.14.0-beet.1"
+dependencies = [
+ "hashbrown 0.17.0",
+ "relative-path",
+ "rquickjs-sys",
 ]
 
 [[package]]
@@ -12769,26 +12779,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "rquickjs"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
-dependencies = [
- "rquickjs-core",
-]
-
-[[package]]
-name = "rquickjs-core"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
-dependencies = [
- "hashbrown 0.17.0",
- "relative-path",
- "rquickjs-sys",
 ]
 
 [[package]]

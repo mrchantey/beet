@@ -618,9 +618,12 @@ check-patches:
 	fi
 	echo "PASS check-patches"
 
-# Beet builds against the released crates, as one taken from crates.io does: a
-# patch may change a crate's speed or size, never what beet calls. Checked in a
-# view of this tree, links to it beside a manifest with no patches.
+# Beet builds and passes against the released crates, as one taken from crates.io
+# does: a patch may change a crate's speed or size, never what beet calls or
+# finds. Checked in a copy of this tree, its files shared with it until written,
+# whose manifest has no patches: every crate compiled, and the suites run of the
+# two that lean on what the patches change, maps of entities and documents read
+# through erased serde.
 check-released:
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -628,11 +631,9 @@ check-released:
 	rm -rf "$view" && mkdir -p "$view"
 	ln -sfn "$(realpath ../beet_fork)" target/released/beet_fork
 	for entry in $(git ls-files | cut -d/ -f1 | sort -u); do
-		ln -s "$PWD/$entry" "$view/$entry"
+		cp -a --reflink=auto "$entry" "$view/$entry"
 	done
-	rm "$view/Cargo.toml" "$view/Cargo.lock"
 	awk '/^\[/ { patch = /^\[patch\./ } !patch' Cargo.toml > "$view/Cargo.toml"
-	cp Cargo.lock "$view/Cargo.lock"
 	patched=$(awk '/^\[/ { patch = /^\[patch\./ } patch && / = \{ path/ { print $1 }' Cargo.toml)
 	feats=$(just _core-features "{{ _core-pkgs }}")
 	cd "$view"
@@ -644,6 +645,7 @@ check-released:
 		cargo update --quiet "$crate" --precise "$version"
 	done
 	cargo check $(printf -- '-p %s ' {{ _core-pkgs }}) $feats
+	cargo test -p beet_core -p beet_scene --lib $(just _core-features "beet_core beet_scene") -- {{ test-threads }}
 	echo "PASS check-released"
 
 check-embedded:
@@ -850,6 +852,7 @@ test-browser *args:
 # the frame a script is run in, then the document a site serves it from.
 test-sandbox-browser *args:
 	just test-wasm-browser beet_action {{ args }}
+	just test-wasm-browser beet_action --features quickjs {{ args }} -- --include '*quickjs_backend*'
 	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*serve_script_sandbox*'
 
 # Animated svgs seeked in headless Chromium, each instant agreeing with the

@@ -118,13 +118,7 @@ pub(super) fn install_key_bindings(app: &mut App) {
 			)
 			.with_value(Dismiss, ControlBinding::new("Escape")),
 	);
-	KeyBindings::insert_rule(
-		world,
-		Rule::new()
-			.with_selector(Selector::state(ElementState::Focused))
-			.with_token(Activate, PrimaryInput)
-			.expect("both tokens hold a binding"),
-	);
+	KeyBindings::insert_rule(world, PrimaryInput::activates_focused());
 }
 
 /// The text controls focused on each surface, whose typing keys are their own.

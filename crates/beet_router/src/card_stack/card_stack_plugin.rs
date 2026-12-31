@@ -35,13 +35,7 @@ impl Plugin for CardStackPlugin {
 			.extend_rules(card_rules());
 		// a deck is stepped through on a surface Beet paints
 		#[cfg(feature = "surface_input")]
-		app.install_types::<(
-			FocusPlugin,
-			CardPrevious,
-			CardNext,
-			CardFirst,
-			CardLast,
-		)>()
+		app.install_types::<(FocusPlugin, CardIntents)>()
 			.add_observer(bind_deck)
 			.add_observer(step_card);
 	}

@@ -44,16 +44,15 @@ impl TableCell {
 /// (and the row nodes themselves) into `managed`.
 fn collect_rows(
 	entity: Entity,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	rows: &mut Vec<TableRow>,
 	managed: &mut HashSet<Entity>,
 ) {
 	let Ok(node) = query.unresolved_node(entity) else {
 		return;
 	};
-	let is_cell = |child: &CharcellNodeData| {
-		child.layout_style().display == Display::TableCell
-	};
+	let is_cell =
+		|child: &LayoutNode| child.layout_style().display == Display::TableCell;
 	let mut free = 0;
 	let cells = node
 		.child_nodes(query)
@@ -93,7 +92,7 @@ fn collect_rows(
 /// narrow for even its longest words scales the floors down, breaking words.
 fn column_widths(
 	rows: &[TableRow],
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	available: u32,
 	surface: SurfaceContext,
 ) -> Vec<u32> {
@@ -160,7 +159,7 @@ fn column_widths(
 /// A row's height: the tallest of its cells, each resolved at its column width.
 fn row_height(
 	row: &TableRow,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 	widths: &[u32],
 	surface: SurfaceContext,
 	port_rows: u32,
@@ -181,8 +180,8 @@ fn row_height(
 /// The intrinsic content size of a table: the summed column widths and row
 /// heights, clamped to the available width.
 pub(crate) fn measure_table(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	available: UVec2,
 	surface: SurfaceContext,
 ) -> UVec2 {
@@ -200,8 +199,8 @@ pub(crate) fn measure_table(
 
 /// A table's content height at a constrained width (block-flow resolution path).
 pub(crate) fn resolve_table_height(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content_width: u32,
 	surface: SurfaceContext,
 	port_rows: u32,
@@ -220,8 +219,8 @@ pub(crate) fn resolve_table_height(
 /// `port_rows` is the scroll port height bounding the cells laid out here (see
 /// [`resolve_height`]).
 pub(crate) fn table_layout_rects(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
+	node: &LayoutNode,
+	query: &LayoutNodeQuery,
 	content: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,

@@ -1,5 +1,6 @@
 //! [`Binding`], the value of an [`Intent`](crate::prelude::Intent): the
 //! controls that mean it, each shaped.
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The controls that mean an intent, each shaped, ie a keyboard's `Enter`
@@ -64,6 +65,25 @@ impl Binding {
 				.xok(),
 			_ => Ok(None),
 		}
+	}
+
+	/// The binding `value`, declared for `entity`, holds, an alias followed to
+	/// the one it names. `None` where that is no binding, which like an invalid
+	/// css declaration claims nothing.
+	pub(crate) fn declared(
+		rules: &RuleSetQuery,
+		entity: Entity,
+		value: &TokenValue,
+		memo: &mut CascadeMemo,
+	) -> Option<Self> {
+		match value {
+			TokenValue::Value(value) => value.value().clone(),
+			TokenValue::Token(alias) => {
+				rules.resolve_untyped(entity, alias, memo)?
+			}
+		}
+		.into_serde()
+		.ok()
 	}
 
 	/// Teaches every authoring seam a binding's spelling, once per process.

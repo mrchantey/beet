@@ -21,9 +21,9 @@ use beet_core::prelude::*;
 /// node so the resolved styles hold, and recording the fit on the figure's
 /// [`DiagramForm`].
 pub(crate) fn fit_text_diagrams(
-	// the charcell view and the cascade read every `Value`, the write lands
+	// the layout view and the cascade read every `Value`, the write lands
 	// after them
-	mut params: ParamSet<((CharcellQuery, RuleSetQuery), Query<&mut Value>)>,
+	mut params: ParamSet<((LayoutNodeQuery, RuleSetQuery), Query<&mut Value>)>,
 	surfaces: SurfaceContexts,
 	mut figures: Query<(Entity, &MermaidDiagram, &mut DiagramForm, &Children)>,
 	art: Query<(&Classes, &Children)>,
@@ -31,7 +31,7 @@ pub(crate) fn fit_text_diagrams(
 ) {
 	// read phase: the text node and the art fitted to its assigned columns
 	let mut fits = Vec::new();
-	let (charcell, rules) = params.p0();
+	let (nodes, rules) = params.p0();
 	for (figure, diagram, mut form, children) in figures.iter_mut() {
 		let DiagramForm::Text { columns } = *form else {
 			continue;
@@ -53,7 +53,7 @@ pub(crate) fn fit_text_diagrams(
 		}) else {
 			continue;
 		};
-		let Ok(node) = charcell.unresolved_node(pre) else {
+		let Ok(node) = nodes.unresolved_node(pre) else {
 			continue;
 		};
 		let fitted = BoxModel::from_node(&node, surface)

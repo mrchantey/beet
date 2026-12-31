@@ -162,7 +162,7 @@ impl MediaQuery {
 pub enum Medium {
 	/// A screen another program shows from a file: a slide deck, a workbook.
 	Screen,
-	/// A screen of pixels beet paints itself: a window, a panel, a picture.
+	/// A screen of pixels beet paints itself: a window, a display, a picture.
 	Pixels,
 	/// A printed page, or a Word file laid out as one.
 	Print,

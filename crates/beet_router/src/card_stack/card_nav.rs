@@ -234,64 +234,25 @@ impl CardDeck {
 }
 
 #[cfg(all(feature = "std", feature = "surface_input"))]
-beet_ui::intent!(
-	/// Shows the previous card of the claimant's deck.
-	CardPrevious,
-	"card-previous"
-);
-#[cfg(all(feature = "std", feature = "surface_input"))]
-beet_ui::intent!(
-	/// Shows the next card of the claimant's deck.
-	CardNext,
-	"card-next"
-);
-#[cfg(all(feature = "std", feature = "surface_input"))]
-beet_ui::intent!(
-	/// Shows the first card of the claimant's deck.
-	CardFirst,
-	"card-first"
-);
-#[cfg(all(feature = "std", feature = "surface_input"))]
-beet_ui::intent!(
-	/// Shows the last card of the claimant's deck.
-	CardLast,
-	"card-last"
-);
-
-#[cfg(all(feature = "std", feature = "surface_input"))]
-impl CardNav {
-	/// The step `edge` asks for, `None` where its intent is none.
-	fn of(edge: &IntentEdge) -> Option<Self> {
-		match edge {
-			edge if edge.is::<CardPrevious>() => Some(Self::Prev),
-			edge if edge.is::<CardNext>() => Some(Self::Next),
-			edge if edge.is::<CardFirst>() => Some(Self::First),
-			edge if edge.is::<CardLast>() => Some(Self::Last),
-			_ => None,
-		}
+beet_ui::intent_table! {
+	/// The intents stepping through a deck's cards.
+	pub CardIntents: CardNav {
+		/// Shows the previous card of the claimant's deck.
+		CardPrevious, "card-previous", CardNav::Prev, "ArrowLeft, ArrowUp, PageUp";
+		/// Shows the next card of the claimant's deck.
+		CardNext, "card-next", CardNav::Next, "ArrowRight, ArrowDown, PageDown, Space, Enter";
+		/// Shows the first card of the claimant's deck.
+		CardFirst, "card-first", CardNav::First, "Home";
+		/// Shows the last card of the claimant's deck.
+		CardLast, "card-last", CardNav::Last, "End";
 	}
+}
 
-	/// What a deck's keys mean on its pages: a step through its cards, in
-	/// place of the scroll they are everywhere else.
-	fn bindings() -> Rule {
-		let keys = |keys: &str| Binding::parse(keys).expect("a key's name");
-		Rule::new()
-			.with_value(CardPrevious, keys("ArrowLeft, ArrowUp, PageUp"))
-			.with_value(
-				CardNext,
-				keys("ArrowRight, ArrowDown, PageDown, Space, Enter"),
-			)
-			.with_value(CardFirst, keys("Home"))
-			.with_value(CardLast, keys("End"))
-			.with_value(ScrollUp, Binding::default())
-			.with_value(ScrollDown, Binding::default())
-			.with_value(ScrollLeft, Binding::default())
-			.with_value(ScrollRight, Binding::default())
-			.with_value(ScrollPageUp, Binding::default())
-			.with_value(ScrollPageDown, Binding::default())
-			.with_value(ScrollToTop, Binding::default())
-			.with_value(ScrollToBottom, Binding::default())
-	}
+/// What a deck's keys mean on its pages: a step through its cards, in place of
+/// the scroll they are everywhere else.
+#[cfg(all(feature = "std", feature = "surface_input"))]
+fn deck_bindings() -> Rule {
+	ScrollIntents::unbind(CardIntents::bind(Rule::new()))
 }
 
 /// Observer: a [`CardDeck`] binds its keys in its own scope, so its pages
@@ -303,7 +264,7 @@ pub(crate) fn bind_deck(ev: On<Add<CardDeck>>, mut commands: Commands) {
 		.queue(|mut deck: EntityWorldMut| {
 			deck.get_mut_or_default::<RuleSet>()
 				.default_rule_mut()
-				.push_declarations(CardNav::bindings());
+				.push_declarations(deck_bindings());
 		});
 }
 
@@ -322,7 +283,7 @@ pub(crate) fn step_card(
 	}
 	// every guard here is a clean no-op: a surface with no navigator, an http
 	// one, or a page of no deck
-	let Some(step) = CardNav::of(&ev) else {
+	let Some(step) = CardIntents::asked(&ev) else {
 		return;
 	};
 	let Some(surface) = surfaces.surface_of(ev.entity) else {

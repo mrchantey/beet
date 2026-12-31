@@ -247,49 +247,66 @@ pub(crate) fn resize_stdio_buffers(
 	}
 }
 
-/// ECS system: exit the process on ctrl+c from the local stdio surface only.
-///
-/// Reads the per-surface [`KeyboardInput`] stream (each event carries its source
-/// `window`): a terminal ctrl+c arrives as a Control press bracketing a `C` press
-/// on the same window. The raw-mode terminal never receives an OS `SIGINT` (the
-/// kernel delivers ctrl+c as a `0x03` byte instead), so this is the only thing
-/// that exits a raw-mode runtime.
-///
-/// The surface is identified *positively* by [`StdioTerminal`]: only the local
-/// terminal exits the process. An SSH session ([`ChannelTerminal`]) handles its
-/// ctrl+c as a per-session close (`close_session_on_ctrl_c`), never a global
-/// [`AppExit`] that would tear down every other session. A [`StdioTerminal`] that
-/// opts out via [`ctrl_c_exit`](StdioTerminal::ctrl_c_exit)`= false` is also left
-/// alone, so a runtime can handle ctrl+c itself.
-///
-/// The positive match is load-bearing: every SSH client sends a closing ctrl+c,
-/// and that keypress and the session despawn race within a frame. A negative
-/// "not a [`ChannelTerminal`]" test misfires the instant the despawn (or a not-yet
-/// built pre-pty surface, or a reused entity index) leaves the window without a
-/// [`ChannelTerminal`], killing the whole multi-tenant server. Keying on
-/// [`StdioTerminal`] — which an SSH window never carries — is immune to that race.
-pub(crate) fn exit_on_ctrl_c(
+/// Ctrl+c was pressed at a terminal, which in raw mode sends the key rather than
+/// a `SIGINT`: the one thing that ends a raw-mode runtime or a session of one. No
+/// binding, since it must work whatever the page shows, or shows not at all.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct TerminalInterrupt {
+	/// The surface it was pressed at.
+	#[event_target]
+	pub surface: Entity,
+}
+
+/// Triggers a [`TerminalInterrupt`] at each surface ctrl+c is pressed at, what it
+/// ends being whoever observes it.
+#[derive(Default)]
+pub struct TerminalInterruptPlugin;
+
+impl Plugin for TerminalInterruptPlugin {
+	fn build(&self, app: &mut App) {
+		app.add_systems(Update, interrupt_on_ctrl_c);
+	}
+}
+
+/// System: triggers a [`TerminalInterrupt`] for each surface whose keys this frame
+/// hold ctrl+c, a Control press bracketing a `C` press.
+fn interrupt_on_ctrl_c(
 	mut keys: MessageReader<KeyboardInput>,
-	stdio: Query<&StdioTerminal>,
-	mut exit: MessageWriter<AppExit>,
+	mut commands: Commands,
 ) {
-	// group this frame's pressed keys by window: (ctrl seen, c seen).
-	let mut per_window = HashMap::<Entity, (bool, bool)>::default();
+	// (ctrl seen, c seen) of each surface
+	let mut surfaces = HashMap::<Entity, (bool, bool)>::default();
 	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
-		let entry = per_window.entry(key.window).or_default();
+		let (ctrl, letter) = surfaces.entry(key.window).or_default();
 		match key.key_code {
-			KeyCode::ControlLeft | KeyCode::ControlRight => entry.0 = true,
-			KeyCode::KeyC => entry.1 = true,
+			KeyCode::ControlLeft | KeyCode::ControlRight => *ctrl = true,
+			KeyCode::KeyC => *letter = true,
 			_ => {}
 		}
 	}
-	for (window, (ctrl, c)) in per_window {
-		// a remote (channel) surface lacks a StdioTerminal and closes its session
-		// elsewhere; a local stdio surface exits unless it opts out.
-		if ctrl && c && stdio.get(window).is_ok_and(|stdio| stdio.ctrl_c_exit())
-		{
-			exit.write(AppExit::Success);
-		}
+	for (surface, _) in surfaces
+		.into_iter()
+		.filter(|(_, (ctrl, letter))| *ctrl && *letter)
+	{
+		commands
+			.entity(surface)
+			.try_trigger_target(|surface| TerminalInterrupt { surface });
+	}
+}
+
+/// Observer: an interrupt at the process's own terminal exits it, unless that
+/// opts out by [`ctrl_c_exit`](StdioTerminal::ctrl_c_exit)`= false`.
+///
+/// Only a [`StdioTerminal`] does. Every ssh client sends a closing ctrl+c, which
+/// races its session's despawn, so asking instead whether the surface is not a
+/// [`ChannelTerminal`] would end every session with one's.
+pub(crate) fn exit_on_interrupt(
+	ev: On<TerminalInterrupt>,
+	stdio: Query<&StdioTerminal>,
+	mut exit: MessageWriter<AppExit>,
+) {
+	if stdio.get(ev.surface).is_ok_and(|stdio| stdio.ctrl_c_exit()) {
+		exit.write(AppExit::Success);
 	}
 }
 
@@ -368,7 +385,7 @@ mod test {
 	/// LOCAL surface (a [`StdioTerminal`]) exits the process: its buffered
 	/// headless [`Terminal`] is swapped for a channel-backed one so we can inject
 	/// a raw `0x03` byte, which parses to a Control+`C` press pair that
-	/// [`exit_on_ctrl_c`] turns into an [`AppExit`].
+	/// [`exit_on_interrupt`] turns into an [`AppExit`].
 	#[beet_core::test]
 	fn ctrl_c_byte_exits_local_surface() {
 		use crate::render::charcell::terminal::ChannelTerminal;
@@ -534,13 +551,14 @@ mod test {
 		host.messages::<AppExit>().is_empty().xpect_true();
 	}
 
-	/// Minimal `App` running just [`exit_on_ctrl_c`], plus a ctrl+c from
+	/// Minimal `App` reading ctrl+c alone, plus one from
 	/// `window`.
 	fn ctrl_c_from(window: impl FnOnce(&mut World) -> Entity) -> App {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.add_message::<KeyboardInput>()
-			.add_systems(Update, exit_on_ctrl_c);
+			.add_systems(Update, interrupt_on_ctrl_c)
+			.add_observer(exit_on_interrupt);
 		let window = window(app.world_mut());
 		// ctrl+c arrives as a ControlLeft press bracketing a KeyC press.
 		for key_code in [KeyCode::ControlLeft, KeyCode::KeyC] {

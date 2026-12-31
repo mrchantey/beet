@@ -129,23 +129,21 @@ impl Plugin for AsyncPlugin {
 				PreUpdate,
 				beet_async::async_world_sync_point::<BeetAsyncSyncPoint>,
 			);
+		// the spawner's tasks wake a resting runner, as does a request queued
+		// from a worker thread or a system's `RequestFrame`
+		let waker = app.world().resource::<AsyncSpawner>().0.frame.clone();
+		app.world()
+			.resource::<beet_async::AsyncWorld>()
+			.on_request({
+				let waker = waker.clone();
+				move || waker.wake_for_requests()
+			});
+		app.insert_resource(waker)
+			.add_systems(Last, FrameWaker::wake_on_request);
 		#[cfg(feature = "std")]
 		{
-			// the spawner's tasks wake a resting runner, as does a request
-			// queued from a worker thread or a system's `RequestFrame`
-			let waker = app.world().resource::<AsyncSpawner>().frame_waker();
-			app.world()
-				.resource::<beet_async::AsyncWorld>()
-				.on_request({
-					let waker = waker.clone();
-					move || waker.wake_for_requests()
-				});
-			app.insert_resource(waker)
-				.add_message::<RequestFrameAt>()
-				.add_systems(
-					Last,
-					(FrameWaker::wake_on_request, FrameWaker::wake_at_request),
-				);
+			app.add_message::<RequestFrameAt>()
+				.add_systems(Last, FrameWaker::wake_at_request);
 			// beside bevy's pools, so a task spawned this frame polls before
 			// the next
 			app.add_systems(Last, tick_world_executor);
@@ -212,6 +210,9 @@ struct AsyncSpawnerInner {
 	/// Shared with every task's [`TaskCount`], which so holds the count alone
 	/// rather than the spawner.
 	in_flight: Arc<AtomicUsize>,
+	/// Woken with each of the spawner's tasks, so a resting runner updates
+	/// once one can run.
+	frame: FrameWaker,
 	backend: SpawnBackend,
 }
 
@@ -246,6 +247,7 @@ impl Default for AsyncSpawner {
 		}
 		Self(Arc::new(AsyncSpawnerInner {
 			in_flight: default(),
+			frame: default(),
 			backend,
 		}))
 	}
@@ -271,9 +273,6 @@ struct WorldExecutor {
 	/// driver resolves it once per run, and a closure capturing the *spawner*
 	/// would cycle back through its `Arc`.
 	tick: Arc<dyn Fn() + Send + Sync>,
-	/// Woken with each of `executor`'s tasks, so a resting runner updates
-	/// once one can run.
-	frame: FrameWaker,
 }
 
 #[cfg(feature = "std")]
@@ -289,7 +288,6 @@ impl WorldExecutor {
 					tick_executor(&executor);
 				}
 			}),
-			frame: FrameWaker::default(),
 		}
 	}
 
@@ -304,9 +302,7 @@ impl WorldExecutor {
 	/// ([`RelayedWakes`]).
 	fn spawn_local(&self, fut: SpawnLocalFut) {
 		match self.local() {
-			Some(executor) => executor
-				.spawn(WakesFrame::new(fut, self.frame.clone()))
-				.detach(),
+			Some(executor) => executor.spawn(fut).detach(),
 			None => bevy::tasks::IoTaskPool::get()
 				.spawn_local(RelayedWakes::new(fut))
 				.detach(),
@@ -540,6 +536,7 @@ impl AsyncSpawner {
 	) -> Self {
 		Self(Arc::new(AsyncSpawnerInner {
 			in_flight: default(),
+			frame: default(),
 			backend: SpawnBackend::Custom {
 				spawn: Box::new(spawn),
 				spawn_local: Box::new(spawn_local),
@@ -631,16 +628,6 @@ impl AsyncSpawner {
 		}
 	}
 
-	/// The [`FrameWaker`] this spawner's tasks wake, a fresh one for a custom
-	/// runtime's, whose tasks it cannot watch.
-	#[cfg(feature = "std")]
-	fn frame_waker(&self) -> FrameWaker {
-		match &self.0.backend {
-			SpawnBackend::World(executor) => executor.frame.clone(),
-			SpawnBackend::Custom { .. } => FrameWaker::default(),
-		}
-	}
-
 	/// The guard dropping this spawner's executor with the world holding it,
 	/// `None` for a custom runtime.
 	#[cfg(feature = "std")]
@@ -669,7 +656,9 @@ impl AsyncSpawner {
 		// a test's fault on whatever thread polls this is still that test's
 		#[cfg(feature = "testing")]
 		let fut = TestScope::propagate(fut);
-		let fut: SpawnFut = Box::pin(self.count(&task, task.wrap(fut)));
+		let fut = Box::pin(self.count(&task, task.wrap(fut)));
+		let fut: SpawnFut =
+			Box::pin(WakesFrame::new(fut, self.0.frame.clone()));
 		match &self.0.backend {
 			#[cfg(feature = "std")]
 			SpawnBackend::World(executor) => {
@@ -677,9 +666,8 @@ impl AsyncSpawner {
 					// a `Send` future takes a worker thread, leaving the world
 					// thread to the world, which its wakes still reach
 					if #[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))] {
-						bevy::tasks::IoTaskPool::get()
-							.spawn(WakesFrame::new(fut, executor.frame.clone()))
-							.detach();
+						let _ = executor;
+						bevy::tasks::IoTaskPool::get().spawn(fut).detach();
 					} else {
 						executor.spawn_local(fut);
 					}
@@ -705,7 +693,9 @@ impl AsyncSpawner {
 		let task = AsyncTask::new();
 		#[cfg(feature = "testing")]
 		let fut = TestScope::propagate(fut);
-		let fut: SpawnLocalFut = Box::pin(self.count(&task, task.wrap(fut)));
+		let fut = Box::pin(self.count(&task, task.wrap(fut)));
+		let fut: SpawnLocalFut =
+			Box::pin(WakesFrame::new(fut, self.0.frame.clone()));
 		match &self.0.backend {
 			#[cfg(feature = "std")]
 			SpawnBackend::World(executor) => executor.spawn_local(fut),

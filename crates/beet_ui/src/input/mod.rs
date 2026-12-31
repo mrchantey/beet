@@ -24,6 +24,10 @@ pub use follows_links::*;
 mod intent;
 #[cfg(feature = "serde")]
 pub use intent::*;
+#[cfg(feature = "serde")]
+mod intent_table;
+#[cfg(feature = "serde")]
+pub use intent_table::*;
 #[cfg(feature = "keyboard")]
 mod input_route;
 #[cfg(feature = "keyboard")]

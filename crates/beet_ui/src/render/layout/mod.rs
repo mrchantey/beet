@@ -1,4 +1,4 @@
-//! The layout engine every surface shares, a terminal's cells or a panel's
+//! The layout engine every surface shares, a terminal's cells or a display's
 //! pixels, sized by each root's [`SurfaceMetrics`].
 //!
 //! Each root runs four phases in the [`PostParseTree`] schedule:

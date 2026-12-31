@@ -30,8 +30,8 @@ use beet_core::prelude::*;
 /// Every surface paints, and hit tests, in this order.
 pub(crate) fn paint_order(
 	root: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 ) -> Vec<Entity> {
 	let managed = managed_set(root, query, tree);
 	let mut hidden = HashSet::<Entity>::default();
@@ -56,8 +56,8 @@ pub(crate) fn paint_order(
 /// skipped by the paint walk and the hit test alike.
 pub(crate) fn managed_set(
 	root: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 ) -> HashSet<Entity> {
 	let mut managed = HashSet::<Entity>::default();
 	for entity in tree.pre_order(root) {
@@ -79,8 +79,8 @@ pub(crate) fn managed_set(
 /// owner, so they are skipped here exactly as the old pre-order skipped them.
 pub(crate) fn stacking_order(
 	root: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 	managed: &HashSet<Entity>,
 ) -> Vec<Entity> {
 	let mut order = Vec::new();
@@ -120,8 +120,8 @@ enum ZRole {
 /// Emit the paint order of the stacking context rooted at `node`.
 fn collect(
 	node: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 	managed: &HashSet<Entity>,
 	order: &mut Vec<Entity>,
 ) {
@@ -157,8 +157,8 @@ fn collect(
 /// pseudo context is already flattened.
 fn emit(
 	kind: ZKind,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 	managed: &HashSet<Entity>,
 	order: &mut Vec<Entity>,
 ) {
@@ -174,8 +174,8 @@ fn emit(
 /// becomes its own unit and its z-items are hoisted into this context.
 fn gather(
 	node: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 	managed: &HashSet<Entity>,
 	in_flow: &mut Vec<Entity>,
 	z_items: &mut Vec<ZItem>,
@@ -216,7 +216,7 @@ fn gather(
 /// or a scroll container is z-ordered, and every other node is in-flow. Only an
 /// explicit `z-index` forms a stacking context, `auto` forming none (CSS), so a
 /// positioned node cannot trap its descendants' `z-index`.
-fn z_role(node: &CharcellNodeData) -> ZRole {
+fn z_role(node: &LayoutNode) -> ZRole {
 	let position = node.position_style();
 	// a scroll container is a context whether or not it is positioned, the one
 	// place this model is broader than CSS (see the module docs)

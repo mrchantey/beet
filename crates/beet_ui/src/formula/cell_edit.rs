@@ -32,11 +32,54 @@ impl Plugin for CellEditPlugin {
 						.before(RecordSyncSet::Write),
 				),
 			);
-		#[cfg(feature = "serde")]
-		app.add_observer(leave_downwards);
-		#[cfg(feature = "keyboard")]
-		app.add_observer(reset_on_dismiss);
+		#[cfg(all(feature = "style", feature = "serde"))]
+		{
+			app.install_types::<(IntentTokensPlugin, CellIntents)>()
+				.add_observer(commit_by_intent)
+				.add_observer(reset_by_intent);
+			app.world_mut()
+				.global_mut()
+				.get_or_init::<RuleSet>()
+				.extend_rules([cell_bindings()]);
+		}
 	}
+}
+
+/// How a key ends the line typed in a cell.
+#[cfg(all(feature = "style", feature = "serde"))]
+#[derive(Debug, Clone, Copy)]
+pub enum CellKey {
+	/// Commits it and moves down a row.
+	Commit,
+	/// Puts back what was there.
+	Reset,
+}
+
+#[cfg(all(feature = "style", feature = "serde"))]
+crate::intent_table! {
+	/// The intents of a cell being typed in, its keys on every surface.
+	pub CellIntents: CellKey {
+		/// Commits the cell being typed in and moves down a row.
+		CommitCell, "commit-cell", CellKey::Commit, "Enter";
+		/// Puts back what the cell being typed in held.
+		ResetCell, "reset-cell", CellKey::Reset, "Escape";
+	}
+}
+
+/// The keys of [`CellIntents`] in a focused [`EditableCell`].
+#[cfg(all(feature = "style", feature = "serde"))]
+fn cell_bindings() -> Rule {
+	CellIntents::bind(
+		Rule::new()
+			.with_selector(Selector::AllOf(vec![
+				Selector::state(ElementState::Focused),
+				Selector::attribute(
+					EditableCell::ATTRIBUTE,
+					Some(Value::str(EditableCell::PLAIN_TEXT)),
+				),
+			]))
+			.with_origin(RuleOrigin::UserAgent),
+	)
 }
 
 /// A cell being typed in, on an [`EditableCell`] while it holds the
@@ -214,14 +257,14 @@ fn retype(mut current: Value, draft: &str) -> Option<Value> {
 }
 
 /// Finds where the focus goes from a cell being typed in.
-#[cfg(any(feature = "serde", target_arch = "wasm32", test))]
+#[cfg(any(all(feature = "style", feature = "serde"), test))]
 #[derive(SystemParam)]
 pub(crate) struct CellFocusQuery<'w, 's> {
 	grid: TableGrid<'w, 's>,
 	editable: Query<'w, 's, (), With<EditableCell>>,
 }
 
-#[cfg(any(feature = "serde", target_arch = "wasm32", test))]
+#[cfg(any(all(feature = "style", feature = "serde"), test))]
 impl CellFocusQuery<'_, '_> {
 	/// The next cell down `cell`'s column a person may type in.
 	pub fn below(&self, cell: Entity) -> Option<Entity> {
@@ -240,14 +283,22 @@ impl CellFocusQuery<'_, '_> {
 }
 
 /// Writes the draft of a cell being typed in.
-#[cfg(any(feature = "keyboard", target_arch = "wasm32", test))]
+#[cfg(any(
+	all(feature = "style", feature = "serde"),
+	target_arch = "wasm32",
+	test
+))]
 #[derive(SystemParam)]
 pub(crate) struct CellDraftQuery<'w, 's> {
 	edits: Query<'w, 's, &'static CellEdit>,
 	texts: Query<'w, 's, CellText, IsText>,
 }
 
-#[cfg(any(feature = "keyboard", target_arch = "wasm32", test))]
+#[cfg(any(
+	all(feature = "style", feature = "serde"),
+	target_arch = "wasm32",
+	test
+))]
 impl CellDraftQuery<'_, '_> {
 	/// Makes `draft` what is typed in `cell`.
 	pub fn type_draft(&mut self, cell: Entity, draft: &str) {
@@ -267,41 +318,34 @@ impl CellDraftQuery<'_, '_> {
 	}
 }
 
-/// Observer: the key that activates an element ends a cell's line instead,
-/// its focus moving to the cell below, or leaving the last row's.
-#[cfg(feature = "serde")]
-fn leave_downwards(
+/// Observer: [`CommitCell`] ends the line typed in the cell claiming it, its
+/// focus moving to the cell below, or leaving the last row's. What activates an
+/// element, ie a board's front button, does the same.
+#[cfg(all(feature = "style", feature = "serde"))]
+fn commit_by_intent(
 	ev: On<IntentEdge>,
 	edits: Query<(), With<CellEdit>>,
 	cells: CellFocusQuery,
 	mut commands: Commands,
 ) {
-	if !ev.pressed || !ev.is::<Activate>() || !edits.contains(ev.entity) {
+	let commits = ev.is::<Activate>()
+		|| matches!(CellIntents::asked(&ev), Some(CellKey::Commit));
+	if !ev.pressed || !commits || !edits.contains(ev.entity) {
 		return;
 	}
 	match cells.below(ev.entity) {
-		Some(below) => commands.entity(below).insert(Focus),
-		None => commands.entity(ev.entity).remove::<Focus>(),
-	};
+		Some(below) => commands.trigger(RequestFocus { entity: below }),
+		None => {
+			commands.entity(ev.entity).remove::<Focus>();
+		}
+	}
 }
 
-/// Observer: [`Dismiss`] puts back what the cell being typed in held, on its
-/// claimant's surface.
-#[cfg(feature = "keyboard")]
-fn reset_on_dismiss(
-	ev: On<IntentEdge>,
-	edited: Query<Entity, With<CellEdit>>,
-	surfaces: SurfaceQuery,
-	mut drafts: CellDraftQuery,
-) {
-	if !ev.pressed || !ev.is::<Dismiss>() {
-		return;
-	}
-	for cell in edited
-		.iter()
-		.filter(|cell| surfaces.share_root(*cell, ev.entity))
-	{
-		drafts.reset(cell);
+/// Observer: [`ResetCell`] puts back what the cell claiming it held.
+#[cfg(all(feature = "style", feature = "serde"))]
+fn reset_by_intent(ev: On<IntentEdge>, mut drafts: CellDraftQuery) {
+	if ev.pressed && matches!(CellIntents::asked(&ev), Some(CellKey::Reset)) {
+		drafts.reset(ev.entity);
 	}
 }
 

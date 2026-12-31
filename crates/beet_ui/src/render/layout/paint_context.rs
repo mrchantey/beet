@@ -39,8 +39,8 @@ impl Default for PaintContext {
 pub(crate) fn resolve_contexts(
 	root: Entity,
 	ordered: &[Entity],
-	query: &CharcellQuery,
-	tree: &CharcellTree,
+	query: &LayoutNodeQuery,
+	tree: &LayoutTree,
 	surface: SurfaceContext,
 ) -> HashMap<Entity, PaintContext> {
 	let mut contexts = HashMap::<Entity, PaintContext>::default();
@@ -82,8 +82,8 @@ pub(crate) fn resolve_contexts(
 	contexts
 }
 
-/// A paint clip: the rectangular region (in signed cell space) cells may be
-/// written to. `overflow: visible` uses [`Clip::NONE`] (the full viewport), an
+/// A paint clip: the rectangular region, in the surface's signed units, that
+/// may be painted. `overflow: visible` uses [`Clip::NONE`] (the full viewport), an
 /// overflow container narrows it to its padding box. Composes with the buffer's
 /// own `[0, size)` bound, so this only carries the overflow clip.
 #[derive(Debug, Clone, Copy, PartialEq)]

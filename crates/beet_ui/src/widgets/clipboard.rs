@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 /// The clipboard of whoever a surface is shown to: a terminal's client, over
 /// ssh too, by an OSC-52 escape ([`CopyToClipboard`](crate::prelude::CopyToClipboard)),
 /// the desktop's for a window or a plane in a window's scene, and a browser
-/// tab's own. A panel has none. Each copy is confirmed by a toast on the
+/// tab's own. A board's display has none. Each copy is confirmed by a toast on the
 /// surface.
 pub struct Clipboard;
 

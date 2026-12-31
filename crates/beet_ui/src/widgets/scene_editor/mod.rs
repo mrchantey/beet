@@ -92,7 +92,10 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	.register_type::<DocumentPickerRow>()
 	.register_type_data::<bevy::color::Color, ReflectFieldView>()
 	.add_observer(select_in_preview)
-	.install_types::<(crate::prelude::IntentTokensPlugin, Undo, Redo)>()
+	.install_types::<(
+		crate::prelude::IntentTokensPlugin,
+		scene_history::HistoryIntents,
+	)>()
 	.add_observer(step_on_intent)
 	.add_observer(point_and_edit)
 	.add_observer(follow_package_reload)

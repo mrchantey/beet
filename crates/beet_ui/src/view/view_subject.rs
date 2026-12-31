@@ -164,7 +164,7 @@ impl SizeOffers<'_, '_> {
 pub(super) fn offer_sizes(
 	holders: Populated<(Entity, &LeaseHolderOf)>,
 	mut offers: SizeOffers,
-	charcell: CharcellQuery,
+	charcell: LayoutNodeQuery,
 	surfaces: SurfaceContexts,
 	surface_of: SurfaceQuery,
 ) {

@@ -13,9 +13,6 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 use bevy::ecs::schedule::common_conditions;
-use bevy::input::ButtonState;
-use bevy::input::keyboard::KeyCode;
-use bevy::input::keyboard::KeyboardInput;
 use bevy::math::UVec2;
 
 /// A multi-tenant SSH-TUI server adding a facet to its entity's [`RunningSet`]
@@ -163,14 +160,18 @@ impl Plugin for SshTuiPlugin {
 		// optional here: without it a closed session leaves its page behind. The
 		// transport plugin is likewise not optional: it enforces the pty timeout
 		// this server sets on every connection.
-		app.install_types::<(PageHostPlugin, SshServerPlugin)>()
+		app.install_types::<(
+			PageHostPlugin,
+			SshServerPlugin,
+			TerminalInterruptPlugin,
+		)>()
 			.register_type::<SshTuiServer>()
 			.add_observer(on_ssh_recv)
 			.add_observer(caller_signed_in)
 			// drain each surface's painted frame to its client after the render
 			// pipeline (PostParseTree, which RealtimeParsePlugin runs after Update).
 			.add_systems(PostUpdate, ssh_write)
-			.add_systems(Update, close_session_on_ctrl_c)
+			.add_observer(close_session_on_interrupt)
 			// on a graceful shutdown restore every client terminal before the
 			// process exits, the multi-tenant counterpart of `restore_terminals`.
 			.add_systems(
@@ -465,44 +466,26 @@ fn ssh_write(
 	}
 }
 
-/// System: ctrl+c closes only the originating session, never the process. It
-/// restores the client terminal (the leave sequences) *before* sending
-/// [`SshEvent::Close`], so the client is not left in raw mouse-tracking mode; the
-/// client then goes away and the accept loop despawns its surface.
-fn close_session_on_ctrl_c(
-	mut keys: MessageReader<KeyboardInput>,
+/// Observer: ctrl+c closes only the session it was pressed in, never the
+/// process. It restores the client terminal (the leave sequences) *before*
+/// sending [`SshEvent::Close`], which the russh send loop forwards in that order,
+/// so the client is not left in raw mouse-tracking mode; the client then goes
+/// away and the accept loop despawns its surface.
+fn close_session_on_interrupt(
+	ev: On<TerminalInterrupt>,
 	connections: Query<(), With<SshPeerInfo>>,
 	mut surfaces: Query<&mut Terminal>,
 	mut channels: Query<&mut ChannelTerminal>,
 	mut commands: Commands,
 ) -> Result {
-	// group this frame's pressed keys by window: (ctrl seen, c seen).
-	let mut per_window = HashMap::<Entity, (bool, bool)>::default();
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
-		let entry = per_window.entry(key.window).or_default();
-		match key.key_code {
-			KeyCode::ControlLeft | KeyCode::ControlRight => entry.0 = true,
-			KeyCode::KeyC => entry.1 = true,
-			_ => {}
-		}
+	if !connections.contains(ev.surface) {
+		return OK;
 	}
-	for (window, (ctrl, c)) in per_window {
-		if ctrl && c && connections.contains(window) {
-			// restore the client terminal, then close: the russh send loop forwards
-			// the leave sequences (a `Data` event) before it processes the `Close`,
-			// so the client receives them before the channel shuts.
-			restore_session(
-				window,
-				&mut surfaces,
-				&mut channels,
-				&mut commands,
-			)?;
-			commands
-				.entity(window)
-				.try_trigger_target(SshSend(SshEvent::Close(None)));
-		}
-	}
-	Ok(())
+	restore_session(ev.surface, &mut surfaces, &mut channels, &mut commands)?;
+	commands
+		.entity(ev.surface)
+		.try_trigger_target(SshSend(SshEvent::Close(None)));
+	OK
 }
 
 /// System: on a graceful [`AppExit`] (server shutdown), restore and close every
@@ -563,6 +546,9 @@ fn restore_session(
 #[cfg(test)]
 pub(super) mod test {
 	use super::*;
+	use bevy::input::ButtonState;
+	use bevy::input::keyboard::KeyCode;
+	use bevy::input::keyboard::KeyboardInput;
 	use bevy::math::UVec2;
 
 	/// The live-navigation stack plus the SSH-TUI per-connection plugin, minus the

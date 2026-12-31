@@ -13,8 +13,8 @@ use bevy::math::Vec2;
 /// Resolves a point on a surface, in its units, to the entity under it.
 #[derive(SystemParam)]
 pub struct SurfaceHit<'w, 's> {
-	charcell: CharcellQuery<'w, 's>,
-	tree: CharcellTree<'w, 's>,
+	nodes: LayoutNodeQuery<'w, 's>,
+	tree: LayoutTree<'w, 's>,
 	surfaces: SurfaceContexts<'w, 's>,
 	inline: Query<'w, 's, &'static InlineRects>,
 	drawings: Query<'w, 's, &'static CellDrawing>,
@@ -60,10 +60,10 @@ impl SurfaceHit<'_, '_> {
 		point: IVec2,
 	) -> Option<SubjectPoint> {
 		let (surface, contexts) = self.contexts(root)?;
-		let node = self.charcell.unresolved_node(view).ok()?;
+		let node = self.nodes.unresolved_node(view).ok()?;
 		let content = node.view_content()?;
 		let cx = contexts.get(&view).copied()?;
-		let place = ContentPlace::new(&node, &self.charcell, surface, cx);
+		let place = ContentPlace::new(&node, &self.nodes, surface, cx);
 		let unit = ContentUnit::new(content, &node, surface);
 		let extent = unit.to_surface(content.size());
 		let shown = contains(content_rect_at(place.origin, extent), point)
@@ -90,7 +90,7 @@ impl SurfaceHit<'_, '_> {
 		point: IVec2,
 	) -> Option<Entity> {
 		let drawing = self.drawings.get(owner).ok()?;
-		let node = self.charcell.unresolved_node(owner).ok()?;
+		let node = self.nodes.unresolved_node(owner).ok()?;
 		let content = BoxModel::from_node(&node, self.surfaces.get(root)?)
 			.content_rect(node.layout_rect());
 		drawing.entity_at(point - content.min)
@@ -108,11 +108,11 @@ impl SurfaceHit<'_, '_> {
 		y: i32,
 	) -> Option<(IRect, u32)> {
 		let surface = self.surfaces.get(root)?;
-		let node = self.charcell.unresolved_node(entity).ok()?;
+		let node = self.nodes.unresolved_node(entity).ok()?;
 		let contexts = resolve_contexts(
 			root,
 			&self.tree.pre_order(root),
-			&self.charcell,
+			&self.nodes,
 			&self.tree,
 			surface,
 		);
@@ -185,13 +185,8 @@ impl SurfaceHit<'_, '_> {
 	) -> Option<(SurfaceContext, HashMap<Entity, PaintContext>)> {
 		let surface = self.surfaces.get(root)?;
 		let ordered = self.tree.pre_order(root);
-		let contexts = resolve_contexts(
-			root,
-			&ordered,
-			&self.charcell,
-			&self.tree,
-			surface,
-		);
+		let contexts =
+			resolve_contexts(root, &ordered, &self.nodes, &self.tree, surface);
 		Some((surface, contexts))
 	}
 
@@ -202,10 +197,10 @@ impl SurfaceHit<'_, '_> {
 		point: IVec2,
 		contexts: &HashMap<Entity, PaintContext>,
 	) -> Option<Entity> {
-		paint_order(root, &self.charcell, &self.tree)
+		paint_order(root, &self.nodes, &self.tree)
 			.into_iter()
 			.rev()
-			.find(|&entity| hit(entity, point, contexts, &self.charcell))
+			.find(|&entity| hit(entity, point, contexts, &self.nodes))
 	}
 }
 
@@ -222,7 +217,7 @@ fn hit(
 	entity: Entity,
 	point: IVec2,
 	contexts: &HashMap<Entity, PaintContext>,
-	query: &CharcellQuery,
+	query: &LayoutNodeQuery,
 ) -> bool {
 	let Ok(node) = query.unresolved_node(entity) else {
 		return false;

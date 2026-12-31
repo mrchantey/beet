@@ -255,12 +255,18 @@ impl BridgePoll {
 		// so further access is impossible.
 		let strong_world =
 			self.world.0.upgrade().ok_or(BridgeError::WorldDropped)?;
-		match strong_world.try_with(|world| work(world)) {
-			Some(true) => {}
+		let is_spent = strong_world.is_spent();
+		let ran = match is_spent {
+			true => None,
+			false => strong_world.try_with(|world| work(world)),
+		};
+		match ran {
+			Some(true) => strong_world.count_answer(),
 			// the typed state is held by a sibling request: re-poll rather than
 			// wait on a driver wake that never comes for an unqueued future
 			Some(false) => cx.waker().wake_by_ref(),
-			// no world in reach: queue for the sync point, or re-poll while the
+			// no world in reach, or none for a task that has had its share of
+			// this sync point: queue for the next tick, or re-poll while the
 			// world is published and its lock merely contended. The signal is
 			// held so dropping it at the end of the next poll acknowledges the
 			// driver's wake.
@@ -269,6 +275,7 @@ impl BridgePoll {
 					self.system_set,
 					self.driver_work.clone(),
 					self.system_state.clone(),
+					is_spent,
 					cx,
 				);
 			}

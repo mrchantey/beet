@@ -111,6 +111,7 @@ stays, an inert tag in a lean build.
 	<Route path="run-wasm" {RunWasm}/>
 	<Route path="build-wasm" {BuildWasm}/>
 	<Route path="build-runtimes" {BuildRuntimes}/>
+	<Route path="runtimes" {Runtimes}/>
 	<Route path="build-extension" {BuildExtension}/>
 	<Route path="check" {Check}/>
 	<Route path="render" {RenderPackage}/>

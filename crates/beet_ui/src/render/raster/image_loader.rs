@@ -1,5 +1,5 @@
 //! An `<img>` loaded into the form its surface draws: a terminal's
-//! [`KittyImage`] or a panel's [`PixelFrame`].
+//! [`KittyImage`] or a pixel surface's [`PixelFrame`].
 //!
 //! Its `src` is fetched over HTTP, an absolute `http(s)://` directly and a
 //! site-rooted `/assets/…` looped back to our own canonical server (which maps
@@ -366,11 +366,11 @@ mod test {
 	use crate::style::properties::*;
 	use crate::style::*;
 
-	/// A panel of pixels draws an `<img>` a pixel each, narrowed to its
+	/// A pixel surface draws an `<img>` a pixel each, narrowed to its
 	/// column and by its width, an svg as the raster formats, and one it
 	/// cannot read as its alt text and why.
 	#[beet_core::test]
-	async fn a_panel_draws_images() {
+	async fn a_pixel_surface_draws_images() {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -382,7 +382,7 @@ mod test {
 			Url::from_media_bytes(&MediaBytes::new(media_type, bytes))
 				.to_string()
 		};
-		// a gradient wider than the panel
+		// a gradient wider than the surface
 		let size = UVec2::new(300, 60);
 		let pixels = (0..size.x * size.y)
 			.flat_map(|index| {
@@ -475,7 +475,7 @@ mod test {
 		app.update();
 		let port = app.world().get::<ChildOf>(images[0]).unwrap().parent();
 		app.world_mut()
-			.with_state::<(CharcellQuery, SurfaceContexts), _>(
+			.with_state::<(LayoutNodeQuery, SurfaceContexts), _>(
 				|(query, surfaces)| {
 					let node = query.unresolved_node(port).unwrap();
 					let surface = surfaces.get(root).unwrap();

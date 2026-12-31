@@ -8,7 +8,7 @@ use bevy::math::UVec2;
 /// A leaf's own text: its generated marker (eg the `<hr>` rule or a `<select>`'s
 /// label), which stands in for a value that is submission state rather than
 /// display text, else its value, `None` for a node with neither.
-pub(crate) fn own_text(node: &CharcellNodeData) -> Option<String> {
+pub(crate) fn own_text(node: &LayoutNode) -> Option<String> {
 	node.marker()
 		.map(str::to_string)
 		.or_else(|| node.value().map(|value| value.to_string()))
@@ -19,7 +19,7 @@ pub(crate) fn own_text(node: &CharcellNodeData) -> Option<String> {
 /// terminal's stop at the bottom of the box, and the block font's multi-row
 /// glyphs are its owner's to paint and take no lines here.
 pub(crate) fn place_own_text(
-	node: &CharcellNodeData,
+	node: &LayoutNode,
 	content_rect: IRect,
 	surface: SurfaceContext,
 ) -> Option<(TextSetting, Vec<(IRect, String)>)> {

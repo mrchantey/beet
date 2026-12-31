@@ -26,7 +26,7 @@ pub fn get() -> impl Bundle {
 }
 ```
 
-A ```` ```mermaid ```` fence (or `<Mermaid src=".."/>`, `<Mermaid>graph LR; A --> B</Mermaid>`) is a diagram on every sink, token-painted: inline svg on the web, box art or a kitty raster on the terminal, the mode the `diagram-render` cascade property (a fence info word, `bx:style`, a `<Rule>`). Cheatsheet: `crates/beet_ui/src/formats/mermaid/mod.rs`; showcase `site/routes/docs/design/diagrams.md`.
+A ```` ```mermaid ```` fence (or `<Mermaid src=".."/>`, `<Mermaid>graph LR; A --> B</Mermaid>`) is a diagram on every sink, token-painted: inline svg on the web, box art or a kitty raster on the terminal, the mode the `diagram-render` cascade property (a fence info word, `bx:token:diagram-render`, a `<Rule>`). Cheatsheet: `crates/beet_ui/src/formats/mermaid/mod.rs`; showcase `site/routes/docs/design/diagrams.md`.
 
 ## Classes and tokens
 

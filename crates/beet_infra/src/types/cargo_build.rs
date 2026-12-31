@@ -228,7 +228,12 @@ impl CargoBuild {
 			glibc_target.as_deref().or(self.target.target_triple()),
 		);
 		args.push("--config".into());
-		args.push(Self::remap_config(&triple, &Self::cargo_home()?, &sysroot));
+		args.push(Self::remap_config(
+			&triple,
+			&self.beside_workspace()?,
+			&Self::cargo_home()?,
+			&sysroot,
+		));
 		let process = self
 			.in_workspace(ChildProcess::new(self.target.program()))
 			.with_args(args)
@@ -290,18 +295,35 @@ impl CargoBuild {
 		.collect()
 	}
 
-	/// The cargo config naming this machine's cargo home and toolchain by one
-	/// name everywhere, so a build is the same bytes whoever's home folder it
+	/// The cargo config naming the folder the checkout is in, which holds the
+	/// crates it takes by path, this machine's cargo home and its toolchain by
+	/// one name everywhere, so a build is the same bytes whoever's home folder it
 	/// ran under and ships no path of it. Cargo joins it to the `rustflags`
 	/// the workspace declares for `triple`, where a `RUSTFLAGS` env would
-	/// replace them.
-	fn remap_config(triple: &str, cargo_home: &str, sysroot: &str) -> SmolStr {
+	/// replace them. The last to match a path names it, so the cargo home of a
+	/// checkout beside it keeps its own.
+	fn remap_config(
+		triple: &str,
+		beside: &str,
+		cargo_home: &str,
+		sysroot: &str,
+	) -> SmolStr {
 		format!(
 			"target.{triple}.rustflags=[\
+			 '--remap-path-prefix={beside}=/src',\
 			 '--remap-path-prefix={cargo_home}=/cargo',\
 			 '--remap-path-prefix={sysroot}=/toolchain']"
 		)
 		.into()
+	}
+
+	/// The folder holding the checkout the build runs in.
+	fn beside_workspace(&self) -> Result<String> {
+		let workspace = match &self.workspace_dir {
+			Some(dir) => dir.clone(),
+			None => AbsPath::new(fs_ext::workspace_root())?,
+		};
+		workspace.parent().unwrap_or(workspace).to_string().xok()
 	}
 
 	/// Where cargo keeps the sources of the crates it fetched.
@@ -359,18 +381,20 @@ mod test {
 			.xpect_true();
 	}
 
-	/// No path of the building machine is left to its cargo home or its
-	/// toolchain.
+	/// No path of the building machine is left to the crates beside the
+	/// checkout, its cargo home or its toolchain.
 	#[beet_core::test]
 	fn remaps_the_machines_paths() {
 		CargoBuild::remap_config(
 			"wasm32-unknown-unknown",
+			"/home/ada",
 			"/home/ada/.cargo",
 			"/home/ada/.rustup/toolchains/nightly",
 		)
 		.as_str()
 		.xpect_eq(
 			"target.wasm32-unknown-unknown.rustflags=[\
+			 '--remap-path-prefix=/home/ada=/src',\
 			 '--remap-path-prefix=/home/ada/.cargo=/cargo',\
 			 '--remap-path-prefix=/home/ada/.rustup/toolchains/nightly=/toolchain']",
 		);
@@ -498,9 +522,15 @@ mod test {
 			.with_target(BuildTarget::Zigbuild(Platform::LinuxX64))
 			.with_binary("beet")
 			.with_workspace_dir(AbsPath::new("/tmp/beet").unwrap());
-		build.exe_path().xpect_eq(std::path::PathBuf::from(
-			"/tmp/beet/target/x86_64-unknown-linux-gnu/debug/beet",
-		));
+		// `exe_path` takes the target dir from the environment, which may name
+		// one of its own
+		build
+			.target_dir_of("target")
+			.xpect_eq(PathBuf::from("/tmp/beet/target"));
+		build
+			.exe_path()
+			.ends_with("x86_64-unknown-linux-gnu/debug/beet")
+			.xpect_true();
 	}
 
 	#[beet_core::test]

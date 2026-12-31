@@ -92,25 +92,11 @@ impl KeyShortcuts {
 					if rank.origin == RuleOrigin::UserAgent {
 						return None;
 					}
-					let value = match value.clone() {
-						TokenValue::Value(value) => value.value().clone(),
-						TokenValue::Token(alias) => rules
-							.resolve_untyped(entity, &alias, &mut memo)
-							.or_else(|| {
-								match defaults
-									.declarations()
-									.get(alias.key())?
-								{
-									TokenValue::Value(value) => {
-										value.value().clone().xsome()
-									}
-									TokenValue::Token(_) => None,
-								}
-							})?,
-					};
-					let shortcuts = value
-						.into_serde::<Binding>()
-						.ok()?
+					let value = value.clone();
+					let binding =
+						Binding::declared(&rules, entity, &value, &mut memo)
+							.or_else(|| Self::default_of(&defaults, &value))?;
+					let shortcuts = binding
 						.iter()
 						.filter_map(Self::spell)
 						.collect::<Vec<_>>();
@@ -119,6 +105,17 @@ impl KeyShortcuts {
 				})
 				.collect()
 		})
+	}
+
+	/// What a keyboard's own `defaults` bind the alias `value` names to.
+	fn default_of(defaults: &Rule, value: &TokenValue) -> Option<Binding> {
+		let TokenValue::Token(alias) = value else {
+			return None;
+		};
+		match defaults.declarations().get(alias.key())? {
+			TokenValue::Value(value) => value.value().clone().into_serde().ok(),
+			TokenValue::Token(_) => None,
+		}
 	}
 
 	/// `binding` as aria spells it, ie `Shift+Enter`, `None` where any of its

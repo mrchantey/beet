@@ -103,7 +103,7 @@ std = [
 ]
 # vendored bevy_async bridge + beet's high-level AsyncWorld/AsyncEntity layer.
 # std-independent: only the default task spawner differs by target.
-bevy_async = ["dep:beet_async"]
+bevy_async = ["dep:beet_async", "dep:atomic-waker"]
 # no_std build for bare-metal targets (e.g. esp32): the libm math and the
 # critical-section shim bevy needs without std. Capabilities like
 # `bevy_color` are opt-in.
@@ -323,6 +323,7 @@ ipld-core = { version = "0.4", default-features = false, features = ["serde"], o
 #💡 async
 futures-lite = { workspace = true }
 async-channel = { workspace = true, optional = true }
+atomic-waker = { workspace = true, optional = true }
 async-lock = { workspace = true, optional = true }
 
 #💡 vault

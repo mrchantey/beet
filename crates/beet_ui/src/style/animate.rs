@@ -9,7 +9,7 @@
 //! one over a bevy [`Timer`], shaped by the resolved [`EaseFunction`].
 //!
 //! Renderers read [`VisualTransition::current`] when present (see
-//! `CharcellNodeData::visual_style`), so the whole pipeline downstream of the
+//! `LayoutNode::visual_style`), so the whole pipeline downstream of the
 //! cascade is animation-agnostic.
 use crate::style::*;
 use beet_core::prelude::*;
