@@ -17,7 +17,7 @@ They are also a climb through the three layers of malleability, [scenes](/docs/s
 
 One more lesson stands apart from the guestbook. [A designer for your package](/docs/tutorials/sticker-designer) builds a sticker designer from a document with two fields, a small drawing script and one page, listing, editing and saving designs with no code of its own.
 
-The first lesson needs only the `beet` binary. The third needs a Rust toolchain and a crate of your own.
+The first lesson needs only the `beet` binary, which [its first step](/docs/tutorials/guestbook-scenes) installs. The third needs a Rust toolchain and a crate of your own.
 
 Two pages sit outside this section. [Secrets](/docs/secrets) is a lesson of the same shape as the three above, from an empty directory to a checked secrets document, and it is the one to read before anything that deploys. [Self-hosted mail](/docs/mail) is an infrastructure runbook rather than a lesson: it stands up a real mail server on real cloud resources with a real domain, costs about US$43 a month to keep running, and takes a week rather than an afternoon because most of that week is spent waiting on a support case.
 

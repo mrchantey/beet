@@ -147,7 +147,14 @@ impl Router {
 			rejects_unknown_params,
 			incomplete,
 			unreachable,
-		} = find_route(&world, caller.id(), path.clone(), nested).await;
+		} = find_route(
+			&world,
+			caller.id(),
+			path.clone(),
+			nested,
+			request.params().contains("help"),
+		)
+		.await;
 		// the tail after a `--` filled the route's greedy capture, so
 		// it is path from here on
 		if let Some(answered) = answered {
@@ -371,12 +378,14 @@ struct FoundRoute {
 /// The route matching `path` and the `nested` tail after a `--`
 /// ([`RouteTree::find_nested`]) in the tree above `router`, with its
 /// [`InFlightGuard`] taken in the same world access (`None` for no match or
-/// no tree), so the route is held from the moment it is resolved.
+/// no tree), so the route is held from the moment it is resolved. `asks_help`
+/// is whether the request carries a `--help`.
 async fn find_route(
 	world: &AsyncWorld,
 	router: Entity,
 	path: Vec<SmolStr>,
 	nested: Vec<SmolStr>,
+	asks_help: bool,
 ) -> FoundRoute {
 	world
 		.with_state::<(
@@ -407,7 +416,7 @@ async fn find_route(
 					.then(|| tree.incomplete(&path).cloned())
 					.flatten(),
 				unreachable: (rejects_unknown_params && node.is_none())
-					.then(|| tree.unreachable(&path))
+					.then(|| tree.unreachable(&path, asks_help))
 					.flatten(),
 				node: Ok(node.cloned()),
 				rejects_unknown_params,
@@ -1068,6 +1077,25 @@ mod test {
 			.xpect_contains("/?help")
 			.xnot()
 			.xpect_contains("Available routes");
+	}
+
+	/// A url space serving no help names the miss alone, rather than linking
+	/// to a listing nothing answers.
+	#[beet_core::test]
+	async fn not_found_links_to_no_help_nobody_serves() {
+		router_world()
+			.spawn((Router, children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
+			),]))
+			.exchange(Request::from_cli_str("nonexistent"))
+			.await
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("not found")
+			.xnot()
+			.xpect_contains("help");
 	}
 
 	/// A miss UNDER a scene route points at that route's help rather than the

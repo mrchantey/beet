@@ -17,7 +17,7 @@ Two things before we start. Beet's secrets have no third-party service in them: 
 The `beet` binary, and the `age` command line for the last section:
 
 ```sh
-cargo install beet-cli
+cargo install --locked beet-cli
 ```
 
 Install `age` from your package manager (`pacman -S age`, `brew install age`, `apt install age`).

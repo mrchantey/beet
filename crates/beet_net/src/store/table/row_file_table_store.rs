@@ -1013,6 +1013,80 @@ mod test {
 		}
 	}
 
+	/// An entry gives a folder of its package's documents a folder of files, a
+	/// long document's text beside them.
+	#[cfg(feature = "postcard")]
+	#[beet_core::test]
+	async fn backs_a_folder_of_documents() {
+		for (partition, short, long) in [
+			(
+				DocPartition::Whole,
+				"@org.beet.document/one.json",
+				"@org.beet.document/My~20plan/a.json",
+			),
+			(
+				DocPartition::Child,
+				"@org.beet.document/one.json",
+				"My~20plan/@org.beet.document/a.json",
+			),
+		] {
+			let mut world = (AsyncPlugin, StorePlugin).into_world();
+			let root = world
+				.spawn((
+					PackageStore::root(BlobStore::temp()),
+					DocStore::new(TableDocStore::temp()),
+				))
+				.id();
+			let store = world
+				.spawn((
+					ChildOf(root),
+					InMemoryBlobStore::named("issues"),
+					RowFileTableStore::default(),
+				))
+				.flush();
+			world.spawn((ChildOf(root), DocFolder {
+				path: fwd_path!("issues"),
+				store: Some(store),
+				partition,
+				..default()
+			}));
+			world
+				.run_async_local_then(
+					async move |world: AsyncWorld| -> Result {
+						let docs =
+							DocStoreQuery::resolve(&world.entity(root)).await?;
+						for (path, len) in
+							[("issues/one", 5), ("issues/My plan/a", 90_000)]
+						{
+							let path = FwdPath::new(path)?;
+							let words = doc_test::words("w".repeat(len));
+							docs.create(&path, words).await?;
+						}
+						OK
+					},
+				)
+				.await
+				.unwrap();
+			let files = world
+				.get::<BlobStore>(store)
+				.unwrap()
+				.list()
+				.await
+				.unwrap()
+				.into_iter()
+				.map(|file| file.to_string())
+				.collect::<Vec<_>>();
+			for file in [short, long] {
+				files.iter().any(|found| found == file).xpect_true();
+			}
+			files
+				.iter()
+				.filter(|file| file.starts_with("blobs/"))
+				.count()
+				.xpect_eq(1);
+		}
+	}
+
 	/// Two git branches each changing and adding documents of their own merge
 	/// cleanly, a long one's blob among them, and two changing one document
 	/// conflict in its file alone.

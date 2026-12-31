@@ -76,10 +76,23 @@ impl ActionNode {
 			.or_else(|| self.meta.description())
 	}
 
+	/// What a refusal says of help where nothing serves any, naming what adds
+	/// it rather than a `--help` that would be refused in turn.
+	pub(crate) const NO_HELP: &str =
+		"nothing here lists what it takes, which `<Router {HelpHandler}>` adds";
+
+	/// Whether `--help` on this route is answered, a [`HelpHandler`] sitting
+	/// at or above it.
+	pub fn serves_help(&self) -> bool { self.params.declares_flag("help") }
+
 	/// The line pointing a person refused a param at this route's help, ie
 	/// "`deploy --help` lists the params it takes", scoped to the route's
-	/// static prefix, the part a person can type.
+	/// static prefix, the part a person can type. Where the route
+	/// [serves none](Self::serves_help), what would add it.
 	pub fn help_hint(&self) -> String {
+		if !self.serves_help() {
+			return Self::NO_HELP.to_string();
+		}
 		self.path
 			.iter()
 			.take_while(|segment| segment.is_static())

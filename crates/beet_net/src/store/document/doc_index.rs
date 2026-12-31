@@ -31,6 +31,16 @@ pub trait DocIndexes {
 	fn indexes() -> Vec<TableIndex>;
 }
 
+/// By first author, whom a document is credited to: what someone has written
+/// is found in any folder.
+impl DocIndexes for DocMeta {
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::over("document_by_author", &Self::DEF, [
+			FieldPath::parse("authors.[0]"),
+		])]
+	}
+}
+
 /// [`DocIndexes`] as type data.
 #[derive(Debug, Clone)]
 pub struct ReflectDocIndexes {
@@ -140,14 +150,21 @@ mod test {
 		world
 			.run_async_local_then(async move |world: AsyncWorld| -> Result {
 				let store = DocStoreQuery::resolve(&world.entity(root)).await?;
-				for (path, subject) in [("jobs/a", "sow"), ("jobs/b", "reap")] {
+				for (path, subject, author) in
+					[("jobs/a", "sow", "ann"), ("jobs/b", "reap", "ben")]
+				{
 					store
 						.create(
 							&FwdPath::new(path)?,
-							words("job").with(&Progress {
-								done: 0.5,
-								subject: Some(subject.into()),
-							})?,
+							words("job")
+								.with(&Progress {
+									done: 0.5,
+									subject: Some(subject.into()),
+								})?
+								.with(&DocMeta {
+									authors: vec![author.into(), "cat".into()],
+									..default()
+								})?,
 						)
 						.await?;
 				}
@@ -162,6 +179,19 @@ mod test {
 					.map(|document| document.path().to_string())
 					.collect::<Vec<_>>()
 					.xpect_eq(vec!["jobs/b", "jobs/a"]);
+				// and every document's by its first author
+				let by = |author: &'static str| {
+					store.find::<()>(
+						DocFind::new(fwd_path!("jobs"), "document_by_author")
+							.with_scan(IndexScan::default().eq([author])),
+					)
+				};
+				by("ben").await?.rows[0]
+					.meta()
+					.authors
+					.xref()
+					.xpect_eq(vec!["ben", "cat"]);
+				by("cat").await?.rows.len().xpect_eq(0);
 				OK
 			})
 			.await

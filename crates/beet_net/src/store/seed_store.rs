@@ -6,31 +6,31 @@ impl BlobStore {
 	/// Read the [`SeedDocument`] at `path`, validating it against its own
 	/// schema exactly as [`SeedDocument::read`] does and naming `path` on
 	/// failure.
-	pub async fn get_document(
+	pub async fn get_seed(
 		&self,
 		resolver: SchemaResolver<'_>,
 		path: &FwdPath,
 	) -> Result<SeedDocument> {
 		let bytes =
-			MediaBytes::new(document_media_type(path), self.get(path).await?);
+			MediaBytes::new(seed_media_type(path), self.get(path).await?);
 		SeedDocument::read(resolver, path.as_str(), &bytes).await
 	}
 
-	/// Write `document` to `path`, in the byte-deterministic form a reopen
+	/// Write `seed` to `path`, in the byte-deterministic form a reopen
 	/// re-saves identically.
-	pub async fn insert_document(
+	pub async fn insert_seed(
 		&self,
 		path: &FwdPath,
-		document: &SeedDocument,
+		seed: &SeedDocument,
 	) -> Result {
-		let (_, bytes) = document.to_bytes(document_media_type(path))?.take();
+		let (_, bytes) = seed.to_bytes(seed_media_type(path))?.take();
 		self.insert(path, bytes).await
 	}
 }
 
-/// The format a document at `path` is stored in: the one its extension names,
+/// The format a seed at `path` is stored in: the one its extension names,
 /// json for a path naming none.
-pub(crate) fn document_media_type(path: &FwdPath) -> MediaType {
+pub(crate) fn seed_media_type(path: &FwdPath) -> MediaType {
 	path.media_type().unwrap_or(MediaType::Json)
 }
 
@@ -59,23 +59,20 @@ mod test {
 		let store = BlobStore::temp();
 		let read = async || {
 			store
-				.get_document(
-					SchemaResolver::default(),
-					&fwd_path!("todo.json"),
-				)
+				.get_seed(SchemaResolver::default(), &fwd_path!("todo.json"))
 				.await
 		};
 		let seed =
 			SeedDocument::new(todo_schema(), value!({ "label": "buy milk" }));
 		store
-			.insert_document(&fwd_path!("todo.json"), &seed)
+			.insert_seed(&fwd_path!("todo.json"), &seed)
 			.await
 			.unwrap();
 		read().await.unwrap().xpect_eq(seed);
 
 		let refused = SeedDocument::new(todo_schema(), value!({}));
 		store
-			.insert_document(&fwd_path!("todo.json"), &refused)
+			.insert_seed(&fwd_path!("todo.json"), &refused)
 			.await
 			.unwrap();
 		read()

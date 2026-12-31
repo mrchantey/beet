@@ -250,14 +250,7 @@ impl IndexedDbStore {
 		match ev.type_().as_str() {
 			"success" => req.result().map_jserr(),
 			"blocked" => Err(IndexedDbProtocol::blocked(db_name)),
-			_ => bevybail!(
-				"idb: `{db_name}`'s request failed: {}",
-				req.error()
-					.ok()
-					.flatten()
-					.map(|err| err.message())
-					.unwrap_or_default()
-			),
+			_ => Err(Self::refused(db_name, req.error().ok().flatten())),
 		}
 	}
 
@@ -286,14 +279,23 @@ impl IndexedDbStore {
 		if ev.type_() == "complete" {
 			return OK;
 		}
-		bevybail!(
-			"idb: `{db_name}` kept no write: {}",
-			store
-				.transaction()
-				.error()
-				.map(|err| format!("{}: {}", err.name(), err.message()))
-				.unwrap_or_else(|| "its transaction was aborted".into())
-		)
+		Err(Self::refused(db_name, store.transaction().error()))
+	}
+
+	/// What `db_name` answered in place of what was asked of it, a
+	/// [`BlobStoreFull`] where the browser has no room left.
+	fn refused(db_name: &str, err: Option<web_sys::DomException>) -> BevyError {
+		match err {
+			Some(err) if err.name() == "QuotaExceededError" => BlobStoreFull {
+				store: format!("idb:{db_name}").into(),
+				reason: err.message().into(),
+			}
+			.into(),
+			Some(err) => {
+				bevyhow!("idb: `{db_name}`: {}: {}", err.name(), err.message())
+			}
+			None => bevyhow!("idb: `{db_name}` was aborted"),
+		}
 	}
 
 	/// The object store of a fresh `mode` transaction on `db_name`, a

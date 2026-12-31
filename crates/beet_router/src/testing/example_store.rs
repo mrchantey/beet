@@ -41,7 +41,7 @@ impl ExampleStore {
 	pub async fn document(store: &BlobStore, path: &str) -> SeedDocument {
 		let registry = SchemaRegistry::default();
 		store
-			.get_document(
+			.get_seed(
 				SchemaResolver::default()
 					.with_schemas(&registry)
 					.deferring_documents(),

@@ -208,8 +208,8 @@ impl DocumentRecord {
 	/// caller to keep before it writes the row: every scene body, whose
 	/// entities stand in an order a record does not keep, then the largest
 	/// component until the rest is within [`INLINE_MAX`](Self::INLINE_MAX).
-	/// None `kept` ever moves, ie one an index reads, even where that leaves
-	/// the row larger.
+	/// Neither its [`DocMeta`], which every listing reads, nor one `kept`, ie
+	/// one an index reads, ever moves, even where that leaves the row larger.
 	pub fn spill(
 		&mut self,
 		kept: impl Fn(&DefId) -> bool,
@@ -225,7 +225,9 @@ impl DocumentRecord {
 		sizes.sort();
 		let mut size = sizes.iter().map(|(size, _)| size).sum::<usize>();
 		let scene = SceneBody::DEF;
-		let is_kept = |def: &DefId| def == &Spilled::DEF || kept(def);
+		let is_kept = |def: &DefId| {
+			[Spilled::DEF, DocMeta::DEF].contains(def) || kept(def)
+		};
 		let scenes = sizes.iter().position(|(_, def)| def == &scene);
 		let mut next = scenes.map(|index| sizes.remove(index));
 		loop {
@@ -329,6 +331,7 @@ impl BlobRef {
 pub struct LoadedDocument<T = ()> {
 	path: FwdPath,
 	cid: Cid,
+	meta: DocMeta,
 	value: T,
 	record: DocumentRecord,
 }
@@ -342,17 +345,19 @@ impl<T: DocComponents> LoadedDocument<T> {
 	/// The document at `path`, `cid` the version its store answered.
 	///
 	/// ## Errors
-	/// Errors naming the path where the record does not hold a `T`.
+	/// Errors naming the path where the record does not hold a `T`, or a
+	/// [`DocMeta`] that reads as one.
 	pub fn new(
 		path: FwdPath,
 		cid: Cid,
 		record: DocumentRecord,
 	) -> Result<Self> {
-		let value = T::read(&record)
+		let (meta, value) = <(Option<DocMeta>, T)>::read(&record)
 			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		Self {
 			path,
 			cid,
+			meta: meta.unwrap_or_default(),
 			value,
 			record,
 		}
@@ -366,6 +371,10 @@ impl<T> LoadedDocument<T> {
 
 	/// The version read, what a conditional write swaps on.
 	pub fn cid(&self) -> &Cid { &self.cid }
+
+	/// What it declares of itself, its title and authors among it, the
+	/// default where it declares nothing.
+	pub fn meta(&self) -> &DocMeta { &self.meta }
 
 	/// The components asked for as it was loaded.
 	pub fn value(&self) -> &T { &self.value }

@@ -111,6 +111,9 @@ pub struct NotFoundNotice {
 	/// The nearest ancestor scene-route path whose help covers this miss, if
 	/// any. `None` sends the caller to the root help.
 	pub ancestor_path: Option<String>,
+	/// Whether the url space serves that help, the page linking to none
+	/// where no [`HelpHandler`] would answer it.
+	pub serves_help: bool,
 }
 
 impl NotFoundNotice {
@@ -480,7 +483,7 @@ fn launch_list(params: Vec<RouteParam>) -> impl Bundle {
 }
 
 /// The not-found view: the path that missed, and one link to the route listing
-/// that covers it. Nothing else.
+/// that covers it where the url space serves one. Nothing else.
 ///
 /// Deliberately small, and deliberately not the listing. This used to render the
 /// whole [`RouteList`], which made an unmatched path the dearest route on a site:
@@ -499,6 +502,15 @@ pub fn NotFoundPage(notice: NotFoundNotice) -> impl Bundle {
 		Some(ancestor) => (format!("/{ancestor}?help"), format!("/{ancestor}")),
 		None => ("/?help".to_string(), "this site".to_string()),
 	};
+	let help = notice.serves_help.then(|| {
+		rsx! {
+			<p>
+				"See the routes "
+				<a href=help_href>{format!("{help_label} serves")}</a>
+				"."
+			</p>
+		}
+	});
 	rsx! {
 		<>
 			<h2 {Classes::new([classes::TEXT_HEADLINE_SMALL])}>"Not found"</h2>
@@ -507,11 +519,7 @@ pub fn NotFoundPage(notice: NotFoundNotice) -> impl Bundle {
 				<a href=not_found_href.clone()>{not_found_href}</a>
 				" not found."
 			</p>
-			<p>
-				"See the routes "
-				<a href=help_href>{format!("{help_label} serves")}</a>
-				"."
-			</p>
+			{help}
 		</>
 	}
 }
@@ -711,6 +719,7 @@ fn nearest_ancestor_notice(
 	NotFoundNotice {
 		not_found_path: segments.join("/"),
 		ancestor_path,
+		serves_help: tree.serves_help(),
 	}
 }
 
