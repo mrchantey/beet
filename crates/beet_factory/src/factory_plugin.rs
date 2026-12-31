@@ -57,6 +57,7 @@ impl Plugin for FactoryPlugin {
 			ReviewForm,
 		)>()
 		.register_type::<Goal>()
+		.register_type::<AgentSession>()
 		.register_type::<RunnerSessions>()
 		.register_type::<RunnerSession>()
 		.register_type::<SessionState>()

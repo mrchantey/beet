@@ -3,6 +3,7 @@
 
 beet_core::test_main!();
 
+mod agent_session;
 mod decision;
 mod factory_plugin;
 mod goal;
@@ -20,6 +21,7 @@ mod session_test;
 
 /// The beet_factory prelude.
 pub mod prelude {
+	pub use crate::agent_session::*;
 	pub use crate::decision::*;
 	pub use crate::factory_plugin::*;
 	pub use crate::goal::*;
