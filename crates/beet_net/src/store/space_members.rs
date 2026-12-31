@@ -405,4 +405,36 @@ mod test {
 			.write
 			.xpect_true();
 	}
+
+	/// A group's cached reading answers a member's read and its roles' write
+	/// alike, both until [`SpaceMembers::BOUND`] exactly and neither after,
+	/// where nothing tells the runtime its roles were taken.
+	#[beet_core::test]
+	async fn a_group_holds_read_and_write_until_the_bound() {
+		async fn read_write(members: &SpaceMembers) -> (bool, bool) {
+			let access = members.access(&ada()).await.unwrap();
+			let access = access.known().unwrap();
+			(access.read, access.write)
+		}
+		static NOW: AtomicI64 = AtomicI64::new(0);
+		let group_space =
+			space(SpacePolicy::of_group(&GroupPolicy::package())).await;
+		hold(&group_space, vec![RoleId::MEMBER]).await;
+		let members = SpaceMembers {
+			clock: || Timestamp::from_millis(NOW.load(Ordering::SeqCst)),
+			..SpaceMembers::new(group_space.clone(), tables())
+		};
+		let bound = SpaceMembers::BOUND.as_millis() as i64;
+		// in now, the reading cached; a bare member reads, not its own write
+		let granted = read_write(&members).await;
+		granted.xpect_eq((true, false));
+		// every role taken, with nothing to tell the runtime
+		hold(&group_space, vec![]).await;
+		// one before the bound: still answered, unchanged, from the reading
+		NOW.store(bound - 1, Ordering::SeqCst);
+		read_write(&members).await.xpect_eq(granted);
+		// at the bound: the reading is stale, re-read, both refused
+		NOW.store(bound, Ordering::SeqCst);
+		read_write(&members).await.xpect_eq((false, false));
+	}
 }

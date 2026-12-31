@@ -1420,6 +1420,80 @@ mod test {
 			.xpect_eq(value!(1));
 	}
 
+	/// A member's change to a group collection granted to `members` is answered
+	/// from the cached reading until [`SpaceMembers::BOUND`], the stored record
+	/// stamping its author, so a change still lands after the membership record
+	/// is deleted until the reading is read again. The records surface serves no
+	/// membership verb, so a non-member is refused and nobody admits themselves
+	/// through it.
+	#[beet_core::test]
+	async fn a_group_change_holds_until_the_bound() {
+		let author = member();
+		let (mut world, router) = group(&[(&author, RoleId::MEMBER)]).await;
+
+		// `create` is granted to `members`; posting while in caches the member
+		// reading the server checks
+		let posting = |rkey: &Rkey, text: &str| {
+			call(&RecordsClient::CHANGE_RECORD, MESSAGE, Some(rkey.as_str()))
+				.with_body(
+					MediaType::Json
+						.serialize(&RecordChange::new(create("text", text)))
+						.unwrap(),
+				)
+				.with_content_type(MediaType::Json)
+		};
+		let first = Rkey::parse(KEY).unwrap();
+		record(
+			send(&mut world, router, by(&author, posting(&first, "while in")))
+				.await,
+		)
+		.await
+		.unwrap()
+		.author
+		.clone()
+		.xpect_eq(author.did().cloned());
+
+		// the membership record is deleted, exactly as `beet members/remove`
+		// does ([`GroupRoster::remove`] deletes the record)
+		let account = world.with_state::<LinkedPackageQuery, _>(|linked| {
+			linked.get(router).unwrap().loader().pds().clone()
+		});
+		let roster = account.group_members(account.did()).unwrap();
+		roster
+			.delete_record(
+				&MembershipRecord::COLLECTION,
+				&MembershipRecord::rkey_of(author.did().unwrap()).unwrap(),
+			)
+			.await
+			.unwrap();
+
+		// within the cached window the change still lands, the stored record
+		// stamped with its author and the deletion nowhere in it
+		let second = Rkey::from(Tid::now());
+		let after =
+			send(&mut world, router, by(&author, posting(&second, "after")))
+				.await;
+		after.status().xpect_eq(StatusCode::OK);
+		record(after)
+			.await
+			.unwrap()
+			.author
+			.xpect_eq(author.did().cloned());
+
+		// no membership verb is served here, and a non-member is refused, so
+		// nobody admits themselves through the records surface
+		let third = Rkey::from(Tid::now());
+		refusal(
+			send(&mut world, router, by(&stranger(), posting(&third, "x")))
+				.await,
+		)
+		.await
+		.kind
+		.xpect_eq(GrantRefusalKind::NotHeld {
+			holders: vec![Grantee::Members],
+		});
+	}
+
 	/// A collection of the user's is never served, nor an undeclared one,
 	/// nor a method of another's name or verb.
 	#[beet_core::test]
