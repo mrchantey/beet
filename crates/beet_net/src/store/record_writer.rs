@@ -860,12 +860,12 @@ impl VerbReceipt {
 	}
 }
 
-/// Kept apart from the package's collections, its
-/// [`collection`](TableStoreRow::collection) `None`: the writer's own
+/// Kept apart from the package's collections, its table named as none is and
+/// its [`collection`](TableStoreRow::collection) `None`: the writer's own
 /// idempotency log beneath the records it writes, read by nothing else and
 /// holding nothing a grant could be asked of.
 impl TableStoreRow for VerbReceipt {
-	fn table_name() -> SmolStr { "org.beet.net.verbReceipt".into() }
+	fn table_name() -> SmolStr { "verb_receipt".into() }
 	fn key(&self) -> TableKey { Self::key_of(self.day, self.token) }
 	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
 		let (day, token) = key.split_once(':').ok_or_else(|| {

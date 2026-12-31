@@ -181,6 +181,19 @@ mod serve_pds;
 	not(target_arch = "wasm32")
 ))]
 mod runtime_records_test;
+// the package's own records changed by one of its users and shown to another
+#[cfg(all(
+	test,
+	feature = "testing",
+	feature = "http",
+	feature = "pds_host",
+	feature = "sqlite",
+	feature = "compile",
+	feature = "background",
+	feature = "client_io",
+	not(target_arch = "wasm32")
+))]
+mod others_changes_test;
 // and among servers beet did not write
 #[cfg(all(
 	test,

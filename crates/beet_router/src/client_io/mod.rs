@@ -12,7 +12,9 @@
 //! client's.
 //!
 //! - A server's channel is [`ClientIo`], each connected client a child
-//!   socket, joined over the main port at [`ClientIoRoute`] (native).
+//!   socket, joined over the main port at [`ClientIoRoute`]. A Worker holds no
+//!   socket between requests, so there the partition of the package's tables
+//!   does, its Durable Object, and says only what became of it.
 //! - A runtime joins a server's channel through a [`ClientIoConnection`]
 //!   ([`ClientIo::connect`]), on every target.
 //!
@@ -31,16 +33,48 @@
 //!     event --> reload[its package reloads what changed]
 //!     runtime -->|a page, ClientIoScript| page[the page reloads]
 //! ```
+//!
+//! ## What others change
+//!
+//! A page shows what somebody else changed in a collection its package keeps
+//! as they change it. Whatever holds the partition of the package's tables
+//! ([`PackageTableStore`](beet_net::prelude::PackageTableStore)) names each
+//! collection that changed, a
+//! [`CollectionChange`](beet_net::prelude::CollectionChange) and nothing of the
+//! change itself, and each runtime showing that collection reads it again by
+//! its own grants
+//! ([`FollowedCollection`](beet_scene::prelude::FollowedCollection)), so
+//! somebody who may not read it is refused as before, learning only that it
+//! moved. An edit of the user's own not yet stored stays.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     write[somebody changes a record] --> partition[the partition's holder names its collection]
+//!     partition -->|natively, a PartitionHost| channel[ClientIo sends it to every client]
+//!     partition -->|in a Worker, the Durable Object| object[the object sends it to every socket joined]
+//!     channel --> page[each page showing the collection reads it again]
+//!     object --> page
+//! ```
+//!
+//! It takes no declaration but the two it is made of, a
+//! [`DurableObjectStore`](beet_net::prelude::DurableObjectStore) for the
+//! package's tables and a [`ClientIoRoute`]: a page joins as it first shows
+//! such a collection, and reads each again as it joins, for what changed
+//! before. Tables of another kind have no holder to say what changed, so
+//! nothing is said, and a page with no runtime hears the change as a DOM event
+//! at most ([`ClientIoScript`]).
 mod client_io;
 pub use client_io::*;
 mod client_io_event;
 pub use client_io_event::*;
 mod store_watch;
 pub use store_watch::*;
-#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod client_io_route;
-#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use client_io_route::*;
+#[cfg(feature = "scene")]
+mod collection_changes;
+#[cfg(feature = "scene")]
+pub(crate) use collection_changes::*;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod client_io_script;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]

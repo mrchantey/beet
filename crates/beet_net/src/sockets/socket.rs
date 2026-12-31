@@ -214,7 +214,11 @@ impl Socket {
 		entity
 			// writer task: owns `send` and drains the channel on its creation thread.
 			.run_async_local(async move |_| {
-				while let Some(message) = message_recv.recv().await {
+				// waiting on something to say, and below on the peer, is idle, so
+				// a settle never waits on a connection left open
+				while let Some(message) =
+					AsyncSpawner::idle(message_recv.recv()).await
+				{
 					// a close message ends the connection: close the sink (flushing the
 					// close frame and shutting the write half) and stop the writer, the
 					// clean handshake a teardown broadcasts ahead of its despawn. A bare
@@ -233,7 +237,8 @@ impl Socket {
 			// `_local`: the reader is a `SendWrapper` (under `bevy_multithreaded`)
 			// bound to the thread it was created on, so it must be polled there.
 			.run_async_local(async move |entity| {
-				while let Some(message) = recv.next().await {
+				while let Some(message) = AsyncSpawner::idle(recv.next()).await
+				{
 					match message {
 						Ok(msg) => {
 							entity.trigger_target(MessageRecv(msg)).await.ok();

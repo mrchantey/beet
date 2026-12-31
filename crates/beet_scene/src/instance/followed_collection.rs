@@ -1,0 +1,248 @@
+//! [`FollowedCollection`]: a collection of the package's own shown, read again
+//! as somebody changes it.
+use super::inline_record::LayeredRecord;
+use super::named_record::PackageCollections;
+use super::record_rows::RecordRows;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// On a [`RecordRows`] or a [`Record`] showing a collection its package keeps,
+/// which everybody granted to may change: read again on each
+/// [`CollectionChange`] naming it, by the user's own grants, so it shows what
+/// anybody changed. A record a list shows is read with its list.
+///
+/// What is shown changes only where what is stored did: an edit of the user's
+/// own not stored yet stays, and a row still listed is the same row.
+#[derive(Debug, Clone, PartialEq, Eq, Get, Component)]
+#[component(clone_behavior = Ignore)]
+pub struct FollowedCollection {
+	/// The collection shown.
+	collection: Nsid,
+	/// Whether it is read through the origin that served the package, a
+	/// visitor's, rather than from the package's tables.
+	through_origin: bool,
+}
+
+impl FollowedCollection {
+	/// Follow `collection`, which `entity` is about to read through
+	/// `resolved`, where its package keeps it.
+	pub(super) async fn follow(
+		entity: &AsyncEntity,
+		resolved: &PackageCollections,
+		collection: &Nsid,
+	) -> Result {
+		let is_kept = resolved
+			.collections
+			.get(collection)
+			.is_some_and(CollectionDecl::is_package_kept);
+		if !is_kept {
+			return OK;
+		}
+		let followed = Self {
+			collection: collection.clone(),
+			through_origin: resolved.records.is_through_origin(),
+		};
+		entity
+			.with(move |mut entity| {
+				let is_listed = entity.get::<RecordRow>().is_some_and(|row| {
+					matches!(row.entry, RowEntry::Record(_))
+				});
+				if !is_listed && entity.get::<Self>() != Some(&followed) {
+					entity.insert(followed);
+				}
+			})
+			.await
+	}
+
+	/// Observer: read each list and record of the collection that changed
+	/// again.
+	pub(crate) fn changed(ev: On<CollectionChange>, mut commands: Commands) {
+		let collection = ev.event().collection.clone();
+		commands.queue(move |world: &mut World| {
+			Self::read_again(world, |followed| {
+				followed.collection == collection
+			})
+		});
+	}
+
+	/// Read every list and record followed again, ie for whatever changed
+	/// while nobody could say so.
+	pub fn read_all_again(world: &mut World) {
+		Self::read_again(world, |_| true);
+	}
+
+	fn read_again(world: &mut World, filter: impl Fn(&Self) -> bool) {
+		let (lists, records): (Vec<_>, Vec<_>) = world
+			.query_once::<(Entity, &Self, Has<RecordRows>)>()
+			.into_iter()
+			.filter(|(_, followed, _)| filter(followed))
+			.map(|(entity, _, is_list)| (entity, is_list))
+			.partition(|(_, is_list)| *is_list);
+		for (list, _) in lists {
+			RecordRows::list(world, list);
+		}
+		let records = records
+			.into_iter()
+			.map(|(record, _)| record)
+			.collect::<HashSet<_>>();
+		if !records.is_empty() {
+			LayeredRecord::follow_only(world, &records);
+		}
+	}
+}
+
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
+mod test {
+	use super::super::inline_record::test::*;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	const TODO: Nsid = nsid!("org.beet.beetmania.todo");
+	const PLANT: &str = "3lf2a7kq3xc2a";
+
+	/// A list everybody changes, and one record of it shown by itself.
+	const ENTRY: &str = r#"<main>
+	<Collection name="org.beet.beetmania.todo" owner="package" key="tid"
+		read="anyone" create="anyone" set="anyone" delete="anyone">
+		<StringField name="title"/>
+		<StringField name="who"/>
+	</Collection>
+	<Collection name="org.beet.beetmania.note" key="tid">
+		<StringField name="text"/>
+	</Collection>
+	<InMemoryTableStore {UserTableStore}/>
+	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+	<ul bx:for="$collection:org.beet.beetmania.note"><li>{$record:text}</li></ul>
+	<p {Record{id:"org.beet.beetmania.todo/3lf2a7kq3xc2a"}}>{$record:title}</p>
+</main>"#;
+
+	/// A runtime showing the todos kept in `tables`, as each person's is.
+	async fn open(tables: &InMemoryTableStore) -> World {
+		try_boot(&[("main.bsx", ENTRY)], (PackageTableStore, tables.clone()))
+			.await
+			.unwrap()
+	}
+
+	/// The title and the who of each todo listed, then of the one shown by
+	/// itself.
+	fn shown(world: &mut World) -> (Vec<String>, String) {
+		let text = |record: &Record| {
+			format!(
+				"{}, {}",
+				record.value["title"].as_str().unwrap_or_default(),
+				record.value["who"].as_str().unwrap_or_default()
+			)
+		};
+		let listed = world
+			.query_once::<(&RecordRow, &Record)>()
+			.into_iter()
+			.map(|(_, record)| text(record))
+			.collect();
+		let alone = world
+			.query_filtered_once::<&Record, Without<RecordRow>>()
+			.into_iter()
+			.find(|record| record.id.is_some())
+			.map(text)
+			.unwrap();
+		(listed, alone)
+	}
+
+	/// Where the todo is shown, in its list.
+	fn row(world: &mut World) -> Entity {
+		world.query_once::<(Entity, &RecordRow)>()[0].0
+	}
+
+	fn set(world: &mut World, field: &str, text: &str) {
+		let row = row(world);
+		world
+			.get_mut::<Record>(row)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key(field)], text)
+			.unwrap();
+	}
+
+	/// The todos changed, as whoever holds them says.
+	fn hear(world: &mut World) {
+		let tables =
+			world.query_filtered_once::<Entity, With<PackageTableStore>>()[0];
+		world
+			.entity_mut(tables)
+			.trigger_target(CollectionChange { collection: TODO });
+	}
+
+	/// What one person writes another shows once told the collection changed:
+	/// a row created, changed and removed, the list's row kept as it is and
+	/// the same record shown by itself changed with it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn shows_what_somebody_else_changed() {
+		let tables = InMemoryTableStore::default();
+		let (mut ada, mut ben) = (open(&tables).await, open(&tables).await);
+		let list = ada
+			.query_once::<(Entity, &FollowedCollection, &RecordRows)>()
+			.into_iter()
+			.map(|(list, ..)| list)
+			.collect::<Vec<_>>();
+		// the notes are the user's own, which nobody else changes
+		list.len().xpect_eq(1);
+		ada.entity_mut(list[0]).trigger(|entity| CreateRecord {
+			entity,
+			collection: TODO,
+			value: value!({ "title": "plant" }),
+			key: Some(Rkey::parse(PLANT).unwrap()),
+		});
+		settle(&mut ada).await;
+		shown(&mut ben).xpect_eq((vec![], ", ".into()));
+		hear(&mut ben);
+		settle(&mut ben).await;
+		shown(&mut ben).xpect_eq((vec!["plant, ".into()], "plant, ".into()));
+
+		let kept = row(&mut ben);
+		set(&mut ada, "who", "ada");
+		settle(&mut ada).await;
+		hear(&mut ben);
+		settle(&mut ben).await;
+		shown(&mut ben)
+			.xpect_eq((vec!["plant, ada".into()], "plant, ada".into()));
+		row(&mut ben).xpect_eq(kept);
+
+		let gone = row(&mut ada);
+		ada.entity_mut(gone)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut ada).await;
+		hear(&mut ben);
+		settle(&mut ben).await;
+		shown(&mut ben).0.xpect_empty();
+	}
+
+	/// An edit made as another's change is read stays, and is stored over it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_edit_made_meanwhile_stays() {
+		let tables = InMemoryTableStore::default();
+		let mut ada = open(&tables).await;
+		let list = ada.query_once::<(Entity, &FollowedCollection)>()[0].0;
+		ada.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection: TODO,
+			value: value!({ "title": "plant" }),
+			key: Some(Rkey::parse(PLANT).unwrap()),
+		});
+		settle(&mut ada).await;
+		let mut ben = open(&tables).await;
+		set(&mut ada, "who", "ada");
+		settle(&mut ada).await;
+		hear(&mut ben);
+		set(&mut ben, "title", "plant the beans");
+		settle(&mut ben).await;
+		shown(&mut ben).0[0]
+			.as_str()
+			.xpect_starts_with("plant the beans");
+		hear(&mut ada);
+		settle(&mut ada).await;
+		shown(&mut ada).0[0]
+			.as_str()
+			.xpect_starts_with("plant the beans");
+	}
+}

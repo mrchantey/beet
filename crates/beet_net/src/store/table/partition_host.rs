@@ -32,6 +32,10 @@ use std::sync::Arc;
 /// partitions are kept in a bucket so is that database, and another machine
 /// wakes them as this one would.
 ///
+/// Each collection a write to the declaration's own partition changes is
+/// noted once it lands ([`changes`](Self::changes)), whatever made it, an
+/// action or a wake among them.
+///
 /// [`run_wakes`]: Self::run_wakes
 ///
 /// ```
@@ -64,6 +68,8 @@ pub struct PartitionHost {
 	waking: ExclusiveKeys<SmolStr>,
 	/// What keeps each partition in a bucket, over this host's own.
 	rollup: Option<TableRollup>,
+	/// The collections of the declaration's own partition that changed.
+	changes: PartitionChanges,
 }
 
 /// When a partition is next due a [`Wake`], at the latest: the host's own
@@ -102,7 +108,7 @@ impl TableStoreRow for WakeTime {
 }
 
 /// One partition of a [`PartitionHost`], telling it of each [`Wake`] before
-/// the write asking for it lands.
+/// the write asking for it lands, and of each collection it changed after.
 #[derive(Clone)]
 struct HostedPartition {
 	host: PartitionHost,
@@ -129,7 +135,12 @@ impl TableLayer for HostedPartition {
 			if let Some(due) = Wake::asked(&writes)? {
 				this.host.note_wake(this.id.as_ref(), due).await?;
 			}
-			this.database.provider().apply(writes).await
+			let changed = CollectionChange::of(&writes);
+			this.database.provider().apply(writes).await?;
+			if this.id.is_none() {
+				this.host.changes.note(changed);
+			}
+			OK
 		})
 	}
 	/// The declaration's own goes with every partition, and so with when each
@@ -178,6 +189,7 @@ impl PartitionHost {
 			next: default(),
 			waking: default(),
 			rollup: None,
+			changes: default(),
 		}
 	}
 
@@ -204,6 +216,10 @@ impl PartitionHost {
 	/// Where this host finds the handler running its partition actions,
 	/// shared with every clone.
 	pub fn handler_cell(&self) -> &PartitionHandlerCell { &self.handler }
+
+	/// The collections of the declaration's own partition as each changes,
+	/// shared with every clone.
+	pub fn changes(&self) -> &PartitionChanges { &self.changes }
 
 	/// The database of partition `id`, the declaration's own for `None`.
 	pub fn database(&self, id: Option<&PartitionId>) -> SqliteStore {

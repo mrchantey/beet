@@ -26,7 +26,8 @@ use serde::Serialize;
 ///   requests to one partition answered one at a time as an object answers
 ///   its own: the objects' stand-in, as a local store is a Dynamo table's.
 ///   Its [`PartitionHandlerCell`] lands beside the table store, for the
-///   router crate to fill with a handler running the package's actions;
+///   router crate to fill with a handler running the package's actions, and
+///   each collection a write changes is a [`CollectionChange`] on it;
 /// - natively, with remote service access, the same client over http to
 ///   the [`mount`](Self::mounts) of the launch's stage, the `{ServeTables}`
 ///   its Worker serves it under, each request signed with the package's
@@ -108,6 +109,13 @@ impl DurableObjectStore {
 	/// The object name of the declaration's own partition: never a partition
 	/// id, whose alphabet has no `@`.
 	pub const ROOT: &'static str = "@";
+	/// The path below an object that a runtime joins its changes at, which no
+	/// [`TableWire`] request names.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "cloudflare")),
+		allow(dead_code)
+	)]
+	pub(crate) const CHANGES: &'static str = "_changes";
 	/// What every object supports: a SQLite file's tables, and hosting
 	/// partition actions, now and at a time.
 	pub(crate) const CAPABILITIES: [Capability; 4] = [
@@ -180,7 +188,10 @@ impl DurableObjectStore {
 					 (`PartitionScope::of`, or the extractor) and never \
 					 through a stub, which would wait on it",
 				),
-				(PartitionHandlerCell::default().xsome(), None),
+				HostParts {
+					cell: PartitionHandlerCell::default().xsome(),
+					..default()
+				},
 			)
 				.xsome();
 		}
@@ -196,7 +207,7 @@ impl DurableObjectStore {
 							 reach: spread `R2Binding(\"..\")` on the bucket's \
 							 declaration",
 						),
-						(None, None),
+						HostParts::default(),
 					)
 						.xsome();
 				}
@@ -205,7 +216,7 @@ impl DurableObjectStore {
 						self.binding.clone(),
 						self.rollup_binding.clone(),
 					),
-					(None, None),
+					HostParts::default(),
 				)
 					.xsome()
 			} else {
@@ -213,7 +224,7 @@ impl DurableObjectStore {
 					(ServiceAccess::Local, _) => self.local(rollup).xsome(),
 					(ServiceAccess::Remote, Some(_)) => None,
 					(ServiceAccess::Remote, None) => {
-						(self.refusing(&self.no_mount(stage)), (None, None)).xsome()
+						(self.refusing(&self.no_mount(stage)), HostParts::default()).xsome()
 					}
 				}
 			}
@@ -271,7 +282,7 @@ impl DurableObjectStore {
 					None => match ServiceAccess::local_store_dir(&self.binding) {
 						Ok(dir) => dir.into_abs(),
 						Err(err) => {
-							return (self.refusing(&err.to_string()), (None, None));
+							return (self.refusing(&err.to_string()), HostParts::default());
 						}
 					},
 				};
@@ -282,7 +293,7 @@ impl DurableObjectStore {
 						Err(err) => {
 							return (
 								self.refusing(&err.to_string()),
-								(None, None),
+								HostParts::default(),
 							);
 						}
 					},
@@ -291,10 +302,11 @@ impl DurableObjectStore {
 				(
 					TableWireClient::new(host.transport())
 						.with_capabilities(Self::CAPABILITIES.to_vec()),
-					(
-						host.handler_cell().clone().xsome(),
-						host.clock().xsome(),
-					),
+					HostParts {
+						cell: host.handler_cell().clone().xsome(),
+						clock: host.clock().xsome(),
+						changes: host.changes().clone().xsome(),
+					},
 				)
 			} else {
 				let _ = rollup;
@@ -304,7 +316,7 @@ impl DurableObjectStore {
 						 `cloudflare`) or as SQLite files natively (the `sqlite` \
 						 feature), and this build has neither",
 					),
-					(None, None),
+					HostParts::default(),
 				)
 			}
 		}
@@ -378,12 +390,15 @@ impl DurableObjectStore {
 		entity: &mut EntityWorldMut,
 	) {
 		match self.resolve(access, &stage, object_world, rollup) {
-			Some((client, (cell, clock))) => {
-				if let Some(cell) = cell {
+			Some((client, parts)) => {
+				if let Some(cell) = parts.cell {
 					entity.insert(cell);
 				}
-				if let Some(clock) = clock {
+				if let Some(clock) = parts.clock {
 					entity.insert(clock);
+				}
+				if let Some(changes) = parts.changes {
+					entity.insert(changes);
 				}
 				TableStore::new(client).land(entity)
 			}
@@ -469,9 +484,16 @@ impl DurableObjectWorld {
 }
 
 /// What a store whose partitions are hosted by this process lands beside its
-/// client: where it finds what runs their actions, and the clock running
-/// their wakes.
-type HostParts = (Option<PartitionHandlerCell>, Option<PartitionClock>);
+/// client.
+#[derive(Default)]
+struct HostParts {
+	/// Where it finds what runs their actions.
+	cell: Option<PartitionHandlerCell>,
+	/// The clock running their wakes.
+	clock: Option<PartitionClock>,
+	/// The collections of the declaration's own partition as each changes.
+	changes: Option<PartitionChanges>,
+}
 
 /// The object a request to a [`DurableObjectStore`] reaches, which an object
 /// is never told otherwise: its namespace binding and its partition, `None`

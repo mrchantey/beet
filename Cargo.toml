@@ -623,8 +623,9 @@ workspace = ["router_render", "panes", "beet_router/workspace"]
 router_embedded = ["action", "net", "dep:beet_router"]
 # The Cloudflare Worker target: the portable render router plus the R2 store
 # backend, so a wasm `beet-cli` lib loads its site from an R2 bucket and serves
-# it through the router. wasm32-only (the `worker` crate is wasm-gated in beet_net).
-cloudflare = ["widgets", "site", "router_render", "json", "markdown", "serde_plain", "beet_net/cloudflare", "beet_router?/cloudflare"]
+# it through the router, a page joining its Durable Object over a websocket
+# (`client_io`). wasm32-only (the `worker` crate is wasm-gated in beet_net).
+cloudflare = ["widgets", "site", "router_render", "json", "markdown", "serde_plain", "beet_net/cloudflare", "beet_router?/cloudflare", "beet_router?/client_io"]
 # The browser-wasm base: the minimum any in-browser `beet` binary needs regardless
 # of `--no-default-features`. The portable render router (bsx parse + template +
 # action runtime) plus media/route output and the ui `style` widgets `<RenderConsole>`

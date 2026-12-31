@@ -199,6 +199,20 @@ A collection the package's server must answer over while its users' devices are 
 
 Those records are the user's to move. Anyone may serve the same package, and `<UserRecordsControl/>` shows a user who keeps theirs and takes the address of another to keep them from then on, on every device of theirs. Their devices copy the records to the user's own account within an hour of a change, so where a runtime vanishes the user may move them without it: they are told when the copy was made, the next begins from it, each device sends what it was told since, and what only the lost one had changed is offered to the user should it return. Keeping them elsewhere takes one more sign in, since a page may reach only the servers its user agreed to. An account whose server keeps no private space can do neither: its records stay with the package's own runtime, which the control says. The author bounds what each account may keep there, `{RuntimeTableStore{account_bytes:50000000}}`, and a user who meets the bound is told what waits on their device.
 
+A collection of the package's own is one shared list, `owner="package"`, and a page shows what somebody else changes in it as they change it, once the package's tables are a `<DurableObjectStore/>` and its router declares `<ClientIoRoute/>`:
+
+```html
+<DurableObjectStore binding="TABLES" {PackageTableStore}/>
+<ServeRecords/>
+<ClientIoRoute/>
+<Collection name="org.beet.beetmania.task" owner="package" key="tid"
+	read="signed-in" create="signed-in" set="signed-in" delete="signed-in">
+	<StringField name="title"/>
+</Collection>
+```
+
+The server says only that the collection changed and each page reads it again as its own user, so somebody who may not read it is shown nothing. What a user is typing stays as they typed it.
+
 Such a package can also work for a user while every device of theirs is off, ie answer a message as it arrives, once it says why and they agree:
 
 ```html

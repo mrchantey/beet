@@ -8,6 +8,7 @@ use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::query::Allow;
 
 /// A list of records, one row per record, each row a clone of its
@@ -389,6 +390,21 @@ impl RecordRows {
 		let opening = !entity.contains::<RowsOpened>().await
 			&& !entity.contains::<OpenEntry>().await;
 		let mut resolved = PackageCollections::of(entity).await?;
+		if let Some(collection) = &rows.collection {
+			FollowedCollection::follow(entity, &resolved, collection).await?;
+		}
+		// what each row showed as it was asked, an edit made meanwhile newer
+		// than what is read
+		let since = entity
+			.with_world(|world, entity| {
+				Self::rows_of(world, entity)
+					.into_iter()
+					.filter_map(|(_, row)| {
+						Some((row, LayeredRecord::shown_since(world, row)?))
+					})
+					.collect::<HashMap<_, _>>()
+			})
+			.await?;
 		let files = Self::files(entity, &rows, &resolved.records).await?;
 		let records = match &rows.collection {
 			Some(collection) => {
@@ -457,7 +473,7 @@ impl RecordRows {
 				if world.get::<RowsListed>(entity) != Some(&generation) {
 					return OK;
 				}
-				Self::reconcile(world, entity, &rows, files, records)?;
+				Self::reconcile(world, entity, &rows, files, records, &since)?;
 				Loading::clear_on(&mut world.entity_mut(entity));
 				OK
 			})
@@ -761,7 +777,8 @@ impl RecordRows {
 		}
 	}
 
-	/// Keep the rows still listed, marked as they now stand, despawn the
+	/// Keep the rows still listed, marked as they now stand and showing what
+	/// was listed of each unless it changed `since` it was asked, despawn the
 	/// rest, and clone a row for each entry new to the list. A collection
 	/// that failed to list keeps its rows as they were, and marks the list.
 	/// Nothing is left to do for a list its page has let go of, ie one
@@ -772,6 +789,7 @@ impl RecordRows {
 		rows: &RecordRows,
 		files: Vec<ListedFile>,
 		records: Option<ListedRecords>,
+		since: &HashMap<Entity, Tick>,
 	) -> Result {
 		// despawning a row runs what is queued, the despawn of the list and
 		// every row of it among them, so that runs first
@@ -888,13 +906,23 @@ impl RecordRows {
 		if let (Some(collection), Some(listed)) = (&collection, listed) {
 			for ListedRecord { key, value, mark } in listed {
 				let entry = RowEntry::Record(key.clone());
-				if let Some(row) = row_of(&entry) {
-					Self::mark(world, row, mark);
-					continue;
-				}
+				let is_read = value.is_ok();
 				let mut record = default.clone();
 				if let Ok(value) = value {
 					record.merge(value);
+				}
+				if let Some(row) = row_of(&entry) {
+					if let Some(since) = since.get(&row).filter(|_| is_read) {
+						LayeredRecord::show_listed(
+							world,
+							row,
+							&RecordId::named(collection.clone(), key),
+							*since,
+							record,
+						);
+					}
+					Self::mark(world, row, mark);
+					continue;
 				}
 				let row = Prefab::clone_content_under(
 					world,
@@ -1987,8 +2015,15 @@ mod test {
 		let listing = world.get::<RecordRows>(list).unwrap().clone();
 		world.commands().entity(list).despawn();
 		// both rows are gone from the listing, and from the world
-		RecordRows::reconcile(&mut world, list, &listing, Vec::new(), None)
-			.unwrap();
+		RecordRows::reconcile(
+			&mut world,
+			list,
+			&listing,
+			Vec::new(),
+			None,
+			&default(),
+		)
+		.unwrap();
 		world.get_entity(list).is_err().xpect_true();
 	}
 

@@ -294,6 +294,14 @@ impl LayeredRecord {
 		Self::read_shown(world, shown);
 	}
 
+	/// Read each record shown on one of `entities` again, as
+	/// [`follow`](Self::follow) does every one.
+	pub(super) fn follow_only(world: &mut World, entities: &HashSet<Entity>) {
+		let mut shown = Self::shown(world, |_, _| true);
+		shown.retain(|shown| entities.contains(&shown.entity));
+		Self::read_shown(world, shown);
+	}
+
 	/// Read every copy of the record `id` of `records`' user shown in this
 	/// world again, ie one page open in two sessions, now a write of it made
 	/// through one has landed: nothing where it is shown once. A copy whose
@@ -366,6 +374,36 @@ impl LayeredRecord {
 						.await
 				},
 			);
+		}
+	}
+
+	/// When what the record on `entity` shows last changed, `None` before it
+	/// has loaded.
+	pub(super) fn shown_since(world: &World, entity: Entity) -> Option<Tick> {
+		world
+			.get_entity(entity)
+			.ok()?
+			.get_ref::<Self>()
+			.filter(|layered| layered.loaded)
+			.map(|layered| layered.last_changed())
+	}
+
+	/// Show `listed`, the record `id` as its list read it over its default,
+	/// which showed what it did `since` before the list was read
+	/// ([`show_stored`](Self::show_stored)). One in a draft keeps the draft.
+	pub(super) fn show_listed(
+		world: &mut World,
+		entity: Entity,
+		id: &RecordId,
+		since: Tick,
+		listed: Value,
+	) {
+		let is_drafted = world
+			.get::<Self>(entity)
+			.is_none_or(|layered| layered.in_draft(id));
+		if !is_drafted {
+			let stored = listed.clone().xsome();
+			Self::show_stored(world, entity, id, since, stored, listed);
 		}
 	}
 

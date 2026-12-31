@@ -1,15 +1,22 @@
 //! [`ClientIoRoute`]: a server's channel joined over its main port.
 
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 use beet_net::sockets::*;
 
-/// The `/__client_io` route: a [`WebSocketUpgrade`] handler joining the
-/// [`ClientIo`] channel, which a router declares where it serves a page that
-/// listens ([`ClientIoScript`]) or a runtime that watches its store through
-/// it ([`ClientIoWatch`]). Its path is its own rather than its scene's, since
-/// those clients hold the same [`ClientIo::PATH`].
+/// The `/__client_io` route: a websocket upgrade joining the [`ClientIo`]
+/// channel, which a router declares where it serves a page that listens
+/// ([`ClientIoScript`]), a runtime that watches its store through it
+/// ([`ClientIoWatch`]), or a page showing what others change, which joins only
+/// where its entry declares this. Its path is its own rather than its scene's,
+/// since those clients hold the same [`ClientIo::PATH`].
+///
+/// In a Worker, which holds no socket between requests, the client joins the
+/// object keeping its package's own tables instead
+/// ([`DurableObjectStore`]), whose changes are all it hears.
 ///
 /// A page of another origin is refused before the upgrade ([`SameOrigin`]),
 /// since a browser opens a socket to any site for any page.
@@ -25,32 +32,38 @@ use beet_net::sockets::*;
 	CacheHeaders = CacheHeaders::no_store(),
 	PathPartial = PathPartial::new(ClientIo::PATH)
 )]
-pub fn ClientIoRoute(cx: ActionContext<Request>) -> Result<Response> {
+pub async fn ClientIoRoute(cx: ActionContext<Request>) -> Result<Response> {
 	SameOrigin::check(cx.parts())?;
-	let world = cx.caller.world().clone();
-	let client = ClientIoClient {
-		request: cx.parts().clone(),
-		is_from_this_machine: SameOrigin::is_from_this_machine(&cx),
-		route: cx.caller.id(),
-	};
-	let mut response = WebSocketUpgrade::from_request(&cx).into_response();
-	response
-		.extensions
-		.insert(SocketAdopter::new(move |socket| {
-			let (world, client) = (world.clone(), client.clone());
-			async move {
-				world
-					.with(move |world: &mut World| {
-						ClientIo::adopt(world, (client, socket));
-					})
-					.await
-					.xok()
-			}
-		}));
-	response.xok()
+	ClientIo::join(cx).await
 }
 
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 impl ClientIo {
+	/// Answer the upgrade, its socket a client of the channel.
+	async fn join(cx: ActionContext<Request>) -> Result<Response> {
+		let world = cx.caller.world().clone();
+		let client = ClientIoClient {
+			request: cx.parts().clone(),
+			is_from_this_machine: SameOrigin::is_from_this_machine(&cx),
+			route: cx.caller.id(),
+		};
+		let mut response = WebSocketUpgrade::from_request(&cx).into_response();
+		response
+			.extensions
+			.insert(SocketAdopter::new(move |socket| {
+				let (world, client) = (world.clone(), client.clone());
+				async move {
+					world
+						.with(move |world: &mut World| {
+							ClientIo::adopt(world, (client, socket));
+						})
+						.await
+						.xok()
+				}
+			}));
+		response.xok()
+	}
+
 	/// Join `socket` to the channel as a client, spawning the channel for the
 	/// first, beside the entry so a client outlives an entry reloading under
 	/// it. A client leaves the channel as its connection closes.
@@ -70,7 +83,61 @@ impl ClientIo {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+impl ClientIo {
+	/// Answer the upgrade with the object keeping the tables of the route's
+	/// package, a request asking for none refused.
+	///
+	/// ## Errors
+	/// Errors where the package designates no [`DurableObjectStore`].
+	async fn join(cx: ActionContext<Request>) -> Result<Response> {
+		// the edge keeps `connection` to itself, a hop's header
+		let is_upgrade = cx
+			.headers()
+			.first_raw("upgrade")
+			.is_some_and(|asked| asked.eq_ignore_ascii_case("websocket"));
+		if !is_upgrade {
+			return Response::from_status(StatusCode::BAD_REQUEST).xok();
+		}
+		let store = cx
+			.caller
+			.with_state::<(PackageTableStoreQuery, Query<&DurableObjectStore>), _>(
+				|route, (tables, stores)| {
+					tables
+						.declaration(route)
+						.and_then(|tables| stores.get(tables)?.clone().xok())
+				},
+			)
+			.await?
+			.map_err(|_| {
+				HttpError::new(
+					StatusCode::NOT_IMPLEMENTED,
+					"in a Worker a client joins the object keeping its \
+					 package's own tables, and this package designates none: \
+					 declare a `<DurableObjectStore {PackageTableStore}/>`",
+				)
+			})?;
+		store.join_changes().await
+	}
+}
+
+#[cfg(not(any(
+	all(feature = "http", not(target_arch = "wasm32")),
+	all(target_arch = "wasm32", feature = "cloudflare")
+)))]
+impl ClientIo {
+	/// Refused, this build serving no websocket.
+	async fn join(_cx: ActionContext<Request>) -> Result<Response> {
+		HttpError::new(
+			StatusCode::NOT_IMPLEMENTED,
+			"this runtime serves no websocket to join its channel over",
+		)
+		.xmap(BevyError::from)
+		.xmap(Err)
+	}
+}
+
+#[cfg(all(test, feature = "http", not(target_arch = "wasm32")))]
 mod test {
 	use super::*;
 	// explicit: `sockets::Message` must win over bevy's `Message` trait

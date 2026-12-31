@@ -433,6 +433,10 @@ impl Records {
 		self
 	}
 
+	/// Whether the package's own records are reached through its server, a
+	/// visitor's, rather than in its tables here.
+	pub fn is_through_origin(&self) -> bool { self.package_client.is_some() }
+
 	/// These records changing the package's for `caller`, `access` what it
 	/// is in the package's space: what its server does for each request,
 	/// checking each change against the collection's grants for them.

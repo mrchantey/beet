@@ -19,6 +19,10 @@ use std::sync::Mutex;
 /// in WAL mode on first use (which creates the file); every operation runs on
 /// the blocking pool, never on the async executor. Rows are stored as canonical json (sorted keys), so the same document always stores
 /// the same text and `json = ?` comparisons are meaningful.
+///
+/// Opened by whoever names its path, so it has no holder to say what changed:
+/// a package whose pages show what others change keeps its tables in a
+/// [`DurableObjectStore`], whose native host keeps SQLite files too.
 #[derive(Debug, Clone, Component, Get, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = TableStore::on_insert::<Self>)]

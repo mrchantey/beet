@@ -64,6 +64,20 @@ impl DurableObjectStore {
 			WorkerEnv::to_worker_request(request, &url.to_string()).await?;
 		WorkerEnv::to_response(stub.fetch_with_request(request).await?).await
 	}
+
+	/// Join whoever is asking this Worker to upgrade to the changes of the
+	/// declaration's own partition: answers the end its object holds the
+	/// other of, over which it sends each [`CollectionChange`] as a frame
+	/// ([`CollectionChange::frame`]). The object sleeps with its sockets
+	/// open, so one nobody writes to costs nothing.
+	///
+	/// Nothing of the caller's request is sent on, the object proving nobody.
+	pub async fn join_changes(&self) -> Result<Response> {
+		let request =
+			Request::get(Self::CHANGES).with_header_raw("upgrade", "websocket");
+		Self::fetch(self.binding(), self.rollup_binding().clone(), request)
+			.await
+	}
 }
 
 /// One Durable Object's own SQLite storage as a partition: [`SqlTable`]'s
@@ -77,12 +91,16 @@ impl DurableObjectStore {
 pub struct DurableObjectSql {
 	sql: worker::SqlStorage,
 	storage: SendWrapper<TransactionStorage>,
+	/// Told each collection a write changes, once it lands.
+	changes: PartitionChanges,
 }
 
 impl DurableObjectSql {
-	/// Creates the partition owned by `storage`.
-	pub fn new(storage: worker::Storage) -> Self {
+	/// Creates the partition owned by `storage`, noting in `changes` each
+	/// collection a write changes.
+	pub fn new(storage: worker::Storage, changes: PartitionChanges) -> Self {
 		Self {
+			changes,
 			sql: storage.sql(),
 			storage: SendWrapper::new(
 				storage
@@ -100,6 +118,19 @@ impl DurableObjectSql {
 	) -> SendBoxedFuture<Result<T>> {
 		let this = self.clone();
 		Box::pin(SendWrapper::new(async move { func(&this) }))
+	}
+
+	/// [`run`](Self::run) `func`, which lands a write of `changed`.
+	fn write(
+		&self,
+		changed: alloc::collections::BTreeSet<Nsid>,
+		func: impl 'static + FnOnce(&Self) -> Result,
+	) -> SendBoxedFuture<Result> {
+		self.run(move |this| {
+			func(this)?;
+			this.changes.note(changed);
+			OK
+		})
 	}
 
 	fn bind(arg: &SqlArg) -> Result<SqlStorageValue> {
@@ -285,7 +316,7 @@ impl TableProvider for DurableObjectSql {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let table = table.clone();
-		self.run(move |this| {
+		self.write(table.collection().into_iter().collect(), move |this| {
 			SqlTable::new(&table)?.put(this, &row, &precondition)
 		})
 	}
@@ -297,7 +328,7 @@ impl TableProvider for DurableObjectSql {
 	) -> SendBoxedFuture<Result> {
 		let table = table.clone();
 		let key = key.clone();
-		self.run(move |this| {
+		self.write(table.collection().into_iter().collect(), move |this| {
 			SqlTable::new(&table)?.remove(this, &key, &precondition)
 		})
 	}
@@ -313,7 +344,9 @@ impl TableProvider for DurableObjectSql {
 		self.run(move |this| SqlTable::new(&table)?.scan(this, &scan))
 	}
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
-		self.run(move |this| SqlTable::apply(this, &writes))
+		self.write(CollectionChange::of(&writes), move |this| {
+			SqlTable::apply(this, &writes)
+		})
 	}
 	fn scan_index(
 		&self,
@@ -386,10 +419,18 @@ mod class {
 	/// [`TableRollup`] shipping it to its bucket, set after each request to
 	/// whichever is sooner. An alarm that fails sets itself again, since the
 	/// runtime tries one six times and then no more.
-	#[worker::durable_object(alarm)]
+	///
+	/// It holds the sockets of the runtimes joined to its changes
+	/// ([`DurableObjectStore::join_changes`]), asleep between writes, and once
+	/// a request or an alarm has written sends each of them every
+	/// [`CollectionChange`] it made.
+	// every handler, the macro naming one at a time or all of them
+	#[worker::durable_object]
 	pub struct BeetTableObject {
 		state: worker::State,
 		env: worker::Env,
+		/// The collections changed since the joined runtimes were last told.
+		changes: PartitionChanges,
 		/// Held for the whole of each request and alarm.
 		lock: async_lock::Mutex<Clock>,
 	}
@@ -412,6 +453,7 @@ mod class {
 			Self {
 				state,
 				env,
+				changes: default(),
 				lock: default(),
 			}
 		}
@@ -431,6 +473,7 @@ mod class {
 					err.to_string(),
 				),
 			};
+			self.tell_changes();
 			cost.log(&path);
 			WorkerEnv::to_worker_response(response)
 				.await
@@ -448,8 +491,39 @@ mod class {
 					.await
 					.map_err(|err| worker::Error::RustError(err.to_string()))?;
 			}
+			self.tell_changes();
 			cost.log("alarm");
 			worker::Response::empty()
+		}
+
+		/// What a joined runtime says is nothing to a partition.
+		async fn websocket_message(
+			&self,
+			_ws: worker::WebSocket,
+			_message: worker::WebSocketIncomingMessage,
+		) -> worker::Result<()> {
+			Ok(())
+		}
+
+		/// Close this end too, a code only a transport gives refused.
+		async fn websocket_close(
+			&self,
+			ws: worker::WebSocket,
+			code: usize,
+			reason: String,
+			_was_clean: bool,
+		) -> worker::Result<()> {
+			ws.close(u16::try_from(code).ok(), Some(reason)).ok();
+			Ok(())
+		}
+
+		async fn websocket_error(
+			&self,
+			_ws: worker::WebSocket,
+			error: worker::Error,
+		) -> worker::Result<()> {
+			debug!("a runtime joined to an object's changes: {error}");
+			Ok(())
 		}
 	}
 
@@ -472,6 +546,11 @@ mod class {
 		) -> Result<Response> {
 			let mut request = WorkerEnv::to_request(req).await?;
 			let address = DurableObjectAddress::take(&mut request)?;
+			if request.path_string().trim_matches('/')
+				== DurableObjectStore::CHANGES
+			{
+				return self.join();
+			}
 			let tables = self.tables(clock, &address)?;
 			let scope =
 				PartitionScope::over(tables, address.partition().clone());
@@ -482,6 +561,42 @@ mod class {
 					.await;
 			self.look_ahead(clock, &address).await?;
 			response.xok()
+		}
+
+		/// Hold one end of a new socket, answering the other.
+		fn join(&self) -> Result<Response> {
+			let pair = worker::WebSocketPair::new()?;
+			self.state.accept_web_socket(&pair.server);
+			WorkerEnv::socket_response(pair.client).xok()
+		}
+
+		/// Send every joined runtime each collection changed since the last.
+		fn tell_changes(&self) {
+			let frames = self
+				.changes
+				.take()
+				.iter()
+				.filter_map(|change| {
+					change
+						.frame()
+						.inspect_err(|err| error!("a change not sent: {err}"))
+						.ok()
+				})
+				.collect::<Vec<_>>();
+			if frames.is_empty() {
+				return;
+			}
+			for socket in self.state.get_websockets() {
+				for frame in &frames {
+					// one closing meanwhile hears no more
+					socket.send_with_str(frame).ok();
+				}
+			}
+		}
+
+		/// The partition's tables in this object's own storage.
+		fn own_tables(&self) -> DurableObjectSql {
+			DurableObjectSql::new(self.state.storage(), self.changes.clone())
 		}
 
 		/// The partition's tables, kept in the bucket `address` names.
@@ -495,7 +610,7 @@ mod class {
 			clock: &mut Clock,
 			address: &DurableObjectAddress,
 		) -> Result<alloc::sync::Arc<dyn TableProvider>> {
-			let own = DurableObjectSql::new(self.state.storage());
+			let own = self.own_tables();
 			let Some(binding) = address.rollup() else {
 				return Ok(alloc::sync::Arc::new(own));
 			};
@@ -556,7 +671,7 @@ mod class {
 			clock: &mut Clock,
 			address: &DurableObjectAddress,
 		) -> Result {
-			let own = DurableObjectSql::new(self.state.storage());
+			let own = self.own_tables();
 			#[cfg(feature = "sqlite")]
 			let ship = match &clock.rollup {
 				Some(rollup) if rollup.is_waiting().await? => {

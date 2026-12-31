@@ -161,6 +161,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(LayeredRecord::mark_bound)
 			.add_observer(LayeredRecord::unmark_unbound)
 			.add_observer(RecordRows::list_on_labels)
+			.add_observer(FollowedCollection::changed)
 			.add_observer(RecordRows::create)
 			.add_observer(RecordRows::delete)
 			.add_observer(RecordRows::open)

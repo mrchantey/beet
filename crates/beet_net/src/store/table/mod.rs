@@ -37,6 +37,8 @@ mod backed_up_tables;
 // many partitions in one process, each a SQLite file, served over the wire
 #[cfg(feature = "sqlite")]
 mod partition_host;
+// which collections a partition's writes changed, told by whatever holds it
+mod partition_changes;
 // one partition's rows over `Request`/`Response`
 mod table_wire;
 // what a partition action is handed, and the seam a host runs it through
@@ -88,6 +90,7 @@ pub use dynamo_store::*;
 pub use faulty_table_store::*;
 pub use in_memory_table_store::*;
 pub use json_table_store::*;
+pub use partition_changes::*;
 #[cfg(feature = "std")]
 #[cfg(feature = "sqlite")]
 pub use partition_host::*;

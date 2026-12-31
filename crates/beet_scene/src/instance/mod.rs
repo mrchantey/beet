@@ -1,6 +1,7 @@
 //! Instantiating one document in another.
 mod address_target;
 mod draft;
+mod followed_collection;
 mod held_verb;
 mod hold_reload;
 mod inline_record;
@@ -20,6 +21,7 @@ mod user_saved;
 
 pub use address_target::*;
 pub use draft::Draft;
+pub use followed_collection::FollowedCollection;
 pub(crate) use held_verb::HeldVerbs;
 pub use hold_reload::HoldReload;
 pub(crate) use hold_reload::release_held_reloads;

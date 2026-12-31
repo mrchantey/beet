@@ -183,6 +183,21 @@ impl OriginRecords {
 	/// The package's tables, read through its records route anonymously.
 	pub fn store(&self) -> &TableStore { &self.store }
 
+	/// The origin these records are served at, `None` where they are answered
+	/// in process.
+	pub fn origin_url(&self) -> Option<Url> {
+		let base = &self.client.base;
+		base.authority().map(|authority| {
+			Url::new(
+				base.scheme().clone(),
+				Some(authority.into()),
+				default(),
+				default(),
+				None,
+			)
+		})
+	}
+
 	/// The client the package's verbs are sent through anonymously.
 	pub fn client(&self) -> &RecordsClient { &self.client }
 

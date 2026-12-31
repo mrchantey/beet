@@ -279,6 +279,11 @@ impl Plugin for StorePlugin {
 		app.add_observer(PartitionClock::start_as_listening)
 			.add_observer(PartitionClock::start_as_landed);
 
+		// the collections of the package's own partition that changed, where
+		// this process hosts it
+		#[cfg(feature = "json")]
+		app.add_observer(PartitionChanges::tell);
+
 		// the consumer -> declared-store relationship, so markup binds a
 		// consumer to a declaration (`{StoreRef($entity:index)}`), the fs store,
 		// and the reactive substrate's global event bus and its drain.

@@ -45,7 +45,9 @@ impl RollupTo {
 		world.commands().entity(cx.entity).queue_silenced(
 			|mut entity: EntityWorldMut| {
 				if let Some(landing) = entity.get::<TableLanding>().copied() {
-					entity.remove::<(TableStore, PartitionClock)>();
+					entity
+						.remove::<(TableStore, PartitionClock, PartitionChanges)>(
+						);
 					landing.0(&mut entity);
 				}
 			},

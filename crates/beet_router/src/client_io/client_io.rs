@@ -11,8 +11,9 @@ use beet_net::sockets::Message;
 
 /// The [`ClientIo`] channel, see the [module docs](super): its messages
 /// sent and received, a store change as an event and a store watched through
-/// it, and with `http` the route a client joins over, which also sends it
-/// every change to the package store, and the page script.
+/// it, each collection of the package's own read again as somebody changes it,
+/// the route a client joins over, and with `http` every change to the package
+/// store sent to it, and the page script.
 #[derive(Default)]
 pub struct ClientIoPlugin;
 
@@ -20,9 +21,15 @@ impl Plugin for ClientIoPlugin {
 	fn build(&self, app: &mut App) {
 		app.init_resource::<ClientIoEvents>()
 			.install(ClientIoEvent::<StoreChange>::from_server())
+			.install(ClientIoEvent::<CollectionChange>::from_server())
+			.register_type::<ClientIoRoute>()
 			.add_observer(send_client_io_messages)
 			.add_observer(receive_client_io_messages)
 			.add_observer(feed_watched_stores);
+		#[cfg(feature = "scene")]
+		app.add_observer(CollectionChanges::join_as_shown)
+			.add_observer(CollectionChanges::read_as_joined)
+			.add_observer(CollectionChanges::send);
 		#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 		app.init_resource::<UnsentStoreChanges>()
 			.add_observer(broadcast_store_changes)
@@ -32,7 +39,6 @@ impl Plugin for ClientIoPlugin {
 					!unsent.0.is_empty()
 				}),
 			)
-			.register_type::<ClientIoRoute>()
 			.install_types::<ClientIoScript>();
 	}
 }

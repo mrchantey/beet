@@ -418,6 +418,7 @@ impl NamedRecords {
 		};
 		let mut resolved = PackageCollections::of(entity).await?;
 		resolved.decl(collection)?.check_key(key)?;
+		FollowedCollection::follow(entity, &resolved, collection).await?;
 		let fields = resolved.fields(entity, &id, collection).await;
 		if let Ok(fields) = &fields {
 			super::record_params::RecordParamsBinder::seed(

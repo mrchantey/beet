@@ -2020,7 +2020,7 @@ fn files_hold(dir: &AbsPath, text: &str) -> bool {
 }
 
 /// The titles of the notes a page shows, sorted.
-fn titles(world: &mut World) -> Vec<String> {
+pub(super) fn titles(world: &mut World) -> Vec<String> {
 	let mut titles = world
 		.query_once::<(&RecordRow, &Record)>()
 		.into_iter()
@@ -2030,7 +2030,7 @@ fn titles(world: &mut World) -> Vec<String> {
 	titles
 }
 
-async fn settle(world: &mut World) {
+pub(super) async fn settle(world: &mut World) {
 	for _ in 0..4 {
 		AsyncRunner::settle_async_tasks(world).await;
 		world.update_local();
@@ -2040,27 +2040,47 @@ async fn settle(world: &mut World) {
 /// The page at `runtime` opened by a browser of a visitor's on a device
 /// holding nothing, its document `document`.
 async fn open_page(document: &str, runtime: &ServedRuntime) -> World {
+	open_page_at(document, &runtime.url, &runtime.service, |_| {}).await
+}
+
+/// [`open_page`] of the runtime served at `url`, its records service
+/// `service`, `setup` run on the world before it opens.
+pub(super) async fn open_page_at(
+	document: &str,
+	url: &str,
+	service: &str,
+	setup: impl FnOnce(&mut World),
+) -> World {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	setup(&mut world);
 	world.insert_resource(
-		OriginRecords::new(
-			RecordsClient::http(format!("{}/xrpc", runtime.url)).unwrap(),
-		)
-		.with_service(runtime.service.clone()),
+		OriginRecords::new(RecordsClient::http(format!("{url}/xrpc")).unwrap())
+			.with_service(service),
 	);
-	let page =
-		test_package::load_own_files(&mut world, &[("main.bsx", document)])
-			.await;
 	// a browser holds no key of the package's
-	let key = world.spawn((ChildOf(page), RuntimeKey::default())).id();
-	world
-		.entity_mut(key)
-		.insert(RuntimeKeyring::refusing(RuntimeKey::LABEL, "a browser"));
+	let keyless = OnSpawn::new(|page| {
+		let parent = page.id();
+		page.world_scope(|world| {
+			let key =
+				world.spawn((ChildOf(parent), RuntimeKey::default())).id();
+			world.entity_mut(key).insert(RuntimeKeyring::refusing(
+				RuntimeKey::LABEL,
+				"a browser",
+			));
+		});
+	});
+	test_package::load_own_files_as(
+		&mut world,
+		&[("main.bsx", document)],
+		(Inert, PackageStore, keyless),
+	)
+	.await;
 	settle(&mut world).await;
 	world
 }
 
 /// The page signed in to by `account`.
-async fn sign_in(world: &mut World, account: &Pds) {
+pub(super) async fn sign_in(world: &mut World, account: &Pds) {
 	let user = UserAccount {
 		did: Some(account.did().clone()),
 		..default()

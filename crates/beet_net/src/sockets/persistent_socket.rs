@@ -174,6 +174,25 @@ mod test {
 		(start.elapsed() < Duration::from_secs(1)).xpect_true();
 	}
 
+	/// A world holding a connection open settles once it is made, neither end
+	/// of it being work while nobody says anything.
+	#[beet_core::test]
+	async fn settles_while_connected() {
+		let server = EchoSocketServer::new().await;
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin));
+		let ready = Store::<Vec<()>>::default();
+		app.world_mut()
+			.spawn(PersistentSocket::new(server.url()))
+			.observe_any(move |_: On<SocketReady>| ready.push(()));
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		ready.len().xpect_eq(1);
+		app.world()
+			.resource::<AsyncSpawner>()
+			.in_flight()
+			.xpect_eq(0);
+	}
+
 	/// The persistent socket dials, survives its connection dying (the
 	/// scenario: a server restart severs the transport), and redials: two
 	/// `SocketReady` firings against one echo server. After the reconnect a

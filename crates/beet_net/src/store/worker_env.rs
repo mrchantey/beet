@@ -22,6 +22,10 @@ thread_local! {
 /// handler crosses at its edges.
 pub struct WorkerEnv;
 
+/// The socket an answer hands to whoever asked to upgrade.
+#[derive(Clone)]
+struct JoinedSocket(worker::WebSocket);
+
 impl WorkerEnv {
 	/// Stash the invocation's [`worker::Env`] for every binding resolved
 	/// during it. Call at the top of each handler, before building or driving
@@ -188,6 +192,9 @@ impl WorkerEnv {
 		response: Response,
 	) -> Result<worker::Response> {
 		let (parts, body) = response.into_parts();
+		if let Some(JoinedSocket(socket)) = parts.extensions.get() {
+			return worker::Response::from_websocket(socket.clone())?.xok();
+		}
 		let mut worker_response = match body {
 			Body::Bytes(bytes) if bytes.is_empty() => {
 				worker::Response::from_body(worker::ResponseBody::Empty)?
@@ -227,11 +234,29 @@ impl WorkerEnv {
 		worker_response.xok()
 	}
 
-	/// A [`worker::Response`] as a beet [`Response`].
+	/// The answer handing whoever asked to upgrade `socket`, the other end of
+	/// one this Worker or an object of its holds: a `101` carrying the socket
+	/// itself, which nothing but
+	/// [`to_worker_response`](Self::to_worker_response) reads.
+	pub(crate) fn socket_response(socket: worker::WebSocket) -> Response {
+		let mut response =
+			Response::from_status(StatusCode::SWITCHING_PROTOCOLS);
+		response.extensions.insert(JoinedSocket(socket));
+		response
+	}
+
+	/// A [`worker::Response`] as a beet [`Response`], one handing over a
+	/// socket carrying it on.
 	pub async fn to_response(
 		mut response: worker::Response,
 	) -> Result<Response> {
 		let status = StatusCode::new(response.status_code());
+		if status == StatusCode::SWITCHING_PROTOCOLS {
+			return response
+				.websocket()
+				.map(Self::socket_response)
+				.ok_or_else(|| bevyhow!("a `101` handing over no socket"));
+		}
 		let bytes = response.bytes().await?;
 		let mut out = Response::from_status(status).with_body(bytes);
 		for (key, value) in response.headers() {

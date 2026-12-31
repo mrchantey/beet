@@ -1,6 +1,7 @@
 //! A PDS beet serves from a Worker, each account a Durable Object, under a
 //! local `wrangler dev`. `just test-pds-worker` builds and starts it
 //! (`tests/fixtures/pds_worker.bsx`) and runs these.
+use super::others_changes_test;
 use super::pds_peers;
 use super::runtime_records_test;
 use crate::prelude::*;
@@ -219,6 +220,22 @@ async fn records_move_to_objects_and_back() {
 		&Pds::new(pds_peers::peer_account("object-mover").await),
 		&worker,
 		&native.service,
+	)
+	.await;
+}
+
+/// The object keeping a package's own records tells whoever shows them that
+/// they changed, a native runtime's suite over a Worker.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn an_object_tells_its_readers() {
+	others_changes_test::suite(
+		RUNTIME,
+		&RecordsClient::service("localhost:8788"),
+		[
+			&Pds::new(worker_account("sharing").await),
+			&Pds::new(worker_account("shared-with").await),
+		],
 	)
 	.await;
 }
