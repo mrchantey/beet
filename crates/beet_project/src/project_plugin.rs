@@ -6,7 +6,7 @@ use beet_router::prelude::*;
 use beet_ui::prelude::*;
 
 /// Registers what a project's documents declare, an [`Issue`], how an address
-/// writes a [`BoardView`], how a card looks and is pressed ([`IssueCards`]),
+/// writes a [`BoardView`], how a card looks and is pressed ([`BoardCard`]),
 /// the board a page shows ([`IssueBoard`]), and the check by which `beet check`
 /// names each mistake in a package's issues.
 #[derive(Debug, Default, Clone, Copy)]
@@ -26,7 +26,8 @@ impl Plugin for ProjectPlugin {
 		app.world_mut()
 			.global_mut()
 			.get_or_init::<RuleSet>()
-			.extend_rules(IssueCards::rules())
+			.extend_rules(BoardCard::rules())
+			.extend_rules(CardColumns::rules())
 			.extend_rules(IssueBoard::rules());
 		app.install(PackageCheck(check_issues));
 	}

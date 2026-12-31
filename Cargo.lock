@@ -1531,12 +1531,14 @@ dependencies = [
  "beet_action",
  "beet_core",
  "beet_net",
+ "beet_project",
  "beet_router",
  "beet_scene",
  "beet_thread",
  "beet_ui",
  "bevy",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

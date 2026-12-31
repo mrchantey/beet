@@ -2,8 +2,6 @@
 //! [`Goals`], every goal a package holds, which answers what is ready.
 use crate::prelude::*;
 use beet_scene::prelude::*;
-use beet_ui::prelude::*;
-use bevy::reflect::TypeRegistry;
 
 /// Where a goal's work stands, declared by the `[Goal]` table of its
 /// document's frontmatter:
@@ -93,6 +91,32 @@ impl GoalReader {
 	}
 }
 
+/// One mistake in a goal's document, read after the goal's name, ie `` chat waits
+/// on `elsewhere`, a goal the factory does not hold ``.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GoalFault {
+	/// Its document does not read, ie its frontmatter names an unknown field.
+	#[error("does not read: {reason}")]
+	Unread {
+		/// What refused it.
+		reason: SmolStr,
+	},
+	/// A wait is not written as one.
+	#[error(
+		"waits on `{wait}`, which is no wait, a goal and its phase, ie `software-factory 3.15`"
+	)]
+	NoWait {
+		/// The wait as written.
+		wait: SmolStr,
+	},
+	/// A wait names no goal, so nothing could meet it.
+	#[error("waits on `{goal}`, a goal the factory does not hold")]
+	NoSuchGoal {
+		/// The goal named.
+		goal: SmolStr,
+	},
+}
+
 /// What a goal waits on: another goal, one phase of it, or the operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GoalWait<'a> {
@@ -107,13 +131,11 @@ impl<'a> GoalWait<'a> {
 	///
 	/// ## Errors
 	/// Errors where it is anything but a goal and at most one phase.
-	pub fn parse(wait: &'a str) -> Result<Self> {
+	pub fn parse(wait: &'a str) -> Result<Self, GoalFault> {
 		let mut words = wait.split_whitespace();
 		match (words.next(), words.next(), words.next()) {
 			(Some(goal), phase, None) => Self { goal, phase }.xok(),
-			_ => bevybail!(
-				"`{wait}` is no wait, which names a goal and its phase, ie `software-factory 3.15`"
-			),
+			_ => Err(GoalFault::NoWait { wait: wait.into() }),
 		}
 	}
 }
@@ -130,46 +152,79 @@ impl core::fmt::Display for GoalWait<'_> {
 
 /// Every goal a package's documents declare, by its document's path.
 #[derive(Debug, Default, Clone)]
-pub struct Goals(Vec<(PlanIndex, Goal)>);
+pub struct Goals {
+	goals: Vec<(PlanIndex, Goal)>,
+	/// Why each goal whose document does not read does not, by its document.
+	unread: HashMap<FwdPath, Vec<GoalFault>>,
+}
 
 impl Goals {
-	/// The goals among `scenes`, read off the package record with no
-	/// document fetched. A plan declaring no `[Goal]` is one with nothing
-	/// known of it.
-	///
-	/// ## Errors
-	/// Errors where a goal's frontmatter does not read.
-	pub fn read<'a>(
-		scenes: impl IntoIterator<Item = (&'a FwdPath, &'a SceneRef)>,
-		registry: &TypeRegistry,
-	) -> Result<Self> {
+	/// The goals of `package`, read off its record with no document fetched. A
+	/// plan declaring no `[Goal]` is one with nothing known of it, and so is
+	/// one that does not read, which [`faults`](Self::faults) says of it.
+	pub fn read(package: &LoadedPackage) -> Self {
+		let mut unread = HashMap::<FwdPath, Vec<GoalFault>>::default();
+		let mut fault = |document: &FwdPath, reason: SmolStr| {
+			unread
+				.entry(document.clone())
+				.or_default()
+				.push(GoalFault::Unread { reason });
+		};
+		// a page naming the refusal stands in for a document that failed to
+		// compile, and declares nothing
+		let warnings = package.body().try_get::<CompileWarnings>();
+		let unknown = warnings.as_ref().err().map(ToString::to_string);
+		for warning in warnings.ok().flatten().unwrap_or_default().0 {
+			if let CompileWarning::FailedDocument { document, reason } = warning
+			{
+				fault(&document, reason);
+			}
+		}
 		let mut goals = Vec::new();
-		for (document, scene) in scenes {
+		for (document, scene) in package.files().scenes() {
 			let Some(plan) = PlanIndex::parse(document) else {
 				continue;
 			};
-			let goal = FrontmatterMirror::new(
-				document.clone(),
-				&scene.meta,
-				registry,
-			)?
-			.get::<Goal>()
-			.cloned()
-			.unwrap_or_default();
-			goals.push((plan, goal));
+			let goal = scene
+				.meta
+				.0
+				.get(Goal::DEF.as_str())
+				.map(|value| value.clone().into_registered::<Goal>())
+				.transpose()
+				.unwrap_or_else(|err| {
+					fault(document, format!("`[Goal]`: {err}").into());
+					// a refused table still says the document compiled
+					Some(default())
+				});
+			// which documents failed is not known
+			if goal.is_none()
+				&& let Some(reason) = &unknown
+			{
+				let reason = format!(
+					"it declares no `[Goal]`, or failed to compile: {reason}"
+				);
+				fault(document, reason.into());
+			}
+			goals.push((plan, goal.unwrap_or_default()));
 		}
-		Self::new(goals).xok()
+		Self {
+			unread,
+			..Self::new(goals)
+		}
 	}
 
 	/// The goals given, in path order.
 	pub fn new(mut goals: Vec<(PlanIndex, Goal)>) -> Self {
 		goals.sort_by(|left, right| left.0.document.cmp(&right.0.document));
-		Self(goals)
+		Self {
+			goals,
+			unread: default(),
+		}
 	}
 
 	/// Each goal with its plan, in path order.
 	pub fn iter(&self) -> impl Iterator<Item = &(PlanIndex, Goal)> {
-		self.0.iter()
+		self.goals.iter()
 	}
 
 	/// The goal named `name`.
@@ -184,26 +239,6 @@ impl Goals {
 	) -> impl Iterator<Item = &(PlanIndex, Goal)> {
 		self.iter()
 			.filter(move |(_, goal)| goal.parent.as_deref() == Some(name))
-	}
-
-	/// Whether the goal's parent is in the state it is, so a board shows it
-	/// beneath its parent. Never so for a goal its own ancestor, which would
-	/// otherwise be shown nowhere.
-	pub fn is_nested(&self, (plan, goal): &(PlanIndex, Goal)) -> bool {
-		let mut seen = vec![plan.name()];
-		let mut parent = goal.parent.as_deref();
-		while let Some((above, held)) = parent.and_then(|name| self.find(name))
-		{
-			if seen.contains(&above.name()) {
-				return false;
-			}
-			seen.push(above.name());
-			parent = held.parent.as_deref();
-		}
-		goal.parent
-			.as_deref()
-			.and_then(|name| self.find(name))
-			.is_some_and(|(parent, _)| parent.state == plan.state)
 	}
 
 	/// The goals in `state`.
@@ -238,34 +273,53 @@ impl Goals {
 	/// What the goal still waits on, nothing where it does not say.
 	///
 	/// ## Errors
-	/// Errors as [`ready`](Self::ready) does.
+	/// Errors as [`ready`](Self::ready) does, at the first such wait
+	/// ([`faults`](Self::faults) names every one).
 	pub fn unmet<'a>(
 		&self,
-		(plan, goal): &'a (PlanIndex, Goal),
-	) -> Result<Vec<GoalWait<'a>>> {
+		(_, goal): &'a (PlanIndex, Goal),
+	) -> Result<Vec<GoalWait<'a>>, GoalFault> {
 		let mut unmet = Vec::new();
 		for wait in goal.waits.iter().flatten() {
 			let wait = GoalWait::parse(wait)?;
-			if wait.goal == Goal::OPERATOR {
-				unmet.push(wait);
-				continue;
-			}
-			let (other, held) = self.find(wait.goal).ok_or_else(|| {
-				bevyhow!(
-					"`{}` waits on `{}`, a goal the factory does not hold",
-					plan.name(),
-					wait.goal
-				)
-			})?;
-			let met = other.state == PlanState::Completed
-				|| wait.phase.is_some_and(|phase| {
-					held.merged.iter().any(|merged| merged == phase)
-				});
-			if !met {
+			if !self.is_met(&wait)? {
 				unmet.push(wait);
 			}
 		}
 		unmet.xok()
+	}
+
+	/// Every mistake in the goal's document: why it does not read, and each
+	/// wait that is none or names no goal.
+	pub fn faults(&self, (plan, goal): &(PlanIndex, Goal)) -> Vec<GoalFault> {
+		self.unread
+			.get(&plan.document)
+			.into_iter()
+			.flatten()
+			.cloned()
+			.chain(goal.waits.iter().flatten().filter_map(|wait| {
+				GoalWait::parse(wait)
+					.and_then(|wait| self.is_met(&wait))
+					.err()
+			}))
+			.collect()
+	}
+
+	/// Whether `wait` is over: its goal completed or its phase merged, and
+	/// never so for the [operator](Goal::OPERATOR)'s.
+	fn is_met(&self, wait: &GoalWait) -> Result<bool, GoalFault> {
+		if wait.goal == Goal::OPERATOR {
+			return false.xok();
+		}
+		let (plan, held) =
+			self.find(wait.goal).ok_or_else(|| GoalFault::NoSuchGoal {
+				goal: wait.goal.into(),
+			})?;
+		(plan.state == PlanState::Completed
+			|| wait.phase.is_some_and(|phase| {
+				held.merged.iter().any(|merged| merged == phase)
+			}))
+		.xok()
 	}
 }
 
@@ -325,11 +379,13 @@ mod test {
 		.ready()
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("`chat` waits on `elsewhere`");
+		.xpect_contains(
+			"waits on `elsewhere`, a goal the factory does not hold",
+		);
 		GoalWait::parse("factory phase 3")
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("is no wait");
+			.xpect_contains("which is no wait");
 	}
 
 	fn read(text: &str) -> Result<Goal> {

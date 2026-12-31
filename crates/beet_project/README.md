@@ -89,3 +89,5 @@ The url of each document and each actor's name and picture are given to it, the 
 ```
 
 `folder` names where the issues are, `issues` where unset. What a board shows is kept in its page's address (`BoardView`), each choice above the columns a link to the same page at another address, and a value it does not know shows no cards and is named.
+
+The parts it is drawn with serve a board of anything else: a `BoardCard` for each piece of work, in `CardColumns`.

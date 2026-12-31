@@ -1,5 +1,5 @@
-//! [`IssueCards`]: an issue drawn as a card, what somebody sees of it without
-//! opening it.
+//! [`BoardCard`]: a card of a board, and [`IssueCards`], an issue drawn as one,
+//! what somebody sees of it without opening it.
 use crate::prelude::*;
 use beet_ui::prelude::style::material::colors;
 use beet_ui::prelude::style::properties::*;
@@ -45,14 +45,58 @@ pub struct IssueCards {
 	actors: BTreeMap<FwdPath, ProjectActor>,
 }
 
-/// An issue's card, opening the issue wherever it is pressed: in a browser by
+/// A card of a board: a piece of work's title, where it stands and what that
+/// asks of somebody. The whole card opens its [url](Self::with_url), any link
+/// in it its own page.
+///
+/// [`IssueCards`] draws an issue as one. A board of anything else fills it in:
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_project::prelude::*;
+/// let card = BoardCard::new("Borrow a stove", IssueState::Blocked)
+/// 	.with_url("/errands/stove")
+/// 	.with_notes([rsx! { "Waits on a van" }])
+/// 	.markup();
+/// ```
+#[derive(Clone, SetWith)]
+pub struct BoardCard {
+	/// What the work is called.
+	#[set_with(skip)]
+	title: SmolStr,
+	/// Where it stands, which colors its label.
+	#[set_with(skip)]
+	state: IssueState,
+	/// The page the card opens. One with none is named and not linked.
+	#[set_with(unwrap_option, into)]
+	url: Option<SmolStr>,
+	/// Whether the work was dropped, its title struck through.
+	is_dropped: bool,
+	/// How far along the work is, said quietly beside its state.
+	#[set_with(unwrap_option, into)]
+	progress: Option<SmolStr>,
+	/// What the work is, in a sentence or two.
+	#[set_with(unwrap_option, into)]
+	description: Option<SmolStr>,
+	/// The file to mend, of one that is broken.
+	#[set_with(unwrap_option)]
+	path: Option<FwdPath>,
+	/// What its state asks of somebody, a line each.
+	#[set_with(skip)]
+	notes: Vec<Snippet>,
+	/// Who has it.
+	#[set_with(unwrap_option)]
+	holder: Option<Snippet>,
+}
+
+/// A [`BoardCard`], opening its page wherever it is pressed: in a browser by
 /// its title's link reaching over it, and on a surface beet paints by handing
 /// a press on to that link.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub(crate) struct IssueCard;
 
-/// The link of an [`IssueCard`]'s title.
+/// The link of a [`BoardCard`]'s title.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub(crate) struct IssueCardLink;
@@ -89,7 +133,7 @@ impl IssueCard {
 	}
 }
 
-impl IssueCards {
+impl BoardCard {
 	/// A card.
 	const CARD: ClassName = ClassName::new_static("issue-card");
 	/// The row of a card's state and progress.
@@ -97,22 +141,242 @@ impl IssueCards {
 	/// A card's state, beside the class of the state itself
 	/// ([`state_class`](Self::state_class)).
 	const STATE: ClassName = ClassName::new_static("issue-card-state");
-	/// What says less than the rest of its card, how far along the work
-	/// beneath an issue is and who holds it.
+	/// What says less than the rest of its card, how far along the work is and
+	/// who has it.
 	const QUIET: ClassName = ClassName::new_static("issue-card-quiet");
 	/// A card's title.
 	const TITLE: ClassName = ClassName::new_static("issue-card-title");
 	/// The part of a title's link reaching over the whole card.
 	const REACH: ClassName = ClassName::new_static("issue-card-reach");
-	/// The title of an issue dropped or taken over.
+	/// The title of work dropped or taken over.
 	const DROPPED: ClassName = ClassName::new_static("issue-card-dropped");
 	/// What a card's state adds, a line each.
 	const NOTES: ClassName = ClassName::new_static("issue-card-notes");
-	/// Who holds an issue.
-	const ASSIGNEE: ClassName = ClassName::new_static("issue-card-assignee");
+	/// Who has the work.
+	const HOLDER: ClassName = ClassName::new_static("issue-card-assignee");
 	/// Their picture.
 	const PICTURE: ClassName = ClassName::new_static("issue-card-picture");
 
+	/// The card of work called `title`, standing at `state`.
+	pub fn new(title: impl Into<SmolStr>, state: IssueState) -> Self {
+		Self {
+			title: title.into(),
+			state,
+			url: None,
+			is_dropped: false,
+			progress: None,
+			description: None,
+			path: None,
+			notes: default(),
+			holder: None,
+		}
+	}
+
+	/// Says each of `notes` on a line of its own, more than one as a list.
+	pub fn with_notes(
+		mut self,
+		notes: impl IntoIterator<Item = Snippet>,
+	) -> Self {
+		self.notes.extend(notes);
+		self
+	}
+
+	/// The card as a page shows it.
+	pub fn markup(self) -> Snippet {
+		let title = self.title_markup();
+		let progress = self.progress.map(|progress| {
+			rsx! { <span {Classes::new([classes::TEXT_BODY_SMALL, Self::QUIET])}>{progress}</span> }
+		});
+		let description = self.description.map(|description| {
+			rsx! { <p {Classes::new([classes::TEXT_BODY_MEDIUM])}>{description}</p> }
+		});
+		let path = self.path.map(|path| {
+			let path = path.to_string();
+			rsx! { <p {Classes::new([classes::TEXT_BODY_SMALL])}><code>{path}</code></p> }
+		});
+		let notes_classes =
+			Classes::new([classes::TEXT_BODY_SMALL, Self::NOTES]);
+		let notes = self.notes;
+		let notes = match notes.len() {
+			0 => None,
+			1 => Some(rsx! { <p {notes_classes}>{notes}</p> }),
+			_ => {
+				let notes = notes
+					.into_iter()
+					.map(|note| rsx! { <li>{note}</li> })
+					.collect::<Vec<_>>();
+				Some(rsx! { <ul {notes_classes}>{notes}</ul> })
+			}
+		};
+		let holder = self.holder.map(|holder| {
+			rsx! { <div {Classes::new([classes::TEXT_BODY_SMALL, Self::QUIET, Self::HOLDER])}>{holder}</div> }
+		});
+		let state_classes = Classes::new([
+			classes::TEXT_LABEL_MEDIUM,
+			classes::SHAPE_SMALL,
+			Self::STATE,
+			Self::state_class(self.state),
+		]);
+		let state = self.state.to_string();
+		rsx! {
+			<article {(IssueCard, Classes::new([classes::CARD_OUTLINED, Self::CARD]))}>
+				<div {Classes::new([Self::STANDING])}>
+					<span {state_classes}>{state}</span>
+					{progress}
+				</div>
+				{title}
+				{description}
+				{path}
+				{notes}
+				{holder}
+			</article>
+		}
+	}
+
+	/// The title, its link reaching over the whole card.
+	fn title_markup(&self) -> Snippet {
+		let mut title_classes = vec![classes::TEXT_TITLE_MEDIUM, Self::TITLE];
+		if self.is_dropped {
+			title_classes.push(Self::DROPPED);
+		}
+		let title = self.title.to_string();
+		let title = match self.url.clone() {
+			Some(href) => rsx! {
+				<a {IssueCardLink} href=href>
+					{title}
+					<span {Classes::new([classes::TERMINAL_HIDDEN, Self::REACH])}></span>
+				</a>
+			},
+			None => rsx! { <span>{title}</span> },
+		};
+		rsx! { <h3 {Classes::new(title_classes)}>{title}</h3> }
+	}
+
+	/// The class of `state`, ie `issue-to-verify`.
+	fn state_class(state: IssueState) -> ClassName {
+		ClassName::new_static(match state {
+			IssueState::Broken => "issue-broken",
+			IssueState::Done => "issue-done",
+			IssueState::Draft => "issue-draft",
+			IssueState::Blocked => "issue-blocked",
+			IssueState::ToVerify => "issue-to-verify",
+			IssueState::InProgress => "issue-in-progress",
+			IssueState::Assigned => "issue-assigned",
+			IssueState::Ready => "issue-ready",
+		})
+	}
+
+	/// Every rule a card needs, in the cascade's order.
+	pub(crate) fn rules() -> Vec<Rule> {
+		let class = |class| Rule::new().with_selector(Selector::class(class));
+		let within = |ancestor, tag: &'static str| {
+			Rule::new().with_selector(Selector::descendant(
+				Selector::class(ancestor),
+				Selector::tag(tag),
+			))
+		};
+		let mut rules = vec![
+			// a column whose gaps are its own, no part's margin
+			class(Self::CARD)
+				.with_value(PositionProp, Position::Relative)
+				.with_value(DisplayProp, Display::Flex)
+				.with_value(FlexDirectionProp, Direction::Vertical)
+				.with_value(AlignItemsProp, AlignItems::Stretch)
+				.with_value(RowGapProp, Length::Rem(0.5))
+				.with_value(MinWidth, Length::Px(0.)),
+			// a row of a terminal is a gap already
+			class(Self::CARD)
+				.with_media(MediaQuery::Terminal)
+				.with_value(RowGapProp, Length::Px(0.))
+				.with_value(Padding, Self::beside(0.5)),
+			Rule::new()
+				.with_selector(Selector::descendant(
+					Selector::class(Self::CARD),
+					Selector::any_tag(["h3", "p", "ul"]),
+				))
+				.with_value(MarginProp, Spacing::DEFAULT),
+			class(Self::STANDING)
+				.with_value(DisplayProp, Display::Flex)
+				.with_value(FlexWrapProp, FlexWrap::Wrap)
+				.with_value(AlignItemsProp, AlignItems::Center)
+				.with_value(ColumnGapProp, Length::Rem(0.5)),
+			class(Self::STATE).with_value(Padding, Spacing {
+				top: Length::Rem(0.125),
+				bottom: Length::Rem(0.125),
+				..Self::beside(0.5)
+			}),
+			class(Self::QUIET)
+				.with_token(ForegroundColor, colors::OnSurfaceVariant)
+				.unwrap(),
+			within(Self::TITLE, "a")
+				.with_token(ForegroundColor, colors::OnSurface)
+				.unwrap()
+				.with_canonical(DecorationLine::DEFAULT),
+			class(Self::DROPPED).with_canonical(DecorationLine::line_through()),
+			within(Self::DROPPED, "a")
+				.with_canonical(DecorationLine::line_through()),
+			class(Self::REACH)
+				.with_value(PositionProp, Position::Absolute)
+				.with_value(InsetTop, Length::Px(0.))
+				.with_value(InsetRight, Length::Px(0.))
+				.with_value(InsetBottom, Length::Px(0.))
+				.with_value(InsetLeft, Length::Px(0.)),
+			class(Self::HOLDER)
+				.with_value(DisplayProp, Display::Flex)
+				.with_value(AlignItemsProp, AlignItems::Center)
+				.with_value(ColumnGapProp, Length::Rem(0.5)),
+			class(Self::PICTURE)
+				.with_value(Width, Length::Rem(1.5))
+				.with_value(Height, Length::Rem(1.5)),
+		];
+		// a link of its own sits above the title's reach
+		rules.extend([Self::NOTES, Self::HOLDER].map(|part| {
+			within(part, "a")
+				.with_value(PositionProp, Position::Relative)
+				.with_value(ZIndexProp, 1)
+		}));
+		rules.extend(IssueState::ALL.map(Self::state_rule));
+		rules
+	}
+
+	/// A space of `rem` to the left and right alone.
+	fn beside(rem: f32) -> Spacing {
+		Spacing {
+			left: Length::Rem(rem),
+			right: Length::Rem(rem),
+			..Spacing::DEFAULT
+		}
+	}
+
+	/// The colors of `state`: filled where somebody is needed, quiet where
+	/// nobody is.
+	fn state_rule(state: IssueState) -> Rule {
+		let rule = Rule::new()
+			.with_selector(Selector::class(Self::state_class(state)));
+		macro_rules! colored {
+			($background:ident, $text:ident) => {
+				rule.with_token(BackgroundColor, colors::$background)
+					.unwrap()
+					.with_token(ForegroundColor, colors::$text)
+					.unwrap()
+			};
+		}
+		match state {
+			IssueState::Broken => colored!(Error, OnError),
+			IssueState::Blocked => colored!(ErrorContainer, OnErrorContainer),
+			IssueState::ToVerify => colored!(Tertiary, OnTertiary),
+			IssueState::Ready => colored!(Primary, OnPrimary),
+			IssueState::InProgress | IssueState::Assigned => {
+				colored!(SecondaryContainer, OnSecondaryContainer)
+			}
+			IssueState::Done | IssueState::Draft => {
+				colored!(SurfaceContainerHighest, OnSurfaceVariant)
+			}
+		}
+	}
+}
+
+impl IssueCards {
 	/// Serves the document at `path` at `url`, so what names it links there.
 	/// One with no url is named and not linked.
 	pub fn with_url(mut self, path: FwdPath, url: impl Into<SmolStr>) -> Self {
@@ -132,72 +396,18 @@ impl IssueCards {
 
 	/// The card of `issue`.
 	pub fn card(&self, issue: &IssueNode) -> Snippet {
-		let state = issue.state();
-		let progress = (!issue.is_leaf()).then(|| {
-			let progress = issue.progress().to_string();
-			rsx! { <span {Classes::new([classes::TEXT_BODY_SMALL, Self::QUIET])}>{progress}</span> }
-		});
-		let description = issue.description().map(|description| {
-			let description = description.to_string();
-			rsx! { <p {Classes::new([classes::TEXT_BODY_MEDIUM])}>{description}</p> }
-		});
-		let path = issue.is_broken().then(|| {
-			let path = issue.path().to_string();
-			rsx! { <p {Classes::new([classes::TEXT_BODY_SMALL])}><code>{path}</code></p> }
-		});
-		let notes = self.notes(issue);
-		let notes_classes =
-			Classes::new([classes::TEXT_BODY_SMALL, Self::NOTES]);
-		let notes = match notes.len() {
-			0 => None,
-			1 => Some(rsx! { <p {notes_classes}>{notes}</p> }),
-			_ => {
-				let notes = notes
-					.into_iter()
-					.map(|note| rsx! { <li>{note}</li> })
-					.collect::<Vec<_>>();
-				Some(rsx! { <ul {notes_classes}>{notes}</ul> })
-			}
-		};
-		let state_classes = Classes::new([
-			classes::TEXT_LABEL_MEDIUM,
-			classes::SHAPE_SMALL,
-			Self::STATE,
-			Self::state_class(state),
-		]);
-		let state = state.to_string();
-		rsx! {
-			<article {(IssueCard, Classes::new([classes::CARD_OUTLINED, Self::CARD]))}>
-				<div {Classes::new([Self::STANDING])}>
-					<span {state_classes}>{state}</span>
-					{progress}
-				</div>
-				{self.title(issue)}
-				{description}
-				{path}
-				{notes}
-				{self.assignee(issue)}
-			</article>
+		BoardCard {
+			url: self.url(issue.path()),
+			is_dropped: issue.is_done() && !issue.is_completed(),
+			progress: (!issue.is_leaf())
+				.then(|| issue.progress().to_string().into()),
+			description: issue.description().map(SmolStr::from),
+			path: issue.is_broken().then(|| issue.path().clone()),
+			notes: self.notes(issue),
+			holder: Some(self.assignee(issue)),
+			..BoardCard::new(issue.title(), issue.state())
 		}
-	}
-
-	/// The title, its link reaching over the whole card.
-	fn title(&self, issue: &IssueNode) -> Snippet {
-		let mut title_classes = vec![classes::TEXT_TITLE_MEDIUM, Self::TITLE];
-		if issue.is_done() && !issue.is_completed() {
-			title_classes.push(Self::DROPPED);
-		}
-		let title = issue.title().to_string();
-		let title = match self.urls.get(issue.path()).cloned() {
-			Some(href) => rsx! {
-				<a {IssueCardLink} href=href>
-					{title}
-					<span {Classes::new([classes::TERMINAL_HIDDEN, Self::REACH])}></span>
-				</a>
-			},
-			None => rsx! { <span>{title}</span> },
-		};
-		rsx! { <h3 {Classes::new(title_classes)}>{title}</h3> }
+		.markup()
 	}
 
 	/// What the state of `issue` adds, so somebody can act on it, and what is
@@ -310,7 +520,7 @@ impl IssueCards {
 
 	/// The assignee's name and picture, or that nobody holds it.
 	fn assignee(&self, issue: &IssueNode) -> Snippet {
-		let shown = match issue.assignee() {
+		match issue.assignee() {
 			Some(assignee) => {
 				let picture = self
 					.actors
@@ -321,7 +531,7 @@ impl IssueCards {
 						// the name beside it says who it is
 						let picture_classes = Classes::new([
 							classes::SHAPE_FULL,
-							Self::PICTURE,
+							BoardCard::PICTURE,
 							classes::TERMINAL_HIDDEN,
 						]);
 						rsx! { <img {picture_classes} src=picture alt=""/> }
@@ -329,8 +539,7 @@ impl IssueCards {
 				rsx! { {picture} {self.actor_name(assignee)} }
 			}
 			None => rsx! { <span>"Nobody"</span> },
-		};
-		rsx! { <div {Classes::new([classes::TEXT_BODY_SMALL, Self::QUIET, Self::ASSIGNEE])}>{shown}</div> }
+		}
 	}
 
 	/// The name of the actor at `path`, linked to their page.
@@ -348,9 +557,14 @@ impl IssueCards {
 		self.link_to(issue.path(), issue.title().to_string())
 	}
 
+	/// Where the document at `path` is served, `None` where it is not.
+	pub(crate) fn url(&self, path: &FwdPath) -> Option<SmolStr> {
+		self.urls.get(path).cloned()
+	}
+
 	/// `text`, linked to the document at `path` where it is served.
-	pub(crate) fn link_to(&self, path: &FwdPath, text: String) -> Snippet {
-		match self.urls.get(path).cloned() {
+	fn link_to(&self, path: &FwdPath, text: String) -> Snippet {
+		match self.url(path) {
 			Some(href) => rsx! { <a href=href>{text}</a> },
 			None => rsx! { <span>{text}</span> },
 		}
@@ -360,129 +574,6 @@ impl IssueCards {
 	fn text(text: impl Into<String>) -> Snippet {
 		let text = text.into();
 		rsx! { {text} }
-	}
-
-	/// The class of `state`, ie `issue-to-verify`.
-	fn state_class(state: IssueState) -> ClassName {
-		ClassName::new_static(match state {
-			IssueState::Broken => "issue-broken",
-			IssueState::Done => "issue-done",
-			IssueState::Draft => "issue-draft",
-			IssueState::Blocked => "issue-blocked",
-			IssueState::ToVerify => "issue-to-verify",
-			IssueState::InProgress => "issue-in-progress",
-			IssueState::Assigned => "issue-assigned",
-			IssueState::Ready => "issue-ready",
-		})
-	}
-
-	/// Every rule a card needs, in the cascade's order.
-	pub(crate) fn rules() -> Vec<Rule> {
-		let class = |class| Rule::new().with_selector(Selector::class(class));
-		let within = |ancestor, tag: &'static str| {
-			Rule::new().with_selector(Selector::descendant(
-				Selector::class(ancestor),
-				Selector::tag(tag),
-			))
-		};
-		let mut rules = vec![
-			// a column whose gaps are its own, no part's margin
-			class(Self::CARD)
-				.with_value(PositionProp, Position::Relative)
-				.with_value(DisplayProp, Display::Flex)
-				.with_value(FlexDirectionProp, Direction::Vertical)
-				.with_value(AlignItemsProp, AlignItems::Stretch)
-				.with_value(RowGapProp, Length::Rem(0.5))
-				.with_value(MinWidth, Length::Px(0.)),
-			// a row of a terminal is a gap already
-			class(Self::CARD)
-				.with_media(MediaQuery::Terminal)
-				.with_value(RowGapProp, Length::Px(0.))
-				.with_value(Padding, Self::beside(0.5)),
-			Rule::new()
-				.with_selector(Selector::descendant(
-					Selector::class(Self::CARD),
-					Selector::any_tag(["h3", "p", "ul"]),
-				))
-				.with_value(MarginProp, Spacing::DEFAULT),
-			class(Self::STANDING)
-				.with_value(DisplayProp, Display::Flex)
-				.with_value(FlexWrapProp, FlexWrap::Wrap)
-				.with_value(AlignItemsProp, AlignItems::Center)
-				.with_value(ColumnGapProp, Length::Rem(0.5)),
-			class(Self::STATE).with_value(Padding, Spacing {
-				top: Length::Rem(0.125),
-				bottom: Length::Rem(0.125),
-				..Self::beside(0.5)
-			}),
-			class(Self::QUIET)
-				.with_token(ForegroundColor, colors::OnSurfaceVariant)
-				.unwrap(),
-			within(Self::TITLE, "a")
-				.with_token(ForegroundColor, colors::OnSurface)
-				.unwrap()
-				.with_canonical(DecorationLine::DEFAULT),
-			class(Self::DROPPED).with_canonical(DecorationLine::line_through()),
-			within(Self::DROPPED, "a")
-				.with_canonical(DecorationLine::line_through()),
-			class(Self::REACH)
-				.with_value(PositionProp, Position::Absolute)
-				.with_value(InsetTop, Length::Px(0.))
-				.with_value(InsetRight, Length::Px(0.))
-				.with_value(InsetBottom, Length::Px(0.))
-				.with_value(InsetLeft, Length::Px(0.)),
-			class(Self::ASSIGNEE)
-				.with_value(DisplayProp, Display::Flex)
-				.with_value(AlignItemsProp, AlignItems::Center)
-				.with_value(ColumnGapProp, Length::Rem(0.5)),
-			class(Self::PICTURE)
-				.with_value(Width, Length::Rem(1.5))
-				.with_value(Height, Length::Rem(1.5)),
-		];
-		// a link of its own sits above the title's reach
-		rules.extend([Self::NOTES, Self::ASSIGNEE].map(|part| {
-			within(part, "a")
-				.with_value(PositionProp, Position::Relative)
-				.with_value(ZIndexProp, 1)
-		}));
-		rules.extend(IssueState::ALL.map(Self::state_rule));
-		rules
-	}
-
-	/// A space of `rem` to the left and right alone.
-	fn beside(rem: f32) -> Spacing {
-		Spacing {
-			left: Length::Rem(rem),
-			right: Length::Rem(rem),
-			..Spacing::DEFAULT
-		}
-	}
-
-	/// The colors of `state`: filled where somebody is needed, quiet where
-	/// nobody is.
-	fn state_rule(state: IssueState) -> Rule {
-		let rule = Rule::new()
-			.with_selector(Selector::class(Self::state_class(state)));
-		macro_rules! colored {
-			($background:ident, $text:ident) => {
-				rule.with_token(BackgroundColor, colors::$background)
-					.unwrap()
-					.with_token(ForegroundColor, colors::$text)
-					.unwrap()
-			};
-		}
-		match state {
-			IssueState::Broken => colored!(Error, OnError),
-			IssueState::Blocked => colored!(ErrorContainer, OnErrorContainer),
-			IssueState::ToVerify => colored!(Tertiary, OnTertiary),
-			IssueState::Ready => colored!(Primary, OnPrimary),
-			IssueState::InProgress | IssueState::Assigned => {
-				colored!(SecondaryContainer, OnSecondaryContainer)
-			}
-			IssueState::Done | IssueState::Draft => {
-				colored!(SurfaceContainerHighest, OnSurfaceVariant)
-			}
-		}
 	}
 }
 

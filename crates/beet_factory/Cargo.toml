@@ -15,6 +15,8 @@ harness = false
 
 [dependencies]
 beet_core = { workspace = true, features = ["std", "fs"] }
+# the columns and cards the board of goals is drawn with
+beet_project = { workspace = true }
 # the request a widget renders for, and the url space its links resolve in
 beet_router = { workspace = true, features = ["scene"] }
 # the package's documents a widget lists, and the markdown it loads
@@ -23,6 +25,7 @@ beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "sc
 bevy = { workspace = true }
 # a goal's frontmatter, read and written
 serde = { workspace = true }
+thiserror = { workspace = true }
 # a session's turns, its thread's actions
 beet_action = { workspace = true }
 # a session's thread store and the command starting one

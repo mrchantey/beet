@@ -1,6 +1,5 @@
 //! [`AgentSession`]: which agent's session is at work on a document.
 use crate::prelude::*;
-use beet_scene::prelude::*;
 
 /// The agent's session at work on a document, or that did its work, declared
 /// by the `[AgentSession]` table of its frontmatter:
@@ -80,6 +79,13 @@ The board keeps its filter and grouping in the page's address.
 		let page = fwd_path!("issue.md");
 		source.insert(&fwd_path!("main.bsx"), "<Entity/>").await?;
 		source.insert(&page, text.to_string()).await?;
+		// whom the issue's own table names
+		source
+			.insert(
+				&fwd_path!("actors/surveyor.md"),
+				"+++\n[Actor]\nkind = \"agent\"\n+++\n",
+			)
+			.await?;
 		let pds = PackageLoader::local_pds(&source);
 		let report =
 			PackageCompiler::new(DocParsers::of(&mut world), pds.clone())

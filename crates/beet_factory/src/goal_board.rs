@@ -1,12 +1,13 @@
 //! [`GoalBoard`]: every goal the factory holds, a column for each state.
 use crate::prelude::*;
+use beet_project::prelude::*;
 use beet_router::prelude::*;
 use beet_scene::prelude::*;
 
 /// Every goal under its state, a column each from proposed to completed, a
-/// card naming its phase, its runner and what it still waits on, or where it
-/// is approved that it is ready for a runner. A child goal sits beneath its parent where both are in one
-/// state, else in its own state's column naming its parent.
+/// [card](BoardCard) naming its phase, its runner, the goal it is part of and
+/// what it still waits on, or that it is ready for a runner. One whose
+/// document has a mistake in it is broken, its card saying each.
 ///
 /// ```bsx
 /// <GoalBoard/>
@@ -18,132 +19,119 @@ pub fn GoalBoard(
 	stack: Res<RequestContextStack>,
 	linked: LinkedPackageQuery,
 	pages: DocumentPages,
-	registry: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
-	let linked = linked.get(cx.route())?;
-	let goals =
-		Goals::read(linked.package().files().scenes(), &registry.read())?;
+	let goals = Goals::read(linked.get(cx.route())?.package());
 	let served = pages.pages(cx.router());
-	let columns = PlanState::ALL
+	let board = PlanState::ALL
 		.into_iter()
-		.map(|state| {
+		.fold(CardColumns::default(), |columns, state| {
 			let cards = goals
 				.in_state(state)
-				.filter(|entry| !goals.is_nested(entry))
 				.map(|entry| {
-					Card::new(entry, &goals, &|plan| {
-						served.get(&plan.document).map(DocumentPage::url)
-					})
+					GoalCard {
+						entry,
+						goals: &goals,
+						served: &served,
+					}
 					.markup()
 				})
-				.collect::<Vec<_>>();
-			let heading = format!(
-				"{} ({})",
-				state.as_str(),
-				goals.in_state(state).count()
-			);
-			let body = rsx! { <h3>{heading}</h3><ul>{cards}</ul> };
-			Snippet::from_bundle((
-				Element::new("section"),
-				Classes::new([GOAL_COLUMN]),
-				body,
-			))
+				.collect();
+			columns.with_column(state.as_str(), None, cards)
 		})
-		.collect::<Vec<_>>();
-	let board = Snippet::from_bundle((
-		Element::new("div"),
-		Classes::new([GOAL_BOARD]),
-		rsx! { {columns} },
-	));
+		.markup();
 	rsx! { {board} }.xok()
 }
 
-/// A goal as the board shows it, the child goals sharing its state beneath.
-struct Card {
-	link: GoalLink,
-	/// What it is doing, a line each.
-	lines: Vec<String>,
-	children: Vec<Card>,
+/// A goal as the board shows it.
+struct GoalCard<'a> {
+	entry: &'a (PlanIndex, Goal),
+	goals: &'a Goals,
+	/// The page of each document served.
+	served: &'a HashMap<FwdPath, DocumentPage>,
 }
 
-impl Card {
-	fn new(
-		entry: &(PlanIndex, Goal),
-		goals: &Goals,
-		url: &dyn Fn(&PlanIndex) -> Option<String>,
-	) -> Self {
-		let (plan, goal) = entry;
-		let mut lines = Vec::new();
+impl GoalCard<'_> {
+	fn markup(self) -> Snippet {
+		let (plan, goal) = self.entry;
+		let faults = self.goals.faults(self.entry);
+		let unmet = self.goals.unmet(self.entry).unwrap_or_default();
+		let link = GoalLink::new(plan, self.served);
+		let state = match faults.is_empty() {
+			true => Self::state(plan.state, goal, &unmet),
+			false => IssueState::Broken,
+		};
+		let mut card = BoardCard::new(link.name, state);
+		if let Some(url) = link.url {
+			card = card.with_url(url);
+		}
+		if state == IssueState::Broken {
+			card = card.with_path(plan.document.clone());
+		}
 		if let Some(phase) = &goal.phase {
-			let verb = goal
-				.verb
-				.as_ref()
-				.map(|verb| format!(" ({verb})"))
-				.unwrap_or_default();
-			lines.push(format!("phase {phase}{verb}"));
+			card = card.with_progress(match &goal.verb {
+				Some(verb) => format!("phase {phase} ({verb})"),
+				None => format!("phase {phase}"),
+			});
 		}
 		if let Some(runner) = &goal.runner {
-			let machine = goal
-				.machine
-				.as_ref()
-				.map(|machine| format!(" on {machine}"))
-				.unwrap_or_default();
-			lines.push(format!("{runner}{machine}"));
+			let runner = match &goal.machine {
+				Some(machine) => format!("{runner} on {machine}"),
+				None => runner.to_string(),
+			};
+			card = card.with_holder(rsx! { {runner} });
 		}
-		// a wait that does not read is shown on its own card, the rest of
-		// the board standing
-		match goals.unmet(entry) {
-			Ok(unmet) if !unmet.is_empty() => {
-				let unmet = unmet
-					.iter()
-					.map(ToString::to_string)
-					.collect::<Vec<_>>()
-					.join(", ");
-				lines.push(format!("waits on {unmet}"));
-			}
-			// a runner's goal is in hand, one awaiting a runner ready for it
-			Ok(_) if plan.state == PlanState::Approved => {
-				let said = match goal.waits {
-					Some(_) => "ready",
-					None => "waits not said",
-				};
-				lines.push(said.into());
-			}
-			Ok(_) => {}
-			Err(err) => lines.push(err.to_string()),
-		}
-		if let Some(parent) = &goal.parent
-			&& !goals.is_nested(entry)
-		{
-			lines.push(format!("part of {parent}"));
-		}
-		Self {
-			link: GoalLink::new(plan, url(plan)),
-			lines,
-			children: goals
-				.children(plan.name())
-				.filter(|child| goals.is_nested(child))
-				.map(|child| Self::new(child, goals, url))
-				.collect(),
+		card.with_notes(
+			faults
+				.into_iter()
+				.map(|fault| {
+					let fault = fault.to_string();
+					rsx! { {fault} }
+				})
+				.chain(unmet.iter().map(|wait| self.wait(wait))),
+		)
+		// one nobody has said is never ready, however little it waits on
+		.with_notes(
+			(state == IssueState::Blocked
+				&& plan.state == PlanState::Approved
+				&& goal.waits.is_none())
+			.then(|| rsx! { "Nobody has said what it waits on" }),
+		)
+		.with_notes(goal.parent.as_ref().map(|parent| {
+			rsx! { "Part of " {self.link(parent)} }
+		}))
+		.markup()
+	}
+
+	/// Where a goal with no mistake in it stands, as any piece of work does:
+	/// an approved one is ready for a runner once what it waits on is said and
+	/// over, and a wait stops a started one too.
+	fn state(plan: PlanState, goal: &Goal, unmet: &[GoalWait]) -> IssueState {
+		match plan {
+			PlanState::Completed => IssueState::Done,
+			PlanState::Proposed => IssueState::Draft,
+			PlanState::Blocked => IssueState::Blocked,
+			_ if !unmet.is_empty() => IssueState::Blocked,
+			PlanState::Approved if goal.waits.is_none() => IssueState::Blocked,
+			PlanState::Approved => IssueState::Ready,
+			PlanState::Started => IssueState::InProgress,
 		}
 	}
 
-	fn markup(self) -> Snippet {
-		let link = self.link.markup();
-		let lines = self
-			.lines
-			.into_iter()
-			.map(|line| rsx! { <div>{line}</div> })
-			.collect::<Vec<_>>();
-		let children = (!self.children.is_empty()).then(|| {
-			let cards = self
-				.children
-				.into_iter()
-				.map(Self::markup)
-				.collect::<Vec<_>>();
-			rsx! { <ul>{cards}</ul> }
-		});
-		Snippet::from_bundle(rsx! { <li>{link}{lines}{children}</li> })
+	/// What the goal waits on, its goal linked.
+	fn wait(&self, wait: &GoalWait) -> Snippet {
+		if wait.goal == Goal::OPERATOR {
+			return rsx! { "Waits on the operator" };
+		}
+		let phase = wait
+			.phase
+			.map(|phase| format!(" {phase}"))
+			.unwrap_or_default();
+		rsx! { "Waits on " {self.link(wait.goal)} {phase} }
+	}
+
+	/// The goal called `name`, linked where it is held.
+	fn link(&self, name: &str) -> Snippet {
+		GoalLink::named(name, self.goals, self.served).markup()
 	}
 }

@@ -22,7 +22,6 @@ pub fn PlanGoals(
 	stack: Res<RequestContextStack>,
 	linked: LinkedPackageQuery,
 	pages: DocumentPages,
-	registry: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
 	let Some(plan) = pages.document(cx.route()).and_then(PlanIndex::parse)
@@ -30,29 +29,20 @@ pub fn PlanGoals(
 		return rsx! {}.xok();
 	};
 	let linked = linked.get(cx.route())?;
-	let goals =
-		Goals::read(linked.package().files().scenes(), &registry.read())?;
+	let goals = Goals::read(linked.package());
 	let served = pages.pages(cx.router());
-	let link = |plan: &PlanIndex| {
-		GoalLink::new(plan, served.get(&plan.document).map(DocumentPage::url))
-	};
 	let parent = goals
 		.find(plan.name())
 		.and_then(|(_, goal)| goal.parent.as_ref())
 		.map(|name| {
-			// a parent the factory does not hold is named with no link
-			let link = goals
-				.find(name)
-				.map(|(parent, _)| link(parent))
-				.unwrap_or_else(|| GoalLink::unheld(name))
-				.markup();
+			let link = GoalLink::named(name, &goals, &served).markup();
 			rsx! { <p>"Parent goal: "{link}</p> }
 		});
 	let children = goals
 		.children(plan.name())
 		.map(|(child, _)| {
 			let state = child.state.as_str();
-			let link = link(child).markup();
+			let link = GoalLink::new(child, &served).markup();
 			rsx! { <li>{link}" "{state}</li> }
 		})
 		.collect::<Vec<_>>();
@@ -70,25 +60,35 @@ pub fn PlanGoals(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GoalLink {
 	/// The goal's name, ie `factory-chat`.
-	name: SmolStr,
+	pub name: SmolStr,
 	/// Its page's site-rooted url, ie `/plans/started/factory-chat`.
-	url: Option<String>,
+	pub url: Option<String>,
 }
 
 impl GoalLink {
-	/// The goal of `plan`, its page at `url` where one serves it.
-	pub fn new(plan: &PlanIndex, url: Option<String>) -> Self {
+	/// The goal of `plan`, linked where its document is among those `served`.
+	pub fn new(
+		plan: &PlanIndex,
+		served: &HashMap<FwdPath, DocumentPage>,
+	) -> Self {
 		Self {
 			name: plan.name().into(),
-			url,
+			url: served.get(&plan.document).map(DocumentPage::url),
 		}
 	}
 
-	/// A goal named but not held.
-	fn unheld(name: &SmolStr) -> Self {
-		Self {
-			name: name.clone(),
-			url: None,
+	/// The goal called `name`, with no link where `goals` holds none.
+	pub fn named(
+		name: &str,
+		goals: &Goals,
+		served: &HashMap<FwdPath, DocumentPage>,
+	) -> Self {
+		match goals.find(name) {
+			Some((plan, _)) => Self::new(plan, served),
+			None => Self {
+				name: name.into(),
+				url: None,
+			},
 		}
 	}
 
