@@ -32,9 +32,9 @@ use std::sync::Mutex;
 /// own; [`ThreadStore::flush`] awaits every one, so a window is torn down
 /// only once its records are written. A flush whose write failed is kept and
 /// written again with the next, and one still failing is `flush`'s error, so
-/// a caller answered `Ok` knows every completed post is stored. The bytes of a file a post holds are
-/// written to `blobs/<cid>` in the nearest blob store before its row, so a
-/// stored reference always resolves.
+/// a caller answered `Ok` knows every completed post is stored. The bytes of
+/// a file a post holds are written to `blobs/<thread>/<cid>` in the nearest
+/// blob store before its row, so a stored reference always resolves.
 ///
 /// The store holds everything, a deleted post's body and an edit's original
 /// included, and so does every read of it ([`Self::posts`], [`Self::open`]):
@@ -180,7 +180,7 @@ impl ThreadStore {
 
 	/// Write the bytes of posts' files to `blobs`.
 	pub fn with_blobs(mut self, blobs: BlobStore) -> Self {
-		self.tables = self.tables.with_blobs(DocBlobs::Store(blobs));
+		self.tables = self.tables.with_blobs(DocBlobs::beside(&blobs));
 		self.documents = DocStore::new(self.tables.clone());
 		self
 	}
@@ -849,13 +849,12 @@ impl ThreadStore {
 		}
 		let mut record = DocumentRecord::default();
 		index.write(&mut record)?;
-		let mut writes = flush.writes()?;
+		let mut writes = flush.writes(self)?;
 		writes.push(DocWrite::set(
 			ThreadPaths::index(flush.thread.id())?,
 			record,
 			Precondition::Absent,
 		));
-		self.write_blobs(&flush.posts).await?;
 		self.apply(flush, writes).await
 	}
 
@@ -864,10 +863,9 @@ impl ThreadStore {
 	/// the thread's [`Participants`] with them. Metadata landing after its
 	/// post was written is then set on it.
 	async fn write(&self, flush: &ThreadFlush) -> Result {
-		self.write_blobs(&flush.posts).await?;
 		ConflictRetry::default()
 			.run(|| async {
-				let mut writes = flush.writes()?;
+				let mut writes = flush.writes(self)?;
 				if !flush.actors.is_empty() {
 					writes.push(self.list_actors(flush).await?);
 				}
@@ -1026,34 +1024,36 @@ impl ThreadStore {
 			.transpose()
 	}
 
-	/// Write the bytes of each file a post holds in memory to `blobs/<cid>`,
-	/// addressed by content so the same bytes twice are one blob. Without a
-	/// blob store the bytes stay in memory on the window. Nothing removes a
-	/// blob: a post edited or deleted keeps its file, as it keeps its row.
-	pub(super) async fn write_blobs(&self, posts: &[LoadedPost]) -> Result {
-		if matches!(self.tables.blobs(), DocBlobs::None) {
-			return OK;
+	/// `write`, which sets `post`, with the bytes of each file it holds in
+	/// memory, kept in the thread's folder of blobs before its row for as
+	/// long as a row of the thread names them: a post edited or deleted keeps
+	/// its file, as it keeps its row. Without a blob store the bytes stay in
+	/// memory on the window.
+	pub(super) fn with_files(
+		&self,
+		write: DocWrite,
+		post: &LoadedPost,
+	) -> DocWrite {
+		if !self.keeps_blobs() {
+			return write;
 		}
-		for post in posts {
-			for file in post.files() {
-				let Some(bytes) = post.file_bytes(file.index()) else {
-					continue;
-				};
-				self.tables
-					.blobs()
-					.insert(SpilledBlob {
-						blob: file.blob().clone(),
-						bytes: bytes.to_vec(),
-					})
-					.await?;
+		write.with_blobs(post.files().into_iter().filter_map(|file| {
+			DocumentBlob {
+				blob: file.blob().clone(),
+				bytes: post.file_bytes(file.index())?.clone(),
 			}
-		}
-		OK
+			.xsome()
+		}))
 	}
 
-	/// Read the bytes of `blob` from the blob store.
-	pub async fn read_blob(&self, blob: &BlobRef) -> Result<Bytes> {
-		self.tables.blobs().get(blob).await
+	/// Read the bytes of `file` from the blob store.
+	pub async fn read_file(&self, file: &PostFile) -> Result<Bytes> {
+		self.documents
+			.get_blob(
+				&ThreadPaths::post(file.thread(), file.post())?,
+				file.blob(),
+			)
+			.await
 	}
 
 	/// Apply `writes` as one batch, in chunks only past the backend's limit.
@@ -1372,9 +1372,10 @@ impl ThreadFlush {
 		}
 	}
 
-	/// The writes of its actors, each over any there, and of its posts,
-	/// each the first, with what is known of the response it came in.
-	fn writes(&self) -> Result<Vec<DocWrite>> {
+	/// The writes to `store` of its actors, each over any there, and of its
+	/// posts, each the first, with its files and what is known of the
+	/// response it came in.
+	fn writes(&self, store: &ThreadStore) -> Result<Vec<DocWrite>> {
 		let thread = self.thread.id();
 		let mut writes = Vec::new();
 		for actor in &self.actors {
@@ -1386,11 +1387,12 @@ impl ThreadFlush {
 		}
 		for post in &self.posts {
 			let meta = self.metas.iter().find(|meta| meta.post_id == post.id());
-			writes.push(DocWrite::set(
+			let write = DocWrite::set(
 				ThreadPaths::post(thread, post.id())?,
 				post.to_record(meta)?,
 				Precondition::Absent,
-			));
+			);
+			writes.push(store.with_files(write, post));
 		}
 		writes.xok()
 	}
@@ -1779,7 +1781,8 @@ pub(crate) mod thread_store_test {
 	}
 
 	/// A `media` post's row holds a reference, its bytes landing once at
-	/// `blobs/<cid>` however many posts hold them, and read back from there.
+	/// `blobs/<thread>/<cid>` however many of its posts hold them, and read
+	/// back from there.
 	#[beet_core::test]
 	async fn bytes_are_stored_by_reference() {
 		let blobs = BlobStore::temp();
@@ -1809,13 +1812,16 @@ pub(crate) mod thread_store_test {
 			.unwrap();
 		let stored = blobs.get_all().await.unwrap();
 		stored.len().xpect_eq(1);
-		stored[0].0.to_string().xpect_starts_with("blobs/");
+		stored[0]
+			.0
+			.to_string()
+			.xpect_starts_with(format!("blobs/{}/", thread.id()).as_str());
 		let posts = store.posts(thread.id()).await.unwrap();
 		posts.len().xpect_eq(2);
 		for post in &posts {
 			post.holds_bytes().xpect_false();
 			store
-				.read_blob(post.files()[0].blob())
+				.read_file(&post.files()[0])
 				.await
 				.unwrap()
 				.to_vec()
@@ -1952,7 +1958,7 @@ pub(crate) mod thread_store_test {
 				("Ann".to_string(), ActorRole::User),
 				("Coach".to_string(), ActorRole::Agent),
 			]);
-		fork.read_blob(photo.files()[0].blob())
+		fork.read_file(&photo.files()[0])
 			.await
 			.unwrap()
 			.to_vec()

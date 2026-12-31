@@ -1,17 +1,18 @@
-//! [`DocBlobs`]: where what a document spilled is kept.
+//! [`DocBlobs`]: where the blobs documents name are kept.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 
-/// The bytes a folder's documents spilled, each named by its cid and read
-/// back only as the bytes that cid names.
+/// The blobs a folder's documents name, a component that spilled among them,
+/// each named by its cid and read back only as the bytes that cid names.
 #[derive(Debug, Clone)]
 pub enum DocBlobs {
 	/// Nowhere, so a document stays whole in its row, as large as its table
 	/// store takes.
 	None,
-	/// At `blobs/<cid>` in a blob store, where a thread's attachments are
-	/// too.
+	/// In a blob store, those of each partition of the documents' tables in
+	/// a folder of their own ([`PartitionId::folder_name`]), at their cid:
+	/// `<partition>/<cid>`, and `+/<cid>` for the tables' own.
 	Store(BlobStore),
 	/// Uploaded to the PDS whose records the documents are, which keeps one
 	/// for as long as a record names it.
@@ -19,26 +20,44 @@ pub enum DocBlobs {
 }
 
 impl DocBlobs {
-	/// The folder of a blob store they are kept in.
-	pub const FOLDER: FwdPath = fwd_path!("blobs");
+	/// The folder of a blob store holding other things too that they are
+	/// kept in.
+	const FOLDER: FwdPath = fwd_path!("blobs");
 
-	/// Where a blob store keeps the blob `cid`.
-	pub fn path(cid: &Cid) -> Result<FwdPath> {
-		Self::FOLDER.try_join(cid.as_str())
+	/// In `store` beside whatever else it holds: its folder `blobs`.
+	pub fn beside(store: &BlobStore) -> Self {
+		Self::Store(store.with_subfolder(Self::FOLDER))
 	}
 
-	/// Keep `spilled`, before the row naming it is written.
-	pub async fn insert(&self, spilled: SpilledBlob) -> Result {
-		let SpilledBlob { blob, bytes } = spilled;
+	/// In `store`, which the documents of other folders may name too, for
+	/// those of `folder`: the folder of that path within `blobs`.
+	pub fn beside_folder(store: &BlobStore, folder: &FwdPath) -> Self {
+		Self::Store(store.with_subfolder(Self::FOLDER.join(folder)))
+	}
+
+	/// The blobs of the partition `id` in `store`, each at its cid.
+	pub(super) fn of_partition(
+		store: &BlobStore,
+		id: Option<&PartitionId>,
+	) -> Result<BlobStore> {
+		store
+			.with_subfolder(FwdPath::from(PartitionId::folder_name(id)?))
+			.xok()
+	}
+
+	/// Keep `blob`, which a row of the partition `id` is to name, before that
+	/// row is written.
+	pub(super) async fn insert(
+		&self,
+		id: Option<&PartitionId>,
+		blob: DocumentBlob,
+	) -> Result {
+		let DocumentBlob { blob, bytes } = blob;
 		match self {
-			Self::None => bevybail!(
-				"no blob store is declared to keep {} of {} bytes: declare one \
-				 beside the tables of what names it",
-				blob.cid,
-				bytes.len()
-			),
+			Self::None => Self::refuse(&blob),
 			Self::Store(store) => {
-				let path = Self::path(&blob.cid)?;
+				let store = Self::of_partition(store, id)?;
+				let path = FwdPath::from(&blob.cid);
 				match store.holds_blob(&path, &blob).await? {
 					true => OK,
 					false => store.insert(&path, bytes).await,
@@ -51,18 +70,33 @@ impl DocBlobs {
 		}
 	}
 
-	/// The bytes `blob` names.
+	/// Refuse a document naming `blob`, which nothing here keeps.
+	pub(super) fn refuse(blob: &BlobRef) -> Result {
+		bevybail!(
+			"no blob store is declared to keep {} of {} bytes: declare one \
+			 beside the tables of what names it",
+			blob.cid,
+			blob.size
+		)
+	}
+
+	/// The bytes `blob` names, for a row of the partition `id`.
 	///
 	/// ## Errors
 	/// A [`BlobMissing`] where they are gone, and an error naming it where
 	/// they are another blob's.
-	pub async fn get(&self, blob: &BlobRef) -> Result<Bytes> {
+	pub async fn get(
+		&self,
+		id: Option<&PartitionId>,
+		blob: &BlobRef,
+	) -> Result<Bytes> {
 		let bytes = match self {
 			Self::None => {
 				bevybail!("no blob store holds the bytes of {}", blob.cid)
 			}
 			Self::Store(store) => {
-				match store.get(&Self::path(&blob.cid)?).await {
+				let store = Self::of_partition(store, id)?;
+				match store.get(&FwdPath::from(&blob.cid)).await {
 					Err(err) if BlobStore::is_not_found(&err) => {
 						return Err(BlobMissing {
 							repo: store.describe(),

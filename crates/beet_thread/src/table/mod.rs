@@ -191,9 +191,10 @@
 //! # Bytes
 //!
 //! A file's bytes are never in a document. A post's [`Attachments`] hold a `BlobRef` each
-//! ([`PostFile`]), the bytes at `blobs/<cid>` in the nearest `BlobStore` at or above the
+//! ([`PostFile`]), the bytes at `blobs/<thread>/<cid>` in the nearest `BlobStore` at or above the
 //! thread, as a PDS holds them. They are written before the post, so a stored reference always
-//! resolves, and addressed by content, so the same bytes twice are one blob.
+//! resolves, and addressed by content, so the same bytes twice in
+//! a thread are one blob.
 //! Where that blob store is the repo store, the thread is as public as the
 //! repo, which is intended. A thread with no store above it holds bytes in
 //! memory on its window, bounded to what its contexts keep. A deleted or

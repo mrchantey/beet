@@ -2,6 +2,7 @@
 //! [`LoadedDocument`], and what was too large for its row, [`Spilled`].
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use bytes::Bytes;
 use variadics_please::all_tuples;
 
 /// `org.beet.document`: a document's components keyed by def id, the row
@@ -100,14 +101,15 @@ pub struct Spilled(pub BTreeMap<DefId, BlobRef>);
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
 pub struct SpilledRefs(pub BTreeMap<DefId, Vec<BlobRef>>);
 
-/// A component's bytes on their way to a blob, see
-/// [`DocumentRecord::spill`].
+/// A blob a document names and its bytes, on their way to be kept: a file one
+/// of its components holds, or a component itself
+/// ([`DocumentRecord::spill`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpilledBlob {
-	/// What the row names them by.
+pub struct DocumentBlob {
+	/// What the document names them by.
 	pub blob: BlobRef,
 	/// The bytes.
-	pub bytes: Vec<u8>,
+	pub bytes: Bytes,
 }
 
 impl DocumentRecord {
@@ -246,7 +248,7 @@ impl DocumentRecord {
 	pub fn spill(
 		&mut self,
 		kept: impl Fn(&DefId) -> bool,
-	) -> Result<Vec<SpilledBlob>> {
+	) -> Result<Vec<DocumentBlob>> {
 		let mut blobs = Vec::new();
 		let mut spilled = self.spilled()?;
 		let mut refs = self.spilled_refs()?;
@@ -281,7 +283,7 @@ impl DocumentRecord {
 			if !named.is_empty() {
 				refs.insert(def.clone(), named);
 			}
-			let blob = SpilledBlob::write(&def, value)?;
+			let blob = DocumentBlob::spilled(&def, value)?;
 			size -= bytes;
 			spilled.insert(def, blob.blob.clone());
 			blobs.push(blob);
@@ -307,11 +309,20 @@ impl DocumentRecord {
 	}
 }
 
-impl SpilledBlob {
+impl DocumentBlob {
+	/// The blob `bytes` are, named as a `media_type`.
+	pub fn new(bytes: impl Into<Bytes>, media_type: MediaType) -> Self {
+		let bytes = bytes.into();
+		Self {
+			blob: BlobRef::of(&bytes, media_type),
+			bytes,
+		}
+	}
+
 	/// The blob holding the component `def`: a string as text any tool reads,
 	/// a scene body as the compiler writes one, so the two share a blob, and
 	/// anything else as postcard.
-	fn write(def: &DefId, value: AtprotoValue) -> Result<Self> {
+	fn spilled(def: &DefId, value: AtprotoValue) -> Result<Self> {
 		let (bytes, media_type) = match value.decode() {
 			Value::Str(text) => (text.as_bytes().to_vec(), MediaType::Text),
 			value if def == &SceneBody::DEF => SceneBody::from_value(value)?
@@ -321,11 +332,7 @@ impl SpilledBlob {
 				(MediaType::Postcard.serialize(&value)?, MediaType::Postcard)
 			}
 		};
-		Self {
-			blob: BlobRef::of(&bytes, media_type),
-			bytes,
-		}
-		.xok()
+		Self::new(bytes, media_type).xok()
 	}
 }
 

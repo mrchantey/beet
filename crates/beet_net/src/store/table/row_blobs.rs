@@ -176,8 +176,9 @@ impl RowBlobs {
 	///
 	/// ## Errors
 	/// Errors as [`TableStore::apply`], a failed precondition of `writes` a
-	/// [`TableError::Conflict`] for the caller to retry. The blobs may be left
-	/// stored by one, for a sweep to remove.
+	/// [`TableError::Conflict`] for the caller to retry, and a batch too large
+	/// a [`TableError::Limit`] of how many of `writes` fit in one. The blobs
+	/// may be left stored by one, for a sweep to remove.
 	pub async fn apply(
 		&self,
 		blobs: Vec<Bytes>,
@@ -251,17 +252,47 @@ impl RowBlobs {
 				sweeps.put_write(sweep, Precondition::Matches(found))?
 			}
 		};
-		let mut batch = vec![guard];
-		for (cid, bytes) in blobs {
-			// one of another size is damaged, so written again
-			let path = FwdPath::from(cid);
-			if self.blobs.size(&path).await? != Some(bytes.len() as u64) {
-				self.blobs.insert(&path, bytes.clone()).await?;
+		let names = async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			blobs.iter().map(|(cid, bytes)| async move {
+				// one of another size is damaged, so written again
+				let path = FwdPath::from(cid);
+				if self.blobs.size(&path).await? != Some(bytes.len() as u64) {
+					self.blobs.insert(&path, bytes.clone()).await?;
+				}
+				self.blob_names(cid, bytes, blobs).await
+			}),
+		)
+		.await?;
+		let batch = core::iter::once(guard)
+			.chain(names.into_iter().flatten())
+			.chain(writes.iter().cloned())
+			.collect::<Vec<_>>();
+		let own = batch.len() - writes.len();
+		self.tables
+			.apply(batch)
+			.await
+			.map_err(|err| Self::less_own(err, own))
+	}
+
+	/// `err` where it is a batch past its limit, as the caller's writes are
+	/// counted: without the `own` this added to them.
+	fn less_own(err: BevyError, own: usize) -> BevyError {
+		match TableError::of(&err) {
+			Some(TableError::Limit {
+				backend,
+				what,
+				limit,
+				found,
+			}) => TableError::Limit {
+				backend: backend.clone(),
+				what: what.clone(),
+				limit: limit.saturating_sub(own),
+				found: found.saturating_sub(own),
 			}
-			batch.extend(self.blob_names(cid, bytes, blobs).await?);
+			.into(),
+			_ => err,
 		}
-		batch.extend(writes.iter().cloned());
-		self.tables.apply(batch).await
 	}
 
 	/// The write noting which stored blobs, or others among `blobs`, the text
@@ -529,9 +560,7 @@ impl RowBlobs {
 	async fn read_names(&self) -> Result<BlobNaming> {
 		let mut naming = BlobNaming::default();
 		for table in self.tables.tables().await? {
-			if [BlobSweep::TABLE, UnnamedBlob::TABLE, BlobNames::TABLE]
-				.contains(&table.as_str())
-			{
+			if Self::is_sweep_note(&table) || table == BlobNames::TABLE {
 				continue;
 			}
 			let table = TableSpec::new(table);
@@ -556,6 +585,12 @@ impl RowBlobs {
 			.map(|names| (names.cid, names.names))
 			.collect();
 		naming.xok()
+	}
+
+	/// Whether `table` is what a sweep notes of its own blob store, which says
+	/// nothing of any other the rows are copied beside, ie a backup's.
+	pub(super) fn is_sweep_note(table: &str) -> bool {
+		[BlobSweep::TABLE, UnnamedBlob::TABLE].contains(&table)
 	}
 
 	/// The blob named by `text`, `None` for anything but its cid alone.
@@ -783,6 +818,23 @@ mod test {
 	struct Partition {
 		tables: TableStore,
 		blobs: BlobStore,
+	}
+
+	/// A batch past its store's limit says how many of the caller's own
+	/// writes fit in one.
+	#[beet_core::test]
+	fn a_limit_counts_the_writes_given() {
+		let limit = |limit, found| TableError::Limit {
+			backend: "a store".into(),
+			what: "writes in one batch".into(),
+			limit,
+			found,
+		};
+		RowBlobs::less_own(limit(100, 103).into(), 3)
+			.xmap(|err| TableError::of(&err).cloned())
+			.unwrap()
+			.to_string()
+			.xpect_eq(limit(97, 100).to_string());
 	}
 
 	/// A task driven a step at a time.

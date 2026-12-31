@@ -66,9 +66,10 @@ pub trait DocProvider: StoreBackend {
 		writes: Vec<DocWrite>,
 	) -> SendBoxedFuture<Result<Vec<Option<Cid>>>>;
 
-	/// The bytes of a blob a document of this names.
+	/// The bytes of a blob the document at `path` names.
 	fn get_document_blob(
 		&self,
+		path: &FwdPath,
 		blob: &BlobRef,
 	) -> SendBoxedFuture<Result<Bytes>>;
 }
@@ -95,6 +96,9 @@ pub enum DocWrite {
 		record: DocumentRecord,
 		/// What must be there now.
 		precondition: Precondition,
+		/// The files its components name whose bytes may not be kept yet,
+		/// each kept before the document is.
+		blobs: Vec<DocumentBlob>,
 	},
 	/// Remove the document at a path.
 	Remove {
@@ -116,7 +120,22 @@ impl DocWrite {
 			path,
 			record,
 			precondition,
+			blobs: Vec::new(),
 		}
+	}
+
+	/// This write with the bytes of files its document names, kept before
+	/// the document is and for as long as one beside it names them. A file
+	/// named by the document written over needs no bytes given again, and any
+	/// other does, since what no document names is removed in time.
+	pub fn with_blobs(
+		mut self,
+		given: impl IntoIterator<Item = DocumentBlob>,
+	) -> Self {
+		if let Self::Set { blobs, .. } = &mut self {
+			blobs.extend(given);
+		}
+		self
 	}
 
 	/// Remove the document at `path` when `precondition` holds.

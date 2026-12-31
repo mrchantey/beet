@@ -125,14 +125,14 @@ impl RequestBlobs {
 	}
 
 	/// Note which files of `context` an agent keeping `keep` lists,
-	/// answering the references of those it carries that no post holds in
+	/// answering those it carries that no post holds in
 	/// memory and this has not read. A deleted post's file is in neither, its
 	/// body gone from what is shown.
 	fn plan(
 		&mut self,
 		context: &ShownPosts,
 		keep: Option<usize>,
-	) -> Vec<BlobRef> {
+	) -> Vec<PostFile> {
 		let carried = keep.map(|keep| PostFile::newest(context.files(), keep));
 		let is_carried = |file: &PostFile| {
 			carried
@@ -144,15 +144,15 @@ impl RequestBlobs {
 			.filter(|file| !is_carried(file))
 			.map(|file| file.key())
 			.collect();
-		let mut missing = Vec::<BlobRef>::new();
+		let mut missing = Vec::<PostFile>::new();
 		for file in context.files().filter(is_carried) {
 			let cid = &file.blob().cid;
 			let held = self.read.contains_key(cid)
 				|| context.post(file.post()).is_some_and(|post| {
 					post.file_bytes(file.index()).is_some()
 				});
-			if !held && !missing.iter().any(|blob| &blob.cid == cid) {
-				missing.push(file.blob().clone());
+			if !held && !missing.iter().any(|other| &other.blob().cid == cid) {
+				missing.push(file);
 			}
 		}
 		missing
@@ -163,7 +163,7 @@ impl RequestBlobs {
 	async fn read(
 		&mut self,
 		thread: &AsyncEntity,
-		missing: Vec<BlobRef>,
+		missing: Vec<PostFile>,
 	) -> Result {
 		if missing.is_empty() {
 			return OK;
@@ -173,15 +173,15 @@ impl RequestBlobs {
 				stores.get(entity).ok().cloned()
 			})
 			.await?;
-		for blob in missing {
+		for file in missing {
 			let read = match &store {
-				Some(store) => store.read_blob(&blob).await,
+				Some(store) => store.read_file(&file).await,
 				None => Err(bevyhow!("the thread mounts no store")),
 			}
 			.inspect_err(|err| {
-				warn!("the file {} is unavailable: {err}", blob.cid)
+				warn!("the file {} is unavailable: {err}", file.blob().cid)
 			});
-			self.read.insert(blob.cid, read.ok());
+			self.read.insert(file.blob().cid.clone(), read.ok());
 		}
 		OK
 	}

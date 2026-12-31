@@ -5,6 +5,9 @@ use beet_core::prelude::*;
 
 /// On a [`DocFolder`] once it is open: what backs it up to its package's space
 /// every so often ([`DocFolder::backup`]), for as long as the runtime runs.
+/// Each run then sweeps the blobs its documents no longer name
+/// ([`TableDocStore::sweep`]), so only the store the latest backup is of ever
+/// removes any, and a folder backed up nowhere keeps them all.
 ///
 /// A store opened empty where the folder has a backup, ie on the machine
 /// taking a lost one's place, begins from it, before anything reads or writes
@@ -12,6 +15,7 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, Component)]
 pub struct FolderBackup {
 	backup: TableBackup,
+	documents: TableDocStore,
 	every: Duration,
 }
 
@@ -64,6 +68,7 @@ impl FolderBackup {
 				space,
 				BackupOf::new(name, folder.path.clone()),
 			),
+			documents: documents.clone(),
 			every: folder.backup,
 		}
 		.xsome()
@@ -112,14 +117,28 @@ impl FolderBackup {
 		OK
 	}
 
-	/// Back the folder up now, its package's space made where there is none.
+	/// Back the folder up now, its package's space made where there is none,
+	/// then remove the blobs no document of it has named for a week.
 	///
 	/// ## Errors
-	/// Errors as [`TableBackup::run`] does.
+	/// Errors as [`TableBackup::run`] does, having removed nothing. A backup
+	/// stands whether or not the sweep after it does.
 	pub async fn run(&self) -> Result<TableBackupReport> {
 		self.backup.pds().create_package_space().await?;
 		let report = self.backup.run().await?;
 		self.warn_missing(&report.missing);
+		let path = &self.folder().path;
+		match self.documents.sweep().await {
+			Ok(Some(swept)) => debug!(
+				"swept {} blobs of `{path}`, {} more unnamed",
+				swept.removed.len(),
+				swept.unnamed
+			),
+			Ok(None) => {}
+			Err(err) => {
+				warn!("the blobs of the folder `{path}` were not swept: {err}")
+			}
+		}
 		report.xok()
 	}
 
@@ -521,6 +540,17 @@ mod test {
 		let first = machine();
 		let (mut world, root) = package(&pds, &first, daily).await;
 		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let documents =
+					DocStoreQuery::resolve(&world.entity(root)).await?;
+				for text in ["a", "b"] {
+					documents.set(&POST, words(text.repeat(90_000))).await?;
+				}
+				OK
+			})
+			.await
+			.unwrap();
 		answer(&mut world, now, "now")
 			.await
 			.unwrap()
@@ -529,6 +559,16 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq("threads: unchanged");
+		// each run sweeps what the folder's documents no longer name
+		first
+			.partition(DocKey::partition("lobby").unwrap())
+			.unwrap()
+			.tables()
+			.await
+			.unwrap()
+			.iter()
+			.any(|table| table == "unnamed_blobs")
+			.xpect_true();
 		answer(&mut world, now, "now?folder=notes")
 			.await
 			.unwrap_err()

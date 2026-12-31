@@ -207,6 +207,7 @@ impl DocProvider for PackageDocStore {
 
 	fn get_document_blob(
 		&self,
+		_path: &FwdPath,
 		blob: &BlobRef,
 	) -> SendBoxedFuture<Result<Bytes>> {
 		let this = self.clone();
@@ -215,7 +216,7 @@ impl DocProvider for PackageDocStore {
 			let pds = this.package.pds();
 			match this.package.cache() {
 				Some(cache) => cache.get(pds, &blob.cid).await?.bytes.xok(),
-				None => DocBlobs::Pds(pds.clone()).get(&blob).await,
+				None => DocBlobs::Pds(pds.clone()).get(None, &blob).await,
 			}
 		})
 	}

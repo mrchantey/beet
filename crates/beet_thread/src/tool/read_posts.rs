@@ -132,7 +132,7 @@ pub async fn ReadPostsCall(
 					})
 					.await
 				{
-					Some(store) => store.read_blob(file.blob()).await.ok(),
+					Some(store) => store.read_file(&file).await.ok(),
 					None => None,
 				},
 			};

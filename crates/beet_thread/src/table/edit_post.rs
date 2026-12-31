@@ -311,7 +311,7 @@ impl LoadedPost {
 impl ThreadStore {
 	/// Write `changed`, the post `read` as changed, and its log as one batch
 	/// in the post's partition: the post under the cid `read` has, the log
-	/// absent, any bytes `changed` holds first.
+	/// absent, with any bytes `changed` holds.
 	///
 	/// ## Errors
 	///
@@ -333,12 +333,14 @@ impl ThreadStore {
 		if !stored.is_stored_as(read)? {
 			return Err(conflict());
 		}
-		self.write_blobs(core::slice::from_ref(changed)).await?;
 		let writes = vec![
-			DocWrite::set(
-				path,
-				changed.to_record(meta.as_ref())?,
-				Precondition::Matches(cid),
+			self.with_files(
+				DocWrite::set(
+					path,
+					changed.to_record(meta.as_ref())?,
+					Precondition::Matches(cid),
+				),
+				changed,
 			),
 			DocWrite::set(
 				ThreadPaths::post(log.thread(), log.id())?,
@@ -911,7 +913,7 @@ mod test {
 			format!("{:?}", reloaded.posts()).xpect_contains(*secret);
 		}
 		store
-			.read_blob(photo.files()[0].blob())
+			.read_file(&photo.files()[0])
 			.await
 			.unwrap()
 			.to_vec()

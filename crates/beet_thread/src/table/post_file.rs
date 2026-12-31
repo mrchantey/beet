@@ -5,11 +5,13 @@ use beet_net::exports::bytes::Bytes;
 
 /// A file a post holds by reference, one of its [`Attachments`], ie one of
 /// the files a tool answered ([`AgentPost::new_function_call_output_files`]),
-/// named by its post and its index there. Its bytes live at `blobs/<cid>` in
-/// the nearest blob store, or in memory on the post until they are written
+/// named by its post and its index there. Its bytes live at
+/// `blobs/<thread>/<cid>` in the nearest blob store, or in memory on the post until they are written
 /// (the model page, [`crate::table`], "Bytes").
 #[derive(Debug, Clone, PartialEq)]
 pub struct PostFile {
+	/// The thread the post is of.
+	thread: ThreadId,
 	/// The post holding the file.
 	post: PostId,
 	/// Where the file is among its post's files.
@@ -35,6 +37,7 @@ impl PostFile {
 			.into_iter()
 			.enumerate()
 			.map(|(index, AttachedFile { blob, file_stem })| Self {
+				thread: post.thread(),
 				post: post.id(),
 				index,
 				blob,
@@ -52,6 +55,8 @@ impl PostFile {
 		files.rev().take(keep).map(|file| file.key()).collect()
 	}
 
+	/// The thread the post holding the file is of.
+	pub fn thread(&self) -> ThreadId { self.thread }
 	/// The post holding the file.
 	pub fn post(&self) -> PostId { self.post }
 	/// Where the file is among its post's files.

@@ -516,6 +516,44 @@ impl PartitionId {
 		Self(format!("{}/{}", self.0, id.0).into())
 	}
 
+	/// What stands for a declaration's own partition in a
+	/// [`folder_name`](Self::folder_name), and between the segments of a
+	/// nested one: a character no segment holds.
+	const FOLDER_JOIN: &'static str = "+";
+
+	/// The name of the folder holding what is kept beside the rows of the
+	/// partition `id`, ie its blobs, `+` for a declaration's own.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let aside = PartitionId::parse("lobby/aside")?;
+	/// let name = PartitionId::folder_name(Some(&aside))?;
+	/// name.as_str().xpect_eq("lobby+aside");
+	/// PartitionId::of_folder(name.as_str())?.xpect_eq(Some(aside));
+	/// # Ok::<_, BevyError>(())
+	/// ```
+	pub fn folder_name(id: Option<&Self>) -> Result<PathSegment> {
+		match id {
+			Some(id) => {
+				PathSegment::parse(&id.0.replace('/', Self::FOLDER_JOIN))
+			}
+			None => PathSegment::parse(Self::FOLDER_JOIN),
+		}
+	}
+
+	/// The partition the folder `name` is of, `None` for a declaration's own
+	/// ([`folder_name`](Self::folder_name)).
+	pub fn of_folder(name: &str) -> Result<Option<Self>> {
+		match name == Self::FOLDER_JOIN {
+			true => None,
+			false => {
+				Self::parse(&name.replace(Self::FOLDER_JOIN, "/"))?.xsome()
+			}
+		}
+		.xok()
+	}
+
 	/// Each segment, outermost first.
 	pub fn segments(&self) -> impl Iterator<Item = &str> { self.0.split('/') }
 

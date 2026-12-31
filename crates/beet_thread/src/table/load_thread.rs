@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 /// ([`ThreadStore`]).
 ///
 /// The bytes of a post's file, a `media` post's or a tool's answer, go to
-/// `blobs/<cid>` in the nearest [`BlobStore`] at or above the thread. That
+/// `blobs/<thread>/<cid>` in the nearest [`BlobStore`] at or above the thread. That
 /// may be the repo store, and the thread is then as public as the repo. A
 /// thread with no blob store above it holds bytes in memory on its window,
 /// only those its agents' contexts carry ([`KeepBlobs`]), so a file older

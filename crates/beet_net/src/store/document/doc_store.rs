@@ -3,6 +3,7 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bytes::Bytes;
 
 /// A package's documents as one tree of paths, whatever backs each folder of
 /// it: a page, a board, a chat and an agent's context all read and write
@@ -149,7 +150,7 @@ impl DocStore {
 		let mut record = document.record;
 		let spilled = record.spilled()?.0.into_keys().collect::<Vec<_>>();
 		place
-			.fetch(&mut record, &spilled)
+			.fetch(&place.path, &mut record, &spilled)
 			.await
 			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		record.xsome().xok()
@@ -233,10 +234,25 @@ impl DocStore {
 			}
 			record = whole.record;
 		}
-		place.fetch(&mut record, &[C::DEF]).await?;
+		place.fetch(&place.path, &mut record, &[C::DEF]).await?;
 		record.get().map_err(|err| {
 			bevyhow!("the document `{}`: {err}", document.path())
 		})
+	}
+
+	/// The bytes of `blob`, a file a component of the document at `path`
+	/// names. One is given with the write naming it
+	/// ([`DocWrite::with_blobs`]).
+	///
+	/// ## Errors
+	/// A [`BlobMissing`] where they are gone.
+	pub async fn get_blob(
+		&self,
+		path: &FwdPath,
+		blob: &BlobRef,
+	) -> Result<Bytes> {
+		let place = self.document(DocVerb::Read, path)?;
+		place.provider.get_document_blob(&place.path, blob).await
 	}
 
 	/// Make the document at `path` hold exactly `record` whatever is there,
@@ -506,9 +522,11 @@ impl DocPlace<'_> {
 		}
 	}
 
-	/// Put back in `record` each of `defs` that had spilled.
+	/// Put back in `record`, the document at `path` of this provider, each of
+	/// `defs` that had spilled.
 	async fn fetch(
 		&self,
+		path: &FwdPath,
 		record: &mut DocumentRecord,
 		defs: &[DefId],
 	) -> Result {
@@ -520,7 +538,8 @@ impl DocPlace<'_> {
 			defs.iter()
 				.filter_map(|def| Some((def, spilled.get(def)?)))
 				.map(|(def, blob)| async move {
-					let bytes = self.provider.get_document_blob(blob).await?;
+					let bytes =
+						self.provider.get_document_blob(path, blob).await?;
 					(def, bytes).xok::<BevyError>()
 				}),
 		)
@@ -540,10 +559,11 @@ impl DocPlace<'_> {
 			cid,
 			mut record,
 		} = document;
-		let path = self.folder.join(&path);
+		let within = path;
+		let path = self.folder.join(&within);
 		// most documents spill nothing, so a page asks no more of them
 		if record.get_value(&Spilled::DEF).is_some() {
-			self.fetch(&mut record, &T::defs())
+			self.fetch(&within, &mut record, &T::defs())
 				.await
 				.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		}

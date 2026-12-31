@@ -305,14 +305,35 @@ impl TableStore {
 	}
 
 	/// Apply every write or none, each validated as [`put`](Self::put)
-	/// validates.
+	/// validates. One alone is that write and no batch, so any store takes
+	/// it.
 	pub async fn apply(&self, writes: Vec<TableWrite>) -> Result {
 		for write in &writes {
 			if let TableWrite::Put { table, row, .. } = write {
 				Self::validate(table, row)?;
 			}
 		}
-		self.provider.apply(writes).await
+		match <[TableWrite; 1]>::try_from(writes) {
+			Ok(
+				[
+					TableWrite::Put {
+						table,
+						row,
+						precondition,
+					},
+				],
+			) => self.provider.put_row(&table, row, precondition).await,
+			Ok(
+				[
+					TableWrite::Remove {
+						table,
+						key,
+						precondition,
+					},
+				],
+			) => self.provider.remove_row(&table, &key, precondition).await,
+			Err(writes) => self.provider.apply(writes).await,
+		}
 	}
 
 	/// Retire the rows at `keys` in `table`, see

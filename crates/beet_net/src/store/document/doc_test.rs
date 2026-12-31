@@ -12,6 +12,12 @@ use serde::Serialize;
 )]
 pub struct Words(pub String);
 
+/// A picture beside what it says.
+#[derive(
+	Debug, Clone, PartialEq, Reflect, LexiconDef, Serialize, Deserialize,
+)]
+pub struct Photo(pub BlobRef);
+
 /// How far along it is.
 #[derive(
 	Debug, Clone, PartialEq, Reflect, LexiconDef, Serialize, Deserialize,
@@ -55,9 +61,37 @@ fn path(path: &str) -> FwdPath { FwdPath::new(path).unwrap() }
 pub async fn run(store: DocStore) {
 	round_trip(&store).await;
 	crosses_the_limit(&store).await;
+	keeps_a_file(&store).await;
 	keeps_an_unknown_component(&store).await;
 	refuses_a_stale_write(&store).await;
 	lists_a_folder(&store).await;
+}
+
+/// A file given with the write naming it is read by the document's path, and
+/// is still there when that is written again without it given.
+async fn keeps_a_file(store: &DocStore) {
+	let path = path("files/post");
+	let photo = DocumentBlob::new(b"a photo".to_vec(), MediaType::Png);
+	let record = words("see it").with(&Photo(photo.blob.clone())).unwrap();
+	let write = DocWrite::set(path.clone(), record, Precondition::Absent)
+		.with_blobs([photo.clone()]);
+	store.apply(vec![write]).await.unwrap();
+	store
+		.edit(&path, |record| record.insert(&Words("look".into())))
+		.await
+		.unwrap();
+	let Photo(blob) = store
+		.get::<Photo>(&path)
+		.await
+		.unwrap()
+		.unwrap()
+		.into_value();
+	store
+		.get_blob(&path, &blob)
+		.await
+		.unwrap()
+		.xpect_eq(photo.bytes);
+	store.remove(&path).await.unwrap();
 }
 
 /// [`run`] and [`applies_a_batch_whole`].

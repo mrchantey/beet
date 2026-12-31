@@ -16,8 +16,7 @@ use serde::Serialize;
 ///
 /// Its tree holds `rows/<partition>.<number>.db`, each a SQLite file of a run
 /// of the partition's rows, and `blobs/<partition>/<cid>`, what those rows
-/// name, the declaration's own partition named `+` and a nested one's
-/// segments joined by it.
+/// name, a partition as [`PartitionId::folder_name`] names it.
 #[derive(Debug, Clone, SetWith)]
 pub struct BackedUpTables {
 	#[set_with(skip)]
@@ -52,12 +51,9 @@ enum BlobCopy {
 
 impl BackedUpTables {
 	const ROWS: &'static FwdPath = &fwd_path!("rows");
-	const BLOBS: &'static FwdPath = &fwd_path!("blobs");
+	pub(super) const BLOBS: &'static FwdPath = &fwd_path!("blobs");
 	/// The extension of a file of rows.
 	const EXTENSION: &'static str = ".db";
-	/// What stands for the declaration's own partition, and between the
-	/// segments of a nested one: a character no segment holds.
-	const JOIN: &'static str = "+";
 
 	/// The media type a file of rows is uploaded as, the one a PDS finds it
 	/// to be from its first bytes.
@@ -153,7 +149,8 @@ impl BackedUpTables {
 	}
 
 	/// Copy every partition's rows into `tables` and the blobs they name into
-	/// `blobs`, each at its cid, checked as they land. What is there already
+	/// `blobs`, each at its cid in the folder of its partition
+	/// ([`PartitionId::folder_name`]), checked as they land. What is there already
 	/// is left, so a copy cut short goes on where it is run again.
 	///
 	/// ## Errors
@@ -169,8 +166,8 @@ impl BackedUpTables {
 			.tree
 			.files
 			.beneath(Self::BLOBS)
-			.map(|(_, _, file)| (&file.blob.cid, &file.blob))
-			.collect::<HashMap<_, _>>();
+			.map(|(_, path, file)| (path, &file.blob))
+			.collect::<Vec<_>>();
 		if !named.is_empty() && blobs.is_none() {
 			bevybail!(
 				"the backup holds {} blobs and {} has no blob store beside it",
@@ -204,7 +201,9 @@ impl BackedUpTables {
 		if let Some(blobs) = blobs {
 			let copied = async_ext::try_join_all_bounded(
 				TableBackup::IN_FLIGHT,
-				named.into_values().map(|blob| self.copy_blob(blob, blobs)),
+				named
+					.iter()
+					.map(|(path, blob)| self.copy_blob(path, blob, blobs)),
 			)
 			.await?;
 			for copied in copied {
@@ -215,6 +214,7 @@ impl BackedUpTables {
 				}
 			}
 			report.missing.sort();
+			report.missing.dedup();
 		}
 		report.rows = async_ext::try_join_all_bounded(
 			TableBackup::IN_FLIGHT,
@@ -232,17 +232,17 @@ impl BackedUpTables {
 		report.xok()
 	}
 
-	/// Write `blob` at its cid in `blobs`, unless it is there.
+	/// Write `blob` at `path` in `blobs`, unless it is there.
 	async fn copy_blob(
 		&self,
+		path: &FwdPath,
 		blob: &BlobRef,
 		blobs: &BlobStore,
 	) -> Result<BlobCopy> {
-		let path = FwdPath::from(&blob.cid);
-		if blobs.holds_blob(&path, blob).await? {
+		if blobs.holds_blob(path, blob).await? {
 			return BlobCopy::Held.xok();
 		}
-		match self.pds.fetch_blob(&blob.cid, blobs, &path).await? {
+		match self.pds.fetch_blob(&blob.cid, blobs, path).await? {
 			true => BlobCopy::Written,
 			false => BlobCopy::Missing(blob.cid.clone()),
 		}
@@ -258,7 +258,7 @@ impl BackedUpTables {
 	) -> Result {
 		let mut held = HashMap::<(SmolStr, TableKey), Cid>::default();
 		for table in dest.tables().await? {
-			if TableBackup::is_mark(&table) {
+			if TableBackup::is_note(&table) {
 				continue;
 			}
 			for row in dest.scan_all(table.clone(), Scan::default()).await? {
@@ -325,7 +325,7 @@ impl BackedUpTables {
 				.tables()
 				.await?
 				.into_iter()
-				.filter(|name| !TableBackup::is_mark(name))
+				.filter(|name| !TableBackup::is_note(name))
 				.map(|name| {
 					self.indexed
 						.iter()
@@ -364,32 +364,14 @@ impl BackedUpTables {
 		format!("table-backup-{}", FastRandom::default().random::<u64>())
 	}
 
-	/// What the partition `id` is named by in the tree.
-	fn name(id: Option<&PartitionId>) -> String {
-		id.map_or_else(
-			|| Self::JOIN.to_string(),
-			|id| id.as_str().replace('/', Self::JOIN),
-		)
-	}
-
 	/// Where the file numbered `index` of the partition `id` is.
 	pub(super) fn rows_path(
 		id: Option<&PartitionId>,
 		index: usize,
 	) -> Result<FwdPath> {
-		let name = format!("{}.{index:04}{}", Self::name(id), Self::EXTENSION);
+		let folder = PartitionId::folder_name(id)?;
+		let name = format!("{folder}.{index:04}{}", Self::EXTENSION);
 		Self::ROWS.join_segment(&PathSegment::parse(&name)?).xok()
-	}
-
-	/// Where the blob `cid` a row of the partition `id` names is.
-	pub(super) fn blob_path(
-		id: Option<&PartitionId>,
-		cid: &Cid,
-	) -> Result<FwdPath> {
-		Self::BLOBS
-			.join_segment(&PathSegment::parse(&Self::name(id))?)
-			.join(&FwdPath::from(cid))
-			.xok()
 	}
 
 	/// The partition the file at `path` beneath [`ROWS`](Self::ROWS) is of,
@@ -402,10 +384,6 @@ impl BackedUpTables {
 			.ok_or_else(|| {
 				bevyhow!("a backup holds no file of rows named `{path}`")
 			})?;
-		match name == Self::JOIN {
-			true => None,
-			false => Some(PartitionId::parse(&name.replace(Self::JOIN, "/"))?),
-		}
-		.xok()
+		PartitionId::of_folder(name)
 	}
 }

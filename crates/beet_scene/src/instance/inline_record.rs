@@ -1741,9 +1741,9 @@ pub(super) mod test {
 			edit(&mut world, 0, count);
 			world.update_local();
 		}
-		let landing = tables.calls(TableOp::Apply) + 1;
+		let landing = tables.calls(TableOp::Put) + 1;
 		tables.clone().with_fault_after(
-			TableOp::Apply,
+			TableOp::Put,
 			landing,
 			TableFault::Unavailable,
 		);
@@ -2061,7 +2061,8 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 5 })));
-		slow.calls(TableOp::Apply).xpect_eq(2);
+		// made with what is noted beside it, then rewritten alone
+		(slow.calls(TableOp::Apply) + slow.calls(TableOp::Put)).xpect_eq(2);
 	}
 
 	/// REGRESSION: an edit made as its runtime ended was dropped on its way to

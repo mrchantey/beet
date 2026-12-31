@@ -1,5 +1,6 @@
 //! [`TableDocStore`]: documents as the rows of any table store.
 use crate::prelude::*;
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::platform::sync::Mutex;
@@ -14,6 +15,8 @@ use bytes::Bytes;
 ///   names it is written, so a write cut short leaves the last version
 ///   readable. What an index reads never spills, and with nowhere to spill
 ///   to ([`DocBlobs::None`]) a document is whole in its row.
+/// - A blob no document of its partition has named for a week is removed by
+///   a [`sweep`](Self::sweep), beside any number of writers ([`RowBlobs`]).
 /// - Under [`DocPartition::Child`] each folder directly beneath is a
 ///   partition of its own, isolated and written in batches of its own. The
 ///   listing above them holds each one's index document, a copy brought up
@@ -104,7 +107,7 @@ impl TableDocStore {
 		)
 	}
 
-	/// What a document spills kept in `blobs`.
+	/// The blobs documents name kept in `blobs`.
 	pub fn with_blobs(mut self, blobs: DocBlobs) -> Self {
 		self.blobs = blobs;
 		self
@@ -129,7 +132,7 @@ impl TableDocStore {
 	/// The table store beneath.
 	pub fn tables(&self) -> &TableStore { &self.tables }
 
-	/// Where what spills is kept.
+	/// Where the blobs documents name are kept.
 	pub fn blobs(&self) -> &DocBlobs { &self.blobs }
 
 	/// The table every document is a row of, with the indexes it keeps.
@@ -173,11 +176,124 @@ impl TableDocStore {
 
 	/// The partition holding the folder `folder`, the store's own for none.
 	fn partition(&self, folder: Option<&PathSegment>) -> Result<TableStore> {
-		match folder {
-			Some(name) => {
-				self.tables.partition(DocKey::partition(name.as_str())?)
-			}
+		self.partition_of(Self::partition_id(folder)?.as_ref())
+	}
+
+	fn partition_of(&self, id: Option<&PartitionId>) -> Result<TableStore> {
+		match id {
+			Some(id) => self.tables.partition(id),
 			None => self.tables.clone().xok(),
+		}
+	}
+
+	/// The id of the partition holding the folder `folder`.
+	fn partition_id(
+		folder: Option<&PathSegment>,
+	) -> Result<Option<PartitionId>> {
+		folder
+			.map(|name| DocKey::partition(name.as_str()))
+			.transpose()
+	}
+
+	/// The rows of the partition `id` and the blobs they name, `None` where
+	/// this removes no blob: a repo, which reclaims its own, and tables
+	/// without atomic batches, where nothing says that a blob is about to be
+	/// named.
+	fn row_blobs(&self, id: Option<&PartitionId>) -> Result<Option<RowBlobs>> {
+		match &self.blobs {
+			DocBlobs::Store(store)
+				if self.tables.supports(Capability::AtomicApply)
+					&& !self.tables.is_records_only() =>
+			{
+				RowBlobs::new(
+					self.partition_of(id)?,
+					DocBlobs::of_partition(store, id)?,
+				)?
+				.xsome()
+			}
+			_ => None,
+		}
+		.xok()
+	}
+
+	/// Land `writes` in the partition holding `folder`, each of `blobs` kept
+	/// first.
+	async fn land(
+		&self,
+		folder: Option<&PathSegment>,
+		blobs: Vec<DocumentBlob>,
+		writes: Vec<TableWrite>,
+	) -> Result {
+		let id = Self::partition_id(folder)?;
+		match self.row_blobs(id.as_ref())? {
+			Some(row_blobs) => {
+				let blobs = blobs.into_iter().map(|blob| blob.bytes).collect();
+				row_blobs.apply(blobs, writes).await
+			}
+			None => {
+				async_ext::try_join_all(
+					blobs
+						.into_iter()
+						.map(|blob| self.blobs.insert(id.as_ref(), blob)),
+				)
+				.await?;
+				self.partition_of(id.as_ref())?.apply(writes).await
+			}
+		}
+	}
+
+	/// Remove each blob no document of its partition has named for a week,
+	/// a partition at a time, answering `None` where this removes none: a
+	/// repo, which reclaims its own, and tables without atomic batches.
+	///
+	/// Safe beside any number of writers of these documents ([`RowBlobs`]),
+	/// and of no others: whatever other tables name must be kept in another
+	/// folder.
+	///
+	/// ## Errors
+	/// Errors as [`RowBlobs::sweep`] does, once every partition was tried.
+	pub async fn sweep(&self) -> Result<Option<BlobSweepReport>> {
+		self.sweep_after(RowBlobs::GRACE).await
+	}
+
+	/// [`sweep`](Self::sweep), a blob removed once unnamed for `grace`.
+	pub(crate) async fn sweep_after(
+		&self,
+		grace: Duration,
+	) -> Result<Option<BlobSweepReport>> {
+		let DocBlobs::Store(blobs) = &self.blobs else {
+			return Ok(None);
+		};
+		// a partition that never spilled has no folder, so is never read
+		let folders = blobs
+			.list()
+			.await?
+			.iter()
+			.filter_map(|path| path.as_str().split_once('/'))
+			.map(|(folder, _)| SmolStr::from(folder))
+			.collect::<BTreeSet<_>>();
+		let mut total = BlobSweepReport::default();
+		let mut failed = None;
+		for folder in folders {
+			// a folder no partition could have is somebody else's
+			let Ok(id) = PartitionId::of_folder(&folder) else {
+				continue;
+			};
+			let Some(row_blobs) = self.row_blobs(id.as_ref())? else {
+				return Ok(None);
+			};
+			match row_blobs.with_grace(grace).sweep().await {
+				Ok(report) => {
+					total.removed.extend(report.removed);
+					total.unnamed += report.unnamed;
+					total.named += report.named;
+				}
+				Err(err) => failed = failed.or(Some(err)),
+			}
+		}
+		match failed {
+			Some(err) => Err(err),
+			None => total.xsome().xok(),
 		}
 	}
 
@@ -305,27 +421,25 @@ impl TableDocStore {
 		StoredDocument { path, cid, record }.xok()
 	}
 
-	/// The row `record` is at `path`, what it spills kept first.
-	async fn write(
+	/// The row `record` is at `path`, and what it spills, which must be kept
+	/// before that is written.
+	fn write(
 		&self,
 		path: &FwdPath,
 		mut record: DocumentRecord,
-	) -> Result<StoredRow> {
+	) -> Result<(StoredRow, Vec<DocumentBlob>)> {
 		let spilled = match self.blobs {
 			// whole in its row, the store's own limit the only one
 			DocBlobs::None => Vec::new(),
 			_ => record.spill(|def| self.is_indexed(def))?,
 		};
-		async_ext::try_join_all(
-			spilled.into_iter().map(|blob| self.blobs.insert(blob)),
-		)
-		.await?;
-		StoredRow::new(
+		let row = StoredRow::new(
 			DocKey::of(path)?,
 			Row::from_value(
 				AtprotoValue::from(EntityBodyRecord::from(record)).into_wire(),
 			)?,
-		)
+		)?;
+		(row, spilled).xok()
 	}
 
 	/// `err` naming a document by its path where it is a conflict.
@@ -386,8 +500,8 @@ impl TableDocStore {
 			.filter(|path| Self::is_index(path))
 			.cloned()
 			.collect::<Vec<_>>();
-		// every blob, then the rows naming them
 		let spec = self.spec();
+		let mut kept = Vec::new();
 		let mut cids = Vec::with_capacity(placed.len());
 		let mut rows = Vec::with_capacity(placed.len());
 		for write in placed {
@@ -396,8 +510,10 @@ impl TableDocStore {
 					path,
 					record,
 					precondition,
+					blobs,
 				} => {
-					let row = self.write(&path, record).await?;
+					let (row, spilled) = self.write(&path, record)?;
+					kept.extend(blobs.into_iter().chain(spilled));
 					cids.push(row.cid().clone().xsome());
 					rows.push(TableWrite::Put {
 						table: spec.clone(),
@@ -429,17 +545,7 @@ impl TableDocStore {
 				owed.push((folder, copy));
 			}
 		}
-		let written = match rows.len() {
-			1 => match rows.remove(0) {
-				TableWrite::Put {
-					row, precondition, ..
-				} => partition.put(&spec, row, precondition).await,
-				TableWrite::Remove {
-					key, precondition, ..
-				} => partition.remove(&spec, key, precondition).await,
-			},
-			_ => partition.apply(rows).await,
-		};
+		let written = self.land(folder.as_ref(), kept, rows).await;
 		for (folder, copy) in owed {
 			// the write stands whether or not its copy does, so what fails
 			// here is made as the folder next opens
@@ -576,11 +682,16 @@ impl DocProvider for TableDocStore {
 
 	fn get_document_blob(
 		&self,
+		path: &FwdPath,
 		blob: &BlobRef,
 	) -> SendBoxedFuture<Result<Bytes>> {
 		let this = self.clone();
-		let blob = blob.clone();
-		Box::pin(async move { this.blobs.get(&blob).await })
+		let (path, blob) = (path.clone(), blob.clone());
+		Box::pin(async move {
+			let folder = this.place(&path, false)?.folder;
+			let id = Self::partition_id(folder.as_ref())?;
+			this.blobs.get(id.as_ref(), &blob).await
+		})
 	}
 }
 
@@ -638,10 +749,8 @@ mod test {
 		docs.settle().await.unwrap().xpect_eq(0);
 		// what a writer leaves dying after its row and before the copy
 		let folder = PathSegment::parse("chat").unwrap();
-		let row = docs
-			.write(&fwd_path!("index"), words("renamed"))
-			.await
-			.unwrap();
+		let (row, _) =
+			docs.write(&fwd_path!("index"), words("renamed")).unwrap();
 		docs.partition(Some(&folder))
 			.unwrap()
 			.put(docs.spec(), row, Precondition::Any)
@@ -821,6 +930,99 @@ mod test {
 			.xpect_contains("post");
 	}
 
+	/// A sweep removes the blob an edit left and that of a document removed,
+	/// a partition at a time, and none a document names, a file among them.
+	#[beet_core::test]
+	async fn sweeps_what_no_document_names() {
+		for (tables, blobs) in stores() {
+			for partition in [DocPartition::Whole, DocPartition::Child] {
+				let docs = TableDocStore::new(tables.clone(), blobs.clone())
+					.with_partition(partition);
+				let store = DocStore::new(docs.clone());
+				let sweep = async || {
+					docs.sweep_after(Duration::ZERO).await.unwrap().unwrap()
+				};
+				let long = |text: &str| text.repeat(80_000);
+				let index = fwd_path!("chat/index");
+				let post = fwd_path!("chat/post");
+				let other = fwd_path!("plans/post");
+				let photo =
+					DocumentBlob::new(b"a photo".to_vec(), MediaType::Png);
+				for path in [&index, &other] {
+					store.create(path, words(long("a"))).await.unwrap();
+				}
+				let record = words("see it")
+					.with(&doc_test::Photo(photo.blob.clone()))
+					.unwrap();
+				store
+					.apply(vec![
+						DocWrite::set(
+							post.clone(),
+							record,
+							Precondition::Absent,
+						)
+						.with_blobs([photo.clone()]),
+					])
+					.await
+					.unwrap();
+				sweep().await.unnamed.xpect_eq(0);
+
+				// one partition's edit leaves the other's blob, the same bytes
+				store.set(&index, words(long("b"))).await.unwrap();
+				store
+					.edit(&post, |record| record.insert(&Words("again".into())))
+					.await
+					.unwrap();
+				let is_whole = partition == DocPartition::Whole;
+				let left = if is_whole { 0 } else { 1 };
+				sweep().await.unnamed.xpect_eq(left);
+				sweep().await.removed.len().xpect_eq(left);
+				for (path, text) in [(&index, "b"), (&other, "a")] {
+					let words = store.get::<Words>(path).await.unwrap();
+					words.unwrap().0.xref().xpect_eq(long(text));
+				}
+				store
+					.get_blob(&post, &photo.blob)
+					.await
+					.unwrap()
+					.xpect_eq(photo.bytes);
+
+				for path in [&index, &other, &post] {
+					store.remove(path).await.unwrap();
+				}
+				sweep().await;
+				sweep().await.unnamed.xpect_eq(0);
+				let DocBlobs::Store(blobs) = &blobs else {
+					unreachable!()
+				};
+				blobs.list().await.unwrap().xpect_empty();
+				tables.store_remove().await.unwrap();
+			}
+		}
+	}
+
+	/// A repo reclaims its own blobs, and no sweep is had over tables without
+	/// atomic batches.
+	#[beet_core::test]
+	async fn sweeps_nothing_it_may_not() {
+		let files = RowFileTableStore::over(BlobStore::temp()).unwrap();
+		let blobs = BlobStore::temp();
+		for docs in [
+			TableDocStore::of_pds(Pds::temp()),
+			TableDocStore::new(files, DocBlobs::Store(blobs.clone())),
+		] {
+			let store = DocStore::new(docs.clone());
+			for text in ["a", "b"] {
+				store
+					.set(&fwd_path!("post"), words(text.repeat(80_000)))
+					.await
+					.unwrap();
+			}
+			docs.sweep_after(default()).await.unwrap().xpect_none();
+		}
+		blobs.list().await.unwrap().len().xpect_eq(2);
+	}
+
 	/// A write cut short between its blob and its row leaves the version
 	/// before it whole.
 	#[beet_core::test]
@@ -833,9 +1035,9 @@ mod test {
 		let path = fwd_path!("post");
 		let long = |text: &str| text.repeat(80_000);
 		store.create(&path, words(long("a"))).await.unwrap();
-		tables.set_fault(TableOp::Put, Some(TableFault::Unavailable));
+		tables.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
 		store.set(&path, words(long("b"))).await.unwrap_err();
-		tables.set_fault(TableOp::Put, None);
+		tables.set_fault(TableOp::Apply, None);
 		store
 			.get::<Words>(&path)
 			.await

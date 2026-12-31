@@ -171,9 +171,14 @@ mod test {
 			fwd_path!("threads"),
 			threads.clone(),
 		);
-		faulty.set_fault(TableOp::Put, Some(TableFault::Unavailable));
+		let writing = |fault: Option<TableFault>| {
+			for op in [TableOp::Put, TableOp::Apply] {
+				faulty.set_fault(op, fault);
+			}
+		};
+		writing(Some(TableFault::Unavailable));
 		seed.run().await.unwrap_err();
-		faulty.set_fault(TableOp::Put, None);
+		writing(None);
 		seed.run().await.unwrap().xpect_eq(Some(2));
 		threads
 			.get::<Words>(&index)

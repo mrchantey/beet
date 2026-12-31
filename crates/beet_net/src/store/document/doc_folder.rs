@@ -9,7 +9,7 @@ use bevy::ecs::system::SystemParam;
 ///
 /// ```html
 /// <SqliteStore bx:ref="threads" path="threads.db"/>
-/// <FsStore bx:ref="files" path="threads"/>
+/// <FsStore bx:ref="files" path="files"/>
 /// <DocFolder path="threads" store=$entity:threads blobs=$entity:files partition="Child"/>
 /// ```
 ///
@@ -32,9 +32,10 @@ pub struct DocFolder {
 	/// Whose documents they are, a [`TableStore`] or a [`DocStore`].
 	#[entities]
 	pub store: Option<Entity>,
-	/// The [`BlobStore`] a component too large for its row goes to: the one
-	/// `store` declares beside its tables where none is named, and the
-	/// account's own for a repo's records.
+	/// The [`BlobStore`] a component too large for its row goes to, in
+	/// `blobs/<path>`, so several folders may name one: the one `store`
+	/// declares beside its tables where none is named, and the account's own
+	/// for a repo's records.
 	#[reflect(default)]
 	#[entities]
 	pub blobs: Option<Entity>,
@@ -234,14 +235,17 @@ impl DocFolder {
 		}
 		let tables = TableStore::declared(world, store, &asker).await?;
 		let blobs = match self.blobs {
-			Some(blobs) => {
-				Some(DocBlobs::Store(StoreRef::resolve(world, blobs).await?))
-			}
+			Some(blobs) => StoreRef::resolve::<BlobStore>(world, blobs)
+				.await?
+				.xmap(|store: BlobStore| {
+					DocBlobs::beside_folder(&store, &self.path)
+				})
+				.xsome(),
 			None => match tables.provider().document_blobs() {
 				Some(blobs) => Some(blobs),
 				None => world
 					.entity(store)
-					.get::<BlobStore, _>(|store| DocBlobs::Store(store.clone()))
+					.get::<BlobStore, _>(DocBlobs::beside)
 					.await
 					.ok(),
 			},
@@ -250,7 +254,7 @@ impl DocFolder {
 			bevyhow!(
 				"{asker} has nowhere for a document too large for its row: \
 				 name a blob store, ie `blobs=$entity:files` beside a \
-				 `<FsStore bx:ref=\"files\" path=\"threads\"/>`"
+				 `<FsStore bx:ref=\"files\" path=\"files\"/>`"
 			)
 		})?;
 		let tables = TableDocStore::new(tables, blobs)
@@ -463,6 +467,46 @@ mod test {
 			.backed_folders()
 			.count()
 			.xpect_eq(0);
+	}
+
+	/// Two folders naming one blob store keep their blobs apart, so what one
+	/// no longer names is not the other's to miss.
+	#[beet_core::test]
+	async fn folders_share_a_blob_store() {
+		let mut world = world();
+		let (root, page) = package(&mut world);
+		let files = BlobStore::temp();
+		let shared = world.spawn((ChildOf(root), files.clone())).id();
+		for path in ["threads", "notes"] {
+			let tables = TableStore::new(InMemoryTableStore::new());
+			let store = world.spawn((ChildOf(root), tables)).id();
+			world.spawn((ChildOf(root), DocFolder {
+				path: FwdPath::new(path).unwrap(),
+				store: Some(store),
+				blobs: Some(shared),
+				..default()
+			}));
+		}
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let store = DocStoreQuery::resolve(&world.entity(page)).await?;
+				for path in [fwd_path!("threads/a"), fwd_path!("notes/a")] {
+					store.create(&path, words("w".repeat(90_000))).await?;
+				}
+				OK
+			})
+			.await
+			.unwrap();
+		let cid = Cid::raw("w".repeat(90_000).as_bytes());
+		let mut kept = files.list().await.unwrap();
+		kept.sort();
+		kept.into_iter()
+			.map(|path| path.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				format!("blobs/notes/+/{cid}"),
+				format!("blobs/threads/+/{cid}"),
+			]);
 	}
 
 	/// A package loaded beside the runtime's.

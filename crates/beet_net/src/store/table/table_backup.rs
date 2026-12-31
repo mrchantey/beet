@@ -74,7 +74,8 @@ pub struct TableBackup {
 	/// row each by its id, for a folder that gains them.
 	#[set_with(unwrap_option, into)]
 	partition_table: Option<SmolStr>,
-	/// The store holding the blobs the rows name, each at its cid.
+	/// The store holding the blobs the rows name, each at its cid in the
+	/// folder of its partition ([`PartitionId::folder_name`]).
 	#[set_with(unwrap_option)]
 	blobs: Option<BlobStore>,
 	/// The tables whose secondary indexes a [`restore`](Self::restore) keeps,
@@ -145,6 +146,9 @@ impl TableStoreRow for BackupMark {
 #[derive(Default)]
 struct BackupFiles {
 	files: BTreeMap<FwdPath, PackageFile>,
+	/// The blobs a row names that neither the partition's folder nor the repo
+	/// held, each by its path in the tree.
+	lacking: Vec<(FwdPath, Cid)>,
 	report: TableBackupReport,
 }
 
@@ -178,9 +182,7 @@ impl TableBackup {
 			.with_partition_table(TableDocStore::PARTITIONS)
 			.with_indexed(vec![documents.spec()]);
 		match documents.blobs() {
-			DocBlobs::Store(blobs) => {
-				backup.with_blobs(blobs.with_subfolder(DocBlobs::FOLDER))
-			}
+			DocBlobs::Store(blobs) => backup.with_blobs(blobs.clone()),
 			// in the repo already, which each is asked of
 			DocBlobs::Pds(_) => backup,
 			// nothing spills
@@ -188,9 +190,10 @@ impl TableBackup {
 		}
 	}
 
-	/// Whether `table` is a store's own note of its backups, in none of them.
-	pub(super) fn is_mark(table: &str) -> bool {
-		table == BackupMark::table_name()
+	/// Whether `table` is a store's own note, in none of its backups: of them,
+	/// or of a sweep of its blobs.
+	pub(super) fn is_note(table: &str) -> bool {
+		table == BackupMark::table_name() || RowBlobs::is_sweep_note(table)
 	}
 
 	/// Back the tables up, sending what the latest backup lacks.
@@ -393,13 +396,28 @@ impl TableBackup {
 		let mut whole = BackupFiles::default();
 		for part in parts {
 			whole.files.extend(part.files);
+			whole.lacking.extend(part.lacking);
 			let (total, part) = (&mut whole.report, part.report);
 			total.rows += part.rows;
 			total.files += part.files;
 			total.sent_files += part.sent_files;
 			total.sent_blobs += part.sent_blobs;
 			total.sent_bytes += part.sent_bytes;
-			total.missing.extend(part.missing);
+		}
+		// a row copied from one partition into another, ie a thread's index,
+		// names a blob the first alone keeps
+		let kept = whole
+			.files
+			.values()
+			.map(|file| (file.blob.cid.clone(), file.clone()))
+			.collect::<HashMap<_, _>>();
+		for (path, cid) in core::mem::take(&mut whole.lacking) {
+			match kept.get(&cid) {
+				Some(file) => {
+					whole.files.insert(path, file.clone());
+				}
+				None => whole.report.missing.push(cid),
+			}
 		}
 		whole.report.missing.sort();
 		whole.report.missing.dedup();
@@ -422,7 +440,7 @@ impl TableBackup {
 		let mut runs = RowRuns::new(limit);
 		let mut named = BTreeMap::<Cid, BlobRef>::new();
 		for table in tables.tables().await? {
-			if Self::is_mark(&table) {
+			if Self::is_note(&table) {
 				continue;
 			}
 			let table = TableSpec::new(table);
@@ -450,18 +468,19 @@ impl TableBackup {
 			self.send_run(id, &run, held, &mut made).await?;
 		}
 		for (cid, blob) in named {
+			let path = PartitionId::folder_name(id)?
+				.xmap(FwdPath::from)
+				.join(&FwdPath::from(&cid));
 			let kept = match held.get(&cid) {
 				Some(kept) => Some(kept.clone()),
-				None => self.send_blob(&blob, &mut made.report).await?,
+				None => self.send_blob(&path, &blob, &mut made.report).await?,
 			};
+			let path = BackedUpTables::BLOBS.join(&path);
 			match kept {
 				Some(kept) => {
-					made.files.insert(
-						BackedUpTables::blob_path(id, &cid)?,
-						PackageFile::new(kept),
-					);
+					made.files.insert(path, PackageFile::new(kept));
 				}
-				None => made.report.missing.push(cid),
+				None => made.lacking.push((path, cid)),
 			}
 		}
 		made.xok()
@@ -492,16 +511,16 @@ impl TableBackup {
 		OK
 	}
 
-	/// Send `blob` from the store beside the rows, or leave it where the repo
-	/// holds it already, `None` where neither has it whole.
+	/// Send `blob` from its `path` in the store beside the rows, or leave it
+	/// where the repo holds it already, `None` where neither has it whole.
 	async fn send_blob(
 		&self,
+		path: &FwdPath,
 		blob: &BlobRef,
 		report: &mut TableBackupReport,
 	) -> Result<Option<BlobRef>> {
 		if let Some(store) = &self.blobs {
-			let path = FwdPath::from(&blob.cid);
-			match BlobSource::open_sized(store, &path).await {
+			match BlobSource::open_sized(store, path).await {
 				Ok(source) if source.blob_ref().await?.cid == blob.cid => {
 					let sent = self.pds.upload_blob_from(source, blob).await?;
 					report.sent_blobs += 1;
@@ -580,11 +599,16 @@ mod test {
 			.unwrap();
 	}
 
-	/// Keep `text` in `blobs` at its cid.
+	/// Where the blobs of the lobby keep `blob`.
+	fn in_lobby(blob: &BlobRef) -> FwdPath {
+		fwd_path!("lobby").join(&FwdPath::from(&blob.cid))
+	}
+
+	/// Keep `text` among the lobby's of `blobs`.
 	async fn spill(blobs: &BlobStore, text: &str) -> BlobRef {
 		let blob = BlobRef::of(text.as_bytes(), MediaType::Text);
 		blobs
-			.insert(&FwdPath::from(&blob.cid), text.as_bytes().to_vec())
+			.insert(&in_lobby(&blob), text.as_bytes().to_vec())
 			.await
 			.unwrap();
 		blob
@@ -976,7 +1000,7 @@ mod test {
 		let gone = BlobRef::of(b"never kept", MediaType::Text);
 		let damaged = spill(&blobs, "damaged").await;
 		blobs
-			.insert(&FwdPath::from(&damaged.cid), b"else".to_vec())
+			.insert(&in_lobby(&damaged), b"else".to_vec())
 			.await
 			.unwrap();
 		post(&tables, "lobby", "3", "three", Some(&gone)).await;
@@ -1067,9 +1091,15 @@ mod test {
 			let record = DocumentRecord::default().with(&Words(words)).unwrap();
 			store.set(&path, record).await.unwrap();
 		};
-		write(fwd_path!("lobby/index"), "the lobby".into()).await;
+		// its copy in the listing above names a blob only the lobby keeps
+		write(fwd_path!("lobby/index"), "the lobby ".repeat(20_000)).await;
 		write(fwd_path!("lobby/posts/1"), "word ".repeat(40_000)).await;
-		run().await.sent_blobs.xpect_eq(1);
+		run().await.xmap(|report| {
+			(report.sent_blobs, report.missing.len()).xpect_eq((2, 0));
+		});
+		// what a sweep notes is of this store alone
+		first.sweep_after(default()).await.unwrap();
+		run().await.is_unchanged.xpect_true();
 		write(fwd_path!("attic/index"), "the attic".into()).await;
 		// its own partition, and the listing above it
 		run().await.xmap(|report| {
@@ -1084,7 +1114,7 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.blobs
-			.xpect_eq(1);
+			.xpect_eq(3);
 		let read = async |documents: TableDocStore| {
 			let store = DocStore::new(documents);
 			let mut read = Vec::new();
