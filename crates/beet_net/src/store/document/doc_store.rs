@@ -566,12 +566,33 @@ impl DocPlace<'_> {
 		let path = self.folder.join(&within);
 		// most documents spill nothing, so a page asks no more of them
 		if record.get_value(&Spilled::DEF).is_some() {
-			let defs = match T::reads_all() {
-				true => record.spilled()?.keys().cloned().collect(),
-				false => T::defs(),
+			let named = T::defs();
+			let read = async {
+				self.fetch(&within, &mut record, &named).await?;
+				let others = match T::reads_all() {
+					true => record.spilled()?.keys().cloned().collect(),
+					false => Vec::new(),
+				};
+				for def in others {
+					match self
+						.fetch(
+							&within,
+							&mut record,
+							core::slice::from_ref(&def),
+						)
+						.await
+					{
+						Err(err) if err.is::<BlobMissing>() => {
+							warn!(
+								"the document `{path}` lost its `{def}`: {err}"
+							)
+						}
+						fetched => fetched?,
+					}
+				}
+				OK
 			};
-			self.fetch(&within, &mut record, &defs)
-				.await
+			read.await
 				.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		}
 		LoadedDocument::new(path, cid, record)

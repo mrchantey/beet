@@ -218,7 +218,9 @@
 //! ([`PostFile::listing`]). A listed blob a tool reads back is the newest,
 //! carried again. Encoding bytes for a provider,
 //! base64 included, is that provider's mapper's own, and a reference is never
-//! sent as a url, since a provider could not fetch it.
+//! sent as a url, since a provider could not fetch it. Content too
+//! long for its row whose blob is gone reads as [`LoadedPost::LOST`], and its
+//! thread opens as ever.
 //!
 //! # Windows
 //!

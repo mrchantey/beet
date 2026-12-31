@@ -44,8 +44,10 @@ impl<'a> AgentPost<'a> {
 			def if def == &ReasoningSummary::DEF => {
 				Self::ReasoningSummary(text)
 			}
-			def if def == &PostLink::DEF => Self::Link(PostLinkView { post }),
-			def if def == &Attachments::DEF => {
+			def if def == &PostLink::DEF && !post.is_lost() => {
+				Self::Link(PostLinkView { post })
+			}
+			def if def == &Attachments::DEF && !post.is_lost() => {
 				Self::Attachments(AttachmentsView { post })
 			}
 			def if def == &ToolCall::DEF => {
@@ -55,6 +57,7 @@ impl<'a> AgentPost<'a> {
 				Self::FunctionCallOutput(FunctionCallOutputView { post })
 			}
 			_ if post.is_log() => return None,
+			_ if post.is_lost() => Self::Text(text),
 			_ => Self::Rich(RichView { post }),
 		}
 		.xsome()
@@ -360,7 +363,10 @@ pub struct FunctionCallView<'a> {
 impl<'a> FunctionCallView<'a> {
 	/// The function name.
 	pub fn name(&self) -> &'a str {
-		self.post.field("name").unwrap_or_default()
+		match self.post.is_lost() {
+			true => LoadedPost::LOST,
+			false => self.post.field("name").unwrap_or_default(),
+		}
 	}
 	/// The provider's identifier of the call.
 	pub fn call_id(&self) -> &'a str {

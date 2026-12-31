@@ -299,6 +299,11 @@ impl LoadedPost {
 		EntityBody::type_label(self.post.content.as_str())
 	}
 
+	/// Whether it is the log of a change made to its subject.
+	pub(crate) fn is_change(&self) -> bool {
+		self.is::<PostEdited>() || self.is::<PostDeleted>()
+	}
+
 	/// Whether its content is a `T`.
 	pub fn is<T: PostContent>(&self) -> bool { self.post.content == T::DEF }
 
@@ -422,7 +427,23 @@ impl LoadedPost {
 
 	/// The text its content streams into ([`ContentTraits::text_field`]).
 	pub fn text(&self) -> Option<&str> {
-		self.field(self.content_traits().text_field?)
+		match self.is_lost() {
+			true => Some(Self::LOST),
+			false => self.field(self.content_traits().text_field?),
+		}
+	}
+
+	/// What stands in place of content whose blob is gone.
+	pub const LOST: &'static str = "[content unavailable]";
+
+	/// Whether its content was too long for its row and the blob it is kept
+	/// in is gone, which reads as [`Self::LOST`].
+	pub fn is_lost(&self) -> bool {
+		self.content_map().is_none()
+			&& self
+				.body
+				.get_typed::<Spilled>()
+				.is_ok_and(|spilled| spilled.contains_key(self.content_def()))
 	}
 
 	/// Append to the text its content streams into.

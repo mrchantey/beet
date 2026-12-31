@@ -1001,9 +1001,7 @@ impl<'a> RowContent<'a> {
 		editor: Option<&ActorId>,
 	) -> Option<Self> {
 		let post = records.authored(id)?;
-		if (post.is::<PostEdited>() || post.is::<PostDeleted>())
-			|| post.is_untold()
-		{
+		if post.is_change() || post.is_untold() {
 			return None;
 		}
 		let controls =

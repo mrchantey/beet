@@ -209,7 +209,7 @@ impl ThreadRecords {
 	fn upsert_quiet(&mut self, post: Arc<LoadedPost>) {
 		let id = post.id();
 		if let Some(subject) = post.subject()
-			&& (post.is::<PostEdited>() || post.is::<PostDeleted>())
+			&& post.is_change()
 		{
 			self.changes.insert(id, subject);
 		}
@@ -466,6 +466,15 @@ impl ThreadRecords {
 				continue;
 			}
 			let foreign = view.post.author() != reader;
+			// one its provider could not pair, a half of it lost, is told as
+			// another actor's would be
+			let is_told = |call: &LoadedPost| {
+				call.author() != reader
+					|| call.is_lost()
+					|| outputs
+						.get(&call.id())
+						.is_some_and(|output| output.post.is_lost())
+			};
 			if replays && !foreign && view.post.replay().is_some() {
 				self.push_note(&mut items, &mut noted);
 				items.push(ModelPost::Post(view));
@@ -476,15 +485,16 @@ impl ThreadRecords {
 			};
 			let item = match content {
 				_ if !content.is_model_input() => continue,
-				AgentPost::FunctionCall(_) if foreign => ModelPost::Call {
-					call: view,
-					output: outputs.get(&view.post.id()).copied(),
-				},
+				AgentPost::FunctionCall(_) if is_told(view.post) => {
+					ModelPost::Call {
+						call: view,
+						output: outputs.get(&view.post.id()).copied(),
+					}
+				}
 				// part of its call's item
 				AgentPost::FunctionCallOutput(output)
 					if output.call().is_some_and(|call| {
-						self.post(call)
-							.is_some_and(|call| call.author() != reader)
+						self.post(call).is_some_and(|call| is_told(call))
 					}) =>
 				{
 					continue;
@@ -1103,7 +1113,8 @@ pub enum ModelPost<'a> {
 	Note(String),
 	/// Another actor's call and its output, if answered: one message in the
 	/// caller's role ([`AuthoredPost::call_text`]), since the reader never
-	/// made the call.
+	/// made the call. One of the reader's own too, where either half is lost
+	/// ([`LoadedPost::is_lost`]).
 	Call {
 		call: AuthoredPost<'a>,
 		output: Option<AuthoredPost<'a>>,

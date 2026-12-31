@@ -1107,8 +1107,8 @@ impl ThreadStore {
 	}
 
 	/// Apply `writes` as one batch, in chunks only past the backend's limit.
-	/// A post of `flush` stored already as it is here is a retry of an
-	/// earlier flush and dropped; any other conflict is raised.
+	/// A post of `flush` stored already is a retry of an earlier flush and
+	/// dropped ([`Self::is_written`]); any other conflict is raised.
 	async fn apply(
 		&self,
 		flush: &ThreadFlush,
@@ -1143,7 +1143,8 @@ impl ThreadStore {
 	}
 
 	/// Whether the document at `path` is a post of `flush` stored as it is
-	/// there, whatever of its response was learned since.
+	/// there, whatever of its response was learned since, or since edited or
+	/// deleted, which stands.
 	async fn is_written(
 		&self,
 		flush: &ThreadFlush,
@@ -1161,8 +1162,29 @@ impl ThreadStore {
 		};
 		let (stored, _) = LoadedPost::of_document(document)?;
 		match flush.posts.iter().find(|post| post.id() == stored.id()) {
-			Some(post) => stored.is_stored_as(post),
-			None => false.xok(),
+			Some(post) if stored.is_stored_as(post)? => true.xok(),
+			Some(post) if stored.author() == post.author() => {
+				self.was_changed(&stored).await
+			}
+			_ => false.xok(),
+		}
+	}
+
+	/// Whether `post` was ever edited or deleted, by the log each leaves.
+	async fn was_changed(&self, post: &LoadedPost) -> Result<bool> {
+		let mut scan =
+			IndexScan::default().eq([Value::from(post.id().to_string())]);
+		loop {
+			let page = self
+				.find_posts(post.thread(), Self::BY_SUBJECT, scan.clone())
+				.await?;
+			if page.rows.iter().any(LoadedPost::is_change) {
+				return true.xok();
+			}
+			match page.cursor {
+				Some(cursor) => scan = scan.with_cursor(Some(cursor)),
+				None => return false.xok(),
+			}
 		}
 	}
 
@@ -2034,6 +2056,191 @@ pub(crate) mod thread_store_test {
 		fork.append(&forked, &said).await.unwrap();
 		fork.posts(id).await.unwrap().len().xpect_eq(4);
 		store.posts(id).await.unwrap().len().xpect_eq(3);
+	}
+
+	/// A post whose content was too long for its row, and whose blob is gone,
+	/// says so in its place and never keeps its thread from opening, a call
+	/// with half of it lost told as one item, which no provider need pair.
+	#[beet_core::test]
+	async fn a_lost_blob_is_told_plainly() {
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let open = || {
+			ThreadStore::new(tables.clone(), fwd_path!("threads"))
+				.unwrap()
+				.with_blobs(BlobStore::temp())
+		};
+		let coach = ThreadActor::new("Coach", ActorRole::Agent).unwrap();
+		let long = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
+		let thread = Thread::new("Lost");
+		let id = thread.id();
+		let done = PostStatus::Completed;
+		let said = post(coach.id(), id, &long);
+		let call = AgentPost::new_function_call(
+			coach.id().clone(),
+			id,
+			"search",
+			"c1",
+			"{}",
+			done,
+		);
+		let output = AgentPost::new_function_call_output(
+			coach.id().clone(),
+			id,
+			call.id(),
+			"c1",
+			long.as_str(),
+			done,
+		);
+		create(&open(), &thread, &coach, vec![
+			said,
+			call,
+			output,
+			post(coach.id(), id, "after"),
+		])
+		.await;
+
+		// the same tables, their blobs gone
+		let opened = open().open(&thread, Reach::Whole).await.unwrap();
+		opened
+			.posts()
+			.iter()
+			.map(|post| post.is_lost())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![true, false, true, false]);
+		let lost = LoadedPost::LOST;
+		opened.posts()[0].to_string().xpect_eq(lost);
+		opened
+			.model_posts(&opened.shown(..), coach.id(), None)
+			.into_iter()
+			.map(|item| match item {
+				ModelPost::Post(view) => view.post.to_string(),
+				ModelPost::Call { call, output } => {
+					call.call_text(output.map(|view| view.post.to_string()))
+				}
+				ModelPost::Note(note) => note,
+			})
+			.collect::<Vec<_>>()
+			.xmap(|items| {
+				items.len().xpect_eq(3);
+				items[0].as_str().xpect_eq(lost);
+				items[1]
+					.as_str()
+					.xpect_contains("called `search`")
+					.xpect_contains(lost);
+				items[2].as_str().xpect_eq("after");
+			});
+	}
+
+	/// Content of a type this build does not know is a line naming it, which
+	/// no model is sent, and what is beside it reads as ever.
+	#[beet_core::test]
+	async fn unknown_content_is_named() {
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let ann = ThreadActor::new("Ann", ActorRole::User).unwrap();
+		let thread = Thread::new("Shop");
+		let said = post(ann.id(), thread.id(), "one cake");
+		create(&store, &thread, &ann, vec![said.clone()]).await;
+		let id = PostId::now();
+		let path = ThreadPaths::post(thread.id(), id).unwrap();
+		let mut record = DocumentRecord::default();
+		for (def, value) in [
+			(DocMeta::DEF, value!({ "authors": ["../actors/ann"] })),
+			(
+				Post::DEF,
+				value!({
+					"content": "com.example.shop#order",
+					"status": "completed"
+				}),
+			),
+			(
+				def_id!("com.example.shop#order"),
+				value!({ "cake": "SECRET-RECIPE" }),
+			),
+		] {
+			record
+				.insert_value(def, AtprotoValue::try_from(value).unwrap())
+				.unwrap();
+		}
+		store.documents().set(&path, record).await.unwrap();
+
+		let opened = store.open(&thread, Reach::Whole).await.unwrap();
+		texts(opened.posts())
+			.xpect_eq(vec!["one cake".to_string(), "[Order]".to_string()]);
+		let shown = opened.shown(..);
+		opened
+			.model_posts(&shown, &ActorId::AGENT, None)
+			.len()
+			.xpect_eq(1);
+		// what it holds is kept as it was
+		format!("{:?}", opened.post(id).unwrap().body())
+			.xpect_contains("SECRET-RECIPE");
+	}
+
+	/// The actors a thread lists are who its posts credit, whoever wrote
+	/// them and however many wrote at once, so the list could be made again
+	/// from the posts.
+	#[beet_core::test]
+	async fn the_actors_listed_are_who_the_posts_credit() {
+		let store = ThreadStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let actors = [
+			ThreadActor::new("Ann", ActorRole::User).unwrap(),
+			ThreadActor::new("Eve", ActorRole::User).unwrap(),
+			ThreadActor::new_with_id(
+				actor_id!("/actors/coach.md"),
+				"Coach",
+				ActorRole::Agent,
+			),
+			ThreadActor::system(),
+		];
+		let thread = Thread::new("Crowd");
+		create(&store, &thread, &actors[0], vec![post(
+			actors[0].id(),
+			thread.id(),
+			"hello",
+		)])
+		.await;
+		async_ext::try_join_all(actors.iter().map(|actor| {
+			let (store, thread) = (store.clone(), thread.clone());
+			let mut records = ThreadRecords::new();
+			records.insert_actor(actor.clone());
+			for text in ["one", "two"] {
+				records.upsert_post(post(actor.id(), thread.id(), text));
+			}
+			async move { store.append(&thread, &records).await }
+		}))
+		.await
+		.unwrap();
+		let mut credited = store
+			.posts(thread.id())
+			.await
+			.unwrap()
+			.iter()
+			.map(|post| ThreadPaths::participant(post.author()).unwrap())
+			.collect::<Vec<_>>();
+		credited.sort();
+		credited.dedup();
+		let mut listed = store
+			.documents()
+			.get::<Participants>(&ThreadPaths::index(thread.id()).unwrap())
+			.await
+			.unwrap()
+			.unwrap()
+			.value()
+			.actors
+			.iter()
+			.map(|listed| listed.actor.clone().unwrap())
+			.collect::<Vec<_>>();
+		listed.sort();
+		listed.len().xpect_eq(actors.len());
+		listed.xpect_eq(credited);
 	}
 
 	/// An actor its package holds is named by that document in every thread,

@@ -477,9 +477,11 @@ pub trait DocComponents: Sized {
 	/// [`Spilled`].
 	fn defs() -> Vec<DefId>;
 	/// Whether it reads every component there is, those [`defs`](Self::defs)
-	/// cannot name included, so a store fetches whatever [`Spilled`].
+	/// cannot name included, so a store fetches whatever [`Spilled`]. One of
+	/// those whose blob is gone is left spilled, where a missing one of
+	/// [`defs`](Self::defs) is an error.
 	fn reads_all() -> bool { false }
-	/// Read it from `record`, nothing it names spilled.
+	/// Read it from `record`, nothing its [`defs`](Self::defs) name spilled.
 	fn read(record: &DocumentRecord) -> Result<Self>;
 }
 

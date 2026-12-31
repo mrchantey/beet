@@ -364,6 +364,7 @@ impl ThreadStore {
 
 #[cfg(all(test, feature = "action"))]
 mod test {
+	use super::PostChange;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -715,6 +716,58 @@ mod test {
 			.unwrap()
 			.text()
 			.xpect_eq(Some("theirs"));
+	}
+
+	/// What another runtime edited or deleted stands, though a window that
+	/// never heard of it writes again: a flush whose answer was lost sent
+	/// again, and what was learned late of a response.
+	#[beet_core::test]
+	async fn a_stale_window_never_brings_a_body_back() {
+		let (mut app, root) = app();
+		let window = window(&mut app, root, &[]).await.unwrap();
+		let edited = say(&mut app, window, ANN, "ORIGINAL");
+		let deleted = say(&mut app, window, ANN, "GONE");
+		let (store, _) = stored(&mut app, window).await;
+		let thread = app.world().get::<Thread>(window).unwrap().clone();
+		// another runtime's changes, the window none the wiser
+		for (post, change) in [
+			(&edited, PostChange::Edit(IntoPost::from("public"))),
+			(&deleted, PostChange::Delete),
+		] {
+			let changed = change.build(&thread, &ANN, post).unwrap();
+			store.change(post, &changed).await.unwrap();
+		}
+		// each post the window holds, sent again beside a new one
+		let after = say(&mut app, window, ANN, "after");
+		let stale = records(&app, window).clone();
+		store.append(&thread, &stale).await.unwrap();
+		for post in [&edited, &deleted] {
+			app.world_mut()
+				.get_mut::<ThreadRecords>(window)
+				.unwrap()
+				.set_meta(ResponseMeta {
+					post_id: post.id(),
+					response_id: "late".into(),
+					..default()
+				});
+		}
+		let (_, posts) = stored(&mut app, window).await;
+		let of =
+			|id: PostId| posts.iter().find(|post| post.id() == id).unwrap();
+		of(edited.id()).text().xpect_eq(Some("public"));
+		of(deleted.id()).status().xpect_eq(PostStatus::Deleted);
+		of(after.id()).text().xpect_eq(Some("after"));
+		let opened = store.open(&thread, Reach::Whole).await.unwrap();
+		opened
+			.meta(deleted.id())
+			.unwrap()
+			.response_id
+			.as_str()
+			.xpect_eq("late");
+		let shown = format!("{:?}", opened.shown(..));
+		for taken_back in ["ORIGINAL", "GONE"] {
+			shown.as_str().xnot().xpect_contains(taken_back);
+		}
 	}
 
 	/// A change reaches every window of the thread, written once by the
