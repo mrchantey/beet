@@ -117,6 +117,8 @@ mod test {
 	const SESSION: SecretRef =
 		SecretRef::new_static("BEETMANIA_BEET_ORG_OAUTH");
 
+	const CONFIDENTIAL: &str = "\n\t\tclient=\"https://beetmania.beet.org\" client_key=\"BEETMANIA_CLIENT_KEY\"";
+
 	/// A copy of Beetmania whose publisher is an account of `provider`'s,
 	/// known by `handle`, its session kept in `secrets`: loaded as the binary
 	/// loads it, its deploy machinery with it.
@@ -145,6 +147,8 @@ mod test {
 		// never this machine's own sessions
 		edit("main.bsx", " session_store=\"User\"", "");
 		edit("main.bsx", "\t<Secrets/>\n", "");
+		// a public client's login, its answer landing on this machine
+		edit("main.bsx", CONFIDENTIAL, "");
 
 		let mut world = (
 			AsyncPlugin,
@@ -227,6 +231,60 @@ mod test {
 			.put_record(&collection, note())
 			.await
 			.unwrap_err();
+	}
+
+	/// An actor's account signs in by the verb, its session kept under the
+	/// secret its account names, and publishes by the site's own: the
+	/// publication and a post are records of the repo its actor names.
+	#[beet::test]
+	async fn an_actor_signs_in_and_publishes() {
+		let provider = TestPds::spawn(
+			Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap(),
+		)
+		.await;
+		let secrets = SecretStore::new(MemorySecretStore::default());
+		let (mut world, _dir) =
+			beetmania(&provider, "beetmania.beet.org", secrets.clone())
+				.await
+				.unwrap();
+		world.insert_resource(LoginBrowser(|url| {
+			Box::pin(TestPds::approve(url))
+		}));
+		let router = world.query_filtered_once::<Entity, With<CliServer>>()[0];
+		run(
+			&mut world,
+			router,
+			&format!("atproto/login/{}", provider.did),
+		)
+		.await
+		.xpect_contains("signed in");
+		secrets.get(&SESSION).await.unwrap().xpect_some();
+		run(
+			&mut world,
+			router,
+			"social/publish?only=blog/the-great-beet-harvest",
+		)
+		.await;
+		let repo = provider.repo(&provider.did).await;
+		for collection in
+			["site.standard.publication", "site.standard.document"]
+		{
+			repo.list_records(&Nsid::parse(collection).unwrap())
+				.await
+				.unwrap()
+				.len()
+				.xpect_eq(1);
+		}
+	}
+
+	/// What the command `path` of the entry at `router` answers.
+	async fn run(world: &mut World, router: Entity, path: &str) -> String {
+		world
+			.entity_mut(router)
+			.exchange(Request::get(path))
+			.await
+			.unwrap_str()
+			.await
 	}
 
 	/// The handle's DNS record, as the deploy renders it with nothing

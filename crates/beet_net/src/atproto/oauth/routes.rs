@@ -95,6 +95,21 @@ pub async fn AtprotoLogin(
 		true => AtprotoOAuth::PUBLIC_REPO,
 		false => AtprotoOAuth::SCOPE,
 	});
+	let (resolver, browser) = cx
+		.caller
+		.world()
+		.with(|world: &mut World| {
+			(
+				world.get_resource::<DidResolver>().cloned(),
+				world.get_resource::<LoginBrowser>().copied(),
+			)
+		})
+		.await;
+	let login = login.with_resolver(resolver.unwrap_or_default());
+	let login = match browser {
+		Some(browser) => login.with_presenter(*browser),
+		None => login,
+	};
 	let store = &declared.session_store;
 	let kept = login
 		.login(cx.caller.world())

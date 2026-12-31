@@ -56,7 +56,8 @@ use beet_core::prelude::*;
 #[reflect(Component, Default, LazyReferences)]
 pub struct AtprotoAccount {
 	/// The actor document saying who the account is, `None` where its
-	/// [`AtprotoIdentity`] is spread beside this.
+	/// [`AtprotoIdentity`] is spread beside this. One or the other, which
+	/// the compile of a package holds each of its documents to.
 	#[set_with(unwrap_option)]
 	actor: Option<DocPath>,
 	/// The secret holding the account's atproto OAuth session.
@@ -101,12 +102,15 @@ pub struct AtprotoAccountQuery<'w, 's> {
 		's,
 		(Entity, &'static AtprotoAccount, &'static AtprotoIdentity),
 	>,
+	/// Those no identity landed on, for the error that would list them.
+	unlanded: Query<'w, 's, &'static AtprotoAccount, Without<AtprotoIdentity>>,
 	stores: AncestorQuery<'w, 's, &'static SecretStore>,
 }
 
 impl AtprotoAccountQuery<'_, '_> {
 	/// The one account known by `handle` or `did`, an error listing the
-	/// declared handles otherwise.
+	/// declared handles otherwise, and each actor whose document gave its
+	/// account none.
 	pub fn by_handle(
 		&self,
 		account: &str,
@@ -117,9 +121,17 @@ impl AtprotoAccountQuery<'_, '_> {
 				identity.handle == account || identity.did.as_str() == account
 			})
 			.ok_or_else(|| {
+				let unlanded = self
+					.unlanded
+					.iter()
+					.filter_map(|account| account.actor().as_ref())
+					.map(|actor| {
+						format!(", and the actor `{actor}` gave its none")
+					})
+					.collect::<String>();
 				bevyhow!(
 					"no `<AtprotoAccount/>` is `{account}`, the declared \
-					 handles are: {}",
+					 handles are: {}{unlanded}",
 					self.accounts
 						.iter()
 						.map(|(_, _, identity)| identity.handle.as_str())
@@ -214,7 +226,10 @@ pub(super) fn attach_account(
 	mut commands: Commands,
 ) {
 	let Ok((_, account, identity)) = accounts.accounts.get(ev.entity) else {
-		// an account whose actor is still to land, or an actor document's own
+		// an account whose actor is still to land, or an actor document's own:
+		// one whose actor never does is an error to whatever asks for its
+		// PDS ([`PdsQuery`]), and one naming nobody is refused as its package
+		// compiles
 		return;
 	};
 	let auth = account.secret().as_ref().map(|secret| {

@@ -331,7 +331,7 @@ fn add_strings(table: &mut Table) {
 }
 
 /// The protocol's primitives, each authored as the string it is written as,
-/// so `<AtprotoAccount did="did:plc:.."/>` refuses a malformed did at load
+/// so `AtprotoIdentity{did:"did:plc:.."}` refuses a malformed did at load
 /// rather than storing one no PDS answers for.
 fn add_atproto(table: &mut Table) {
 	table
