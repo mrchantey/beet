@@ -309,7 +309,8 @@ impl Frontmatter {
 					false => fields.push((SmolStr::new(key), literal)),
 				}
 			}
-			if !fields.is_empty() {
+			// an empty table still declares the component it names
+			if !fields.is_empty() || section.component.is_some() {
 				declarations.push(NamedLiteral {
 					name: section.component.clone().unwrap_or_else(|| {
 						parsers.metadata_type().as_str().into()
@@ -590,6 +591,27 @@ mod test {
 				.into(),
 			);
 		}
+	}
+
+	/// A table with nothing in it declares its component at its default, where
+	/// a key with no value declares nothing.
+	///
+	/// REGRESSION: it declared nothing, so a document marked by its table
+	/// alone was not marked.
+	#[beet_core::test]
+	fn declares_an_empty_section() {
+		let fm =
+			Frontmatter::parse("title = \"Hello\"\n[Extra]", MediaType::Toml)
+				.unwrap();
+		components(&fm).xpect_eq(
+			Map::new([
+				("DocMeta", value!({ "title": "Hello" })),
+				("Extra", value!({})),
+			])
+			.into(),
+		);
+		components(&Frontmatter::parse("Extra:", MediaType::Yaml).unwrap())
+			.xpect_eq(EntityBody::default());
 	}
 
 	/// Stands in for the component unsectioned keys declare.

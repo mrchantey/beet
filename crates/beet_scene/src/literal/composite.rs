@@ -271,6 +271,18 @@ pub(super) fn enum_to_reflect(
 	// misses and the value silently falls back to the enum's default.
 	let variant_name = named.name.rsplit("::").next().unwrap_or(&named.name);
 	let variant = enum_info.and_then(|info| info.variant(variant_name));
+	// what a unit variant is given would otherwise be dropped in silence
+	if let (Some(enum_info), Some(VariantInfo::Unit(_))) = (enum_info, variant)
+		&& match &named.fields {
+			NamedFields::Unit => false,
+			NamedFields::Tuple(items) => !items.is_empty(),
+			NamedFields::Struct(fields) => !fields.is_empty(),
+		} {
+		bevybail!(
+			"`{variant_name}` of `{}` holds nothing, so it is written alone",
+			enum_info.type_path_table().short_path()
+		);
+	}
 
 	let dynamic_variant = match (&named.fields, enum_info) {
 		// a bare name spells a variant exactly as a string does: a unit one, a

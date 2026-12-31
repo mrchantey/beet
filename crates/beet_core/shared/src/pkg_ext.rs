@@ -61,6 +61,7 @@ pub fn is_internal() -> bool {
 		"beet_flow_macros",
 		"beet_ml",
 		"beet_net",
+		"beet_project",
 		"beet_ui",
 		"beet_router",
 		"beet_spatial",
