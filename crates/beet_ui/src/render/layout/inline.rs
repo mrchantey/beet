@@ -30,6 +30,8 @@ pub(crate) struct InlineRun {
 	entity: Entity,
 	/// OSC-8 hyperlink inherited from the nearest `<a>`/`<img>` ancestor.
 	link: Option<SmolStr>,
+	/// Whether it is a node's own [`Marker`], ie a bullet or a checkbox.
+	is_marker: bool,
 }
 
 /// A styled segment of a single flowed line, ready to paint.
@@ -224,6 +226,7 @@ fn collect_runs_inner(
 			style: node.visual_style().clone(),
 			entity: node.entity,
 			link: link.map(SmolStr::from),
+			is_marker: true,
 		});
 	}
 	// a marker input's value is its state, which its marker already paints
@@ -235,6 +238,7 @@ fn collect_runs_inner(
 				style: node.visual_style().clone(),
 				entity: node.entity,
 				link: link.map(SmolStr::from),
+				is_marker: false,
 			});
 		}
 	}
@@ -250,6 +254,7 @@ fn collect_runs_inner(
 			style: node.visual_style().clone(),
 			entity: node.entity,
 			link: None,
+			is_marker: false,
 		});
 	}
 }
@@ -280,8 +285,8 @@ pub(crate) enum InlineWrap {
 	/// On the words that fit, whitespace collapsed.
 	Words {
 		/// Whether the first run is the owner's own [`Marker`], ie a list
-		/// item's bullet, past which every later line is indented so the text
-		/// lines up with itself.
+		/// item's bullet, past which, and the checkbox that may follow it,
+		/// every later line is indented so the text lines up with itself.
 		hang: bool,
 	},
 }
@@ -321,12 +326,11 @@ pub(crate) fn flow_inline(
 		InlineWrap::Preformatted => split_pre_lines(&chars),
 		InlineWrap::Words { hang } => {
 			// a column too narrow to spare the indent keeps its whole width
-			let hang = runs
-				.first()
-				.filter(|_| hang)
-				.map(|marker| text_ext::display_width(&marker.text) as u32)
-				.filter(|hang| hang * 2 <= max_w)
-				.unwrap_or(0);
+			let hang = match hang {
+				true => marker_width(runs),
+				false => 0,
+			};
+			let hang = if hang * 2 <= max_w { hang } else { 0 };
 			let mut lines = wrap_lines(&chars, max_w, hang);
 			for line in lines.iter_mut().skip(1).filter(|_| hang > 0) {
 				line.splice(0..0, (0..hang).map(|_| (' ', 0)));
@@ -339,6 +343,19 @@ pub(crate) fn flow_inline(
 		.iter()
 		.map(|line| group_spans(line, runs))
 		.collect()
+}
+
+/// The columns the markers leading `runs` take, with the gap after them.
+fn marker_width(runs: &[InlineRun]) -> u32 {
+	let markers = runs.iter().take_while(|run| run.is_marker).count();
+	let (markers, text) = runs.split_at(markers);
+	let is_apart = markers
+		.last()
+		.is_some_and(|marker| !marker.text.ends_with(collapsible))
+		&& text
+			.first()
+			.is_some_and(|text| text.text.starts_with(collapsible));
+	text_ext::display_width(&inline_text(markers)) as u32 + is_apart as u32
 }
 
 /// Width of a tab stop, matching the web's `tab-size: 4` (Preflight).
@@ -538,6 +555,7 @@ mod tests {
 			style: VisualStyle::default(),
 			entity: Entity::PLACEHOLDER,
 			link: None,
+			is_marker: false,
 		}
 	}
 
@@ -574,7 +592,11 @@ mod tests {
 	/// A list item's later lines start under its text, not its bullet.
 	#[beet_core::test]
 	fn hangs_lines_past_a_marker() {
-		let runs = [run("• "), run("one two three abcdefgh")];
+		let marker = |text| InlineRun {
+			is_marker: true,
+			..run(text)
+		};
+		let runs = [marker("• "), run("one two three abcdefgh")];
 		lines_text(&flow_inline(&runs, 7, InlineWrap::Words { hang: true }))
 			.xpect_eq(vec![
 				"• one".to_string(),
@@ -583,6 +605,10 @@ mod tests {
 				"  abcde".to_string(),
 				"  fgh".to_string(),
 			]);
+		// nor its checkbox
+		let runs = [marker("• "), marker("[ ]"), run(" one two")];
+		lines_text(&flow_inline(&runs, 12, InlineWrap::Words { hang: true }))
+			.xpect_eq(vec!["• [ ] one".to_string(), "      two".to_string()]);
 	}
 
 	#[beet_core::test]
@@ -648,6 +674,7 @@ mod tests {
 			style: italic.clone(),
 			entity: Entity::PLACEHOLDER,
 			link: None,
+			is_marker: false,
 		}];
 		let lines = flow_inline(&runs, 40, WORDS);
 		// one line, two spans: "plain " (default) and "fancy" (italic)

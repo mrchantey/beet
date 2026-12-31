@@ -73,15 +73,7 @@ pub(crate) fn scroll_into_view(
 			continue;
 		};
 		let nodes = params.p0();
-		// the nearest scrollable ancestor, excluding the element itself: scrolling
-		// a focused box's own content cannot bring that box into view.
-		let container =
-			tree.iter_ancestors_inclusive(entity)
-				.skip(1)
-				.find(|ancestor| {
-					scrollable_state(*ancestor, &nodes, surface)
-						.is_some_and(|state| state.max_offset() != IVec2::ZERO)
-				});
+		let container = scroller_of(entity, &tree, &nodes, surface);
 		let (Some(container), Ok(focus_node)) =
 			(container, nodes.unresolved_node(entity))
 		else {
@@ -105,11 +97,7 @@ pub(crate) fn scroll_into_view(
 		let Ok(node) = nodes.unresolved_node(container) else {
 			continue;
 		};
-		// the scrollport is the window the container currently shows, in the same
-		// unscrolled layout space the revealed rect is in.
-		let port = scrollport_rect(&node, &nodes, surface);
-		let offset = node.scroll_offset();
-		let window = IRect::from_corners(port.min + offset, port.max + offset);
+		let window = shown_window(&node, &nodes, surface);
 		// flush against the edge reads as clipped, a character of context as a
 		// deliberate stop
 		let margin = surface.text.cell(1).as_ivec2();
@@ -138,6 +126,49 @@ pub(crate) fn scroll_into_view(
 			scroll.scroll_by(delta, &state);
 		}
 	}
+}
+
+/// The container `entity` scrolls in, beside whether what it shows now holds
+/// any of `entity`. `None` where nothing it is in scrolls.
+pub(crate) fn shown_in(
+	entity: Entity,
+	tree: &RenderTreeQuery,
+	nodes: &LayoutNodeQuery,
+	surface: SurfaceContext,
+) -> Option<(Entity, bool)> {
+	let container = scroller_of(entity, tree, nodes, surface)?;
+	let node = nodes.unresolved_node(container).ok()?;
+	let rect = nodes.unresolved_node(entity).ok()?.layout_rect();
+	let shown = shown_window(&node, nodes, surface).intersect(rect);
+	Some((container, !shown.is_empty()))
+}
+
+/// The nearest scrollable ancestor of `entity`, excluding the element itself:
+/// scrolling a focused box's own content cannot bring that box into view.
+fn scroller_of(
+	entity: Entity,
+	tree: &RenderTreeQuery,
+	nodes: &LayoutNodeQuery,
+	surface: SurfaceContext,
+) -> Option<Entity> {
+	tree.iter_ancestors_inclusive(entity)
+		.skip(1)
+		.find(|ancestor| {
+			scrollable_state(*ancestor, nodes, surface)
+				.is_some_and(|state| state.max_offset() != IVec2::ZERO)
+		})
+}
+
+/// The part of the scroll container `node` it currently shows, in the same
+/// unscrolled layout space as the rects of what it holds.
+fn shown_window(
+	node: &LayoutNode,
+	nodes: &LayoutNodeQuery,
+	surface: SurfaceContext,
+) -> IRect {
+	let port = scrollport_rect(node, nodes, surface);
+	let offset = node.scroll_offset();
+	IRect::from_corners(port.min + offset, port.max + offset)
 }
 
 /// ECS system: scrolls what scrolls each [`ScrollToElement`] until the element is
