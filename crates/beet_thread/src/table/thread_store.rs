@@ -19,8 +19,9 @@ use std::sync::Mutex;
 ///
 /// Creating a thread writes its actors, seed and index in one batch, then
 /// the root's copy of it, so a listed thread is whole and a crash between
-/// the two leaves an unlisted orphan, which no read lists. A store without
-/// atomic batches and indexes is refused ([`Self::new`]).
+/// the two leaves one the next entry to the folder lists. A store without
+/// atomic batches is refused, and one without indexes taken with a warning
+/// ([`Self::new`]).
 ///
 /// A window opens on the newest of a thread's posts and reads older ones as
 /// needed ([`Self::open`], [`Self::read_older`]), each read a range of keys
@@ -199,7 +200,11 @@ impl ThreadStore {
 	/// Ensure the backing store exists, creating it if needed.
 	pub async fn try_create(&self) -> Result {
 		self.tables.tables().store_try_create().await?;
-		// a thread's listing left behind by a process that died
+		self.settle().await
+	}
+
+	/// List each thread a process died before listing.
+	pub(crate) async fn settle(&self) -> Result {
 		self.tables.settle().await?;
 		OK
 	}
