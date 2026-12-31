@@ -9,9 +9,13 @@ mod dynamo_store;
 mod sqlite_store;
 // the naive table, json files in any blob store
 mod json_table_store;
+// a file for each row in any blob store, which git merges
+mod row_file_table_store;
+// tables following the blob store they are kept in, shared by the two above
+mod blob_tables;
 // tables in process memory, for tests and scratch runtimes
 mod in_memory_table_store;
-// one partition's rows held whole, shared by the two above
+// one partition's rows held whole, shared by the json files and memory
 mod partition_rows;
 mod row;
 // the SQL every SQLite table backend runs, whatever engine runs it
@@ -71,6 +75,7 @@ mod conflict_retry;
 pub mod table_test;
 #[cfg(feature = "sqlite")]
 pub use backed_up_tables::*;
+pub(crate) use blob_tables::*;
 pub use conflict_retry::*;
 pub use durable_object_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
@@ -92,6 +97,7 @@ pub use rollup_folder::RollupLost;
 pub(crate) use rollup_folder::*;
 pub use rollup_to::*;
 pub use row::*;
+pub use row_file_table_store::*;
 #[cfg(feature = "sqlite")]
 pub(crate) use row_runs::*;
 pub use sql_table::*;
