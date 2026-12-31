@@ -97,10 +97,10 @@ impl DocRenderers {
 	/// Render the tree at `entity` as the answer to `request`, through the
 	/// renderer its `Accept` negotiates to (see [`negotiate`](Self::negotiate)).
 	///
-	/// Settles the tree first: a one-shot render (a request, a publish step)
-	/// happens between frames, so the bindings built with the tree have not
-	/// synced and a rule registered after the page's `<Stylesheet/>` baked has
-	/// not reached it.
+	/// Announces the render ([`RenderOnce`]), then settles the tree first: a
+	/// one-shot render (a request, a publish step) happens between frames, so
+	/// the bindings built with the tree have not synced and a rule registered
+	/// after the page's `<Stylesheet/>` baked has not reached it.
 	pub fn render(
 		world: &mut World,
 		entity: Entity,
@@ -114,6 +114,7 @@ impl DocRenderers {
 				))
 			})?
 			.choose(request)?;
+		world.trigger(RenderOnce { entity });
 		Self::settle(world);
 		renderer.render_as(world, entity, request, media_type)
 	}
@@ -174,6 +175,15 @@ impl DocRenderers {
 			.find(|renderer| renderer.media_types().contains(media_type))
 			.cloned()
 	}
+}
+
+/// A tree is about to be rendered once ([`DocRenderers::render`]), which reads
+/// it whole, so what draws only the part of itself on a surface's screen draws
+/// the rest.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RenderOnce {
+	/// The root of the tree.
+	pub entity: Entity,
 }
 
 /// Registers the built-in doc renderers: html, xml, markdown, plain text,
