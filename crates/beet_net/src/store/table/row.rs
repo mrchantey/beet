@@ -69,10 +69,17 @@ impl Row {
 	/// The value at a dotted field path, ie `author.name`, `None` where any
 	/// step is missing or not a map.
 	pub fn field(&self, path: &str) -> Option<&Value> {
-		let mut segments = path.split('.');
+		let separator = match path.contains('/') {
+			true => '/',
+			false => '.',
+		};
+		let mut segments = path.split(separator);
 		let mut value = self.0.get(segments.next()?).ok()?;
 		for segment in segments {
-			value = value.as_map().ok()?.get(segment).ok()?;
+			value = match (value, segment.parse::<usize>()) {
+				(Value::List(items), Ok(index)) => items.get(index)?,
+				_ => value.as_map().ok()?.get(segment).ok()?,
+			};
 		}
 		Some(value)
 	}
