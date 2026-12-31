@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 pub(crate) struct DocKey;
 
 impl DocKey {
-	const SEPARATOR: char = TableKey::FOLDER;
+	pub const SEPARATOR: char = TableKey::FOLDER;
 	const PAST_SEPARATOR: char = TableKey::PAST_FOLDER;
 	const ESCAPE: char = '~';
 
