@@ -349,7 +349,7 @@ impl IssueCards {
 	}
 
 	/// `text`, linked to the document at `path` where it is served.
-	fn link_to(&self, path: &FwdPath, text: String) -> Snippet {
+	pub(crate) fn link_to(&self, path: &FwdPath, text: String) -> Snippet {
 		match self.urls.get(path).cloned() {
 			Some(href) => rsx! { <a href=href>{text}</a> },
 			None => rsx! { <span>{text}</span> },
