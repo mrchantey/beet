@@ -1840,6 +1840,8 @@ pub(crate) mod thread_store_test {
 	/// A thread somebody writes by hand is a thread as any other: opened,
 	/// posted to, backed up to its package's space, and carried on by another
 	/// package from that backup, neither seeing what the other then says.
+	// a backup is over sqlite, which no wasm run of this crate has
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_thread_written_by_hand() {
 		let written = value!({
