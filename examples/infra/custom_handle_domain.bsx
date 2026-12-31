@@ -86,10 +86,10 @@ so it can be authored wherever the zone's owner is.
 	<!-- the accounts, each declared once and named by `bx:ref` from the block
 	     below. The dids are placeholders in the right shape: replace them with
 	     the ones from step 2. -->
-	<AtprotoAccount bx:ref="org" handle="example.com"
-		did="did:plc:aaaaaaaaaaaaaaaaaaaaaaaa" display_name="Example"/>
-	<AtprotoAccount bx:ref="alice" handle="alice.example.com"
-		did="did:plc:bbbbbbbbbbbbbbbbbbbbbbbb" display_name="Alice"/>
+	<AtprotoAccount bx:ref="org"
+		{AtprotoIdentity{handle:"example.com", did:"did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"}}/>
+	<AtprotoAccount bx:ref="alice"
+		{AtprotoIdentity{handle:"alice.example.com", did:"did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"}}/>
 	<!-- the zone the records land in, an address resolved by ancestry, and
 	     the region: nothing is deployed into it, it is the AWS provider config
 	     every stack renders with, declared because a render refuses to guess
