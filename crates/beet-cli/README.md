@@ -118,6 +118,12 @@ Six browser runtimes span the range, each built with its recipe into the example
 
 A `<Runtime>` that writes no features holds what its package's documents name and nothing more: the `web` floor, and the feature of each widget, script or shape they use, read off the plugin that registers it (`CargoFeature`). `tests/counter` is one. A document's scripts add `scripting`, a page's chrome and fields `chrome` and `controls`, a group's controls `groups`, a table's `data-formula` or `EditableCells` `formulas`, a `<Chart>` `charts`, a patch's document `unified_diffs`, feeds and tables `site`. It carries no compiler, so it boots a package someone compiled, unless a document places an editor. A runtime that takes documents it was not built from, ie a device given a scene over Wi-Fi, lists its features instead, and refuses a scene naming anything else by that name.
 
+A native runtime is built beside its archive, `main.tar.gz`, which `<ServeRuntimes/>` answers at the runtime's name alone, `/runtime/<name>`, picking the build for the machine asking. beet.org's `beet-full` is this binary with the `full` feature, every capability linking nothing of the machine's:
+
+```sh
+curl -fL "https://example.com/runtime/todo?machine=$(uname)-$(uname -m)" | tar xz
+```
+
 `size_budget_kib` holds a runtime to a size, a browser's by what the wire carries, and `build-runtimes` refuses a build over it:
 
 ```html

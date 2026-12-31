@@ -30,6 +30,12 @@ Serving a site is not a command: a site entry is its own CLI and names its own v
 cargo install --locked beet-cli
 ```
 
+On 64-bit Linux it is also there to download, as `beet-full`: every capability that needs no library of the machine's, so all but windows, machine learning and audio and video devices, on any system with glibc 2.30 or later (Ubuntu 20.04, Debian 11, Fedora 31):
+
+```sh
+curl -fL "https://beet.org/runtime/beet-full?machine=$(uname)-$(uname -m)" | tar xz
+```
+
 Running an entry is the zero-command path: `beet` discovers a `main.bsx` by walking the cwd and its ancestors, `--entry` names an entry file or a directory holding one, and an entry declares its requirements with `<RequireCfg>`, refused by a binary built without them:
 
 ```sh

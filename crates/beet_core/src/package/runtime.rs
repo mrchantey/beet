@@ -41,6 +41,7 @@ use bevy::reflect::CreateTypeData;
 /// runtime/beet-ui/browser/main.js     its wasm-bindgen glue
 /// runtime/beet-thin/thin-web/main.js  the thin runtime's script
 /// runtime/beet/linux-x64/main         a native binary
+/// runtime/beet/linux-x64/main.tar.gz  the same, packed to download
 /// runtime/m5-stick-s3/esp32-s3/main.bin  firmware
 /// ```
 ///
@@ -314,6 +315,11 @@ impl Platform {
 	pub const WASM: &'static str = "main.wasm";
 	/// A browser runtime's wasm-bindgen glue, or the whole of a thin one.
 	pub const JS: &'static str = "main.js";
+	/// A native runtime's binary, what a machine booting the package runs.
+	pub const MAIN: &'static str = "main";
+	/// A native runtime's binary packed to download, a tarball holding it
+	/// executable and by its own name, so unpacking it is installing it.
+	pub const ARCHIVE: &'static str = "main.tar.gz";
 
 	/// The feature of the least binary that runs a document on this
 	/// platform, what a [`Runtime`] writing no features starts from: a
@@ -395,14 +401,16 @@ impl Platform {
 	}
 
 	/// The files a build for this platform holds, by name in its runtime's
-	/// folder: a browser's module and glue, a thin runtime's script, else
-	/// the one binary.
+	/// folder: a browser's module and glue, a thin runtime's script,
+	/// firmware's one image, else the binary and its archive.
 	pub fn files(&self) -> &'static [&'static str] {
 		match self {
 			Self::Browser => &[Self::WASM, Self::JS],
 			Self::ThinWebRuntime => &[Self::JS],
 			Self::Esp32S3 => &["main.bin"],
-			Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64 => &["main"],
+			Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64 => {
+				&[Self::MAIN, Self::ARCHIVE]
+			}
 		}
 	}
 }

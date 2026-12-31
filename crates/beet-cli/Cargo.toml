@@ -20,6 +20,12 @@ path = "src/main.rs"
 # and the wasm runner share it, so none builds the graph again with a set of
 # its own. A deployed runtime names its features with `--no-default-features`.
 default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra", "project"]
+# The native binary a stranger downloads (`beet-full`, a `<Runtime>` of the site):
+# every native capability that links nothing of the machine's, so it starts wherever
+# the C library does. Left out, each since a library it links is missing on most
+# servers and many desktops: audio and video devices (`av`, `voice`), windows (`winit`,
+# `window`, `plane`) and `ml`, which draws in one.
+full = ["default", "sockets", "secure", "ooxml", "qrcode", "geoip", "environments", "pds_host", "background", "factory", "workspace", "standard_site_extra", "static_player"]
 # `--watch`'s channel to the pages and runtimes a server serves
 # (`<ClientIoRoute/>`), so a page reloads, and a runtime in the tab follows,
 # an edit on the server. In the default native set; a binary serving no
