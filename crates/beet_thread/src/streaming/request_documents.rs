@@ -308,20 +308,20 @@ impl DocumentTexts {
 }
 
 impl<'a> PostDocument<'a> {
-	/// The document `post` holds, `None` for one that is said, called or a
-	/// log, or whose body was taken back.
-	pub fn of(post: &'a Post) -> Option<Self> {
-		let PostKind::Other(content) = post.kind() else {
+	/// The document `post` holds: its content where a model has no closer
+	/// view of it ([`AgentPost`]), `None` for text, a file, a call or a log,
+	/// or one whose body was taken back.
+	pub fn of(post: &'a LoadedPost) -> Option<Self> {
+		if post.is_log() || post.as_agent_post().is_some() {
 			return None;
-		};
-		(!post.body().is_empty())
-			.then(|| DefId::parse(content).ok())
-			.flatten()
-			.map(|content| Self {
-				post: post.id(),
-				content,
-				fields: post.body(),
-			})
+		}
+		let content = post.content_def();
+		Self {
+			post: post.id(),
+			content: content.clone(),
+			fields: post.body().get(content.as_str()).ok()?.as_map().ok()?,
+		}
+		.xsome()
 	}
 
 	/// Tells this content from any other the post has held, compared within
@@ -508,12 +508,12 @@ mod test {
 		fields: Map,
 	) -> PostId {
 		let mut window = app.world_mut().entity_mut(window);
-		let post = Post::new(
+		let post = LoadedPost::from_value(
 			actor_id!("ann"),
 			window.get::<Thread>().unwrap().id(),
-			PostKind::parse(content.as_str()),
-			PostStatus::Completed,
+			content.clone(),
 			fields,
+			PostStatus::Completed,
 		);
 		let id = post.id();
 		window.get_mut::<ThreadRecords>().unwrap().upsert_post(post);
@@ -617,14 +617,18 @@ mod test {
 			.xpect_contains("120");
 
 		let edited = rooms(&mut app, "80");
-		let change = |app: &mut App, func: &dyn Fn(&mut Post)| {
+		let change = |app: &mut App, func: &dyn Fn(&mut LoadedPost)| {
 			let mut records =
 				app.world_mut().get_mut::<ThreadRecords>(window).unwrap();
 			let mut post = records.post(rich).unwrap().clone();
 			func(&mut post);
 			records.upsert_post(post);
 		};
-		change(&mut app, &|post| post.set_body(edited.clone()));
+		change(&mut app, &|post| {
+			let mut body = EntityBody::default();
+			body.insert(SceneBody::DEF.as_str(), edited.clone());
+			post.set_body(body);
+		});
 		read(&mut app, reader)
 			.await
 			.text(rich)
@@ -636,18 +640,33 @@ mod test {
 		read(&mut app, reader).await.text(rich).xpect_none();
 	}
 
-	/// Content of a component this runtime has no type for, or a scene it
-	/// cannot read, is its name alone and never a failed turn, the same on
-	/// the next.
+	/// Content with no text to show, or a scene this runtime cannot read, is
+	/// its name alone and never a failed turn, the same on the next. Content
+	/// nothing installed is a log, which no model reads.
 	#[beet_core::test]
 	async fn what_cannot_be_shown_is_named() {
+		#[derive(
+			Debug,
+			Default,
+			Clone,
+			Serialize,
+			Deserialize,
+			Component,
+			Reflect,
+			LexiconDef,
+		)]
+		#[reflect(Component, Default, Serialize, Deserialize, LexiconDef)]
+		struct Chart {
+			points: Vec<u32>,
+		}
+		impl PostContent for Chart {
+			const TYPE: ContentTraits = ContentTraits::SAID;
+		}
 		let (mut app, window, [reader, _]) = readers();
-		let chart = post(
-			&mut app,
-			window,
-			&def_id!("com.example.chart"),
-			value!({ "points": [1, 2] }).into_map().unwrap(),
-		);
+		app.install_types::<ContentType<Chart>>();
+		let points = value!({ "points": [1, 2] }).into_map().unwrap();
+		let chart = post(&mut app, window, &Chart::DEF, points.clone());
+		let log = post(&mut app, window, &def_id!("com.example.log"), points);
 		let broken = post(
 			&mut app,
 			window,
@@ -659,7 +678,8 @@ mod test {
 			documents
 				.text(chart)
 				.unwrap()
-				.xpect_eq("[document: com.example.chart]");
+				.xpect_eq(&RequestDocuments::fallback(&Chart::DEF));
+			documents.text(log).xpect_none();
 			documents
 				.text(broken)
 				.unwrap()
@@ -671,11 +691,23 @@ mod test {
 	/// format of a downstream's own included.
 	#[beet_core::test]
 	async fn a_component_is_read_through_a_downstream_renderer() {
-		#[derive(Debug, Default, Clone, Component, Reflect)]
-		#[reflect(Component, Default)]
+		#[derive(
+			Debug,
+			Default,
+			Clone,
+			Serialize,
+			Deserialize,
+			Component,
+			Reflect,
+			LexiconDef,
+		)]
+		#[reflect(Component, Default, Serialize, Deserialize, LexiconDef)]
 		struct Score {
 			home: u32,
 			away: u32,
+		}
+		impl PostContent for Score {
+			const TYPE: ContentTraits = ContentTraits::SAID;
 		}
 		#[derive(Clone)]
 		struct Scoreboard;
@@ -704,7 +736,8 @@ mod test {
 			}
 		}
 		let (mut app, window, [reader, _]) = readers();
-		app.register_type::<Score>().install(Scoreboard);
+		app.install_types::<ContentType<Score>>()
+			.install(Scoreboard);
 		app.world_mut()
 			.entity_mut(reader)
 			.insert(ReadDocuments::new(MediaType::other(
@@ -713,7 +746,7 @@ mod test {
 		let score = post(
 			&mut app,
 			window,
-			&DefId::of::<Score>(),
+			&Score::DEF,
 			value!({ "home": 3, "away": 1 }).into_map().unwrap(),
 		);
 		read(&mut app, reader)
