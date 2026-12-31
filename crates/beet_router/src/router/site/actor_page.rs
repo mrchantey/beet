@@ -33,29 +33,20 @@ use beet_ui::prelude::*;
 /// Who the page is of: their picture, their name, their account's handle
 /// linking to it, and nothing where the page is no [`Actor`]'s.
 ///
-/// Placed in a layout, reading the page it wraps
-/// ([`RequestContext::content`]).
+/// Placed in the actor's document or a layout around it.
 #[template(system)]
 pub fn ActorProfile(
 	stack: Res<RequestContextStack>,
-	actors: Query<(&Actor, Option<&DocMeta>, Option<&AtprotoIdentity>)>,
-	pages: Query<&ScenePage>,
+	actors: ActorQuery,
+	pages: DocumentPages,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
-	let profile =
-		actors
-			.get(cx.content())
-			.ok()
-			.map(|(actor, meta, identity)| {
-				let actor = ListedActor {
-					path: pages
-						.get(cx.route())
-						.map(|page| page.document.clone())
-						.unwrap_or_default(),
-					actor: *actor,
-					meta: meta.cloned().unwrap_or_default(),
-					identity: identity.cloned(),
-				};
+	let profile = pages
+		.document(cx.route())
+		.map(|document| actors.find(cx.route(), &document.clone().into()))
+		.transpose()?
+		.flatten()
+		.map(|actor| {
 				let name = actor.name().to_string();
 				let picture = actor.meta.image_url.as_ref().map(|src| {
 					rsx! { <img src={src.to_string()} alt={name.clone()}/> }
