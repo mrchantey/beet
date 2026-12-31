@@ -590,9 +590,10 @@ binary serves the records and the comments (`atproto`).
 			<PurgeCache path="_cache/purge"/>
 			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "presentations/**", "@pete/experience/**"]}/>
 			<!-- whoever the pages credit, each a document whose page shows who
-			     they are and what credits them -->
+			     they are and what credits them, reached from a byline and
+			     listed nowhere -->
 			<Route path="actors" {Layout(Document("templates/ActorLayout.bsx"))}>
-				<RoutesFolder src="actors"/>
+				<RoutesFolder src="actors" unlisted=true/>
 			</Route>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
 			     posts are discovered here rather than by the root folder (which excludes

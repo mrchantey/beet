@@ -9,7 +9,4 @@ kind = "group"
 [AtprotoIdentity]
 handle = "beetmania.beet.org"
 did = "did:plc:7bxw2ljdoqcny4rio7oiqsru"
-
-[RouteMeta]
-visibility = "unlisted"
 +++

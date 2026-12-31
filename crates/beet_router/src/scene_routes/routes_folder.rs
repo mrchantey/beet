@@ -77,6 +77,10 @@ pub struct RoutesFolder {
 	/// one by its number, then the rest of its markup by path, then its other
 	/// pages, ie a patch, by path. Empty by default, gathering none.
 	pub gathered: GlobFilter,
+	/// Whether every page served is [`Unlisted`](RouteVisibility::Unlisted),
+	/// whatever it declares, ie a folder of work rather than of posts, so no
+	/// document repeats it.
+	pub unlisted: bool,
 }
 
 /// The page file extensions a [`RoutesFolder`] serves: markup, a patch, and an
@@ -136,6 +140,12 @@ impl RoutesFolder {
 	/// against each folder's path relative to `src`.
 	pub fn with_gathered(mut self, gathered: GlobFilter) -> Self {
 		self.gathered = gathered;
+		self
+	}
+
+	/// Serve every page [`Unlisted`](RouteVisibility::Unlisted).
+	pub fn with_unlisted(mut self) -> Self {
+		self.unlisted = true;
 		self
 	}
 
@@ -234,6 +244,11 @@ impl RoutesFolder {
 			) {
 				Ok(route) => spawned.push(route),
 				Err(err) => failed.push(format!("`{within}/`: {err}")),
+			}
+		}
+		for route in spawned.iter().filter(|_| declaration.unlisted) {
+			if let Some(mut meta) = world.get_mut::<RouteMeta>(*route) {
+				meta.visibility = RouteVisibility::Unlisted;
 			}
 		}
 		Self::swap_routes(world, folder, &spawned);
@@ -850,6 +865,32 @@ new file mode 100644
 	/// frontmatter and a BSX root spread alike, read off the package record,
 	/// and a page declaring no `RouteMeta` carries the default, so every
 	/// title is known with no page body fetched.
+	#[beet_core::test]
+	async fn an_unlisted_folder_lists_no_page() {
+		let mut world = world();
+		let root = site(
+			&mut world,
+			r#"<RoutesFolder src="routes" unlisted=true/>"#,
+			&[
+				("routes/index.md", "# Work"),
+				(
+					"routes/1-first.md",
+					"+++\n[RouteMeta]\nvisibility = \"public\"\n+++\n\n# First",
+				),
+			],
+		)
+		.await;
+		for path in [&[] as &[&str], &["1-first"]] {
+			let meta = world.get::<RouteMeta>(route(&world, root, path));
+			RouteMeta::is_listed(meta, None).xpect_false();
+		}
+		world
+			.get::<RouteMeta>(route(&world, root, &["1-first"]))
+			.unwrap()
+			.order
+			.xpect_eq(Some(1));
+	}
+
 	#[beet_core::test]
 	async fn routes_carry_their_meta_without_a_fetch() {
 		let mut world = world();

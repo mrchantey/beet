@@ -8,7 +8,4 @@ kind = "person"
 [AtprotoIdentity]
 handle = "beetlover.beet.org"
 did = "did:plc:xfhml5eyathkdgloyiresv4d"
-
-[RouteMeta]
-visibility = "unlisted"
 +++

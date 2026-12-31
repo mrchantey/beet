@@ -182,7 +182,6 @@ impl SyndicationQuery<'_, '_> {
 					self.metas.get(node.entity).cloned().unwrap_or_default();
 				SyndicationPage {
 					credits: self
-						.actors
 						.credits(node.entity, &meta)
 						.map_err(|err| bevyhow!("page '{path}': {err}"))?,
 					path,

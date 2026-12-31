@@ -8,7 +8,4 @@ kind = "group"
 [AtprotoIdentity]
 handle = "beet.org"
 did = "did:plc:vgxy56shhs3t3b2mu2avizjf"
-
-[RouteMeta]
-visibility = "unlisted"
 +++

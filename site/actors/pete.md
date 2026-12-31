@@ -9,7 +9,4 @@ kind = "person"
 [AtprotoIdentity]
 handle = "pete.beet.org"
 did = "did:plc:hnv7bd4gtxrf7iigjo22qukp"
-
-[RouteMeta]
-visibility = "unlisted"
 +++
