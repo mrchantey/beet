@@ -354,12 +354,11 @@ pub(crate) fn write_focus_input(
 			// some backends send space distinctly
 			Key::Space => Some(KeyEdit::Insert(" ".to_string())),
 			Key::Backspace => Some(KeyEdit::Backspace),
-			// forward delete: drops the first character in this append-at-end model
-			Key::Delete => Some(KeyEdit::Delete),
 			Key::Paste => {
 				pasted_text(key).map(|text| KeyEdit::Paste(text.to_string()))
 			}
-			// Enter, arrows, Tab, Escape, etc belong to navigation/shortcuts
+			// Enter, arrows, Tab, Escape, etc belong to navigation/shortcuts, and
+			// Delete takes what follows the caret, which at the end is nothing
 			_ => None,
 		};
 		if let Some(edit) = edit {
@@ -418,7 +417,7 @@ pub(crate) fn write_focus_input(
 /// Apply text `edits` to a focused [`Value`] through change-detection bypass, so a
 /// non-text sink or no-op never dirties `Changed`; flags `Changed` once if an edit
 /// actually landed. A paste keeps its line breaks where the field is `multiline`
-/// and drops them where it is not, as a browser's does.
+/// and has spaces for them where it is not, so no two words run together.
 fn apply_text_edits(
 	mut value: Mut<Value>,
 	edits: Vec<KeyEdit>,
@@ -464,29 +463,23 @@ enum KeyEdit {
 	Insert(String),
 	/// Append pasted text at the end.
 	Paste(String),
-	/// Remove the last character.
+	/// Remove the last character a reader sees, however many make it.
 	Backspace,
-	/// Remove the first character (forward delete).
-	Delete,
 }
 
 impl KeyEdit {
-	/// Make the edit to `text`, a paste keeping its line breaks only where
-	/// the field is `multiline`.
+	/// Make the edit to `text`, a paste's line breaks being spaces but where
+	/// the field is `multiline`, one ending it none.
 	fn apply(self, text: &mut String, multiline: bool) {
 		match self {
 			Self::Insert(chars) => text.push_str(&chars),
 			Self::Paste(pasted) if multiline => text.push_str(&pasted),
 			Self::Paste(pasted) => {
-				text.extend(pasted.chars().filter(|ch| *ch != '\n'))
+				text.push_str(&pasted.trim_end_matches('\n').replace('\n', " "))
 			}
 			Self::Backspace => {
-				text.pop();
-			}
-			Self::Delete => {
-				if !text.is_empty() {
-					text.remove(0);
-				}
+				let last = TextLength::last_grapheme(text).len();
+				text.truncate(text.len() - last);
 			}
 		}
 	}
@@ -756,6 +749,16 @@ mod test {
 		value_of(&app, entity).xpect_eq(Value::str(""));
 	}
 
+	/// One backspace takes the whole of what one key typed.
+	#[beet_core::test]
+	fn backspace_takes_a_whole_emoji() {
+		let mut app = app();
+		let (window, entity) =
+			on_surface(&mut app, (Focus, Value::str("hi👍🏽")));
+		type_keys(&mut app, window, [Key::Backspace]);
+		value_of(&app, entity).xpect_eq(Value::str("hi"));
+	}
+
 	#[beet_core::test]
 	fn null_coercion() {
 		let mut app = app();
@@ -851,15 +854,26 @@ mod test {
 			.xpect_eq(Some("fn peel()\n\tgrate\nboil\n"));
 	}
 
+	/// A line break pasted into a field of one line parts its words.
+	#[cfg(feature = "tui")]
 	#[beet_core::test]
-	fn delete_drops_first() {
+	fn pasted_lines_are_parted_in_one() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::str("to ")));
+		for input in paste_inputs("peel\nand boil\n", window) {
+			app.world_mut().write_message(input);
+		}
+		app.update();
+		value_of(&app, entity).xpect_eq(Value::str("to peel and boil"));
+	}
+
+	/// The caret is past the last letter, so there is nothing for it to take.
+	#[beet_core::test]
+	fn delete_takes_nothing_before_the_caret() {
 		let mut app = app();
 		let (window, entity) = on_surface(&mut app, (Focus, Value::str("hi")));
 		type_keys(&mut app, window, [Key::Delete]);
-		value_of(&app, entity).xpect_eq(Value::str("i"));
-		// delete on empty stays Str(""), does not panic
-		type_keys(&mut app, window, [Key::Delete, Key::Delete]);
-		value_of(&app, entity).xpect_eq(Value::str(""));
+		value_of(&app, entity).xpect_eq(Value::str("hi"));
 	}
 
 	#[beet_core::test]

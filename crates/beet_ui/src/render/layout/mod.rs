@@ -71,4 +71,6 @@ pub(crate) use stacking::*;
 pub(crate) use surface_changes::*;
 pub(crate) use table::*;
 pub(crate) use text::*;
+pub(crate) use text_ext::char_widths;
 pub(crate) use text_ext::unicode_width;
+pub(crate) use text_ext::unicode_width_after;

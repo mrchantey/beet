@@ -5,16 +5,17 @@ use unicode_width::UnicodeWidthChar;
 
 /// Count visible columns, skipping ANSI escape sequences.
 ///
-/// Wide (CJK/fullwidth) characters count as 2 columns, combining marks as none.
+/// Wide (CJK/fullwidth) characters count as 2 columns, combining marks as none,
+/// and an emoji made of several as one.
 pub fn display_width(s: &str) -> usize {
 	let mut w = 0;
 	let mut in_esc = false;
-	for ch in s.chars() {
+	for (ch, width) in char_widths(s.chars()) {
 		match ch {
 			escape::ESC => in_esc = true,
 			'm' if in_esc => in_esc = false,
 			_ if in_esc => {}
-			_ => w += unicode_width(ch) as usize,
+			_ => w += width as usize,
 		}
 	}
 	w
@@ -44,18 +45,32 @@ pub(crate) fn is_terminal_hidden(ch: char) -> bool {
 			| '\u{2066}'..='\u{2069}') // isolates
 }
 
-/// Each character of `text` with the column it starts at and the columns it
-/// takes, one of no width given those of the character it is drawn over.
-fn place_chars(text: &str) -> impl Iterator<Item = (char, u32, u32)> {
-	text.chars().scan((0, 0), |(end, last), ch| {
-		match unicode_width(ch) as u32 {
-			0 => {}
-			width => {
-				*last = width;
-				*end += width;
-			}
-		}
-		Some((ch, *end - *last, *last))
+/// The columns `ch` takes after `previous`: none where the two are drawn as one
+/// emoji, a skin tone over the one before it or one joined on by a joiner, else
+/// its own ([`unicode_width`]).
+pub(crate) fn unicode_width_after(previous: Option<char>, ch: char) -> u16 {
+	const JOINER: char = '\u{200d}';
+	let width = unicode_width(ch);
+	let is_joined = ch >= '\u{1f000}'
+		&& previous.is_some_and(|previous| {
+			previous == JOINER
+				|| matches!(ch, '\u{1f3fb}'..='\u{1f3ff}')
+					&& unicode_width(previous) == 2
+		});
+	match is_joined {
+		true => 0,
+		false => width,
+	}
+}
+
+/// Each of `chars` with the columns it takes where it stands
+/// ([`unicode_width_after`]).
+pub(crate) fn char_widths(
+	chars: impl Iterator<Item = char>,
+) -> impl Iterator<Item = (char, u16)> {
+	chars.scan(None, |previous, ch| {
+		let width = unicode_width_after(previous.replace(ch), ch);
+		Some((ch, width))
 	})
 }
 
@@ -65,18 +80,21 @@ fn place_chars(text: &str) -> impl Iterator<Item = (char, u32, u32)> {
 pub(crate) fn place_symbols(
 	text: &str,
 ) -> impl Iterator<Item = (SmolStr, u32, u32)> {
-	let mut chars = place_chars(text).peekable();
-	let is_mark = |(ch, ..): &(char, u32, u32)| unicode_width(*ch) == 0;
+	let mut chars = char_widths(text.chars()).peekable();
+	let mut end = 0;
+	let is_mark = |(_, width): &(char, u16)| *width == 0;
 	core::iter::from_fn(move || {
 		// a mark or a hidden control before any base is drawn over nothing
 		while chars.next_if(is_mark).is_some() {}
-		let (ch, column, width) = chars.next()?;
+		let (ch, width) = chars.next()?;
+		let (column, width) = (end, width as u32);
+		end += width;
 		let symbol = core::iter::once(ch)
 			.chain(core::iter::from_fn(|| {
 				// chain the marks drawn over this cell, dropping a hidden
 				// control or bidi character so it never reaches the terminal
 				loop {
-					let (mark, ..) = chars.next_if(is_mark)?;
+					let (mark, _) = chars.next_if(is_mark)?;
 					if !is_terminal_hidden(mark) {
 						return Some(mark);
 					}
@@ -117,10 +135,6 @@ mod test {
 	fn a_mark_takes_no_column() {
 		display_width("e\u{301}a").xpect_eq(2);
 		display_width("中\u{3099}").xpect_eq(2);
-		place_chars("e\u{301}中\u{3099}a")
-			.map(|(_, column, width)| (column, width))
-			.collect::<Vec<_>>()
-			.xpect_eq(vec![(0, 1), (0, 1), (1, 2), (1, 2), (3, 1)]);
 		place_symbols("\u{301}e\u{301}\u{302}中a")
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
@@ -128,6 +142,20 @@ mod test {
 				("中".into(), 1, 2),
 				("a".into(), 3, 1),
 			]);
+	}
+
+	/// An emoji made of several is one symbol, as a terminal draws it, so what
+	/// follows it on the line stands where it is drawn.
+	#[beet_core::test]
+	fn an_emoji_of_several_is_one_symbol() {
+		for emoji in ["👍🏽", "👩\u{200d}💻"] {
+			display_width(emoji).xpect_eq(2);
+			place_symbols(&format!("{emoji}a"))
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![(emoji.into(), 0, 2), ("a".into(), 2, 1)]);
+		}
+		// two beside each other stay two
+		display_width("👍👍").xpect_eq(4);
 	}
 
 	/// A control or bidirectional character never becomes or joins a cell, so

@@ -151,6 +151,13 @@ impl TextLength {
 			utf16: text.encode_utf16().count(),
 		}
 	}
+
+	/// The last grapheme of `text`, what a backspace removes, empty where it
+	/// is.
+	pub fn last_grapheme(text: &str) -> &str {
+		use unicode_segmentation::UnicodeSegmentation;
+		text.graphemes(true).next_back().unwrap_or_default()
+	}
 }
 
 #[cfg(test)]
