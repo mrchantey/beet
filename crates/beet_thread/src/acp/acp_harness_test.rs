@@ -380,39 +380,46 @@ impl Peer {
 		})
 	}
 
-	/// The next message the client sends.
-	fn next(&self, app: &mut App) -> AcpMessage {
+	/// The next message the client sends, yielding to the host between
+	/// updates, as wasm runs no timer in a synchronous loop.
+	async fn next(&self, app: &mut App) -> AcpMessage {
 		let started = OwnClock::start();
 		while started.elapsed() < Duration::from_secs(10) {
 			app.update();
 			if let Ok(line) = self.lines.try_recv() {
 				return AcpMessage::parse(&line).unwrap();
 			}
+			time_ext::sleep_millis(1).await;
 		}
 		panic!("the client sent nothing");
 	}
 
 	/// The client's next message, a request of `method`: answers it with
 	/// `result`, and its params.
-	fn answer(&self, app: &mut App, method: &str, result: Value) -> Value {
-		self.reply(app, method, Ok(result))
+	async fn answer(
+		&self,
+		app: &mut App,
+		method: &str,
+		result: Value,
+	) -> Value {
+		self.reply(app, method, Ok(result)).await
 	}
 
 	/// As [`Self::answer`], `result` maybe an error.
-	fn reply(
+	async fn reply(
 		&self,
 		app: &mut App,
 		method: &str,
 		result: Result<Value, AcpError>,
 	) -> Value {
-		let (id, params) = self.asked(app, method);
+		let (id, params) = self.asked(app, method).await;
 		self.connection.respond(id, result).unwrap();
 		params
 	}
 
 	/// The client's next message, a request of `method`: its id and params.
-	fn asked(&self, app: &mut App, method: &str) -> (RequestId, Value) {
-		match self.next(app) {
+	async fn asked(&self, app: &mut App, method: &str) -> (RequestId, Value) {
+		match self.next(app).await {
 			AcpMessage::Request {
 				id,
 				method: asked,
@@ -426,9 +433,11 @@ impl Peer {
 	}
 
 	/// Open the session `s1`, loading none.
-	fn open(&self, app: &mut App) {
-		self.answer(app, "initialize", value!({ "protocolVersion": 1 }));
-		self.answer(app, "session/new", value!({ "sessionId": "s1" }));
+	async fn open(&self, app: &mut App) {
+		self.answer(app, "initialize", value!({ "protocolVersion": 1 }))
+			.await;
+		self.answer(app, "session/new", value!({ "sessionId": "s1" }))
+			.await;
 	}
 
 	/// Say `text` in the session `session`.
@@ -467,9 +476,8 @@ impl Peer {
 		id
 	}
 
-	/// Assert the client sends nothing over a while of updates, yielding to
-	/// the host between them, as wasm can neither block nor run a timer in a
-	/// synchronous loop.
+	/// Assert the client sends nothing over a while of updates, yielding as
+	/// [`Self::next`] does.
 	async fn hears_nothing(&self, app: &mut App) {
 		for _ in 0..50 {
 			app.update();
@@ -500,10 +508,10 @@ fn restart(app: &mut App, client: &Client) {
 /// A harness that lost its session is given a new one, told the whole thread,
 /// its own words included.
 #[beet_core::test]
-fn a_lost_session_begins_again_with_the_thread() {
+async fn a_lost_session_begins_again_with_the_thread() {
 	let (mut app, client, peer) = Peer::serve("hi");
-	peer.open(&mut app);
-	let (prompt, _) = peer.asked(&mut app, "session/prompt");
+	peer.open(&mut app).await;
+	let (prompt, _) = peer.asked(&mut app, "session/prompt").await;
 	peer.say("s1", "hello there");
 	peer.connection.respond(prompt, Ok(end_turn())).unwrap();
 	pump_until(&mut app, "answered", |world| {
@@ -515,14 +523,16 @@ fn a_lost_session_begins_again_with_the_thread() {
 		&mut app,
 		"initialize",
 		value!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true } }),
-	);
+	).await;
 	peer.reply(
 		&mut app,
 		"session/load",
 		Err(AcpError::session_not_found("s1")),
-	);
-	peer.answer(&mut app, "session/new", value!({ "sessionId": "s2" }));
-	let (prompt, params) = peer.asked(&mut app, "session/prompt");
+	)
+	.await;
+	peer.answer(&mut app, "session/new", value!({ "sessionId": "s2" }))
+		.await;
+	let (prompt, params) = peer.asked(&mut app, "session/prompt").await;
 	prompted(&params)
 		.xpect_contains("s2")
 		.xpect_contains("hi")
@@ -538,10 +548,12 @@ fn a_lost_session_begins_again_with_the_thread() {
 /// A session refused for any other reason fails its turn, and the next turn
 /// asks a harness afresh rather than one with no session.
 #[beet_core::test]
-fn a_refused_session_is_asked_for_again() {
+async fn a_refused_session_is_asked_for_again() {
 	let (mut app, client, peer) = Peer::serve("hi");
-	peer.answer(&mut app, "initialize", value!({ "protocolVersion": 1 }));
-	peer.reply(&mut app, "session/new", Err(AcpError::auth_required()));
+	peer.answer(&mut app, "initialize", value!({ "protocolVersion": 1 }))
+		.await;
+	peer.reply(&mut app, "session/new", Err(AcpError::auth_required()))
+		.await;
 	pump_until(&mut app, "said it was refused", |world| {
 		client.errors(world).len() == 1
 	});
@@ -550,8 +562,8 @@ fn a_refused_session_is_asked_for_again() {
 		.contains::<AcpHarnessLink>()
 		.xpect_false();
 	client.post(&mut app, "again");
-	peer.open(&mut app);
-	peer.asked(&mut app, "session/prompt");
+	peer.open(&mut app).await;
+	peer.asked(&mut app, "session/prompt").await;
 }
 
 /// An interrupt answers the permission asked in its turn as cancelled and
@@ -560,8 +572,8 @@ fn a_refused_session_is_asked_for_again() {
 #[beet_core::test]
 async fn an_interrupt_ends_all_its_turn_asked() {
 	let (mut app, client, peer) = Peer::serve("clean up");
-	peer.open(&mut app);
-	let (prompt, _) = peer.asked(&mut app, "session/prompt");
+	peer.open(&mut app).await;
+	let (prompt, _) = peer.asked(&mut app, "session/prompt").await;
 	peer.say("s1", "I will");
 	let asked = peer.ask_permission();
 	pump_until(&mut app, "put the permission", |world| {
@@ -574,7 +586,7 @@ async fn an_interrupt_ends_all_its_turn_asked() {
 	let mut is_cancelled = false;
 	let mut outcome = None;
 	while !is_cancelled || outcome.is_none() {
-		match peer.next(&mut app) {
+		match peer.next(&mut app).await {
 			AcpMessage::Notification { method, .. } => {
 				method.as_str().xpect_eq("session/cancel");
 				is_cancelled = true;
@@ -607,7 +619,7 @@ async fn an_interrupt_ends_all_its_turn_asked() {
 	peer.connection
 		.respond(prompt, Ok(value!({ "stopReason": "cancelled" })))
 		.unwrap();
-	let (prompt, params) = peer.asked(&mut app, "session/prompt");
+	let (prompt, params) = peer.asked(&mut app, "session/prompt").await;
 	prompted(&params).xpect_contains("stop there");
 	peer.say("s1", "stopped");
 	peer.connection.respond(prompt, Ok(end_turn())).unwrap();
@@ -625,21 +637,21 @@ async fn an_interrupt_ends_all_its_turn_asked() {
 #[beet_core::test]
 async fn a_harness_that_never_cancels_is_replaced() {
 	let (mut app, client, peer) = Peer::serve("clean up");
-	peer.open(&mut app);
-	peer.asked(&mut app, "session/prompt");
+	peer.open(&mut app).await;
+	peer.asked(&mut app, "session/prompt").await;
 	app.world_mut()
 		.get_mut::<AcpHarness>(client.agent)
 		.unwrap()
 		.cancel_wait = Duration::from_millis(1);
 	app.world_mut().trigger(InterruptTurn::new(client.agent));
-	match peer.next(&mut app) {
+	match peer.next(&mut app).await {
 		AcpMessage::Notification { method, .. } => {
 			method.as_str().xpect_eq("session/cancel")
 		}
 		other => panic!("unexpected {other:?}"),
 	};
 	client.post(&mut app, "stop there");
-	peer.asked(&mut app, "initialize");
+	peer.asked(&mut app, "initialize").await;
 }
 
 /// A turn that ends having said nothing answers its prompt, which is not sent
@@ -647,8 +659,8 @@ async fn a_harness_that_never_cancels_is_replaced() {
 #[beet_core::test]
 async fn a_silent_turn_is_not_prompted_again() {
 	let (mut app, client, peer) = Peer::serve("hush");
-	peer.open(&mut app);
-	peer.answer(&mut app, "session/prompt", end_turn());
+	peer.open(&mut app).await;
+	peer.answer(&mut app, "session/prompt", end_turn()).await;
 	pump_until(&mut app, "recorded the silence", |world| {
 		client.holds(world, "")
 	});
@@ -660,8 +672,8 @@ async fn a_silent_turn_is_not_prompted_again() {
 #[beet_core::test]
 async fn a_turn_cut_short_says_why() {
 	let (mut app, client, peer) = Peer::serve("go on");
-	peer.open(&mut app);
-	let (prompt, _) = peer.asked(&mut app, "session/prompt");
+	peer.open(&mut app).await;
+	let (prompt, _) = peer.asked(&mut app, "session/prompt").await;
 	peer.say("s1", "so far");
 	peer.connection
 		.respond(prompt, Ok(value!({ "stopReason": "max_turn_requests" })))
