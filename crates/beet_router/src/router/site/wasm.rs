@@ -539,6 +539,82 @@ impl PageRuntimeQuery<'_, '_> {
 	}
 }
 
+/// Finds the script of a served page that nothing will run: an [`OnEvent`],
+/// ie a `<button bx:event:click=".."/>`, in a page whose package ships no
+/// runtime for a browser. The page looks right and its button does nothing,
+/// so the server says so as it serves it, once for each route.
+#[derive(SystemParam)]
+pub(crate) struct UnansweredScript<'w, 's> {
+	scripts: Query<'w, 's, (&'static OnEvent, &'static ChildOf)>,
+	tree: RenderTreeQuery<'w, 's>,
+	linked: LinkedPackageQuery<'w, 's>,
+	told: Query<'w, 's, (), With<ToldUnanswered>>,
+}
+
+/// Marks a route whose [`UnansweredScript`] was told of.
+#[derive(Component)]
+struct ToldUnanswered;
+
+impl UnansweredScript<'_, '_> {
+	/// Warns of the unanswered script of the page at `root` that `route`
+	/// serves at `path`, the first time it is served.
+	pub(crate) fn tell(
+		world: &mut World,
+		route: Entity,
+		root: Entity,
+		path: &str,
+	) {
+		let message = world.with_state::<UnansweredScript, _>(|unanswered| {
+			unanswered.message(route, root, path)
+		});
+		if let Some(message) = message {
+			warn!("{message}");
+			world.entity_mut(route).insert(ToldUnanswered);
+		}
+	}
+
+	/// What to say of the page at `root`, `None` where its package ships a
+	/// runtime, it holds no script, or it was told of.
+	fn message(
+		&self,
+		route: Entity,
+		root: Entity,
+		path: &str,
+	) -> Option<String> {
+		if self.scripts.is_empty() || self.told.contains(route) {
+			return None;
+		}
+		let linked = self.linked.get(route).ok()?;
+		let ships_runtime = [Platform::Browser, Platform::ThinWebRuntime]
+			.into_iter()
+			.any(|platform| {
+				!matches!(linked.entry_runtime(platform), Ok(None))
+			});
+		if ships_runtime {
+			return None;
+		}
+		let page = self
+			.tree
+			.iter_descendants_inclusive(root)
+			.collect::<HashSet<_>>();
+		self.scripts
+			.iter()
+			.find(|(_, parent)| page.contains(&parent.parent()))
+			.map(|(script, _)| {
+				format!(
+					"the page `{path}` runs a script on a `{}`, and in a \
+					 browser nothing will run it: `{}` ships no browser \
+					 runtime, `<Runtime platform=\"browser\"/>` under its \
+					 `<Package>`. A page with none asks the server from a \
+					 `<script>` of its own: \
+					 https://beet.org/docs/how-to/shared-list",
+					script.event,
+					linked.package().package().name
+				)
+			})
+	}
+}
+
 /// Whether this world sends its store changes to the pages it serves: a
 /// [`ClientIoRoute`](crate::prelude::ClientIoRoute) to join and a watched
 /// directory ([`WatchDir`], a `--watch` launch) to change. A binary without
@@ -832,6 +908,49 @@ mod page_test {
 			.xnot()
 			.xpect_contains(LOADER);
 		page("/edited/counter").await.xpect_contains(LOADER);
+	}
+
+	/// A button nothing in a browser will press is told of once, wherever
+	/// the page holds it, and not where the package ships a runtime.
+	#[beet_core::test]
+	async fn tells_of_a_button_nothing_answers() {
+		const BUTTON: &str =
+			r#"<button bx:event:click="target.reset_space()">Reset</button>"#;
+		for (package, page, is_told) in [
+			(r#"<Package name="todos"/>"#, BUTTON, true),
+			(r#"<Package name="todos"/>"#, "<p>still</p>", false),
+			(
+				r#"<Package name="todos"><Runtime name="ui" platform="browser" features=["web_ui"]/></Package>"#,
+				BUTTON,
+				false,
+			),
+		] {
+			let main = format!(
+				r#"{package}<Router {{Layout(Document("Page.bsx"))}}><RoutesFolder src="routes"/></Router>"#
+			);
+			let store = test_package::store(&[
+				("main.bsx", main.as_str()),
+				("Page.bsx", "<html><body><slot/></body></html>"),
+				("routes/list.bsx", page),
+			])
+			.await;
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			world.spawn(
+				CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+					.with_graph(&[
+						("web", &[] as &[&str]),
+						("web_ui", &["web"]),
+					])
+					.with_skip_prefix(),
+			);
+			let root = test_package::load(&mut world, &store).await;
+			get(&mut world, root, "/list").await.unwrap_str().await;
+			world
+				.query::<&super::ToldUnanswered>()
+				.iter(&world)
+				.count()
+				.xpect_eq(is_told as usize);
+		}
 	}
 
 	/// A placed policy is its author's word over what the documents need.
