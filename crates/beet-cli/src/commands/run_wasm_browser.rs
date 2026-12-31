@@ -154,7 +154,7 @@ pub(crate) async fn run(
 async fn serve_file(store: BlobStore, request: Request) -> Response {
 	let path = match request.path().is_empty() {
 		true => fwd_path!("index.html"),
-		false => match FwdPath::new(request.path_string()) {
+		false => match FwdPath::new(request.path().join("/")) {
 			Ok(path) => path,
 			Err(err) => return err.into_response(),
 		},
