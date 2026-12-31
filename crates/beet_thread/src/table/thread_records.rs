@@ -95,12 +95,12 @@ impl ThreadRecords {
 	}
 
 	/// The author of a post naming `actor` or none: the named actor, else the
-	/// first actor of kind User the scene authors.
+	/// first actor of role User the scene authors.
 	///
 	/// ## Errors
 	///
 	/// Errors when the named actor is not in the records, or none is named
-	/// and the records hold no User actor.
+	/// and nobody has the role `User`.
 	pub fn author(&self, actor: Option<&ActorId>) -> Result<ActorId> {
 		match actor {
 			Some(actor) => self.actor(actor)?.id().clone().xok(),
@@ -111,7 +111,7 @@ impl ThreadRecords {
 				.map(|actor| actor.id().clone())
 				.ok_or_else(|| {
 					bevyhow!(
-						"no actor is named to author the post, and the thread holds no User actor"
+						"no actor is named to author the post, and nobody in the thread has the role `User`: write one, ie `<Actor kind=\"Person\"/>`"
 					)
 				}),
 		}
@@ -1144,7 +1144,8 @@ impl ThreadRecords {
 	/// a lean behavior scene, keeping its seed posts.
 	///
 	/// For each thread lacking records, walk its descendant actors in author order
-	/// and: hoist each [`ThreadActor`] into `records.actors`, hoist each [`Post`] into
+	/// and: hoist whoever an entity is written as
+	/// ([`AuthoredActorQuery`]) into `records.actors`, hoist each [`Post`] into
 	/// `records.posts`, then rewrite the actor entity. An actor that carries behavior
 	/// (an [`Action`]) becomes an [`ActorRef`] keeping its behavior and tools; a
 	/// seed-only actor (eg the system prompt) is despawned, leaving no turn behind.
@@ -1299,6 +1300,7 @@ impl ThreadRecords {
 				definition.role(),
 			));
 		}
+		OK
 	}
 
 	/// Run [`ThreadRecords::reduce`] immediately and flush, for manual consumers that
@@ -1978,7 +1980,7 @@ mod test {
 			.author(None)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("holds no User actor");
+			.xpect_contains("nobody in the thread has the role `User`");
 		let second = ThreadActor::new("Zed", ActorRole::User).unwrap();
 		records.insert_actor(second.clone());
 		records.insert_actor(ThreadActor::new("Ann", ActorRole::User).unwrap());

@@ -230,9 +230,10 @@
 //!   a canonical window holds at least its agents' contexts, back through
 //!   each agent's newest compaction where every one compacts, else the whole
 //!   thread, and always the seed; every run reaches back to the last word. A post in progress stays
-//!   in memory and is stored when it completes. A view keeps one small
-//!   document per loaded post, written only when that post changes, and
-//!   every reader of the records, a view, window sync and the flush, asks
+//!   in memory and is stored when it completes. A view draws a row of a
+//!   loaded post again only when that post changes, keeping no entity for
+//!   one out of sight, and every reader of the records, a view, window sync
+//!   and the flush, asks
 //!   what changed since it last looked ([`ThreadRecords::changed_since`]),
 //!   so its work follows the change and never the thread's length. A thread
 //!   has any number of windows, on any surfaces, each with its own view and
@@ -368,7 +369,7 @@
 //! A request's message belongs to the request:
 //! `ThreadRoute{source:Document(".."), message:"review {document}", actor:"ann"}`, each
 //! `{param}` filled from the request and posted after the joins, on every
-//! request. Without `actor` its author is the first actor of kind User the
+//! request. Without `actor` its author is the first actor of role User the
 //! scene authors, and a thread holding none fails the request.
 //!
 //! **Entry posts** ([`EntryPosts`]) are what was said elsewhere, ie in a chat
@@ -386,7 +387,7 @@
 //!   their own.
 //! - **Join.** A [`SessionOpened`] post authored by the actor joining, the
 //!   only session post, carrying the entry's `spawned_by`. Entering joins
-//!   every actor the scene authors that is not of kind System; a System actor
+//!   every actor the scene authors whose role is not System; a System actor
 //!   authors seeds and never joins, and nothing creates one on a template's
 //!   behalf. Nothing is written when an actor leaves or a runtime stops, so
 //!   nothing depends on a graceful exit. Usage stays where it is measured, on
@@ -476,7 +477,7 @@
 //!
 //! Only its author may edit or delete a post, and only a completed post of text
 //! or attachments of the thread itself, never one a branch inherits
-//! ([`Post::check_change`]). An edit ([`EditPost`]) replaces the post's content
+//! ([`LoadedPost::check_change`]). An edit ([`EditPost`]) replaces the post's content
 //! and appends a [`PostEdited`] holding the original. A
 //! deletion ([`DeletePost`]) is a tombstone: the post's status becomes
 //! `deleted` and its body stays, with a [`PostDeleted`] saying when
@@ -505,7 +506,7 @@
 //! | a view, a composer, a browser tab, a `ThreadRoute` answer | shown |
 //! | an agent in the conversation, its context and its tools | shown |
 //! | a compaction thread, its message and its `<ReadPosts/>` | everything |
-//! | `ServeTables`, a program asking for `posts` by name | everything |
+//! | `ServeTables`, a program asking for a thread's rows | everything |
 //!
 //! Who reads what is decided by where a reader sits, never by a flag an
 //! author could set.

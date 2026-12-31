@@ -3,7 +3,7 @@
 //! A session is an actor's stay in a thread, from its join to its last post
 //! before its next join. Entering a window appends a [`SessionOpened`] post,
 //! a join, for each actor its scene authors that no other window of the
-//! runtime holds and that is not of kind System, authored by that actor. It
+//! runtime holds and whose role is not System, authored by that actor. It
 //! is the only session post: nothing is written when an actor leaves.
 //!
 //! A model reads a run of joins as one note ([`ThreadRecords::note`],

@@ -376,7 +376,7 @@ impl ThreadRecords {
 
 	/// The newest words of a person no agent has read, `None` where every
 	/// person has been answered: a completed post, not deleted, by an actor
-	/// of kind User, after the newest post any agent's own words were written
+	/// of role User, after the newest post any agent's own words were written
 	/// having read ([`ResponseMeta::read`]).
 	///
 	/// So a person speaking while an agent writes is unread, though the
