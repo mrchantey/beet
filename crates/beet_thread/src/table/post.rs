@@ -525,7 +525,7 @@ impl std::fmt::Display for Post {
 // ═══════════════════════════════════════════════════════════════════════
 
 impl Post {
-	/// Author a seed post in rust as a child of its [`Actor`], ie
+	/// Author a seed post in rust as a child of its [`ThreadActor`], ie
 	/// `children![Post::spawn("hello")]`, as `<CreatePost>` does in markup. The
 	/// author-to-behavior reduction resolves its author (the actor parent) and
 	/// thread, hoists it into the [`ThreadRecords`] and despawns the entity,

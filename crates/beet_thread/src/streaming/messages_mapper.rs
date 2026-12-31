@@ -140,7 +140,7 @@ impl<'a> MessagesPrompt<'a> {
 		};
 		self.is_opened |= !matches!(
 			post.actor.kind(),
-			ActorKind::System | ActorKind::Developer
+			ThreadActorKind::System | ThreadActorKind::Developer
 		);
 		if let Some(replay) = post.post.replay() {
 			self.say(Said::Replay(replay), response);
@@ -206,12 +206,14 @@ impl<'a> MessagesPrompt<'a> {
 		response: Option<&str>,
 	) {
 		match post.actor.kind() {
-			ActorKind::System | ActorKind::Developer
+			ThreadActorKind::System | ThreadActorKind::Developer
 				if text.trim().is_empty() => {}
-			ActorKind::System | ActorKind::Developer if !self.is_opened => {
+			ThreadActorKind::System | ThreadActorKind::Developer
+				if !self.is_opened =>
+			{
 				self.system.push(text.to_string())
 			}
-			ActorKind::System | ActorKind::Developer => {
+			ThreadActorKind::System | ThreadActorKind::Developer => {
 				match self.messages.last_mut() {
 					Some(PromptMessage::System(texts)) => {
 						texts.push(text.to_string())

@@ -432,8 +432,8 @@ mod test {
 			..request_test::model()
 		});
 		Post::run_oneshot(children![
-			(Actor::user(), children![Post::spawn("hi")]),
-			(Actor::agent(), streamer),
+			(ThreadActor::user(), children![Post::spawn("hi")]),
+			(ThreadActor::agent(), streamer),
 		])
 		.await
 		.unwrap()

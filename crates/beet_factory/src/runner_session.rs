@@ -324,11 +324,19 @@ impl RunnerSessions {
 			MountThreadStore::new(FwdPath::new(path).unwrap_or_default()),
 			children![
 				(
-					Actor::new_with_id(OPERATOR, "Operator", ActorKind::User),
+					ThreadActor::new_with_id(
+						OPERATOR,
+						"Operator",
+						ThreadActorKind::User
+					),
 					UserInput,
 				),
 				(
-					Actor::new_with_id(HARNESS, "Harness", ActorKind::Agent),
+					ThreadActor::new_with_id(
+						HARNESS,
+						"Harness",
+						ThreadActorKind::Agent
+					),
 					harness
 				),
 			]

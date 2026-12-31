@@ -64,8 +64,8 @@ pub fn post_to_o11s_input(
 		}
 	};
 	let role = match post.actor.kind() {
-		ActorKind::System => MessageRole::System,
-		ActorKind::Developer => MessageRole::Developer,
+		ThreadActorKind::System => MessageRole::System,
+		ThreadActorKind::Developer => MessageRole::Developer,
 		_ if post.actor_id() == agent_id => MessageRole::Assistant,
 		_ => MessageRole::User,
 	};

@@ -198,11 +198,19 @@ mod test {
 			MountThreadStore::new(RECORDS),
 			children![
 				(
-					Actor::new_with_id(system, "System", ActorKind::System),
+					ThreadActor::new_with_id(
+						system,
+						"System",
+						ThreadActorKind::System
+					),
 					children![Post::spawn("be brief")],
 				),
 				(
-					Actor::new_with_id(agent, "Agent", ActorKind::Agent),
+					ThreadActor::new_with_id(
+						agent,
+						"Agent",
+						ThreadActorKind::Agent
+					),
 					MockPostStreamer::default(),
 				),
 			],
@@ -252,10 +260,10 @@ mod test {
 			(
 				Thread::default(),
 				MountThreadStore::new(RECORDS),
-				children![Actor::new_with_id(
+				children![ThreadActor::new_with_id(
 					ActorId::parse(id).unwrap(),
 					name,
-					ActorKind::User,
+					ThreadActorKind::User,
 				)],
 			)
 		};
@@ -380,8 +388,8 @@ mod test {
 		let mut app = app();
 		let ephemeral = || {
 			(Thread::default(), Sequence::new(), RunThread, children![
-				(Actor::user(), children![Post::spawn("hello")]),
-				(Actor::agent(), MockPostStreamer::default()),
+				(ThreadActor::user(), children![Post::spawn("hello")]),
+				(ThreadActor::agent(), MockPostStreamer::default()),
 			])
 		};
 		let booted = app

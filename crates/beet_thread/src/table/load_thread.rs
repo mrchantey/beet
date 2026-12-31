@@ -955,17 +955,17 @@ mod test {
 				JsonTableStore::over(store.clone()).unwrap(),
 				children![(Thread::default(), mount, children![
 					(
-						Actor::new_with_id(
+						ThreadActor::new_with_id(
 							actor_id!("actor-1"),
 							"System",
-							ActorKind::System,
+							ThreadActorKind::System,
 						),
 						children![seed],
 					),
-					Actor::new_with_id(
+					ThreadActor::new_with_id(
 						actor_id!("actor-2"),
 						"Person",
-						ActorKind::User,
+						ThreadActorKind::User,
 					),
 				])],
 			))

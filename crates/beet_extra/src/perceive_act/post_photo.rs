@@ -145,7 +145,7 @@ mod test {
 			.id();
 		let camera = app
 			.world_mut()
-			.spawn((Actor::user(), PostPhoto::default(), ChildOf(thread)))
+			.spawn((ThreadActor::user(), PostPhoto::default(), ChildOf(thread)))
 			.id();
 		app.world_mut().flush();
 		ThreadRecords::reduce_now(app.world_mut());

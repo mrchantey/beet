@@ -12,7 +12,7 @@
 //! - **Thread.** A conversation: a sequence of posts, kept as rows in a table
 //!   store ([`Thread`], named by its [`ThreadId`]).
 //! - **Actor.** A participant, a person, an agent or the system, all on equal
-//!   footing ([`Actor`], its [`ActorKind`]). People and agents post, take
+//!   footing ([`ThreadActor`], its [`ThreadActorKind`]). People and agents post, take
 //!   turns, are interrupted, join and answer choices the same way, so actor
 //!   is the word for almost everything here; person or agent names only
 //!   what is truly one's alone, ie a person's typing and voice, an agent's
@@ -60,7 +60,7 @@
 //! | --- | --- | --- | --- |
 //! | root | `thread_index` | `{folder}//{thread}` | the thread is listed in the folder |
 //! | thread | `thread` | thread id | the [`Thread`] row |
-//! | thread | `actor` | actor id | an [`Actor`] |
+//! | thread | `actor` | actor id | a [`ThreadActor`] |
 //! | thread | `post` | post id | a [`Post`] |
 //! | thread | `response_meta` | post id | a [`ResponseMeta`] |
 //!

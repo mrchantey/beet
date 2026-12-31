@@ -223,7 +223,7 @@ mod test {
 			.id();
 		let agent = app
 			.world_mut()
-			.spawn((Actor::agent(), ChildOf(router)))
+			.spawn((ThreadActor::agent(), ChildOf(router)))
 			.id();
 		let tools = app.world_mut().spawn((Router, ChildOf(agent))).id();
 		app.world_mut()
