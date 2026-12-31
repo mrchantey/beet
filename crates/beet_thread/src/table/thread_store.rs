@@ -1846,7 +1846,7 @@ pub(crate) mod thread_store_test {
 			"org.beet.document": {
 				"index": {
 					"$type": "org.beet.document",
-					"org.beet.ui#docMeta": {"title": "Garden"},
+					"org.beet.core#docMeta": {"title": "Garden"},
 					"org.beet.thread#thread": {},
 					"org.beet.thread#participants": {"actors": [
 						{"actor": "actors/ann", "role": "user"}
@@ -1854,11 +1854,11 @@ pub(crate) mod thread_store_test {
 				},
 				"actors:ann": {
 					"$type": "org.beet.document",
-					"org.beet.ui#docMeta": {"title": "Ann"}
+					"org.beet.core#docMeta": {"title": "Ann"}
 				},
 				"posts:3n5wyvegmx643": {
 					"$type": "org.beet.document",
-					"org.beet.ui#docMeta": {"authors": ["../actors/ann"]},
+					"org.beet.core#docMeta": {"authors": ["../actors/ann"]},
 					"org.beet.thread#post": {
 						"content": "org.beet.thread#postText",
 						"status": "completed"

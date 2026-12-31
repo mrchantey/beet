@@ -108,6 +108,7 @@ impl Thread {
 	pub fn name(&self) -> &str { &self.name }
 	/// The folder of its store it is listed in, empty until it is created.
 	pub fn folder(&self) -> &FwdPath { &self.folder }
+	#[cfg(feature = "action")]
 	pub(crate) fn set_folder(&mut self, folder: FwdPath) {
 		self.folder = folder;
 	}

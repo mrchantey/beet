@@ -106,7 +106,7 @@
 //!
 //! ```json
 //! {"$type": "org.beet.document",
-//!  "org.beet.ui#docMeta": {"authors": ["../actors/ann"]},
+//!  "org.beet.core#docMeta": {"authors": ["../actors/ann"]},
 //!  "org.beet.thread#post": {
 //!    "content": "org.beet.thread#postText", "status": "completed"},
 //!  "org.beet.thread#postText": {"text": "hi"}}

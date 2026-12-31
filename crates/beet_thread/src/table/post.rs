@@ -367,6 +367,7 @@ impl LoadedPost {
 	}
 
 	/// Name the thread whose partition holds this post, as it loads.
+	#[cfg(feature = "action")]
 	pub(crate) fn set_thread(&mut self, thread: ThreadId) {
 		self.thread = thread;
 	}

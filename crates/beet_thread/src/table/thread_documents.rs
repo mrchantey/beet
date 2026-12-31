@@ -202,6 +202,7 @@ impl ThreadDocument {
 	}
 
 	/// Write this into `record`, keeping every other component it holds.
+	#[cfg(feature = "action")]
 	pub fn write(&self, record: &mut DocumentRecord) -> Result {
 		record.insert(&DocMeta {
 			title: self.thread.name().to_string().xsome(),

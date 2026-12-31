@@ -20,6 +20,8 @@ mod o11s_streamer;
 mod oneshot;
 mod post_streamer;
 mod request_blobs;
+// a build with no action builds no request, so nothing asks for a render
+#[cfg_attr(not(feature = "action"), allow(dead_code))]
 pub(crate) mod request_documents;
 pub use request_blobs::*;
 pub use request_documents::*;

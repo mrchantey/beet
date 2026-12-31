@@ -369,6 +369,7 @@ impl<'a> FunctionCallView<'a> {
 		self.post.field("arguments").unwrap_or_default()
 	}
 	/// The output of the call `name` where its turn was cut short.
+	#[cfg(feature = "action")]
 	pub(crate) fn interrupted_output(name: &str) -> String {
 		format!(
 			"Function call interrupted '{name}': the turn was cut short before it answered"
