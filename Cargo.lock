@@ -252,6 +252,17 @@ dependencies = [
 
 [[package]]
 name = "ahash"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae442e79f0396cdfccee3e4380cc8d4a9fabbd23dc4a25e1bcc7f960693104ed"
+dependencies = [
+ "getrandom 0.2.17",
+ "once_cell",
+ "version_check",
+]
+
+[[package]]
+name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
@@ -1277,7 +1288,7 @@ checksum = "d86b93f97252c47b41663388e6d155714a9d0c398b99f1005cbc5f978b29f445"
 
 [[package]]
 name = "beet"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-executor",
  "beet",
@@ -1306,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "beet-cli"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-lock",
  "beet",
@@ -1327,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "beet_action"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "beet_action",
@@ -1346,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "beet_async"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "bevy",
  "keyed_concurrent_queue",
@@ -1356,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "beet_av"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -1375,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "beet_browser"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-lock",
  "base64 0.22.1",
@@ -1398,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "age",
  "async-channel",
@@ -1479,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core_macros"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_core_shared",
  "heck",
@@ -1492,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core_shared"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -1503,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "beet_extra"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "base64 0.22.1",
  "beet_action",
@@ -1526,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "beet_factory"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -1617,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "beet_infra"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-process",
  "base64 0.22.1",
@@ -1647,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "beet_ml"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -1669,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "beet_net"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "argon2 0.5.3",
  "async-channel",
@@ -1738,7 +1749,7 @@ dependencies = [
 
 [[package]]
 name = "beet_project"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_core",
  "beet_net",
@@ -1752,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "beet_router"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "async-lock",
@@ -1780,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "beet_scene"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "beet_action",
@@ -1800,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "beet_spatial"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -1810,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "beet_thread"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "agent-client-protocol-schema",
  "anthropic",
@@ -1838,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "beet_ui"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -1889,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "beet_vector"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_av",
@@ -4174,7 +4185,7 @@ version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b0c6461bfc275a2b1da6fa669ba9f08f3edadee5633a85621684007f5428d64"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "bytemuck",
  "bytes",
  "cubecl-common",
@@ -6561,13 +6572,13 @@ dependencies = [
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der 0.8.3",
  "digest 0.11.3",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "rfc6979 0.6.0",
  "signature 3.0.0",
  "spki 0.8.0",
@@ -6629,9 +6640,9 @@ dependencies = [
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.1"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d65aa39b3a5c1c9c1b745c9a019234bb7a21b77abcb4f4d266d706e2d577d65"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct 1.0.0",
  "crypto-bigint 0.7.11",
@@ -7970,6 +7981,9 @@ name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
+dependencies = [
+ "ahash 0.7.9",
+]
 
 [[package]]
 name = "hashbrown"
@@ -7977,7 +7991,7 @@ version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43a3c133739dddd0d2990f9a4bdf8eb4b21ef50e4851ca85ab661199821d510e"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
 ]
 
 [[package]]
@@ -9075,8 +9089,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93f50113171a713f4a4231ef82eb26703607139b35dcb56241f0ceab2ae1f7d8"
 dependencies = [
  "cpubits",
- "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "primeorder 0.14.0",
  "sha2 0.11.0",
  "wnaf",
@@ -9704,7 +9718,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e226ffda362d5bc26bb8f730d637a0851eedfb05e35d92108c9d8b48d2e47941"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "indexmap 2.14.0",
  "libm",
 ]
@@ -11059,9 +11073,9 @@ dependencies = [
 
 [[package]]
 name = "owned_ttf_parser"
-version = "0.25.1"
+version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+checksum = "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
 dependencies = [
  "ttf-parser",
 ]
@@ -11090,8 +11104,8 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
- "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
  "sha2 0.11.0",
@@ -11115,8 +11129,8 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
 dependencies = [
- "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "fiat-crypto 0.3.0",
  "primefield",
  "primeorder 0.14.0",
@@ -11125,13 +11139,13 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct 1.0.0",
- "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
  "sha2 0.11.0",
@@ -11423,9 +11437,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -11534,7 +11548,7 @@ dependencies = [
  "combine",
  "downcast-rs 2.0.2",
  "dyn-clone",
- "hashbrown 0.17.0",
+ "hashbrown 0.12.3",
  "hi_sparse_bitset",
  "indexmap 2.14.0",
  "inventory",
@@ -11784,7 +11798,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "once_cell",
  "primefield",
  "serdect",
@@ -13158,9 +13172,9 @@ dependencies = [
  "delegate",
  "der 0.8.3",
  "digest 0.11.3",
- "ecdsa 0.17.0",
+ "ecdsa 0.17.1",
  "ed25519-dalek",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "enum_dispatch",
  "flate2",
  "futures",
@@ -13679,9 +13693,9 @@ checksum = "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -13710,18 +13724,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -14729,7 +14743,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",
@@ -14959,7 +14973,7 @@ version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "44e5bea67576e04b6ff8564c5d9e09c2ef0cf476502245f2f120e497769d3112"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "compact_str",
  "daachorse",
  "dary_heap",
@@ -17118,7 +17132,7 @@ version = "0.30.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "android-activity",
  "atomic-waker",
  "bitflags 2.13.1",
