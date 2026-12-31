@@ -1,6 +1,8 @@
 //! [`DocFolder`]: a folder of a package's documents with a store of its own,
 //! and [`DocStoreQuery`], the documents an entity reads and writes.
 use crate::prelude::*;
+#[cfg(feature = "sqlite")]
+use crate::store::document::FrozenCopy;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bytes::Bytes;
@@ -25,8 +27,9 @@ use bytes::Bytes;
 ///
 /// It opens once the stores it names have landed, and [`DocStoreQuery`] waits
 /// for it. A new store begins with what the folder had: its last backup where
-/// it has one ([`FolderBackup`]), else the documents the package authors
-/// beneath the path ([`DocSeed`]). Until it has all of that the folder stays
+/// it has one ([`FolderBackup`]), else the copy the release run from keeps
+/// ([`FrozenFolders`]), else the documents the package authors beneath the
+/// path ([`DocSeed`]). Until it has all of that the folder stays
 /// shut, each read and write beneath it refused with the reason, and is tried
 /// again. Every other document of the package is read and written meanwhile.
 #[derive(Debug, Clone, PartialEq, Component, Reflect, MapEntities)]
@@ -164,11 +167,8 @@ impl DocFolder {
 			None => None,
 		};
 		#[cfg(feature = "sqlite")]
-		if let Some(backup) = &backup
-			&& (is_new || backup.is_beginning().await?)
-		{
-			backup.begin().await?;
-		}
+		self.restore(entity, is_new, backup.as_ref(), tables)
+			.await?;
 		if !self.backup.is_zero()
 			&& (tables.is_none() || cfg!(not(feature = "sqlite")))
 		{
@@ -218,6 +218,32 @@ impl DocFolder {
 					other.asker()?
 				);
 			}
+		}
+		OK
+	}
+
+	/// Bring what the folder had into its store where that `is_new`, or where
+	/// bringing it was cut short: its latest backup, else the copy its release
+	/// keeps.
+	#[cfg(feature = "sqlite")]
+	async fn restore(
+		&self,
+		entity: &AsyncEntity,
+		is_new: bool,
+		backup: Option<&FolderBackup>,
+		tables: Option<&TableDocStore>,
+	) -> Result {
+		if let Some(backup) = backup
+			&& (is_new || backup.is_beginning().await?)
+			&& backup.begin().await?
+		{
+			return OK;
+		}
+		if let Some(tables) = tables
+			&& let Some(copy) = FrozenCopy::new(entity, self, tables).await?
+			&& (is_new || copy.is_beginning().await?)
+		{
+			copy.begin().await?;
 		}
 		OK
 	}
