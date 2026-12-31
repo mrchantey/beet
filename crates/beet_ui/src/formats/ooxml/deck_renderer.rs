@@ -211,9 +211,7 @@ impl DeckRenderer {
 		};
 		write.write_deck(&slides)?;
 		let mut package = write.package;
-		if let Some(meta) = world.entity(root).get::<DocMeta>() {
-			meta.write_package(&mut package);
-		}
+		DocMeta::write_package(world, root, &mut package)?;
 		package.to_bytes()
 	}
 

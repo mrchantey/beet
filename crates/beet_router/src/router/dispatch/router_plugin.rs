@@ -217,6 +217,9 @@ impl Plugin for RouterPlugin {
 					// of its own `DocMeta` its `FrontmatterBody` names
 					FrontmatterHeader,
 					YouTubeEmbed,
+					// who an actor's page is of, and what credits them
+					ActorProfile,
+					ActorDocuments,
 					// the page shell a layout wraps its pages in, a tool's as it
 					// stands (`<Router {Layout(Template("PageShell"))}>`) and a
 					// site's under its own chrome
@@ -230,7 +233,9 @@ impl Plugin for RouterPlugin {
 				// allowed it
 				.register_type_data::<FolderIndex, ReflectReachesHosts>()
 				.register_type_data::<FrontmatterHeader, ReflectReachesHosts>()
-				.register_type_data::<YouTubeEmbed, ReflectReachesHosts>();
+				.register_type_data::<YouTubeEmbed, ReflectReachesHosts>()
+				.register_type_data::<ActorProfile, ReflectReachesHosts>()
+				.register_type_data::<ActorDocuments, ReflectReachesHosts>();
 			// `<RoutesFolder src=".."/>`: its pages read off the package record's
 			// metadata as it lands, and again as its package is linked again
 			app.register_type::<RoutesFolder>()

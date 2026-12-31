@@ -2,7 +2,7 @@
 title = "Boro"
 description = "A smooth, uniform red beet with strong tops, grown for bunching with its greens on."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 11

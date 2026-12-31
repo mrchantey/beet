@@ -2,7 +2,7 @@
 title = "Avalanche"
 description = "A white beet that won awards for its sweetness, without the earthy taste some dislike."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 14

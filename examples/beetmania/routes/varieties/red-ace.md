@@ -2,7 +2,7 @@
 title = "Red Ace"
 description = "A vigorous round red beet that copes with heat, sweet and dark with little zoning."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 12

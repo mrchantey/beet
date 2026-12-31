@@ -316,11 +316,10 @@ impl WordRenderer {
 		let document =
 			world.with_state::<WordGather, _>(|gather| gather.document(root));
 		let resolved = Resolved::new(world, styles, &document)?;
-		let author = world
-			.entity(root)
-			.get::<DocMeta>()
-			.and_then(|meta| meta.authors.first().cloned())
-			.map(|author| author.to_string())
+		let author = Credits::of(world, root)?
+			.names()
+			.first()
+			.map(SmolStr::to_string)
 			.unwrap_or_else(|| "beet".into());
 		let mut write = WordWrite {
 			resolved: &resolved,
@@ -333,9 +332,7 @@ impl WordRenderer {
 		};
 		write.write_document(&document)?;
 		let mut package = write.package;
-		if let Some(meta) = world.entity(root).get::<DocMeta>() {
-			meta.write_package(&mut package);
-		}
+		DocMeta::write_package(world, root, &mut package)?;
 		package.to_bytes()
 	}
 }

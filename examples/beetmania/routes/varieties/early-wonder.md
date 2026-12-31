@@ -2,7 +2,7 @@
 title = "Early Wonder"
 description = "A quick, flattened red beet ready weeks before the rest, the first harvest of the patch."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 7

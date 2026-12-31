@@ -191,7 +191,7 @@ impl FeedItem {
 				.unwrap_or_default()
 				.format_rfc2822(),
 			description: page.meta.description.clone(),
-			author: page.meta.byline(),
+			author: page.credits.byline(),
 			content,
 		}
 		.xok()

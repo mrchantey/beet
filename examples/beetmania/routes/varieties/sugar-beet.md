@@ -2,7 +2,7 @@
 title = "Sugar Beet"
 description = "A pale conical beet bred for its sugar, the source of much of the world's table sugar."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 16

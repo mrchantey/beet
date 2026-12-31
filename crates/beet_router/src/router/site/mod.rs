@@ -12,6 +12,9 @@ mod animated_svg_derivation;
 // cues, native only since libopus is
 #[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
 mod audio_mix_derivation;
+// an actor's page (`<ActorProfile/>`, `<ActorDocuments/>`)
+#[cfg(feature = "std")]
+mod actor_page;
 #[cfg(feature = "std")]
 mod page_shell;
 // `<SpeechDerivation/>` and `<ToneDerivation/>`: a spoken line and its cue,
@@ -94,6 +97,8 @@ mod visits;
 pub use animated_svg_derivation::*;
 #[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
 pub use audio_mix_derivation::*;
+#[cfg(feature = "std")]
+pub use actor_page::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
 #[cfg(feature = "std")]

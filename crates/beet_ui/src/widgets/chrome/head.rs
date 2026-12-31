@@ -58,6 +58,10 @@ pub fn Head(
 	/// card. Empty by default, ie a standalone `<Head/>` names the site.
 	#[prop]
 	meta: DocMeta,
+	/// Who the page credits, the names behind its metadata's
+	/// [`authors`](DocMeta::authors).
+	#[prop]
+	credits: Credits,
 	/// This page's absolute url, the `<link rel="canonical">` and `og:url` a
 	/// crawler resolves every relative reference against. Defaults to the
 	/// [`RuntimeConfig`] homepage, ie the SITE, which is all a standalone
@@ -136,8 +140,8 @@ pub fn Head(
 		.map(|updated| updated.timestamp())
 		.transpose()?
 		.map(|updated| updated.format_iso8601());
-	let article_authors =
-		created.map(|_| meta.authors.clone()).unwrap_or_default();
+	let credits = created.map(|_| credits).unwrap_or_default();
+	let article_authors = credits.names();
 	let og_type = match created.is_some() {
 		true => "article",
 		false => "website",
@@ -149,7 +153,7 @@ pub fn Head(
 		url: canonical.clone(),
 		published: published.clone(),
 		modified: modified.clone(),
-		authors: article_authors.clone(),
+		credits,
 		image: social_image.clone(),
 		publisher: title.clone(),
 	}

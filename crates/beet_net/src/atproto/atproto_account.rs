@@ -216,35 +216,6 @@ impl AtprotoAccountQuery<'_, '_> {
 			}
 		}
 	}
-
-	/// The one account whose `display_name` is `name`, ie a page's author as
-	/// a document contributor. None or several is an error listing the
-	/// declared names, since a guess would credit the wrong person.
-	pub fn by_display_name(
-		&self,
-		name: &str,
-	) -> Result<(Entity, &AtprotoAccount)> {
-		let mut matches = self
-			.accounts
-			.iter()
-			.filter(|(_, account)| account.display_name() == name);
-		match (matches.next(), matches.next()) {
-			(Some(found), None) => found.xok(),
-			(Some(_), Some(_)) => bevybail!(
-				"several `<AtprotoAccount/>`s are named `{name}`: a display \
-				 name must pick out one account"
-			),
-			(None, _) => bevybail!(
-				"no `<AtprotoAccount/>` is named `{name}`, the declared names \
-				 are: {}",
-				self.accounts
-					.iter()
-					.map(|(_, account)| account.display_name().as_str())
-					.collect::<Vec<_>>()
-					.join(", ")
-			),
-		}
-	}
 }
 
 /// Observer: land the [`Pds`] an `<AtprotoAccount/>` declares on its entity,
@@ -275,44 +246,4 @@ pub(super) fn attach_account(
 			.with_auth(auth),
 	));
 	Ok(())
-}
-
-#[cfg(test)]
-mod test {
-	use crate::prelude::*;
-	use beet_core::prelude::*;
-
-	fn account(name: &str) -> AtprotoAccount {
-		AtprotoAccount::new(
-			"a.example.com",
-			Did::parse(EmulatorPds::TEST_DID).unwrap(),
-			name,
-		)
-	}
-
-	#[beet_core::test]
-	fn finds_one_account_by_display_name() {
-		let mut world = CorePlugin::world();
-		world.spawn(account("Pete"));
-		world.spawn(account("Beet"));
-		world.spawn(account("Beet"));
-		world.with_state::<AtprotoAccountQuery, _>(|accounts| {
-			accounts
-				.by_display_name("Pete")
-				.unwrap()
-				.1
-				.display_name()
-				.xpect_eq("Pete");
-			accounts
-				.by_display_name("Beet")
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("several");
-			accounts
-				.by_display_name("Nobody")
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("Pete");
-		});
-	}
 }

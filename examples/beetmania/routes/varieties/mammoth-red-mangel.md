@@ -2,7 +2,7 @@
 title = "Mammoth Red Mangel"
 description = "A giant fodder beet that can grow to many kilograms, once grown to feed livestock through winter."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 15

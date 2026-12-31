@@ -13,7 +13,7 @@
 //! One frame on every card, so every preview of a site is recognisable in a
 //! feed before it is read: the light `Background` tone, a `Primary` band along
 //! the foot, the title in the font's bold (at most three lines, ellipsized),
-//! the page's [`DocMeta::credit_line`](beet_ui::prelude::DocMeta::credit_line)
+//! the page's [`Credits::line`](beet_ui::prelude::Credits::line)
 //! as an eyebrow in the `Primary` tone (a page with neither author nor date
 //! wears none, a folder's index no date, and one too long for a line breaks
 //! between its authors and its date), the description in the `OnSurfaceVariant` tone (filling the room
@@ -146,6 +146,7 @@ impl SocialCards {
 			.map(|mut page| {
 				if page.is_folder_index() {
 					page.meta.created = None;
+					page.credits.created = None;
 				}
 				page
 			})
@@ -292,7 +293,10 @@ impl SocialCardQuery<'_, '_> {
 			.and_then(|page| {
 				let href = IconSet::href(&SocialCards::card(&page.path));
 				let url = package.absolute_url(&href).ok()?;
-				Some((url, CardText::new(&page.meta, package).alt()))
+				Some((
+					url,
+					CardText::new(&page.meta, &page.credits, package).alt(),
+				))
 			})
 			.xok()
 	}
@@ -338,21 +342,22 @@ impl SocialCardQuery<'_, '_> {
 struct CardText {
 	/// The title.
 	title: String,
-	/// The page's [`DocMeta::credits`].
+	/// The page's [`Credits::parts`].
 	credits: Vec<String>,
 	/// The description.
 	description: String,
 }
 
 impl CardText {
-	/// The words on the card of a page declaring `meta` in the site `package`.
-	fn new(meta: &DocMeta, package: &RuntimeConfig) -> Self {
+	/// The words on the card of a page declaring `meta` and crediting
+	/// `credits` in the site `package`.
+	fn new(meta: &DocMeta, credits: &Credits, package: &RuntimeConfig) -> Self {
 		Self {
 			title: meta
 				.title
 				.clone()
 				.unwrap_or_else(|| package.title.to_string()),
-			credits: meta.credits(),
+			credits: credits.parts(),
 			description: meta
 				.description
 				.clone()
@@ -437,7 +442,7 @@ impl SocialCardsQuery<'_, '_> {
 				// a poster url is only ever a video's, so the url implies the badge
 				let media =
 					page.meta.social_image_url().map(|url| url.to_string());
-				let credit = page.meta.credit_line();
+				let credit = page.credits.line();
 				Self::value(card.as_str(), [
 					page.meta.title.as_deref(),
 					credit.as_deref(),
@@ -531,6 +536,8 @@ struct CardPage {
 	path: FwdPath,
 	/// The page's authored metadata.
 	meta: DocMeta,
+	/// Who it credits.
+	credits: Credits,
 	/// The page's source file in the store the cards are derived in, `None`
 	/// for a page declared in code.
 	source: Option<FwdPath>,
@@ -549,6 +556,7 @@ impl CardSet {
 				.map(|(page, source)| CardPage {
 					path: page.path,
 					meta: page.meta,
+					credits: page.credits,
 					source,
 				})
 				.collect(),
@@ -1108,7 +1116,7 @@ impl Card {
 		media: Option<CardMedia>,
 	) -> Result<Self> {
 		let has_media = media.is_some();
-		let text = CardText::new(&page.meta, package);
+		let text = CardText::new(&page.meta, &page.credits, package);
 		let title_style = CardLayout::title(has_media);
 		let title = font.wrap(&text.title, title_style)?;
 		let credit_style = CardLayout::credit(has_media);
@@ -1747,14 +1755,15 @@ mod test {
 	fn credits_the_page() {
 		let font = CardFont::new(FontFace::TEST_FONT.to_vec()).unwrap();
 		let palette = CardPalette::new(&ThemeTones::default()).unwrap();
-		let svg = |meta: DocMeta, media: Option<CardMedia>| {
+		let svg = |credits: Credits, media: Option<CardMedia>| {
 			let page = CardPage {
 				path: fwd_path!("post"),
 				meta: DocMeta {
 					title: Some("A Post".into()),
 					description: Some("about it".into()),
-					..meta
+					..default()
 				},
+				credits,
 				source: None,
 			};
 			let card =
@@ -1775,8 +1784,8 @@ mod test {
 				.unwrap()
 		};
 		let (credit, credited) = svg(
-			DocMeta {
-				authors: vec!["Beet Lover".into()],
+			Credits {
+				byline: Some("Beet Lover".into()),
 				created: PrecisionDate::parse("2026-11-21").ok(),
 				..default()
 			},
@@ -1796,8 +1805,8 @@ mod test {
 		(baseline(&bare, "about it") < described).xpect_true();
 		// a line too long for the column breaks before its date
 		let (credit, _) = svg(
-			DocMeta {
-				authors: vec!["Beetmania".into(), "Beet Lover".into()],
+			Credits {
+				byline: Some("Beetmania, Beet Lover".into()),
 				created: PrecisionDate::parse("2026-11-21").ok(),
 				..default()
 			},
@@ -1823,6 +1832,9 @@ mod test {
 				meta: DocMeta {
 					title: Some(title.into()),
 					description: Some("a beet in every pot ".repeat(60)),
+					..default()
+				},
+				credits: Credits {
 					created: PrecisionDate::parse("2026-11-21").ok(),
 					..default()
 				},
@@ -1864,7 +1876,10 @@ mod test {
 			&DocMeta {
 				title: Some("Beets!".into()),
 				description: Some("about beets".into()),
-				authors: vec!["Beet Lover".into()],
+				..default()
+			},
+			&Credits {
+				byline: Some("Beet Lover".into()),
 				created: PrecisionDate::parse("2025-07-11").ok(),
 				..default()
 			},

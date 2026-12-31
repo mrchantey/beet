@@ -36,7 +36,7 @@
 //!
 //! What the listing computes rather than the document declares lands beside
 //! them as a [`FolderEntry`]: `$entity:Instance/FolderEntry.href`, `.number`,
-//! `.thumbnail`, `.dates`, `.sorted` and `.beside`.
+//! `.thumbnail`, `.byline`, `.dates`, `.sorted` and `.beside`.
 //!
 //! ```text
 //! <!-- templates/Card.bsx -->
@@ -148,6 +148,7 @@ pub fn FolderIndex(
 	linked: LinkedPackageQuery,
 	pages: DocumentPages,
 	cards: SocialCardQuery,
+	actors: ActorQuery,
 	types: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current()?;
@@ -210,6 +211,13 @@ pub fn FolderIndex(
 		.then(|| Narrowing::new(&narrow, &entries))
 		.transpose()?;
 	let served = pages.pages(cx.router());
+	let credits = entries
+		.iter()
+		.map(|entry| match entry.doc() {
+			Some(meta) => actors.credits(cx.route(), meta),
+			None => Credits::default().xok(),
+		})
+		.collect::<Result<Vec<_>>>()?;
 	// a name with no document rides `TemplateError` on an empty entity of
 	// its own, so `beet check` reports it and the listing still renders
 	let error = (!missing.is_empty()).then(|| {
@@ -223,10 +231,12 @@ pub fn FolderIndex(
 			let thumbnails = cards.hrefs()?;
 			entries
 				.into_iter()
-				.map(|entry| {
+				.zip(credits)
+				.map(|(entry, credits)| {
 					let page = served.get(entry.path());
 					let listed = FolderEntry::new(
 						&entry,
+						&credits,
 						numbers.get(entry.path()).copied(),
 						page.map(DocumentPage::url),
 						page.and_then(|page| thumbnails.get(&page.route))
@@ -253,12 +263,14 @@ pub fn FolderIndex(
 		}
 		None => entries
 			.iter()
+			.zip(&credits)
 			.enumerate()
-			.map(|(idx, entry)| {
+			.map(|(idx, (entry, credits))| {
 				index_entry(
 					numbers.get(entry.path()).copied(),
 					entry,
-					served.get(entry.path()).map(DocumentPage::url),
+					credits,
+					&served,
 					idx > 0,
 				)
 			})
@@ -389,6 +401,9 @@ pub struct FolderEntry {
 	/// card ([`SocialCards`](crate::prelude::SocialCards)), so a page in a
 	/// site with cards always has one.
 	pub thumbnail: Option<String>,
+	/// Who the document credits, their names on one line
+	/// ([`Credits::byline`]).
+	pub byline: Option<String>,
 	/// The document's [`DateRange`] spelled for a reader
 	/// ([`DateRange::format_long`]), ie `March 2016 to 2018`.
 	pub dates: Option<String>,
@@ -415,10 +430,11 @@ impl FolderEntry {
 			.find_map(Option::as_ref)
 	}
 
-	/// The entry for `entry`, its `number`, its `page`, that page's social card
-	/// `card`, the key it is `sorted` by and the pages `beside` it.
+	/// The entry for `entry`, who it `credits`, its `number`, its `page`,
+	/// that page's social card `card`, the key it is `sorted` by and the pages `beside` it.
 	fn new(
 		entry: &FrontmatterMirror,
+		credits: &Credits,
 		number: Option<usize>,
 		page: Option<String>,
 		card: Option<&str>,
@@ -434,6 +450,7 @@ impl FolderEntry {
 				.social_image_url()
 				.map(|url| url.to_string())
 				.or_else(|| card.map(str::to_string)),
+			byline: credits.byline(),
 			dates: entry.get::<DateRange>().map(DateRange::format_long),
 			sorted: sorted.map(|key| key.to_string()),
 			beside,
@@ -604,12 +621,13 @@ impl ReachesHosts for FolderIndex {
 }
 
 /// One index entry: the `<hr/>` separating it from the entry above (every
-/// entry but the first), its heading linking to `page` or out, then whichever
+/// entry but the first), its heading linking to its page in `served` or out, then whichever
 /// of the byline, thumbnail and description the frontmatter supplied.
 fn index_entry(
 	number: Option<usize>,
 	entry: &FrontmatterMirror,
-	page: Option<String>,
+	credits: &Credits,
+	served: &HashMap<FwdPath, DocumentPage>,
 	separator: bool,
 ) -> Snippet {
 	let fallback = DocMeta::default();
@@ -618,7 +636,8 @@ fn index_entry(
 		true => rsx! { <hr/> },
 		false => Snippet::from_bundle(()),
 	};
-	let href = FolderEntry::href(meta, page);
+	let href =
+		FolderEntry::href(meta, served.get(entry.path()).map(DocumentPage::url));
 	let title = meta
 		.title
 		.clone()
@@ -634,7 +653,7 @@ fn index_entry(
 		}
 		None => rsx! { <h4>{heading}</h4> },
 	};
-	let byline = article_byline(meta);
+	let byline = article_byline(credits, served);
 	// the entry's own thumbnail, alt-texted by the title it illustrates
 	let thumbnail = meta.image_url.as_ref().map(|src| {
 		let (src, alt) = (src.to_string(), title.clone());
@@ -689,7 +708,7 @@ mod test {
 	/// A post's frontmatter, as a numbered blog post declares it.
 	fn post(title: &str, created: &str, rest: &str) -> String {
 		format!(
-			"+++\ntitle = \"{title}\"\ndescription = \"about {title}\"\ncreated = \"{created}\"\nauthors = [\"Beet Lover\"]\n{rest}+++\n\n# {title}"
+			"+++\ntitle = \"{title}\"\ndescription = \"about {title}\"\ncreated = \"{created}\"\nauthors = [\"actors/beetlover.md\"]\n{rest}+++\n\n# {title}"
 		)
 	}
 
@@ -739,7 +758,7 @@ mod test {
 			.into_iter()
 			.map(|(path, text)| (path.to_string(), text))
 			.chain(extra)
-			.chain([("main.bsx".to_string(), main.to_string())])
+			.chain(owned(&[("main.bsx", main), BEET_LOVER]))
 			.collect::<Vec<_>>();
 		let files = files
 			.iter()
@@ -1336,10 +1355,10 @@ mod test {
 	async fn reads_the_frontmatter_as_components() {
 		card_listing(
 			r#"<FolderIndex folders=["routes/jobs"] item="templates/Card.bsx"/>"#,
-			r#"<article>{$entity:Instance/DocMeta.title}|{$entity:Instance/DocMeta.created}|{$entity:Instance/DocMeta.authors.[0]}|{$entity:Instance/DateRange.start}|{$entity:Instance/DateRange.end}|{$entity:Instance/FolderMeta.threaded_announce}|{$entity:Instance/FolderEntry.href}</article>"#,
+			r#"<article>{$entity:Instance/DocMeta.title}|{$entity:Instance/DocMeta.created}|{$entity:Instance/FolderEntry.byline}|{$entity:Instance/DateRange.start}|{$entity:Instance/DateRange.end}|{$entity:Instance/FolderMeta.threaded_announce}|{$entity:Instance/FolderEntry.href}</article>"#,
 			&[(
 				"routes/jobs/farmhand.md",
-				"+++\ntitle = \"Farmhand\"\ncreated = \"2016-03\"\nauthors = [\"Beet Lover\"]\nDateRange = \"2016-03/2018\"\ntags = [\"farming\"]\n+++\n",
+				"+++\ntitle = \"Farmhand\"\ncreated = \"2016-03\"\nauthors = [\"actors/beetlover.md\"]\nDateRange = \"2016-03/2018\"\ntags = [\"farming\"]\n+++\n",
 			)],
 		)
 		.await
