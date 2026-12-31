@@ -1741,6 +1741,7 @@ dependencies = [
  "beet_core",
  "beet_net",
  "beet_scene",
+ "beet_ui",
  "bevy",
  "serde",
  "thiserror 2.0.21",

@@ -365,13 +365,15 @@ impl WrapperQuery<'_, '_> {
 		// a text leaf (a `Value` with no tag) paints, and a hand-styled box (a
 		// non-default box model or a background) needs its own painted rect; both
 		// stay as real nodes.
-		let transparent = value.is_none()
-			&& box_style.is_none_or(|style| *style == BoxStyle::default())
-			&& visual.is_none_or(|style| style.background.is_none());
-		match (transparent, children) {
+		let boxless = value.is_none()
+			&& box_style.is_none_or(|style| *style == BoxStyle::default());
+		let filled = visual.is_some_and(|style| style.background.is_some());
+		match (boxless, children) {
 			(false, _) => FlowChild::Keep,
-			(true, Some(_)) => FlowChild::Hoist,
+			// a fill is its nearest element's, with nothing here to show it
 			(true, None) => FlowChild::Drop,
+			(true, Some(_)) if filled => FlowChild::Keep,
+			(true, Some(_)) => FlowChild::Hoist,
 		}
 	}
 }

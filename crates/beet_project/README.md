@@ -59,3 +59,18 @@ A mistake makes the issue holding it Broken and is named there (`IssueFault`), e
 ## Reading a tree
 
 An `IssueTree` is built from what each document declares (`IssueDocument`), so it needs no package, page or file. An `IssueNode` of it answers for one issue, its `state`, `progress` and `blockers`, and walks to those around it.
+
+## A card
+
+`IssueCards` draws an issue as a card, for a browser and a terminal alike: its title, description, state and assignee, how far along the work beneath it is, and what its state asks of somebody:
+
+| State | The card adds |
+| --- | --- |
+| Broken | its file's path and every mistake in it |
+| Done | how it ended, the title of one canceled or superseded struck through |
+| Draft | the draft above it, where it is not one itself |
+| Blocked | each thing it waits on, its state and who has it, and whose wait it is where that is an issue above |
+| To verify | who is to check it, or that nobody holds it |
+| Ready | that anybody able may take it |
+
+The url of each document and each actor's name and picture are given to it, the tree holding neither: `ProjectIssues` has the actors. Pressing a card opens its issue and a link in it that link, and nothing on it changes a file.
