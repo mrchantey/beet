@@ -456,9 +456,10 @@ impl RecordWriter {
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`] of an op the caller holds no grant
-	/// for, refusing every op; where a create finds the record or a change
-	/// leaves one its fields refuse; where it changes one taken down; and
-	/// where the store fails or conflicts on every attempt.
+	/// for, refusing every op; where a create finds the record, an edit
+	/// finds none under a minted key or a change leaves one its fields refuse;
+	/// where it changes one taken down, each an [`HttpError`] its caller is
+	/// told; and where the store fails or conflicts on every attempt.
 	pub async fn apply(
 		&self,
 		key: &Rkey,
@@ -480,7 +481,14 @@ impl RecordWriter {
 		token: Option<Uuid>,
 		also: impl Fn() -> Fut,
 	) -> Result<Option<StoredRecord>> {
-		self.decl.check_key(key)?;
+		if self.decl.check_key(key).is_err() {
+			return Err(HttpError::bad_request(format!(
+				"`{key}` is no key of `{}`, whose records are keyed `{}`",
+				self.collection(),
+				self.decl.key
+			))
+			.into());
+		}
 		let today = Date::today();
 		let mut has_tried = false;
 		let answer = self
@@ -630,10 +638,16 @@ impl RecordWriter {
 				&self.context(author),
 			)?;
 			record = match (op, record) {
-				(RecordOp::Create { .. }, Some(_)) => bevybail!(
-					"`{}/{key}` exists, so it is created by no one",
-					self.collection()
-				),
+				(RecordOp::Create { .. }, Some(_)) => {
+					return Err(HttpError::new(
+						StatusCode::CONFLICT,
+						format!(
+							"`{}/{key}` exists, so it is created by no one",
+							self.collection()
+						),
+					)
+					.into());
+				}
 				(RecordOp::Create { value }, None) => {
 					self.refuse_counters(key, value)?;
 					let mut made = default();
@@ -647,6 +661,23 @@ impl RecordWriter {
 					.xsome()
 				}
 				(RecordOp::Delete, _) => None,
+				// a minted key names a record once held, so one that is not
+				// was removed, and no edit brings it back but the package's
+				// own, which merges what a person's devices did apart
+				(_, None)
+					if self.decl.key == RecordKeyKind::Tid
+						&& self.caller != Caller::Package =>
+				{
+					return Err(HttpError::new(
+						StatusCode::GONE,
+						format!(
+							"`{}/{key}` is not there to change, so it was \
+							 removed or its key is mistaken",
+							self.collection()
+						),
+					)
+					.into());
+				}
 				// a record nobody wrote holds its default
 				(op, record) => {
 					let mut record = record.unwrap_or_else(|| StoredRecord {
@@ -671,12 +702,13 @@ impl RecordWriter {
 			let path = FieldPath::parse(field);
 			match value.get_path(path.as_slice()) {
 				Some(set) if Some(set) != default.get_path(path.as_slice()) => {
-					bevybail!(
+					return Err(HttpError::bad_request(format!(
 						"a create of `{}/{key}` sets the counter `{field}`, \
 						 which starts at its default and moves by increment \
 						 and decrement alone",
 						self.collection()
-					)
+					))
+					.into());
 				}
 				_ => {}
 			}
@@ -714,12 +746,13 @@ impl RecordWriter {
 		let label = record.value.clone().into_serde::<LabelRow>()?;
 		match label.is_kept_at(&record.key) {
 			true => OK,
-			false => bevybail!(
+			false => Err(HttpError::bad_request(format!(
 				"a label of `{subject}/{}` is keyed `{}<tid>`, never `{}`",
 				label.subject,
 				LabelRow::prefix(&label.subject),
 				record.key
-			),
+			))
+			.into()),
 		}
 	}
 
@@ -745,7 +778,7 @@ impl RecordWriter {
 		});
 		match errors.is_empty() {
 			true => self.check_label(record),
-			false => bevybail!(
+			false => Err(HttpError::bad_request(format!(
 				"`{}/{}` would hold what its fields refuse: {}",
 				self.collection(),
 				record.key,
@@ -754,7 +787,8 @@ impl RecordWriter {
 					.map(ToString::to_string)
 					.collect::<Vec<_>>()
 					.join("; ")
-			),
+			))
+			.into()),
 		}
 	}
 
@@ -1221,6 +1255,48 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	/// The status `result` answers its caller with.
+	fn status<T: core::fmt::Debug>(result: Result<T>) -> StatusCode {
+		result
+			.unwrap_err()
+			.downcast_ref::<HttpError>()
+			.unwrap()
+			.status_code
+	}
+
+	/// An edit of a record removed is refused, where it made one nobody wrote
+	/// holding the edited field alone.
+	#[beet_core::test]
+	async fn an_edit_brings_no_removed_record_back() {
+		let mut messages = decl(
+			"org.beet.beetmania.message",
+			["anyone", "signed-in", "author"],
+			&[("text", "signed-in")],
+		);
+		messages.grants.fields.insert("likes".into(), FieldGrants {
+			increment: Some(vec![Grantee::Anyone]),
+			..default()
+		});
+		let writer = RecordWriter::new(store(), messages, ada());
+		let key = key();
+		let apply = |ops| writer.apply(&key, ops, None);
+		apply(vec![create("text", "hi")]).await.unwrap();
+		status(apply(vec![create("text", "hi")]).await)
+			.xpect_eq(StatusCode::CONFLICT);
+		apply(vec![RecordOp::Delete]).await.unwrap();
+		for edit in [set("text", "bye"), RecordOp::increment("likes")] {
+			status(apply(vec![edit]).await).xpect_eq(StatusCode::GONE);
+		}
+		writer.read(&key).await.unwrap().xpect_none();
+		// a key of another kind is the caller's mistake
+		status(
+			writer
+				.apply(&Rkey::SELF, vec![create("text", "hi")], None)
+				.await,
+		)
+		.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	#[beet_core::test]

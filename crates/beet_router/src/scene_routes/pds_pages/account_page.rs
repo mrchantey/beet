@@ -398,7 +398,7 @@ impl AccountPage {
 		rsx! {
 			<section>
 				<h2>"App passwords"</h2>
-				<p>"For an app that cannot send you here to sign in. One reaches what you publish and nothing private."</p>
+				<p>"For an app that cannot send you here to sign in. One reads and writes what you publish, and acts as you in any app that asks who you are, but opens none of your private spaces."</p>
 				<ul>{rows}</ul>
 				{make}
 			</section>

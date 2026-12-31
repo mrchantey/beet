@@ -29,7 +29,7 @@ impl PdsCaller {
 	pub fn person(&self) -> Result {
 		match &self.sign_in.means {
 			SignInMeans::Person if self.member.is_none() => OK,
-			_ => Err(self.refusal("only the person signed in themself")),
+			_ => Err(self.refusal("the person signed in themself")),
 		}
 	}
 

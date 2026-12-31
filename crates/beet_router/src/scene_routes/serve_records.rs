@@ -62,11 +62,48 @@ use beet_scene::prelude::*;
 #[template]
 pub fn ServeRecords() -> impl Bundle {
 	children![
-		ServeRecords::method(&RecordsClient::GET_RECORD),
-		ServeRecords::method(&RecordsClient::LIST_RECORDS),
-		ServeRecords::method(&RecordsClient::CHANGE_RECORD),
-		ServeRecords::method(&RecordsClient::SYNC_RECORDS),
-		ServeRecords::method(&RecordsClient::MANAGE_RUNTIME),
+		(ServeRecords::method(
+			&RecordsClient::GET_RECORD,
+			format!(
+				"Read one record, by `GET`: its value beside the account that \
+				 created it, neither where there is none. {}",
+				ServeRecords::ACCOUNT
+			),
+		), RouteParams::new::<RecordQuery>()),
+		(ServeRecords::method(
+			&RecordsClient::LIST_RECORDS,
+			format!(
+				"Read a collection's records, by `GET`, {} at a time. {}",
+				RecordsClient::PAGE,
+				ServeRecords::ACCOUNT
+			),
+		), RouteParams::new::<RecordsQuery>()),
+		(ServeRecords::method(
+			&RecordsClient::CHANGE_RECORD,
+			format!(
+				"Change one record, by `POST` with a JSON body of the verbs \
+				 to make as one change, ie `{}`. A `create` holds the fields \
+				 of its `value`, a `set` changes those it names and leaves \
+				 the rest, a `delete` takes none, and an `increment` or a \
+				 `decrement` moves the counter `field` by one. It answers the \
+				 record made. {}",
+				ServeRecords::BODY,
+				ServeRecords::ACCOUNT
+			),
+		), RouteParams::new::<RecordQuery>()),
+		ServeRecords::method(
+			&RecordsClient::SYNC_RECORDS,
+			"Bring a device of the calling account's together with the \
+			 account's own records here, by `POST`, as the package's runtime \
+			 calls it."
+				.into(),
+		),
+		ServeRecords::method(
+			&RecordsClient::MANAGE_RUNTIME,
+			"Move the calling account's own records to or from another \
+			 runtime, by `POST`, as the package's runtime calls it."
+				.into(),
+		),
 		(
 			route::exchange(
 				&format!(
@@ -82,6 +119,12 @@ pub fn ServeRecords() -> impl Bundle {
 				),
 			),
 			CommitFileRoute,
+			RouteDescription(
+				"Write a file of the package as its author's commit, by \
+				 `POST`, answered on the machine running the package from \
+				 its source alone."
+					.into(),
+			),
 		),
 		ServeRecords::did_services(),
 	]
@@ -119,15 +162,47 @@ impl CommittedRecord {
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub struct CommitFileRoute;
 
+/// What a call about one record names.
+#[derive(Debug, Default, Clone, Reflect)]
+struct RecordQuery {
+	/// The collection, one the package keeps for everybody, ie
+	/// `org.example.task`.
+	collection: SmolStr,
+	/// The record's key. A new record is given one by whoever creates it: a
+	/// TID, ie `3lf2a7kq3xc2a`, where the collection is keyed `tid`.
+	rkey: SmolStr,
+}
+
+/// What a call listing records names.
+#[derive(Debug, Default, Clone, Reflect)]
+struct RecordsQuery {
+	/// The collection, one the package keeps for everybody, ie
+	/// `org.example.task`.
+	collection: SmolStr,
+	/// The `cursor` of the last answer, to read on from it.
+	cursor: Option<SmolStr>,
+}
+
 impl ServeRecords {
+	/// How a program calls as an account, said of each method a grant may
+	/// ask that of.
+	const ACCOUNT: &'static str = "Where its collection grants this to an \
+		account, call it at the account's own host, signed in there, with the \
+		header `atproto-proxy` naming the service `#beet_records` of the did \
+		at `/.well-known/did.json`.";
+	/// A change's body, as an example.
+	const BODY: &'static str =
+		r#"{"ops": [{"verb": "set", "value": {"done": true}}]}"#;
 	/// The longest change body read.
 	pub const MAX_BODY: usize = 16 * 1024;
 	/// The type the did document names the records service by.
 	pub const SERVICE_TYPE: &'static str = "BeetRecords";
 
-	/// The route answering one of the records' methods.
-	fn method(method: &Nsid) -> impl Bundle {
+	/// The route answering one of the records' methods, its help saying what
+	/// it `does`.
+	fn method(method: &Nsid, does: String) -> impl Bundle {
 		(
+			RouteDescription(does.into()),
 			route::exchange(
 				&format!("{}/{method}", RecordsClient::PATH),
 				Action::<Request, Response>::new_async(
@@ -292,11 +367,27 @@ impl ServeRecords {
 					"`{method}` names its `collection`"
 				))
 			})?
-			.xmap(|collection| Nsid::parse(&collection))?;
-		let key = param("rkey").map(|key| Rkey::parse(&key)).transpose()?;
-		let cursor = param("cursor")
-			.map(|cursor| Rkey::parse(&cursor))
-			.transpose()?;
+			.xmap(|collection| {
+				Nsid::parse(&collection).map_err(|_| {
+					HttpError::bad_request(format!(
+						"`{collection}` names no collection, ie \
+						 `org.example.task`"
+					))
+				})
+			})?;
+		let key_param = |name: &str| {
+			param(name)
+				.map(|key| {
+					Rkey::parse(&key).map_err(|_| {
+						HttpError::bad_request(format!(
+							"the `{name}` `{key}` is no record's key"
+						))
+					})
+				})
+				.transpose()
+		};
+		let key = key_param("rkey")?;
+		let cursor = key_param("cursor")?;
 		let expected = match method {
 			ref method if *method == RecordsClient::CHANGE_RECORD => {
 				HttpMethod::Post
@@ -372,6 +463,18 @@ impl ServeRecords {
 					request,
 				)
 				.await
+			}
+			(method, None)
+				if [
+					RecordsClient::GET_RECORD,
+					RecordsClient::CHANGE_RECORD,
+				]
+				.contains(&method) =>
+			{
+				return Err(HttpError::bad_request(format!(
+					"`{method}` names its record's `rkey`"
+				))
+				.into());
 			}
 			(method, _) => {
 				return Err(HttpError::new(
@@ -867,7 +970,10 @@ impl ServeRecords {
 		let change: RecordChange = MediaType::Json
 			.deserialize(&body.into_bytes_within(Self::MAX_BODY).await?)
 			.map_err(|err| {
-				HttpError::bad_request(format!("change body: {err}"))
+				HttpError::bad_request(format!(
+					"change body, ie `{}`: {err}",
+					Self::BODY
+				))
 			})?;
 		if change.island.is_some() && change.page.is_none() {
 			return Err(HttpError::bad_request(
@@ -1128,6 +1234,60 @@ mod test {
 			.xpect_eq(vec![value!({ "title": "Sow" })]);
 	}
 
+	/// A call at fault is answered `4xx` and what to send instead, and the
+	/// help of each method names the params it reads.
+	#[beet_core::test]
+	async fn a_mistaken_call_is_told_why() {
+		let (mut world, router, owner) = site().await;
+		let bodied = |request: Request, body: &str| {
+			by(
+				&owner,
+				request
+					.with_body(body.as_bytes().to_vec())
+					.with_content_type(MediaType::Json),
+			)
+		};
+		let keyless = call(&RecordsClient::CHANGE_RECORD, TODO, None);
+		let keyed = call(&RecordsClient::CHANGE_RECORD, TODO, Some(KEY));
+		for (request, why) in [
+			(by(&owner, list("todo")), "names no collection"),
+			(
+				bodied(keyless, ServeRecords::BODY),
+				"names its record's `rkey`",
+			),
+			(bodied(keyed, r#"{"title": "Sow"}"#), ServeRecords::BODY),
+			(
+				by(
+					&owner,
+					change(TODO, vec![RecordOp::Create {
+						value: value!({ "title": 3 }),
+					}]),
+				),
+				"title",
+			),
+		] {
+			let response = send(&mut world, router, request).await;
+			response.status().xpect_eq(StatusCode::BAD_REQUEST);
+			response
+				.into_error()
+				.await
+				.from_xrpc()
+				.message
+				.xpect_contains(why);
+		}
+		let params = &RouteTree::of(&world, router)
+			.unwrap()
+			.find(&[
+				RecordsClient::PATH.trim_start_matches('/'),
+				RecordsClient::CHANGE_RECORD.as_str(),
+			])
+			.unwrap()
+			.params;
+		for name in ["collection", "rkey"] {
+			params.declares_flag(name).xpect_true();
+		}
+	}
+
 	/// A message is edited by its author alone, read by anyone, and the
 	/// package's own process holds every verb.
 	#[beet_core::test]
@@ -1224,17 +1384,17 @@ mod test {
 	#[beet_core::test]
 	async fn a_group_out_of_reach_refuses_its_members_alone() {
 		let (mut world, router) = group(&[(&member(), RoleId::MEMBER)]).await;
+		let create = |caller| by(caller, change(MESSAGE, create("text", "hi")));
+		send(&mut world, router, create(&Caller::Package))
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
 		// the account the server is signed in as answers nothing
 		world.entity_mut(router).insert(Pds::new(
 			XrpcPds::new(Did::parse("did:web:unreachable.example").unwrap())
 				.with_endpoint("http://127.0.0.1:1"),
 		));
-		let refused = send(
-			&mut world,
-			router,
-			by(&member(), change(MESSAGE, create("text", "hi"))),
-		)
-		.await;
+		let refused = send(&mut world, router, create(&member())).await;
 		refused.status().xpect_eq(StatusCode::FORBIDDEN);
 		let refused = refusal(refused).await;
 		let GrantRefusalKind::Unread { holders, why } = &refused.kind else {

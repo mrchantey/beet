@@ -95,7 +95,7 @@ They begin at `https://pds.example.com/account/create`, or from any app that off
 `<PdsPages/>` serves the pages a person uses, wearing whatever layout the router around it has, so yours look as the rest of your site does:
 
 - `/oauth/authorize` is where an app sends them to be let in, saying which app it is and what it asks.
-- `/account` lists everything signed in, each ended there, and has their address, their password and a password for any app that cannot send them here. Such a password reaches their posts and never their private spaces, nor their private messages unless they allow it.
+- `/account` lists everything signed in, each ended there, and has their address, their password and a password for any app that cannot send them here. Such a password reads and writes what they publish and signs in as them to any app that asks who they are, a shared list among them, and never opens their private spaces, nor their private messages unless they allow it.
 - `/account/reset` is how they get back in. A new password ends every sign in and every app password.
 
 Your own part is `pds account/list`, and `pds "app/approve?.."` for an account with no one to sign in.
