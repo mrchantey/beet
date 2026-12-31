@@ -17,17 +17,18 @@
 //!   is the word for almost everything here; person or agent names only
 //!   what is truly one's alone, ie a person's typing and voice, an agent's
 //!   model and its tool calls. An actor is a record; it is an entity only
-//!   as behavior, the action that takes its turn.
+//!   as behavior, the action that takes its turn, written in place or an
+//!   instance of a document of its own (`ActorInstance`).
 //! - **Post.** One event of a thread, authored by one actor ([`Post`]): a
 //!   message, a reasoning step, a tool call, its output, or a log of
 //!   something that happened, which is its content (Posts, below).
 //! - **Seed.** The posts a template opens a new thread with, authored as
-//!   posts beneath its actors, ie `<Text text="be brief"/>`. It is written once,
-//!   by the entry creating the thread, as the thread's first posts, and the
-//!   thread's row names the last of them ([`Thread::seed`]); nothing else
-//!   marks them. A template
-//!   is built on every entry, so an entry continuing a thread discards its
-//!   seed unread, and an edited seed reaches a new thread only (`--new`).
+//!   posts beneath its actors, ie `<Text text="be brief"/>`, each credited to
+//!   the actor it is beneath. It is written once, by the entry creating the
+//!   thread, as the thread's first posts, and the thread's row names the last
+//!   of them ([`Thread::seed`]); nothing else marks them. A template is built
+//!   on every entry, so an entry continuing a thread discards its seed unread,
+//!   and an edited seed reaches a new thread only (`--new`).
 //!
 //! Anything persisted names another thread or post by id, never by `Entity`.
 //!
