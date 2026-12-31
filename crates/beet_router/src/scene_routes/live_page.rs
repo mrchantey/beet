@@ -376,9 +376,20 @@ impl LivePage {
 					.map_or(StatusCode::OK, |status| status.0)
 			})
 			.await;
+		let route_id = route.id();
 		let bytes = Self::prepare_with(page, route, parts, default(), islands)
 			.await?
-			.release_after(async |live| live.render(&media_type).await)
+			.release_after(async |live| {
+				if media_type == MediaType::Html {
+					let (page, path) = (live.page, live.request.path_string());
+					live.world
+						.with(move |world: &mut World| {
+							UnansweredScript::tell(world, route_id, page, &path)
+						})
+						.await;
+				}
+				live.render(&media_type).await
+			})
 			.await?;
 		Response::ok().with_media(bytes).with_status(status).xok()
 	}
