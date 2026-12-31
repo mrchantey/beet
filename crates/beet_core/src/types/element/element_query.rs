@@ -36,6 +36,11 @@ pub struct ElementQuery<'w, 's> {
 	all_children: Query<'w, 's, &'static Children>,
 }
 
+/// Built without records, no value follows one.
+#[cfg(not(feature = "serde"))]
+#[derive(Component)]
+struct FieldRef;
+
 impl ElementQuery<'_, '_> {
 	/// The attributes it has, a boolean one that is `false` not among them
 	/// ([`Attribute::is_absent`]).
