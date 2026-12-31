@@ -20,6 +20,7 @@ pub struct PdsQuery<'w, 's> {
 	accounts: AncestorQuery<'w, 's, AnyOf<(&'static Pds, &'static AccountRef)>>,
 	pds: Query<'w, 's, &'static Pds>,
 	users: Query<'w, 's, (), With<UserAccount>>,
+	signed_in: AncestorQuery<'w, 's, &'static Pds, With<UserAccount>>,
 }
 
 impl PdsQuery<'_, '_> {
@@ -65,6 +66,20 @@ impl PdsQuery<'_, '_> {
 		}
 	}
 
+	/// The PDS of whoever `entity` is shown to, whatever account is declared
+	/// above it: a page of a group's package acts as who is looking and never
+	/// as the group. Where nobody is signed in it is
+	/// [`get`](Self::get)'s.
+	///
+	/// ## Errors
+	/// Errors as [`get`](Self::get) does.
+	pub fn acting(&self, entity: Entity) -> Result<Pds> {
+		match self.signed_in.get(entity) {
+			Ok(pds) => pds.clone().xok(),
+			Err(_) => self.get(entity),
+		}
+	}
+
 	/// Whether `entity` declares no account at or above it, so what it reads
 	/// and writes is its user's, or nobody's until they sign in.
 	pub fn is_user(&self, entity: Entity) -> bool {
@@ -106,5 +121,34 @@ mod test {
 		world.global_mut().insert(Pds::temp());
 		PdsQuery::resolve(&mut world, orphan).unwrap();
 		is_user(&mut world, orphan).xpect_true();
+	}
+
+	/// What a page under its package's account does is its user's.
+	#[beet_core::test]
+	fn acts_as_who_is_looking() {
+		let did = |did: &str| Did::parse(did).unwrap();
+		let account = |name: &str| {
+			Pds::new(EmulatorPds::new(did(name), BlobStore::temp()))
+		};
+		let mut world = CorePlugin::world();
+		let group = world.spawn(account("did:web:group.example")).id();
+		let page = world.spawn(ChildOf(group)).id();
+		let acting = |world: &mut World| {
+			world
+				.with_state::<PdsQuery, _>(|query| query.acting(page))
+				.unwrap()
+				.did()
+				.clone()
+		};
+		acting(&mut world).xpect_eq(did("did:web:group.example"));
+		world
+			.global_mut()
+			.insert((UserAccount::default(), account("did:web:ada.example")));
+		acting(&mut world).xpect_eq(did("did:web:ada.example"));
+		// whose package it is stays the group's
+		PdsQuery::resolve(&mut world, page)
+			.unwrap()
+			.did()
+			.xpect_eq(did("did:web:group.example"));
 	}
 }

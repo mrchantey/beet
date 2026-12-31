@@ -63,6 +63,13 @@ impl SaveFailureTold {
 				to keep of it"
 				.into();
 		}
+		if error.downcast_ref::<RecordFailure>().is_some()
+			|| CloneError::find::<RecordFailure>(error).is_some()
+		{
+			return "Not saved: what is kept here can't be read just now, so \
+				try again soon"
+				.into();
+		}
 		match CloneError::find::<GrantRefusal>(error) {
 			Some(GrantRefusal {
 				kind: GrantRefusalKind::Unread { .. },
@@ -100,8 +107,15 @@ mod test {
 			caller: Caller::Anonymous,
 			kind: GrantRefusalKind::NoField { fields: default() },
 		};
+		let unread = RecordFailure::new(
+			RecordId::named(collection.clone(), key.clone()),
+			Owner::Package,
+			RecordFailureKind::Unreachable,
+			"3lf2a7kq3xc2a timed out",
+		);
 		let removed = RemovedMeanwhile(RecordId::named(collection, key));
-		let errors: [(BevyError, &str); 3] = [
+		let errors: [(BevyError, &str); 4] = [
+			(unread.into(), "can't be read just now"),
 			(removed.into(), "has been removed"),
 			(CloneError::new(refusal).into(), "you don't have permission"),
 			(

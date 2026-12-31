@@ -3367,7 +3367,7 @@ impl RecordsQuery<'_, '_> {
 		subject: Entity,
 	) -> (TableStore, RecordsClient) {
 		#[cfg(feature = "atproto")]
-		if let Ok(account) = self.accounts.get(subject) {
+		if let Ok(account) = self.accounts.acting(subject) {
 			return origin.account(&account);
 		}
 		let _ = subject;
@@ -3388,7 +3388,7 @@ impl RecordsQuery<'_, '_> {
 		if let (Some(service), Some(upstream), Ok(account)) = (
 			self.origin.as_ref().and_then(|origin| origin.service()),
 			upstream,
-			self.accounts.get(subject),
+			self.accounts.acting(subject),
 		) && (account.is_session() || account.proxies(service))
 		{
 			return AccountRuntime::new(
