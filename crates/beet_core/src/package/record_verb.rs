@@ -861,6 +861,7 @@ mod test {
 			read: vec![Grantee::Anyone],
 			create: vec![Grantee::Members],
 			delete: vec![Grantee::Author],
+			set: None,
 			fields: default(),
 		};
 		grants.fields.insert("count".into(), FieldGrants {

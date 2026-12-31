@@ -4341,6 +4341,7 @@ mod test {
 			read: vec![Grantee::Anyone],
 			create: vec![Grantee::SignedIn],
 			delete: vec![Grantee::Author],
+			set: None,
 			fields: default(),
 		};
 		let collections = Collections(vec![decl]);

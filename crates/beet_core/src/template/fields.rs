@@ -42,7 +42,8 @@
 //! A [`Collection`]'s named fields are its record's schema, and each takes
 //! the grant saying who may set it, its collection's `set` where unwritten. A
 //! [`CounterField`] is set by no one, its grants `increment` and `decrement`,
-//! so a count is only ever moved. A grant anywhere else is refused.
+//! so a count is only ever moved. A document whose fields a collection takes
+//! (its `fields`) writes them the same way, and a grant anywhere else is refused.
 //!
 //! ```html
 //! <Collection name="org.beet.beetmania.recipe" owner="package" set="author">
@@ -79,8 +80,9 @@ macro_rules! field_component {
 			pub nullable: bool,
 			/// When a control's edit of it lands.
 			pub write: Option<WritePolicy>,
-			/// Who may set it, in a [`Collection`], its collection's `set`
-			/// where unwritten; refused anywhere else.
+			/// Who may set it, in a [`Collection`] or a document one takes its
+			/// fields from, the collection's `set` where unwritten; refused
+			/// anywhere else.
 			pub set: Option<SmolStr>,
 			$($(#[$field_meta])* pub $field: $ty,)*
 		}
