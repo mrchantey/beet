@@ -632,6 +632,63 @@ mod test {
 		input.selection_start().unwrap().xpect_eq(Some(5));
 	}
 
+	/// A guest's task text is inert when another member's page shows it: a
+	/// bound field reaches an input's value and a text node, never parsed as
+	/// html, on the live DOM and the string sink alike.
+	#[beet_core::test(browser)]
+	fn a_bound_field_is_never_parsed_as_markup() {
+		// what a guest could store in a task's `title`
+		for payload in [
+			r#""><script>globalThis.__xss=1</script>"#,
+			r#"" onfocus="globalThis.__xss=1" autofocus=""#,
+			r#"<img src=x onerror="globalThis.__xss=1">"#,
+			r#"</p><script>globalThis.__xss=1</script>"#,
+		] {
+			// the task list's own bindings: a field in an input's value and
+			// in text
+			let page = || rsx! {
+				<TextField field={FieldRef::new("title")}/>
+				<p>{(Value::default(), FieldRef::new("title"))}</p>
+			};
+			// the live DOM renderer, which sets attributes through the dom api
+			let mut app = dom_app();
+			let host = build(&mut app, page());
+			set_document(&mut app, host, value!({ "title": payload }));
+			app.update();
+			let live = paint(&mut app, host);
+			app.update();
+			// the string sink, parsed by the browser as a served page is
+			let mut ssr = dom_app();
+			let ssr_host = build(&mut ssr, page());
+			set_document(&mut ssr, ssr_host, value!({ "title": payload }));
+			ssr.update();
+			let served = serve(&mut ssr, ssr_host);
+
+			for shown in [&live, &served] {
+				// nothing the guest wrote became an element
+				shown.query_selector("script").unwrap().xpect_none();
+				shown.query_selector("img").unwrap().xpect_none();
+				// it is the input's literal value, not markup
+				shown
+					.query_selector("input")
+					.unwrap()
+					.unwrap()
+					.dyn_into::<web_sys::HtmlInputElement>()
+					.unwrap()
+					.value()
+					.xpect_eq(payload);
+				// and the literal text of the paragraph
+				shown
+					.query_selector("p")
+					.unwrap()
+					.unwrap()
+					.text_content()
+					.unwrap()
+					.xpect_eq(payload);
+			}
+		}
+	}
+
 	/// REGRESSION: a click drained in the frame of the typing before it read
 	/// the record before that typing's write-back, so the scene editor's
 	/// create button named its document from a partly typed path.
