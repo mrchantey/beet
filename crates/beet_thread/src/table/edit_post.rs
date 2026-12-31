@@ -1,7 +1,7 @@
 //! Editing and deleting a post, see [`EditPost`] and [`DeletePost`].
 //!
-//! Only its author may change a post, and only a completed `text` or `media`
-//! post of the thread itself, never one a branch inherits (the model page,
+//! Only its author may change a post, and only a completed post of
+//! text or attachments of the thread itself, never one a branch inherits (the model page,
 //! [`crate::table`], "Editing and deleting"). Each change is one atomic batch
 //! in the post's partition: the post put under the cid the window read it
 //! at, and its log, an [`PostEdited`] or [`PostDeleted`], absent. A
@@ -77,8 +77,8 @@ impl PostContent for PostDeleted {
 	const TYPE: ContentTraits = ContentTraits::NOTED;
 }
 
-/// Replace the body of a post with `content`, as its author: one atomic
-/// batch putting the post under the cid its window read it at and appending
+/// Replace the content of a post with `content`, as its author, whatever it
+/// carries beside it kept, ie its [`Attachments`]: one atomic batch putting the post under the cid its window read it at and appending
 /// a [`PostEdited`] log holding the original.
 ///
 /// ```no_run
@@ -96,7 +96,7 @@ pub struct EditPost {
 	pub actor: ActorId,
 	/// The post edited.
 	pub post: PostId,
-	/// What the post now holds, of the post's own kind.
+	/// What the post now holds, content of the kind it already is.
 	pub content: IntoPost,
 }
 
@@ -215,7 +215,7 @@ impl PostChange {
 			.await
 	}
 
-	/// The post changed and its log, refused as [`Post::check_change`]
+	/// The post changed and its log, refused as [`LoadedPost::check_change`]
 	/// refuses.
 	fn build(
 		self,
@@ -240,12 +240,19 @@ impl PostChange {
 						content.content_label()
 					);
 				}
-				changed.set_body(content.body().clone());
-				changed.set_bytes(
-					(0..content.files().len())
-						.filter_map(|index| content.file_bytes(index).cloned())
-						.collect(),
-				);
+				// what the post carries beside its content stays
+				for (def, value) in content.body().iter() {
+					changed.body_mut().insert(def.as_str(), value.clone());
+				}
+				if !content.files().is_empty() {
+					changed.set_bytes(
+						(0..content.files().len())
+							.filter_map(|index| {
+								content.file_bytes(index).cloned()
+							})
+							.collect(),
+					);
+				}
 				LoadedPost::new_log(actor.clone(), thread.id(), &PostEdited {
 					was: read.body().clone(),
 				})?
@@ -553,6 +560,38 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("is inherited from the thread");
+	}
+
+	/// An edited text keeps the file the post carries beside it.
+	#[beet_core::test]
+	async fn an_edit_keeps_what_is_beside_the_content() {
+		let (mut app, root) = app();
+		let window = window(&mut app, root, &[]).await.unwrap();
+		let thread = app.world().get::<Thread>(window).unwrap().id();
+		let photo = AgentPost::new_media(
+			ANN,
+			thread,
+			MediaType::Png,
+			vec![1, 2, 3],
+			None,
+			PostStatus::Completed,
+		);
+		let mut said =
+			AgentPost::new_text(ANN, thread, "a bete", PostStatus::Completed)
+				.with_component(&photo.content::<Attachments>().unwrap())
+				.unwrap();
+		said.set_bytes(vec![photo.file_bytes(0).unwrap().clone()]);
+		app.world_mut()
+			.get_mut::<ThreadRecords>(window)
+			.unwrap()
+			.upsert_post(said.clone());
+		edit(&mut app, window, ANN, said.id(), "a beet")
+			.await
+			.unwrap();
+		let (_, stored) = stored(&mut app, window).await;
+		let edited = stored.iter().find(|post| post.id() == said.id()).unwrap();
+		edited.text().xpect_eq(Some("a beet"));
+		edited.files().len().xpect_eq(1);
 	}
 
 	/// An edit replaces the body and logs the original, a deletion keeps the
