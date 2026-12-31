@@ -5,26 +5,122 @@ use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
 /// The work following the latest [`PackageReloaded`]: the render diagnostics
-/// of the pages it changed, then a repaint of every in-world [`Navigator`].
+/// of the pages it changed, a repaint of every in-world [`Navigator`], then
+/// the diagnostics an earlier one never finished.
 /// A later reload replaces it and so cancels it at its next await, so a burst
 /// of saves never reports the routes a later reload swapped out as errors.
 /// A watched launch starts it too ([`Self::launched`]).
 #[derive(Default, Resource)]
-pub(crate) struct PageReloadTail(Option<AsyncTask>);
+pub(crate) struct PageReloadTail {
+	/// The running work, none before the first and once nothing is left.
+	task: Option<AsyncTask>,
+	/// The paths of each change whose pages are not all checked yet, oldest
+	/// first, a watched launch's empty, which is every page: what a cancelled
+	/// tail leaves to the one replacing it.
+	unchecked: Vec<Vec<FwdPath>>,
+}
 
 impl PageReloadTail {
 	/// Start a watched launch's first report: once its entry settles, the
 	/// render diagnostics of every page, as a reload backing no page directly
 	/// runs them, so the dev loop names what its launch loaded wrong, ie a tag
 	/// a rename left unregistered, before any edit. A reload landing first
-	/// replaces it.
+	/// shows and checks what it changed, then goes on with these.
 	pub(crate) fn launched(world: &mut World) {
-		let tail = world.run_task_local(async move |world: AsyncWorld| {
+		let mut tail = world.get_resource_or_init::<Self>();
+		tail.unchecked.insert(0, Vec::new());
+		if tail.task.is_some() {
+			return;
+		}
+		let task = world.run_task_local(async move |world: AsyncWorld| {
 			TemplatePending::settle(&world).await;
-			log_all_render_diagnostics(&world, None).await;
+			Self::check_rest(&world).await;
 			Ok(())
 		});
-		world.get_resource_or_init::<Self>().0 = Some(tail);
+		world.get_resource_or_init::<Self>().task = Some(task);
+	}
+
+	/// Follow a reload that changed the files at `changed`.
+	fn reloaded(world: &mut World, changed: Vec<FwdPath>) {
+		let task = world.run_task_local(async move |world: AsyncWorld| {
+			// a pass over every page is long, so its change shows before it too
+			let every = world
+				.with(|world: &mut World| Self::latest_routes(world).is_none())
+				.await;
+			if every {
+				Navigator::reload_all(&world)
+					.await
+					.ok(/* the repaint after the pass says it */);
+			}
+			Self::check_latest(&world).await;
+			let repainted = Navigator::reload_all(&world).await;
+			Self::check_rest(&world).await;
+			repainted
+		});
+		let mut tail = world.get_resource_or_init::<Self>();
+		tail.unchecked.push(changed);
+		tail.task = Some(task);
+	}
+
+	/// The routes of the latest change left to check, `None` every page.
+	fn latest_routes(world: &mut World) -> Option<HashSet<Entity>> {
+		let changed = world
+			.get_resource_or_init::<Self>()
+			.unchecked
+			.last()
+			.cloned()
+			.unwrap_or_default();
+		changed_routes(world, &changed)
+	}
+
+	/// Run the diagnostics of the latest change left to check, a pass over
+	/// every page checking all of them.
+	async fn check_latest(world: &AsyncWorld) {
+		let (routes, checked) = world
+			.with(|world: &mut World| {
+				let routes = Self::latest_routes(world);
+				let unchecked = &world.get_resource_or_init::<Self>().unchecked;
+				let first = match routes {
+					Some(_) => unchecked.len().saturating_sub(1),
+					None => 0,
+				};
+				(routes, unchecked[first..].to_vec())
+			})
+			.await;
+		log_all_render_diagnostics(world, routes).await;
+		// by value, a change latched meanwhile being another
+		world
+			.with(move |world: &mut World| {
+				let mut tail = world.get_resource_or_init::<Self>();
+				for changed in &checked {
+					if let Some(idx) =
+						tail.unchecked.iter().position(|other| other == changed)
+					{
+						tail.unchecked.remove(idx);
+					}
+				}
+			})
+			.await;
+	}
+
+	/// Run the diagnostics of every change left to check, the latest first,
+	/// and end the tail.
+	async fn check_rest(world: &AsyncWorld) {
+		while !world.with(Self::end_if_checked).await {
+			Self::check_latest(world).await;
+		}
+	}
+
+	/// Whether nothing is left to check, the running work then let go.
+	fn end_if_checked(world: &mut World) -> bool {
+		let mut tail = world.get_resource_or_init::<Self>();
+		if !tail.unchecked.is_empty() {
+			return false;
+		}
+		if let Some(task) = tail.task.take() {
+			task.detach();
+		}
+		true
 	}
 }
 
@@ -33,27 +129,17 @@ impl PageReloadTail {
 /// layout every page wears), so an unknown tag, dead link or unknown class an
 /// edit introduced logs loudly, then repaint each in-world [`Navigator`], a
 /// terminal or a browser tab's runtime, since a page is activated per request
-/// and nothing holds it between requests. The repaint goes last so the
-/// navigator's fresh page is the last render of each node the diagnostics'
-/// builds shared.
+/// and nothing holds it between requests. The repaint follows the pages'
+/// diagnostics so the navigator's fresh page is the last render of each node
+/// the diagnostics' builds shared, and goes before a pass over every page as
+/// well, so the change shows at once.
 pub(crate) fn follow_package_reload(
 	ev: On<PackageReloaded>,
 	mut commands: Commands,
 ) {
 	let changed = ev.event().changed.clone();
 	commands.queue(move |world: &mut World| {
-		let tail = world.run_task_local(async move |world: AsyncWorld| {
-			let routes = world
-				.with(move |world: &mut World| changed_routes(world, &changed))
-				.await;
-			log_all_render_diagnostics(&world, routes).await;
-			let navigators = world.with(Navigator::all_in_world).await;
-			for navigator in navigators {
-				Navigator::reload(world.entity(navigator)).await?;
-			}
-			Ok(())
-		});
-		world.get_resource_or_init::<PageReloadTail>().0 = Some(tail);
+		PageReloadTail::reloaded(world, changed)
 	});
 }
 
@@ -79,10 +165,7 @@ pub(crate) fn clear_reload_failure(
 /// Repaint every in-world [`Navigator`].
 fn repaint_navigators(world: &mut World) {
 	world.run_async_local(async move |world: AsyncWorld| {
-		for navigator in world.with(Navigator::all_in_world).await {
-			Navigator::reload(world.entity(navigator)).await?;
-		}
-		Ok(())
+		Navigator::reload_all(&world).await
 	});
 }
 
@@ -153,5 +236,26 @@ mod test {
 		])
 		.xpect_none();
 		changed_routes(&mut world, &[]).xpect_none();
+	}
+
+	/// A launch ending after a reload has begun, its page edited as it loaded,
+	/// leaves the reload its work and adds its own report after it.
+	#[beet_core::test]
+	async fn a_launch_follows_a_reload_begun_before_it() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let passes = Store::<usize>::default();
+		let counted = passes.clone();
+		world.add_observer(move |_: On<RoutesChecked>| {
+			counted.set(counted.get() + 1);
+		});
+		world.spawn(ScenePage::new(fwd_path!("index.md")));
+		PageReloadTail::reloaded(&mut world, vec![fwd_path!("index.md")]);
+		PageReloadTail::launched(&mut world);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		// the edited page's, then every page's
+		passes.get().xpect_eq(2);
+		let tail = world.resource::<PageReloadTail>();
+		tail.unchecked.xpect_empty();
+		tail.task.is_none().xpect_true();
 	}
 }

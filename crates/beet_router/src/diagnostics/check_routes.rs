@@ -269,6 +269,10 @@ impl CheckReport {
 	/// caller cancelled mid-pass (a reload tail superseded by the next reload)
 	/// never orphans a build: the route in flight finishes and cleans up on its
 	/// own, and the cancellation lands between routes.
+	///
+	/// It stands aside between routes while a package follows a change to its
+	/// store ([`PackageWatchPlugin::settle`]), so an edit made during a long
+	/// pass shows as soon as one made after it.
 	pub async fn check_routes_in(
 		world: &AsyncWorld,
 		root: Entity,
@@ -306,6 +310,7 @@ impl CheckReport {
 		let mut report = CheckReport::default();
 		report.diagnostics.extend(unserved);
 		for (entity, path) in route_entities {
+			PackageWatchPlugin::settle(world).await;
 			let diagnostics = check_route(
 				world,
 				entity,

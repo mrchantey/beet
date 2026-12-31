@@ -2781,4 +2781,94 @@ mod test {
 				.xpect_contains("unregistered `RoutesDir`");
 		}
 	}
+
+	/// An edit made while a watched launch is still checking every page shows
+	/// before that check goes any further, the package it changed being what a
+	/// person waits on, and the check then finishes with the pages left.
+	///
+	/// REGRESSION: the compile of the first edit after a launch took a step for
+	/// each page the check built, so on a package of a thousand pages it showed
+	/// half a minute late, and the pages not checked by then never were.
+	#[cfg(all(feature = "compile", feature = "markdown"))]
+	#[beet_core::test]
+	async fn an_edit_overtakes_the_launch_check() {
+		const PAGES: usize = 40;
+		const EDITED: &str = "routes/page-7.md";
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = BlobStore::new(InMemoryBlobStore::new());
+		// each page the check builds, the first of them bringing the edit, those
+		// built before its reload, and what each finished pass checked
+		let built = Store::<usize>::default();
+		let built_before_reload = Store::<Option<usize>>::default();
+		let passes = Store::<Vec<Vec<FwdPath>>>::default();
+		let (count, source) = (built.clone(), store.clone());
+		world.add_observer(
+			move |_: On<Add<PageRoot>>, mut commands: Commands| {
+				count.set(count.get() + 1);
+				if count.get() > 1 {
+					return;
+				}
+				let source = source.clone();
+				commands.queue_async(async move |world: AsyncWorld| {
+					let edited = FwdPath::new(EDITED).unwrap();
+					source.insert(&edited, "edited").await?;
+					world
+						.with(move |world: &mut World| {
+							world.trigger(BlobEvent::new(
+								source,
+								edited,
+								BlobEventKind::Changed,
+							))
+						})
+						.await;
+					Ok(())
+				});
+			},
+		);
+		let (count, before) = (built.clone(), built_before_reload.clone());
+		world.add_observer(move |_: On<PackageReloaded>| {
+			before.set(Some(count.get()));
+		});
+		let collected = passes.clone();
+		world.add_observer(move |ev: On<RoutesChecked>| {
+			collected.push(ev.event().0.checked.clone());
+		});
+		for (path, text) in (0..PAGES)
+			.map(|idx| (format!("routes/page-{idx}.md"), format!("page {idx}")))
+			.chain([(
+				"main.bsx".to_string(),
+				r#"<Router><RoutesFolder src="routes"/></Router>"#.to_string(),
+			)]) {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
+		}
+		let resolved = ResolvedEntry::source(store, fwd_path!("main.bsx"));
+		world
+			.run_async_local_then(async move |world| {
+				load_launch(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					true,
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+
+		// those the check was on as the edit landed, and no more
+		built_before_reload.get().unwrap().xpect_less_than(5);
+		// the edited page is checked first, then every page of the launch
+		let passes = passes.get();
+		passes[0].xpect_eq(vec![fwd_path!("page-7")]);
+		passes
+			.iter()
+			.flatten()
+			.collect::<HashSet<_>>()
+			.len()
+			.xpect_eq(PAGES);
+	}
 }

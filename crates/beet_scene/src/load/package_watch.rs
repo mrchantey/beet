@@ -64,6 +64,18 @@ impl PackageWatchPlugin {
 				.next()
 				.is_none()
 	}
+
+	/// Awaits every package in the world having caught up with its store
+	/// ([`is_settled`](Self::is_settled)), at once where they have. What work
+	/// nobody is waiting for awaits between its steps, ie the dev loop's check
+	/// of every page: a compile hands the world's one thread back at each file
+	/// it reads, so beside such work it takes a step of it for each file.
+	#[cfg(feature = "std")]
+	pub async fn settle(world: &AsyncWorld) {
+		while !world.with(Self::is_settled).await {
+			time_ext::sleep_millis(1).await;
+		}
+	}
 }
 
 impl PackageWatchPlugin {
@@ -616,6 +628,8 @@ impl PackageReload {
 		world
 			.entity_mut(root)
 			.trigger_target(PackageReloaded { changed });
+		// what observes it has begun before the package reads as settled
+		world.flush();
 		Ok(root)
 	}
 }

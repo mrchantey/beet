@@ -455,6 +455,15 @@ impl Navigator {
 		Self::fetch_and_render(entity, load, LoadCause::Reload).await
 	}
 
+	/// [Reloads](Self::reload) every in-world navigator
+	/// ([`all_in_world`](Self::all_in_world)).
+	pub async fn reload_all(world: &AsyncWorld) -> Result {
+		for navigator in world.with(Self::all_in_world).await {
+			Self::reload(world.entity(navigator)).await?;
+		}
+		Ok(())
+	}
+
 	/// Shared fetch → render → clear-loading path used by all navigation
 	/// methods, announcing the load with its `cause` ([`PageLoaded`]).
 	///
