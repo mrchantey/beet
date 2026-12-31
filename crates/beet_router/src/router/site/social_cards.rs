@@ -146,7 +146,6 @@ impl SocialCards {
 			.map(|mut page| {
 				if page.is_folder_index() {
 					page.meta.created = None;
-					page.credits.created = None;
 				}
 				page
 			})
@@ -357,7 +356,7 @@ impl CardText {
 				.title
 				.clone()
 				.unwrap_or_else(|| package.title.to_string()),
-			credits: credits.parts(),
+			credits: credits.parts(meta.created),
 			description: meta
 				.description
 				.clone()
@@ -442,7 +441,7 @@ impl SocialCardsQuery<'_, '_> {
 				// a poster url is only ever a video's, so the url implies the badge
 				let media =
 					page.meta.social_image_url().map(|url| url.to_string());
-				let credit = page.credits.line();
+				let credit = page.credits.line(page.meta.created);
 				Self::value(card.as_str(), [
 					page.meta.title.as_deref(),
 					credit.as_deref(),
@@ -787,7 +786,7 @@ impl CardFont {
 		credits: &[String],
 		style: TextStyle,
 	) -> Result<Vec<String>> {
-		let line = credits.join(" · ").to_uppercase();
+		let line = credits.join(Credits::BEFORE_DATE).to_uppercase();
 		if self.width(&line, style)? <= style.max_width {
 			return self.wrap(&line, style);
 		}
@@ -1755,12 +1754,15 @@ mod test {
 	fn credits_the_page() {
 		let font = CardFont::new(FontFace::TEST_FONT.to_vec()).unwrap();
 		let palette = CardPalette::new(&ThemeTones::default()).unwrap();
-		let svg = |credits: Credits, media: Option<CardMedia>| {
+		let svg = |credits: Credits,
+		           created: Option<PrecisionDate>,
+		           media: Option<CardMedia>| {
 			let page = CardPage {
 				path: fwd_path!("post"),
 				meta: DocMeta {
 					title: Some("A Post".into()),
 					description: Some("about it".into()),
+					created,
 					..default()
 				},
 				credits,
@@ -1783,12 +1785,13 @@ mod test {
 				.parse::<f32>()
 				.unwrap()
 		};
+		let created = PrecisionDate::parse("2026-11-21").ok();
 		let (credit, credited) = svg(
 			Credits {
 				byline: Some("Beet Lover".into()),
-				created: PrecisionDate::parse("2026-11-21").ok(),
 				..default()
 			},
+			created,
 			Some(CardMedia {
 				png: png(1, 1, [0; 4]),
 				video: false,
@@ -1800,16 +1803,16 @@ mod test {
 		let described = baseline(&credited, "about it");
 		(baseline(&credited, "A Post") < credit && credit < described)
 			.xpect_true();
-		let (credit, bare) = svg(default(), None);
+		let (credit, bare) = svg(default(), None, None);
 		credit.xpect_empty();
 		(baseline(&bare, "about it") < described).xpect_true();
 		// a line too long for the column breaks before its date
 		let (credit, _) = svg(
 			Credits {
 				byline: Some("Beetmania, Beet Lover".into()),
-				created: PrecisionDate::parse("2026-11-21").ok(),
 				..default()
 			},
+			created,
 			Some(CardMedia {
 				png: png(1, 1, [0; 4]),
 				video: false,
@@ -1832,12 +1835,10 @@ mod test {
 				meta: DocMeta {
 					title: Some(title.into()),
 					description: Some("a beet in every pot ".repeat(60)),
-					..default()
-				},
-				credits: Credits {
 					created: PrecisionDate::parse("2026-11-21").ok(),
 					..default()
 				},
+				credits: default(),
 				source: None,
 			};
 			let media = media.then(|| CardMedia {
@@ -1876,11 +1877,11 @@ mod test {
 			&DocMeta {
 				title: Some("Beets!".into()),
 				description: Some("about beets".into()),
+				created: PrecisionDate::parse("2025-07-11").ok(),
 				..default()
 			},
 			&Credits {
 				byline: Some("Beet Lover".into()),
-				created: PrecisionDate::parse("2025-07-11").ok(),
 				..default()
 			},
 			&default(),
