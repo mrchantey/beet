@@ -455,6 +455,11 @@ mod test {
 				DocBlobs::Store(BlobStore::temp()),
 			),
 			TableDocStore::of_pds(Pds::temp()),
+			TableDocStore::new(
+				RowFileTableStore::over(BlobStore::temp()).unwrap(),
+				DocBlobs::Store(BlobStore::temp()),
+			)
+			.with_partition(DocPartition::Child),
 			#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 			TableDocStore::new(
 				TableStore::new(SqliteStore::memory("package-folder")),
