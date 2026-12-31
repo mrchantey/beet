@@ -1785,7 +1785,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_published_release_is_not_made_again() {
 		let bucket = Pds::new(EmulatorPds::new(
-			Did::parse(PackageLoader::LOCAL_DID).unwrap(),
+			Did::parse(LinkedRepo::LOCAL_DID).unwrap(),
 			BlobStore::temp(),
 		));
 		let releaser =
@@ -1832,7 +1832,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_dependency_published_elsewhere_changes_nothing() {
 		let bucket = Pds::new(EmulatorPds::new(
-			Did::parse(PackageLoader::LOCAL_DID).unwrap(),
+			Did::parse(LinkedRepo::LOCAL_DID).unwrap(),
 			BlobStore::temp(),
 		));
 		let checkout = async || {
@@ -2181,7 +2181,7 @@ mod test {
 	#[beet_core::test]
 	async fn publishes_into_another_public_repo() {
 		let bucket = Pds::new(EmulatorPds::new(
-			Did::parse(PackageLoader::LOCAL_DID).unwrap(),
+			Did::parse(LinkedRepo::LOCAL_DID).unwrap(),
 			BlobStore::temp(),
 		));
 		let here = todos("1.0.0").await;

@@ -482,6 +482,36 @@ impl DocProvider for TableDocStore {
 		Box::pin(async move { this.apply_writes(writes).await })
 	}
 
+	fn wants_seed(&self) -> SendBoxedFuture<Result<bool>> {
+		let tables = self.tables.clone();
+		Box::pin(async move {
+			tables
+				.get(
+					SeededMark::COLLECTION.as_str(),
+					DocumentRecord::COLLECTION.as_str(),
+				)
+				.await?
+				.is_none()
+				.xok()
+		})
+	}
+
+	fn set_seeded(&self, mark: SeededMark) -> SendBoxedFuture<Result> {
+		let tables = self.tables.clone();
+		Box::pin(async move {
+			let row = StoredRow::new(
+				DocumentRecord::COLLECTION.as_str(),
+				AtprotoValue::from_serde(&mark)?
+					.into_record(&SeededMark::COLLECTION)?
+					.into_wire()
+					.xmap(Row::from_value)?,
+			)?;
+			tables
+				.put(SeededMark::COLLECTION.as_str(), row, Precondition::Any)
+				.await
+		})
+	}
+
 	fn get_document_blob(
 		&self,
 		blob: &BlobRef,

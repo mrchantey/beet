@@ -1,0 +1,18 @@
+#![deny(missing_docs)]
+#![doc = include_str!("../README.md")]
+
+beet_core::test_main!();
+
+mod issue;
+mod issue_fault;
+mod issue_tree;
+mod project_plugin;
+
+/// The beet_project prelude.
+pub mod prelude {
+	pub use crate::issue::*;
+	pub use crate::issue_fault::*;
+	pub use crate::issue_tree::*;
+	pub use crate::project_plugin::*;
+	pub(crate) use beet_core::prelude::*;
+}

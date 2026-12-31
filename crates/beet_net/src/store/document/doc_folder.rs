@@ -19,8 +19,10 @@ use bevy::ecs::system::SystemParam;
 /// its declaration landed whole.
 ///
 /// It lands its [`DocStore`], rooted at the folder, once the stores it names
-/// have landed.
-#[derive(Debug, Default, Clone, PartialEq, Component, Reflect, MapEntities)]
+/// have landed. A new store begins with what the folder had: its last backup
+/// where it has one ([`FolderBackup`]), else the documents the package authors
+/// beneath the path ([`DocSeed`]).
+#[derive(Debug, Clone, PartialEq, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities)]
 #[component(on_insert = hook_ext::entity_hook(DocFolder::land))]
 pub struct DocFolder {
@@ -38,21 +40,67 @@ pub struct DocFolder {
 	/// Whether each folder directly within is a partition of its own.
 	#[reflect(default)]
 	pub partition: DocPartition,
+	/// How often the folder is backed up to its package's space, `0s` for
+	/// never. Losing its store loses what came after the last.
+	#[reflect(default = "DocFolder::daily")]
+	pub backup: Duration,
+}
+
+impl Default for DocFolder {
+	fn default() -> Self {
+		Self {
+			path: default(),
+			store: default(),
+			blobs: default(),
+			partition: default(),
+			backup: Self::daily(),
+		}
+	}
 }
 
 impl DocFolder {
+	fn daily() -> Duration { Duration::from_secs(24 * 60 * 60) }
+
 	/// Land the documents of the stores this names.
 	fn land(entity: &mut EntityCommands) {
 		entity.queue_async_local(async |entity: AsyncEntity| -> Result {
 			let folder = entity.get::<Self, _>(Clone::clone).await?;
-			let documents = folder.open(&entity.world()).await?;
+			let (documents, tables) = folder.open(&entity.world()).await?;
+			let is_new = documents.root().wants_seed().await?;
+			#[cfg(feature = "sqlite")]
+			if let Some(tables) = &tables
+				&& let Some(backup) =
+					FolderBackup::new(&entity, &folder, tables).await?
+			{
+				if is_new {
+					backup.begin().await?;
+				}
+				entity.insert(backup.clone()).await?;
+				entity.run_async(async move |_| backup.keep().await).await?;
+			}
+			let _ = tables;
+			if is_new
+				&& let Ok(package) = entity
+					.with_state::<DocStoreQuery, _>(|entity, query| {
+						query.package(entity)
+					})
+					.await?
+			{
+				DocSeed::new(package, folder.path.clone(), documents.clone())
+					.run()
+					.await?;
+			}
 			entity.insert(documents).await?;
 			OK
 		});
 	}
 
-	/// The documents of the stores this names, waiting for them to land.
-	async fn open(&self, world: &AsyncWorld) -> Result<DocStore> {
+	/// The documents of the stores this names, waiting for them to land, and
+	/// the tables they are in where this opened those.
+	async fn open(
+		&self,
+		world: &AsyncWorld,
+	) -> Result<(DocStore, Option<TableDocStore>)> {
 		let asker = format!("the `<DocFolder path=\"{}\"/>`", self.path);
 		if self.path.is_empty() {
 			bevybail!(
@@ -70,7 +118,7 @@ impl DocFolder {
 		if let Ok(documents) =
 			world.entity(store).get::<DocStore, _>(Clone::clone).await
 		{
-			return documents.xok();
+			return (documents, None).xok();
 		}
 		let tables = TableStore::declared(world, store, &asker).await?;
 		let blobs = match self.blobs {
@@ -93,10 +141,9 @@ impl DocFolder {
 				 `<FsStore bx:ref=\"files\" path=\"threads\"/>`"
 			)
 		})?;
-		DocStore::new(
-			TableDocStore::new(tables, blobs).with_partition(self.partition),
-		)
-		.xok()
+		let tables =
+			TableDocStore::new(tables, blobs).with_partition(self.partition);
+		(DocStore::new(tables.clone()), Some(tables)).xok()
 	}
 }
 
@@ -119,16 +166,7 @@ impl DocStoreQuery<'_, '_> {
 	/// has yet to land and where two back one folder, each by name.
 	pub fn get(&self, entity: Entity) -> Result<DocStore> {
 		let package = self.packages.package_root(entity).ok();
-		let mut documents = self
-			.trees
-			.get(entity)
-			.map_err(|_| {
-				bevyhow!(
-					"no documents at or above {entity}: a runtime's package \
-					 lands its `DocStore` as it links"
-				)
-			})?
-			.clone();
+		let mut documents = self.package(entity)?;
 		for (declared, folder, store) in &self.folders {
 			if self.packages.package_root(declared).ok() != package {
 				continue;
@@ -150,6 +188,24 @@ impl DocStoreQuery<'_, '_> {
 				documents.with_folder(folder.path.clone(), store.clone());
 		}
 		documents.xok()
+	}
+
+	/// The documents of `entity`'s package as it was compiled, no folder of
+	/// them backed by a store of its own.
+	///
+	/// ## Errors
+	/// Errors where nothing at or above it has any.
+	pub fn package(&self, entity: Entity) -> Result<DocStore> {
+		self.trees
+			.get(entity)
+			.map_err(|_| {
+				bevyhow!(
+					"no documents at or above {entity}: a runtime's package \
+					 lands its `DocStore` as it links"
+				)
+			})?
+			.clone()
+			.xok()
 	}
 
 	/// [`get`](Self::get), waiting for the stores of its folders to land.
@@ -217,8 +273,8 @@ mod test {
 			world.spawn((ChildOf(root), DocFolder {
 				path: FwdPath::new(path).unwrap(),
 				store: Some(store),
-				blobs: None,
 				partition,
+				..default()
 			}));
 		}
 		let paths = [fwd_path!("threads/chat/a"), fwd_path!("notes/a")];

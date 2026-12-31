@@ -131,6 +131,27 @@ impl DocStore {
 		.xok()
 	}
 
+	/// The document at `path` with none of its components left in a blob, what
+	/// another store is given of it.
+	pub async fn get_whole(
+		&self,
+		path: &FwdPath,
+	) -> Result<Option<DocumentRecord>> {
+		self.check(DocVerb::Read, path)?;
+		let place = self.document(path);
+		let Some(document) = place.provider.get_document(&place.path).await?
+		else {
+			return Ok(None);
+		};
+		let mut record = document.record;
+		let spilled = record.spilled()?.0.into_keys().collect::<Vec<_>>();
+		place
+			.fetch(&mut record, &spilled)
+			.await
+			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
+		record.xsome().xok()
+	}
+
 	/// One page of the documents beneath a folder.
 	pub async fn list<T: DocComponents>(
 		&self,
@@ -363,6 +384,9 @@ impl DocStore {
 		}
 		.xok()
 	}
+
+	/// What backs the root, no folder with a store of its own.
+	pub(super) fn root(&self) -> &Arc<dyn DocProvider> { &self.root }
 
 	fn check(&self, verb: DocVerb, path: &FwdPath) -> Result {
 		DocRequest {

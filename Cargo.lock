@@ -1290,6 +1290,7 @@ dependencies = [
  "beet_infra",
  "beet_ml",
  "beet_net",
+ "beet_project",
  "beet_router",
  "beet_scene",
  "beet_spatial",
@@ -1722,6 +1723,18 @@ dependencies = [
  "webpki-roots 1.0.12",
  "webrtc",
  "worker",
+]
+
+[[package]]
+name = "beet_project"
+version = "0.0.9"
+dependencies = [
+ "beet_core",
+ "beet_net",
+ "beet_scene",
+ "bevy",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

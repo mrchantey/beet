@@ -63,6 +63,8 @@ pub use beet_infra as infra;
 pub use beet_ml as ml;
 #[cfg(feature = "net")]
 pub use beet_net as net;
+#[cfg(feature = "project")]
+pub use beet_project as project;
 #[cfg(any(
 	feature = "router",
 	feature = "router_render",

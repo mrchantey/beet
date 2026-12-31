@@ -132,6 +132,21 @@ pub fn option_some_inner(info: &TypeInfo) -> Option<&'static TypeInfo> {
 	}
 }
 
+/// The variant of `enum_info` that `name` spells, as
+/// [`unit_variant_value`] reads a unit one: exactly, else the only one it
+/// matches case-insensitively.
+pub fn variant_by_name<'a>(
+	enum_info: &'a EnumInfo,
+	name: &str,
+) -> Option<&'a VariantInfo> {
+	enum_info.variant(name).or_else(|| {
+		let mut matches = enum_info
+			.iter()
+			.filter(|variant| variant.name().eq_ignore_ascii_case(name));
+		matches.next().filter(|_| matches.next().is_none())
+	})
+}
+
 /// The unit variant of `enum_info` that `name` spells, as the value to write
 /// into the field. A tuple variant whose every field is `()` reads as unit
 /// too, so `Fail` spells beet_action's `Outcome::Fail(())`, which carries

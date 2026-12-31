@@ -1,0 +1,61 @@
+# beet_project
+
+A project's work as documents: each issue a file people and agents edit, its folder its parent, and where it stands worked out from the tree. It is for any project, ie a cooking contest or the building of a runtime.
+
+```md
++++
+title = "Judge the entries"
+description = "Taste each one and choose a winner."
+
+[Issue]
+assignee = "actors/ada.md"
+waits = ["./entries.md"]
++++
+
+What to look for, and who decides a tie.
+```
+
+## An issue
+
+| Written in the file | Means |
+| --- | --- |
+| `draft = true` | not to be picked up yet |
+| `assignee` | the actor who has it, by their document, at most one |
+| `waits` | the issues to be completed first |
+| `outcome` | how it ended: `"completed"`, `"canceled"`, or `{ superseded = "./other.md" }`, the issue that took over |
+
+The first is the document's own and the rest its `[Issue]` table (`Issue`). A path starting with `./` or `../` is relative to the file holding it and any other to the package, its extension left off where one file alone matches.
+
+`contest/index.md` holds `contest/judging.md`. An issue moves to `contest/judging/index.md` with its first child and keeps its place in the tree, though a path naming the old file is then a mistake.
+
+## Its state
+
+Nobody writes where an issue stands. It is in the first of these that fits (`IssueState`):
+
+| State | When |
+| --- | --- |
+| Broken | its file has a mistake in it, or sits where it cannot |
+| Done | it has an outcome |
+| Draft | it, or an issue above it, is a draft |
+| Blocked | something it, or an issue above it, waits on is not completed, or an issue above it is broken |
+| To verify | it has children and every one is done |
+| In progress | it has children still open |
+| Assigned | it has an assignee |
+| Ready | none of these, so anybody able may take it |
+
+- **Only a completed issue ends a wait.** One canceled or superseded never clears by itself, so whoever waits on it decides what that means.
+- **Children being done never closes a parent**, which its assignee verifies and then ends.
+- **Progress** is the share of the leaves beneath an issue that are done, the drafts counted beside it and never in it (`IssueProgress`).
+
+## What is wrong with it
+
+A mistake makes the issue holding it Broken and is named there (`IssueFault`), every one of a file's at once, and the rest of the tree still answers. Beside what does not read, each of these is one:
+
+- a path naming no issue, more than one, or a place outside the package
+- two files at one place, ie `judging.md` beside `judging/index.md`, and a folder with no `index.md`
+- a wait nothing could meet: on itself, on an issue above or beneath it, or on one that cannot be done before it starts
+- an ended issue holding an open one, and one superseded by itself
+
+## Reading a tree
+
+An `IssueTree` is built from what each document declares (`IssueDocument`), so it needs no package, page or file. An `IssueNode` of it answers for one issue, its `state`, `progress` and `blockers`, and walks to those around it.

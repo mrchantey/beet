@@ -1,0 +1,28 @@
+[package]
+name = "beet_project"
+version.workspace = true
+edition.workspace = true
+description = "A project's work as documents: a tree of issues, each one's state worked out from it"
+documentation = "https://docs.rs/beet_project"
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+harness = false
+
+[dependencies]
+beet_core = { workspace = true, features = ["std", "serde"] }
+# an issue is frontmatter
+beet_scene = { workspace = true, features = ["std"] }
+bevy = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+beet_core = { workspace = true, features = ["testing"] }
+beet_net = { workspace = true, features = ["std"] }
+# an issue read, and compiled, as a document writes it
+beet_scene = { workspace = true, features = ["std", "compile", "bsx", "markdown", "toml"] }

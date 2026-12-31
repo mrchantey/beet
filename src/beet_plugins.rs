@@ -196,6 +196,11 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_factory::prelude::FactoryPlugin);
 		}
+		// a project's issues, ie an `[Issue]` table
+		#[cfg(feature = "project")]
+		{
+			builder = builder.add(beet_project::prelude::ProjectPlugin);
+		}
 		builder
 	}
 }

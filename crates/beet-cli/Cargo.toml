@@ -69,6 +69,9 @@ extra = ["beet/extra"]
 # The software factory's inbox widgets (`beet_factory`), so the factory's own
 # `main.bsx` serves its reviews, plans and runners.
 factory = ["beet/factory"]
+# A project's work as documents (`beet_project`), its issues' states worked out
+# from the tree they sit in.
+project = ["beet/project"]
 # Audio and video devices and the voice pipeline (beet_av) with its actions, so
 # one `beet` binary runs `examples/av/loopback.bsx` on native devices, and the
 # perceive-act heads speak and take photos on this machine's. Needs what

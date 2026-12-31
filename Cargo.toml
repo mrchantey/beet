@@ -102,6 +102,7 @@ members = [
 	"crates/beet_factory",
 	# "crates/beet_flow",
 	"crates/beet_ml",
+	"crates/beet_project",
 	"crates/beet_spatial",
 	"crates/beet_vector",
 	"crates/beet_browser",
@@ -139,6 +140,7 @@ beet_vector = { path = "crates/beet_vector", version = "0.0.9", default-features
 beet_browser = { path = "crates/beet_browser", version = "0.0.9", default-features = false }
 beet_extra = { path = "crates/beet_extra", version = "0.0.9" }
 beet_factory = { path = "crates/beet_factory", version = "0.0.9" }
+beet_project = { path = "crates/beet_project", version = "0.0.9" }
 
 #💡 local
 # std / bevy_log / debug are NOT forced here so that no_std consumers (e.g. the
@@ -430,6 +432,9 @@ extra = ["dep:beet_extra"]
 # runners, and the inbox widgets showing them, added to `BeetPlugins` as
 # `FactoryPlugin`, so the factory's `main.bsx` serves its inbox.
 factory = ["router", "ui", "dep:beet_factory"]
+# A project's work as documents (beet_project): a tree of issues, each one's
+# state worked out from it, added to `BeetPlugins` as `ProjectPlugin`.
+project = ["scene", "dep:beet_project"]
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime
@@ -887,6 +892,7 @@ beet_browser = { workspace = true, optional = true }
 
 beet_extra = { workspace = true, optional = true }
 beet_factory = { workspace = true, optional = true }
+beet_project = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # pins uuid's wasm RNG to its `js` (WebCrypto) backend; `rng-getrandom` would

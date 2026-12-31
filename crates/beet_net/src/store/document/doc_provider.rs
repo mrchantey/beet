@@ -30,6 +30,18 @@ pub trait DocProvider: StoreBackend {
 		scan: DocScan,
 	) -> SendBoxedFuture<Result<TablePage<StoredDocument>>>;
 
+	/// Whether this has yet to be given the documents its folder is authored
+	/// with ([`DocSeed`]). Never, for one whose documents are the files their
+	/// author keeps.
+	fn wants_seed(&self) -> SendBoxedFuture<Result<bool>> {
+		Box::pin(async { false.xok() })
+	}
+
+	/// Note that it was given them, so what is removed since stays removed.
+	fn set_seeded(&self, _mark: SeededMark) -> SendBoxedFuture<Result> {
+		Box::pin(async { OK })
+	}
+
 	/// Components a listing leaves out though the document may hold them,
 	/// so whoever wants one of a listed document reads it whole. None, for
 	/// one listing each document as it is.

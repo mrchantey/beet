@@ -141,7 +141,7 @@ fn named_shape(
 			let [(name, payload)] = fields.as_slice() else {
 				return None;
 			};
-			info.variant(name)?;
+			let variant = reflect_ext::variant_by_name(info, name)?;
 			let fields = match payload {
 				DataLiteral::Struct(fields) => {
 					NamedFields::Struct(fields.clone())
@@ -149,7 +149,7 @@ fn named_shape(
 				DataLiteral::List(items) => NamedFields::Tuple(items.clone()),
 				payload => NamedFields::Tuple(vec![payload.clone()]),
 			};
-			(name.clone(), fields)
+			(variant.name().into(), fields)
 		}
 		// a type with its own spelling reads a list itself
 		(DataLiteral::List(_), info)
@@ -1305,6 +1305,31 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("unknown store `nope`");
+	}
+
+	/// A variant holding a value is spelled in any case, as a unit one is.
+	#[beet_core::test]
+	fn a_variant_with_a_value_reads_in_any_case() {
+		#[derive(Reflect, PartialEq, Debug)]
+		enum Ending {
+			Done,
+			ReplacedBy(SmolStr),
+		}
+		for name in ["ReplacedBy", "replacedby"] {
+			resolve::<Ending>(DataLiteral::Struct(vec![(
+				name.into(),
+				DataLiteral::Scalar(Value::str("other")),
+			)]))
+			.xpect_eq(Ending::ReplacedBy("other".into()));
+		}
+		resolve::<Ending>(DataLiteral::Scalar(Value::str("done")))
+			.xpect_eq(Ending::Done);
+		// one holding nothing refuses a value rather than dropping it
+		resolve_err::<Ending>(DataLiteral::Struct(vec![(
+			"done".into(),
+			DataLiteral::Scalar(Value::str("other")),
+		)]))
+		.xpect_contains("`Done` of `Ending` holds nothing");
 	}
 
 	/// An enum that cannot tell which variant a bare reference or string is
