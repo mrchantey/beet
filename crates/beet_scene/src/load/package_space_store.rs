@@ -55,7 +55,7 @@ impl PackageSpaceStore {
 	/// that they are another account or none, and open their own of the tables
 	/// kept on this device ([`AccountTables`]), then show what is stored
 	/// there. A [`ConnectedUser`] has none of either: what they saved goes
-	/// with them to their own space ([`AccountTables::bring_session`]).
+	/// with them to their own space ([`SessionBringer`]).
 	pub(crate) fn user_account_changed(
 		ev: On<UserAccountChanged>,
 		stores: Query<Entity, With<PackageSpaceStore>>,
@@ -75,9 +75,15 @@ impl PackageSpaceStore {
 		mut commands: Commands,
 	) {
 		if ev.entity != global.entity() {
-			commands
-				.entity(ev.entity)
-				.queue_silenced(AccountTables::bring_session);
+			commands.entity(ev.entity).queue_silenced(
+				|mut surface: EntityWorldMut| {
+					let user = surface.id();
+					surface.world_scope(|world| {
+						SpaceVerbs::read_again_of(world, user);
+						SessionBringer::follow(world, user);
+					});
+				},
+			);
 			return;
 		}
 		for entity in stores.iter().filter(|store| accounts.is_user(*store)) {

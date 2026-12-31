@@ -51,6 +51,9 @@ impl TableWrites {
 	/// being one, or `false` once nothing holds the store any more.
 	pub async fn next(&self) -> bool { self.written.recv().await.is_ok() }
 
+	/// Whether a write landed that nobody has waited for yet.
+	pub fn is_told(&self) -> bool { !self.written.is_empty() }
+
 	/// Wake whoever waits as a write would, ie to look again at what a sign in
 	/// changed.
 	pub fn wake(&self) {

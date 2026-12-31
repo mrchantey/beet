@@ -46,6 +46,8 @@ mod scene_edits;
 mod scene_set;
 #[cfg(all(feature = "compile", feature = "std"))]
 mod served_packages;
+#[cfg(feature = "json")]
+mod session_bringer;
 mod user_request;
 #[cfg(feature = "json")]
 pub use account_tables::*;
@@ -69,4 +71,6 @@ pub use scene_edits::*;
 pub(crate) use scene_set::*;
 #[cfg(all(feature = "compile", feature = "std"))]
 pub use served_packages::*;
+#[cfg(feature = "json")]
+pub(crate) use session_bringer::*;
 pub use user_request::*;

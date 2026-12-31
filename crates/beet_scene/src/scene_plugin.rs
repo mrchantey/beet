@@ -103,7 +103,8 @@ impl Plugin for ScenePlugin {
 /// ([`SceneLayers`]).
 ///
 /// An edit is stored behind the update it was made in, so a native runtime that
-/// exits waits for those on their way, no longer than
+/// exits waits for those on their way, what somebody connected saved before
+/// signing in among them, no longer than
 /// [`WRITES_WITHIN`](Self::WRITES_WITHIN). A page a browser closes waits for
 /// nothing.
 #[derive(Default)]
@@ -124,6 +125,9 @@ impl SceneStorePlugin {
 			Self::WRITES_WITHIN,
 			|world| {
 				let records = RecordWrites::have_landed(world);
+				// one landed in a session is on its way to an account
+				#[cfg(feature = "json")]
+				let records = records && SessionBringer::have_landed(world);
 				crate::body::scene_documents_written(world) && records
 			},
 		);

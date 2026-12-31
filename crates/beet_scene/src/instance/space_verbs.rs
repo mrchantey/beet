@@ -940,6 +940,109 @@ mod test {
 			.xpect_eq("a visitor's");
 	}
 
+	/// What somebody connected saved before signing in is shown wherever they
+	/// are signed in once it arrives, ie on the page of whoever hung up and
+	/// connected again while it was on its way.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn what_was_saved_arrives_on_a_page_opened_since() {
+		const SETTINGS: &str = "org.beet.beetmania.settings";
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.settings">
+		<StringField name="motto" default="none"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.settings"}}>{$record:motto}</p>
+</main>"#;
+		let mut world = unsettled(&[("main.bsx", entry)], ()).await.unwrap();
+		settle(&mut world).await;
+		let upstream = UpstreamRecord::new(
+			PackageAddress::parse("@did:plc:beet/garden").unwrap(),
+		);
+		let package = upstream.space_key().unwrap();
+		// a surface signed in, their account's space reached by `space`
+		let sign_in =
+			|world: &mut World, surface: Entity, space: TableStore| {
+				let account = UserAccount {
+					did: Did::parse("did:plc:xfhml5eyathkdgloyiresv4d")
+						.unwrap()
+						.xsome(),
+					..default()
+				};
+				world
+					.entity_mut(surface)
+					.insert((account, AccountSpaceTables {
+						package: package.clone(),
+						tables: space,
+					}))
+					.trigger(|entity| UserAccountChanged { entity });
+			};
+		let motto = |world: &mut World| {
+			world
+				.query_once::<(&Record, &LayeredRecord)>()
+				.into_iter()
+				.find(|(record, layered)| {
+					!record.is_inline() && layered.is_loaded()
+				})
+				.and_then(|(record, _)| {
+					record.value["motto"].as_str().ok().map(str::to_string)
+				})
+		};
+		let turns = async |world: &mut World,
+		                   is_met: &dyn Fn(&mut World) -> bool| {
+			poll_ext::poll_result_with(
+				|| {
+					world.update_local();
+					is_met(world)
+						.then_some(())
+						.ok_or_else(|| bevyhow!("not met yet"))
+				},
+				Duration::from_secs(20),
+				Duration::from_millis(1),
+			)
+			.await
+			.unwrap();
+		};
+
+		// saved signed out, then held on its way as they hang up
+		let first = world.spawn(ConnectedUser).id();
+		world
+			.get::<SurfaceUserTables>(first)
+			.unwrap()
+			.tables()
+			.put(
+				SETTINGS,
+				StoredRow::new(
+					"self",
+					Row::from_value(
+						value!({ "$type": SETTINGS, "motto": "water" }),
+					)
+					.unwrap(),
+				)
+				.unwrap(),
+				Precondition::Any,
+			)
+			.await
+			.unwrap();
+		let space = TableStore::new(InMemoryTableStore::new());
+		let slow = FaultyTableStore::over(space.clone());
+		let held = slow.hold();
+		sign_in(&mut world, first, TableStore::new(slow.clone()));
+		turns(&mut world, &|_| slow.calls(TableOp::Get) > 0).await;
+		world.despawn(first);
+
+		// back, on a page that read their account before it arrived
+		let second = world.spawn(ConnectedUser).id();
+		let root = world.query_filtered_once::<Entity, With<PackageStore>>()[0];
+		world
+			.entity_mut(root)
+			.insert((upstream, UserSurfaceRef(second)));
+		sign_in(&mut world, second, space);
+		turns(&mut world, &|world| motto(world).as_deref() == Some("none"))
+			.await;
+		drop(held);
+		settle(&mut world).await;
+		motto(&mut world).unwrap().xpect_eq("water");
+	}
+
 	/// Two people of one device keep their records apart, what a visitor made
 	/// going with whoever signs in next, shown at once and once the page is
 	/// opened again.
