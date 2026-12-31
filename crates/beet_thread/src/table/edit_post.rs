@@ -770,6 +770,78 @@ mod test {
 		}
 	}
 
+	/// Of two runtimes changing a post at once one lands, and the other is
+	/// told of it.
+	#[beet_core::test]
+	async fn one_of_two_changes_at_once_lands() {
+		let tables = TableStore::new(
+			FaultyTableStore::new(InMemoryTableStore::new()).yielding(),
+		);
+		let open =
+			|| ThreadStore::new(tables.clone(), fwd_path!("threads")).unwrap();
+		let thread = Thread::new("Contended");
+		let said = AgentPost::new_text(
+			ANN,
+			thread.id(),
+			"said",
+			PostStatus::Completed,
+		);
+		let ann = ThreadActor::new("Ann", ActorRole::User).unwrap();
+		open()
+			.store_thread(&thread, vec![ann], vec![said.clone()])
+			.await
+			.unwrap();
+		let change = async |text: &str| {
+			let mut changed = said.clone();
+			changed.set_text(text);
+			let log = LoadedPost::new_log(ANN, thread.id(), &PostEdited {
+				was: said.body().clone(),
+			})
+			.unwrap()
+			.with_subject(said.id());
+			open().change(&said, &[changed, log]).await
+		};
+		let (left, right) =
+			futures_lite::future::zip(change("left"), change("right")).await;
+		let (landed, refused) = match (left, right) {
+			(Ok(()), Err(refused)) => ("left", refused),
+			(Err(refused), Ok(())) => ("right", refused),
+			both => panic!("expected one to land: {both:?}"),
+		};
+		refused
+			.to_string()
+			.xpect_contains("changed since it was read");
+		let posts = open().posts(thread.id()).await.unwrap();
+		// the post and the one log of the change that landed
+		posts.len().xpect_eq(2);
+		posts[0].text().xpect_eq(Some(landed));
+	}
+
+	/// An edited post keeps what is known of the response it came in, ie the
+	/// id its provider holds it by.
+	#[beet_core::test]
+	async fn an_edit_keeps_what_is_known_of_the_response() {
+		let (mut app, root) = app();
+		let window = window(&mut app, root, &[]).await.unwrap();
+		let said = say(&mut app, window, ANN, "helo");
+		app.world_mut()
+			.get_mut::<ThreadRecords>(window)
+			.unwrap()
+			.set_meta(ResponseMeta {
+				post_id: said.id(),
+				response_id: "resp_1".into(),
+				..default()
+			});
+		edit(&mut app, window, ANN, said.id(), "hello")
+			.await
+			.unwrap();
+		let (store, _) = stored(&mut app, window).await;
+		let thread = app.world().get::<Thread>(window).unwrap().clone();
+		let read = store.open(&thread, Reach::Whole).await.unwrap();
+		read.post(said.id()).unwrap().text().xpect_eq(Some("hello"));
+		read.response_of(said.id()).xpect_eq(Some("resp_1"));
+	}
+
 	/// A change reaches every window of the thread, written once by the
 	/// window making it, and a window with no store changes its records the
 	/// same way.

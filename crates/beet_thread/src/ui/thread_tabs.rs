@@ -414,6 +414,7 @@ mod test {
 			let routes = [
 				page("ann", r#"actor="ann""#),
 				page("bob", r#"actor="bob""#),
+				page("pair", r#"actor="bob""#),
 				page("stream", ""),
 			]
 			.join("\n");
@@ -611,6 +612,26 @@ mod test {
 			.author()
 			.clone()
 			.xpect_eq(actor_id!("bob"));
+	}
+
+	/// A tab speaks as the actor of its page's composer, never as whoever the
+	/// thread names first.
+	#[beet_core::test]
+	async fn a_tab_speaks_as_its_composer_says() {
+		let mut tabs = Tabs::new().await;
+		let pair = tabs.open("pair").await;
+		tabs.submit(pair.window, "from Bob");
+		tabs.shows(&pair, "from Bob").await;
+		tabs.app
+			.world()
+			.get::<ThreadRecords>(pair.window)
+			.unwrap()
+			.authored_posts()
+			.find(|view| view.post.text() == Some("from Bob"))
+			.unwrap()
+			.actor
+			.name()
+			.xpect_eq("Bob");
 	}
 
 	/// A reply grows in a tab as it streams, and the thread stops being held

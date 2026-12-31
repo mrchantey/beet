@@ -1564,6 +1564,44 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
+	/// A post made here is after every post known, though the clock of the
+	/// runtime that made one is ahead of this one's.
+	#[beet_core::test]
+	fn a_new_post_is_after_every_post_known() {
+		let thread = ThreadId::now();
+		let post = |text: &str| {
+			AgentPost::new_text(
+				ActorId::USER,
+				thread,
+				text,
+				PostStatus::Completed,
+			)
+		};
+		// every post of this process follows, so no further ahead than needed
+		let ahead = || {
+			let micros = Tid::now().micros() + 200_000;
+			post("ahead").with_id(Tid::from_parts(micros, 7).into())
+		};
+		let mut stored = ThreadRecords::new();
+		stored.upsert_post(ahead());
+		let mut read = ThreadRecords::new();
+		read.merge_stored(stored);
+		read.upsert_post(post("read"));
+		read.last_post().unwrap().text().xpect_eq(Some("read"));
+
+		let mut received = ThreadRecords::new();
+		received.apply_changes(&ThreadChanges {
+			posts: vec![ahead().into()],
+			..default()
+		});
+		received.upsert_post(post("received"));
+		received
+			.last_post()
+			.unwrap()
+			.text()
+			.xpect_eq(Some("received"));
+	}
+
 	/// The reduction hoists every actor and seed post into the records, despawns
 	/// seed-only actors, and rewrites behavior actors to id-referencing entities.
 	#[beet_core::test]

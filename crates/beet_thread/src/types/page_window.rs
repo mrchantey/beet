@@ -404,6 +404,13 @@ pub(crate) mod page_test {
 			held("spoken", "Spoken.bsx", "0s", true),
 			person("ann", "Ann"),
 			person("bob", "Bob"),
+			// Bob's composer beside a window whose scene names Ann first
+			person("pair", "Ann")
+				.replace("actor=\"ann\"", "actor=\"bob\"")
+				.replace(
+					"</Thread>",
+					r#"<Actor kind="Person" {DocMeta{title:"Bob"}}/></Thread>"#,
+				),
 			page(
 				"behaving",
 				"behaving",
