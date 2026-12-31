@@ -318,9 +318,9 @@ async fn keeps_work_on_a_board() {
 		.xnot()
 		.xpect_contains("Waited on");
 
-	let paint = String::from_utf8(guide.read(documents[1])).unwrap();
+	let paint = String::from_utf8(guide.read("issues/order-paint.md")).unwrap();
 	fs_ext::write(
-		guide.dir.path().join(documents[1]),
+		guide.dir.path().join("issues/order-paint.md"),
 		paint.replace("[Issue]\n", "[Issue]\noutcome = \"completed\"\n"),
 	)
 	.unwrap();
