@@ -11,7 +11,7 @@
 //!
 //! ## The block
 //!
-//! [`Frontmatter`] is the block: YAML between `---` fences or TOML between
+//! [`FrontmatterBlock`] is the block: YAML between `---` fences or TOML between
 //! `+++`, read and written through serde ([`MediaType::Yaml`],
 //! [`MediaType::Toml`]). It resolves through the reflect path a root spread
 //! does rather than a hand-written key mapping. Its unsectioned keys declare
@@ -21,7 +21,7 @@
 //! it names from its literal (`DateRange = "2016/.."`).
 //!
 //! A written block leaves out what a component's default holds, and is in the
-//! format asked for, one of those [`Frontmatter::fence`] knows, so another
+//! format asked for, one of those [`FrontmatterBlock::fence`] knows, so another
 //! format is a row there rather than a type of its own.
 //!
 //! ## A downstream component
@@ -41,7 +41,7 @@
 //!
 //! let world = ScenePlugin::world();
 //! world.resource::<AppTypeRegistry>().write().register::<Course>();
-//! let body = Frontmatter::parse("[Course]\nunit = \"BSBOPS404\"", MediaType::Toml)
+//! let body = FrontmatterBlock::parse("[Course]\nunit = \"BSBOPS404\"", MediaType::Toml)
 //! 	.unwrap()
 //! 	.components(&DocParsers::of(&world))
 //! 	.unwrap();
@@ -68,12 +68,12 @@ use core::ops::Range;
 /// ```rust
 /// # use beet_core::prelude::*;
 /// # use beet_scene::prelude::*;
-/// let fm = Frontmatter::parse("title: Hello\nauthor: World", MediaType::Yaml).unwrap();
+/// let fm = FrontmatterBlock::parse("title: Hello\nauthor: World", MediaType::Yaml).unwrap();
 /// fm.media_type.xpect_eq(MediaType::Yaml);
 /// ```
 #[derive(Debug)]
-pub struct Frontmatter {
-	/// The format the block was written in, one [`Frontmatter::fence`] knows.
+pub struct FrontmatterBlock {
+	/// The format the block was written in, one [`FrontmatterBlock::fence`] knows.
 	pub media_type: MediaType,
 	/// The parsed pairs grouped by the component their section names, in source
 	/// order. Unsectioned pairs carry `None` and target the registry's
@@ -93,7 +93,7 @@ struct FrontmatterSection {
 	pairs: Vec<(String, Value)>,
 }
 
-impl Frontmatter {
+impl FrontmatterBlock {
 	/// The key the `toml` crate carries a datetime under, which a block's
 	/// `created = 2025-07-11` reads as.
 	const TOML_DATETIME: &str = "$__toml_private_datetime";
@@ -407,7 +407,7 @@ impl Frontmatter {
 	}
 }
 
-/// A block as [`Frontmatter::write`] writes it, its entries in their own
+/// A block as [`FrontmatterBlock::write`] writes it, its entries in their own
 /// order where a [`Value`] map sorts its keys: the unsectioned fields, then
 /// each section's table.
 #[derive(Default)]
@@ -458,7 +458,7 @@ mod test {
 	/// The unsectioned pairs of a block, ie the group targeting the default
 	/// component.
 	fn pairs(content: &str, media_type: MediaType) -> Vec<(String, Value)> {
-		Frontmatter::parse(content, media_type)
+		FrontmatterBlock::parse(content, media_type)
 			.unwrap()
 			.sections
 			.into_iter()
@@ -499,15 +499,15 @@ mod test {
 	/// the reason.
 	#[beet_core::test]
 	fn refuses_what_its_format_refuses() {
-		Frontmatter::parse("logo: &shared x", MediaType::Yaml)
+		FrontmatterBlock::parse("logo: &shared x", MediaType::Yaml)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("an anchor or alias");
-		Frontmatter::parse("title = Hello", MediaType::Toml).xpect_err();
+		FrontmatterBlock::parse("title = Hello", MediaType::Toml).xpect_err();
 	}
 
 	/// The components `frontmatter` declares against no types.
-	fn components(frontmatter: &Frontmatter) -> EntityBody {
+	fn components(frontmatter: &FrontmatterBlock) -> EntityBody {
 		frontmatter.components(&DocParsers::default()).unwrap()
 	}
 
@@ -515,7 +515,7 @@ mod test {
 	/// hand-maps frontmatter to a struct.
 	#[beet_core::test]
 	fn declares_the_default_component() {
-		let fm = Frontmatter::parse(
+		let fm = FrontmatterBlock::parse(
 			"title: Hello\norder: 2\nempty:",
 			MediaType::Yaml,
 		)
@@ -534,7 +534,7 @@ mod test {
 	/// spread gets for free and frontmatter used to hand-roll.
 	#[beet_core::test]
 	fn frontmatter_reads_article_keys() {
-		let meta = Frontmatter::parse(
+		let meta = FrontmatterBlock::parse(
 			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"actors/beet-lover.md\", \"actors/ada.md\"]\nbyline = \"Grace Hopper\"\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]\ndraft = true",
 			MediaType::Toml,
 		)
@@ -571,7 +571,7 @@ mod test {
 			("title = \"Hello\"\n[Extra]\nnote = \"hi\"", MediaType::Toml),
 			("title: Hello\nExtra:\n  note: hi", MediaType::Yaml),
 		] {
-			let fm = Frontmatter::parse(content, media_type).unwrap();
+			let fm = FrontmatterBlock::parse(content, media_type).unwrap();
 			components(&fm).xpect_eq(
 				Map::new([
 					("DocMeta", value!({ "title": "Hello" })),
@@ -589,9 +589,11 @@ mod test {
 	/// alone was not marked.
 	#[beet_core::test]
 	fn declares_an_empty_section() {
-		let fm =
-			Frontmatter::parse("title = \"Hello\"\n[Extra]", MediaType::Toml)
-				.unwrap();
+		let fm = FrontmatterBlock::parse(
+			"title = \"Hello\"\n[Extra]",
+			MediaType::Toml,
+		)
+		.unwrap();
 		components(&fm).xpect_eq(
 			Map::new([
 				("DocMeta", value!({ "title": "Hello" })),
@@ -599,8 +601,10 @@ mod test {
 			])
 			.into(),
 		);
-		components(&Frontmatter::parse("Extra:", MediaType::Yaml).unwrap())
-			.xpect_eq(EntityBody::default());
+		components(
+			&FrontmatterBlock::parse("Extra:", MediaType::Yaml).unwrap(),
+		)
+		.xpect_eq(EntityBody::default());
 	}
 
 	/// Stands in for a component declared frontmatter beside `DocMeta`.
@@ -657,7 +661,7 @@ mod test {
 				 Course:\n  unit: BSBOPS404\n---\n",
 			),
 		] {
-			let block = Frontmatter::write(
+			let block = FrontmatterBlock::write(
 				world,
 				entity,
 				&"DocMeta".into(),
@@ -666,7 +670,7 @@ mod test {
 			.unwrap()
 			.unwrap();
 			block.clone().xpect_eq(expected);
-			let components = Frontmatter::extract(&block)
+			let components = FrontmatterBlock::extract(&block)
 				.unwrap()
 				.unwrap()
 				.components(&DocParsers::of(world))
@@ -682,14 +686,24 @@ mod test {
 		// nothing to declare writes no block, and no format but these two is
 		// a block's
 		let bare = world.spawn(DocMeta::default()).id();
-		Frontmatter::write(world, bare, &"DocMeta".into(), &MediaType::Toml)
-			.unwrap()
-			.xpect_none();
-		Frontmatter::write(world, entity, &"DocMeta".into(), &MediaType::Json)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("is not a frontmatter format");
-		Frontmatter::parse("{}", MediaType::Json).xpect_err();
+		FrontmatterBlock::write(
+			world,
+			bare,
+			&"DocMeta".into(),
+			&MediaType::Toml,
+		)
+		.unwrap()
+		.xpect_none();
+		FrontmatterBlock::write(
+			world,
+			entity,
+			&"DocMeta".into(),
+			&MediaType::Json,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("is not a frontmatter format");
+		FrontmatterBlock::parse("{}", MediaType::Json).xpect_err();
 	}
 
 	/// A date writes back at the precision it was authored, in each format,
@@ -706,7 +720,7 @@ mod test {
 			(MediaType::Toml, "+++\ncreated = \"2016\"\n+++\n"),
 			(MediaType::Yaml, "---\ncreated: \"2016\"\n---\n"),
 		] {
-			let block = Frontmatter::write(
+			let block = FrontmatterBlock::write(
 				&world,
 				entity,
 				&"DocMeta".into(),
@@ -715,7 +729,7 @@ mod test {
 			.unwrap()
 			.unwrap();
 			block.clone().xpect_eq(expected);
-			let components = Frontmatter::extract(&block)
+			let components = FrontmatterBlock::extract(&block)
 				.unwrap()
 				.unwrap()
 				.components(&DocParsers::of(&world))
@@ -731,7 +745,7 @@ mod test {
 
 	#[beet_core::test]
 	fn extract_toml_fence() {
-		let fm = Frontmatter::extract(
+		let fm = FrontmatterBlock::extract(
 			"+++\ntitle = \"Hello\"\norder = 2\n+++\n\n# Body",
 		)
 		.unwrap()
@@ -751,7 +765,7 @@ mod test {
 
 	#[beet_core::test]
 	fn extract_yaml_fence() {
-		let fm = Frontmatter::extract("---\ntitle: Hello\n---\n# Body")
+		let fm = FrontmatterBlock::extract("---\ntitle: Hello\n---\n# Body")
 			.unwrap()
 			.unwrap();
 		fm.media_type.xpect_eq(MediaType::Yaml);
@@ -763,17 +777,17 @@ mod test {
 	#[beet_core::test]
 	fn extract_none() {
 		// no fence at all
-		Frontmatter::extract("# Body")
+		FrontmatterBlock::extract("# Body")
 			.unwrap()
 			.is_none()
 			.xpect_true();
 		// a thematic break is not a fence
-		Frontmatter::extract("--- not a fence")
+		FrontmatterBlock::extract("--- not a fence")
 			.unwrap()
 			.is_none()
 			.xpect_true();
 		// an unclosed fence is not frontmatter
-		Frontmatter::extract("---\ntitle: Hello")
+		FrontmatterBlock::extract("---\ntitle: Hello")
 			.unwrap()
 			.is_none()
 			.xpect_true();
@@ -782,7 +796,7 @@ mod test {
 	/// An empty block declares nothing.
 	#[beet_core::test]
 	fn frontmatter_empty() {
-		components(&Frontmatter::parse("", MediaType::Yaml).unwrap())
+		components(&FrontmatterBlock::parse("", MediaType::Yaml).unwrap())
 			.is_empty()
 			.xpect_true();
 	}
@@ -791,8 +805,10 @@ mod test {
 	/// marker's whole declaration being its name.
 	#[beet_core::test]
 	fn an_empty_section_declares_its_component() {
-		components(&Frontmatter::parse("[Extra]", MediaType::Toml).unwrap())
-			.xpect_eq(Map::new([("Extra", value!({}))]).into());
+		components(
+			&FrontmatterBlock::parse("[Extra]", MediaType::Toml).unwrap(),
+		)
+		.xpect_eq(Map::new([("Extra", value!({}))]).into());
 	}
 
 	/// What is beneath a block is the document as written, and the whole of
@@ -808,7 +824,7 @@ mod test {
 			("+++\n+++\nhi", "hi"),
 			("# Body\n\n---\n", "# Body\n\n---\n"),
 		] {
-			Frontmatter::strip(source).xpect_eq(text);
+			FrontmatterBlock::strip(source).xpect_eq(text);
 		}
 	}
 }

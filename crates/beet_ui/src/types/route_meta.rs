@@ -138,7 +138,7 @@ mod test {
 	/// Resolve a frontmatter block exactly as a scan does, its `[RouteMeta]`
 	/// table naming this component.
 	fn parse(content: &str) -> RouteMeta {
-		Frontmatter::parse(content, MediaType::Toml)
+		FrontmatterBlock::parse(content, MediaType::Toml)
 			.unwrap()
 			.get::<RouteMeta>(&DocParsers::of(&ParsePlugin::world()))
 			.unwrap()

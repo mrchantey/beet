@@ -377,7 +377,7 @@ mod test {
 	/// The range a frontmatter block declares, read as a scan reads one.
 	#[cfg(feature = "scene")]
 	fn frontmatter(content: &str, media_type: MediaType) -> Result<DateRange> {
-		Frontmatter::parse(content, media_type)?
+		FrontmatterBlock::parse(content, media_type)?
 			.get::<DateRange>(&DocParsers::of(&ParsePlugin::world()))?
 			.ok_or_else(|| bevyhow!("no `DateRange` declared"))
 	}
@@ -403,7 +403,7 @@ mod test {
 		.xpect_eq(expected);
 		let mut world = ParsePlugin::world();
 		let entity = world.spawn(expected).id();
-		let block = Frontmatter::write(
+		let block = FrontmatterBlock::write(
 			&world,
 			entity,
 			&DocMeta::short_type_path().into(),
@@ -459,7 +459,7 @@ mod test {
 		let mut world = ParsePlugin::world();
 		let parsers = DocParsers::of(&world);
 		let parse = |content: &str| {
-			Frontmatter::parse(content, MediaType::Toml).unwrap()
+			FrontmatterBlock::parse(content, MediaType::Toml).unwrap()
 		};
 		let block = "title = \"Beetmania\"\n\n[Actor]\nkind = \"group\"\n\n[AtprotoIdentity]\nhandle = \"beetmania.beet.org\"\ndid = \"did:plc:7bxw2ljdoqcny4rio7oiqsru\"";
 		let identity = AtprotoIdentity {
@@ -476,7 +476,7 @@ mod test {
 			.xpect_eq(Some(identity.clone()));
 
 		let entity = world.spawn((Actor::GROUP, identity)).id();
-		Frontmatter::write(
+		FrontmatterBlock::write(
 			&world,
 			entity,
 			&DocMeta::short_type_path().into(),

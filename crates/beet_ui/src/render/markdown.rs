@@ -27,7 +27,7 @@ pub struct MarkdownParams {
 /// `style`, pass through as inline HTML, since markdown has no syntax for what
 /// they signal. Asked for frontmatter, `--frontmatter=toml` or `=yaml`
 /// ([`MarkdownParams`]), a render leads with the block declaring its root's
-/// frontmatter components ([`Frontmatter::write`]), so a parsed markdown file
+/// frontmatter components ([`FrontmatterBlock::write`]), so a parsed markdown file
 /// renders its metadata back and a Word file its core properties.
 ///
 /// An `article` carrying a `data-` attribute, ie a deck's `article
@@ -1126,7 +1126,7 @@ impl DocRenderer for MarkdownRenderer {
 		#[cfg(feature = "scene")]
 		if let Some(media_type) = params.frontmatter {
 			let component = DocParsers::of(cx.world).metadata_type().clone();
-			if let Some(block) = Frontmatter::write(
+			if let Some(block) = FrontmatterBlock::write(
 				cx.world,
 				cx.entity,
 				&component,

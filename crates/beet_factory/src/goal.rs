@@ -82,7 +82,7 @@ impl GoalReader {
 	/// ## Errors
 	/// Errors where its frontmatter does not read.
 	pub fn read(&self, text: &str) -> Result<Goal> {
-		match Frontmatter::extract(text)? {
+		match FrontmatterBlock::extract(text)? {
 			Some(frontmatter) => {
 				frontmatter.get::<Goal>(&self.0)?.unwrap_or_default().xok()
 			}

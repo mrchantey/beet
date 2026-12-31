@@ -16,7 +16,7 @@
 //! fence by default ([`DocParser::fence_render`], a diagram). What it says
 //! beyond that are [`FenceParams`], written as a BSX tag's attributes.
 //!
-//! A document's frontmatter is its root's components ([`Frontmatter`]), shared
+//! A document's frontmatter is its root's components ([`FrontmatterBlock`]), shared
 //! with plain text in the parent module.
 #[cfg(doc)]
 use crate::prelude::*;

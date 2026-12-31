@@ -174,7 +174,7 @@ impl SeedQuery<'_, '_> {
 			.1
 			.to_vec()
 			.xmap(String::from_utf8)?;
-		Frontmatter::strip(&source).to_string().xok()
+		FrontmatterBlock::strip(&source).to_string().xok()
 	}
 }
 

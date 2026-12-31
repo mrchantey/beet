@@ -142,7 +142,7 @@ impl MarkdownParser {
 		&self,
 		text: &str,
 		parsers: &DocParsers,
-	) -> Result<(Vec<BsxNode>, Option<Frontmatter>)> {
+	) -> Result<(Vec<BsxNode>, Option<FrontmatterBlock>)> {
 		let tree = MarkdownTree::build(text, self, parsers)?;
 		(tree.nodes, tree.frontmatter).xok()
 	}

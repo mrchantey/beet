@@ -76,7 +76,7 @@ mod test {
 	/// The issue the frontmatter `block` declares.
 	fn read(block: &str) -> Result<Option<Issue>> {
 		let world = (ScenePlugin, ProjectPlugin).into_world();
-		Frontmatter::parse(block, MediaType::Toml)?
+		FrontmatterBlock::parse(block, MediaType::Toml)?
 			.get::<Issue>(&DocParsers::of(&world))
 	}
 

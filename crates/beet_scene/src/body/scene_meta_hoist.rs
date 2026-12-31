@@ -658,7 +658,7 @@ impl<'a> SceneMetaHoist<'a> {
 		bound.xok()
 	}
 
-	/// The frontmatter of `record`, each component with [`Frontmatter`] type
+	/// The frontmatter of `record`, each component with [`ReflectFrontmatter`] type
 	/// data and each of a type `def_ids` holds as declared, keyed by def id,
 	/// which a [`SceneRef`] copies so a lister of a package's documents
 	/// fetches no scene.

@@ -244,7 +244,7 @@ impl SourceTreeDiff {
 /// What a page calls itself: the `title` of its front matter, else its
 /// first heading, markdown's or markup's.
 fn title(text: &str) -> String {
-	Frontmatter::extract(text)
+	FrontmatterBlock::extract(text)
 		.ok()
 		.flatten()
 		.and_then(|front| {

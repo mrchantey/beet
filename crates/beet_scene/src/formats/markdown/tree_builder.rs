@@ -24,7 +24,7 @@ pub(crate) struct MarkdownTree {
 	/// The top-level nodes.
 	pub nodes: Vec<BsxNode>,
 	/// Parsed frontmatter if a metadata block was present.
-	pub frontmatter: Option<Frontmatter>,
+	pub frontmatter: Option<FrontmatterBlock>,
 }
 
 impl MarkdownTree {
@@ -1181,7 +1181,7 @@ impl<'a> MdTreeBuilder<'a> {
 		let frontmatter = self
 			.frontmatter_content
 			.map(|(content, media_type, start)| {
-				Frontmatter::parse_at(
+				FrontmatterBlock::parse_at(
 					&content,
 					media_type,
 					start.unwrap_or_default(),

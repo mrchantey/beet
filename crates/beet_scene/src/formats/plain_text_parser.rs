@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 /// any text type with no parser of its own, [`DocParsers`] falling back to
 /// this for it.
 ///
-/// Markdown read as text declares its [`Frontmatter`] beside it, so a route
+/// Markdown read as text declares its [`FrontmatterBlock`] beside it, so a route
 /// scan reads a page's metadata with no content parser registered.
 ///
 /// With [`plaintext_only`](Self::plaintext_only) only [`MediaType::Text`]
@@ -51,7 +51,7 @@ impl DocParser for PlainTextParser {
 				supported: vec![MediaType::Text],
 			});
 		}
-		let root = Frontmatter::root_components(bytes, parsers)?;
+		let root = FrontmatterBlock::root_components(bytes, parsers)?;
 		let text = Value::new(bytes.as_utf8()?.to_string());
 		ParsedDocument::from(SceneBody::root(root.with_typed(&text)?)).xok()
 	}
