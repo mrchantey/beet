@@ -35,19 +35,34 @@ impl CallerAccessResolver {
 	/// ## Errors
 	/// Errors where no package is linked above the route.
 	pub async fn space(route: &AsyncEntity) -> Result<SpaceMembers> {
-		let (space, tables) = route
-			.with_state::<(PackageSpaceQuery, PackageTableStoreQuery), _>(
+		let (space, tables, linked) = route
+			.with_state::<(
+				PackageSpaceQuery,
+				PackageTableStoreQuery,
+				LinkedPackageQuery,
+			), _>(
 				|entity,
-				 (spaces, tables)|
-				 -> Result<(Pds, Option<TableStore>)> {
+				 (spaces, tables, linked)|
+				 -> Result<(Pds, Option<TableStore>, LinkedPackage)> {
 					(
 						spaces.get(entity)?,
 						tables.designated(entity).transpose()?,
+						linked.get(entity)?,
 					)
 						.xok()
 				},
 			)
 			.await??;
+		let collections = linked
+			.package()
+			.body()
+			.try_get::<Collections>()?
+			.unwrap_or_default();
+		let members = SpaceMembers::new(space.clone(), tables)
+			.with_collections(&collections);
+		if members.is_listed() {
+			return members.xok();
+		}
 		cfg_if! {
 			if #[cfg(all(feature = "atproto", not(target_arch = "wasm32")))] {
 				let changed = GroupWatch::of(route, &space).await?;
@@ -55,7 +70,7 @@ impl CallerAccessResolver {
 				let changed = None;
 			}
 		}
-		SpaceMembers::new(space, tables).with_changed(changed).xok()
+		members.with_changed(changed).xok()
 	}
 }
 

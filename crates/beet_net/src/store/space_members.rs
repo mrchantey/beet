@@ -14,6 +14,9 @@ use beet_core::prelude::*;
 /// group's members or the space's policy changed
 /// ([`with_changed`](Self::with_changed)).
 ///
+/// A package keeping the list itself ([`PackageMember`]) is asked of its own
+/// tables and never of the space's host.
+///
 /// Where it cannot be read the answer is [`CallerAccess::Unread`], which
 /// refuses what members and roles hold and nothing else.
 #[derive(Debug, Clone)]
@@ -23,6 +26,8 @@ pub struct SpaceMembers {
 	/// The package's tables, `None` where it designates none and every call
 	/// asks.
 	tables: Option<TableStore>,
+	/// Whether the package keeps the list of its members itself.
+	is_listed: bool,
 	/// When the runtime was last told of a change.
 	changed: Option<Timestamp>,
 	/// The time a reading is dated and judged by.
@@ -39,6 +44,7 @@ impl SpaceMembers {
 		Self {
 			space,
 			tables,
+			is_listed: false,
 			changed: None,
 			clock: Timestamp::now,
 		}
@@ -51,12 +57,60 @@ impl SpaceMembers {
 		self
 	}
 
+	/// These members, taken from the package's own list where `collections`
+	/// declares one ([`PackageMember`]).
+	pub fn with_collections(mut self, collections: &Collections) -> Self {
+		self.is_listed = collections
+			.get(&PackageMember::COLLECTION)
+			.is_some_and(CollectionDecl::is_package_kept);
+		self
+	}
+
+	/// Whether the package keeps the list of its members itself, so nobody
+	/// else is asked and nothing of a group's is watched.
+	pub fn is_listed(&self) -> bool { self.is_listed }
+
+	/// What `did` is in the package's own list, its account an admin whether
+	/// or not it is listed.
+	async fn listed(&self, did: &Did) -> Result<CallerAccess> {
+		let authority =
+			self.space.scope().space_ref().map(|space| &space.authority);
+		if authority == Some(did) {
+			return CallerAccess::Known(MemberAccess::authority(did.clone()))
+				.xok();
+		}
+		let Some(tables) = &self.tables else {
+			return CallerAccess::Unread {
+				why: "the package designates no tables to keep the list of \
+				      its members in"
+					.into(),
+			}
+			.xok();
+		};
+		let is_in = tables
+			.get(
+				PackageMember::COLLECTION.as_str(),
+				&PackageMember::key_of(did)?,
+			)
+			.await?
+			.is_some();
+		match is_in {
+			true => MemberAccess::listed(did.clone(), true, true),
+			false => MemberAccess::none(did.clone()),
+		}
+		.xmap(CallerAccess::Known)
+		.xok()
+	}
+
 	/// What `did` is in the space.
 	///
 	/// ## Errors
 	/// Errors where the package's tables fail; the space's host failing is
 	/// [`CallerAccess::Unread`].
 	pub async fn access(&self, did: &Did) -> Result<CallerAccess> {
+		if self.is_listed {
+			return self.listed(did).await;
+		}
 		// dated before it is read, so a change meanwhile is after it
 		let confirmed = (self.clock)();
 		let readings = self
@@ -118,6 +172,10 @@ impl SpaceMembers {
 	/// Errors where the package's tables fail. A host never reached hides
 	/// nothing, saying so.
 	pub async fn takedowns(&self) -> Result<Takedowns> {
+		// a group's to say, and this package's people are in none
+		if self.is_listed {
+			return Takedowns::default().xok();
+		}
 		let Some(tables) = &self.tables else {
 			return self.space.takedowns().await.or_else(Self::unread);
 		};
@@ -348,6 +406,59 @@ mod test {
 		reads(&members.with_changed(Some(Timestamp::now())))
 			.await
 			.xpect_false();
+	}
+
+	/// A package keeping its own list asks nobody else: its account is an
+	/// admin, whoever is listed a member from that call to the one after they
+	/// are taken out, and anyone else nobody.
+	#[beet_core::test]
+	async fn a_package_lists_its_own_members() {
+		let owner = Did::parse("did:web:owner.example").unwrap();
+		let host = Pds::new(EmulatorPds::new(owner.clone(), BlobStore::temp()));
+		let tables = tables().unwrap();
+		let decl = CollectionDecl::table(
+			PackageMember::COLLECTION,
+			RecordKeyKind::Any,
+			ValueSchema::of::<PackageMember>(),
+		);
+		let members = SpaceMembers::new(
+			// a space never made, which nothing asks
+			host.package_space("list").unwrap(),
+			Some(tables.clone()),
+		)
+		.with_collections(&Collections(vec![decl.clone()]));
+		let roles = async |did: &Did| {
+			members
+				.access(did)
+				.await
+				.unwrap()
+				.known()
+				.unwrap()
+				.roles
+				.clone()
+		};
+		roles(&owner)
+			.await
+			.xpect_eq(vec![RoleId::ADMIN, RoleId::MEMBER]);
+		roles(&ada()).await.xpect_eq(vec![]);
+		let writer = RecordWriter::new(tables, decl, Caller::Package);
+		let key = PackageMember::key_of(&ada()).unwrap();
+		writer
+			.apply(
+				&key,
+				vec![RecordOp::Create {
+					value: value!({ "name": "ada.example" }),
+				}],
+				None,
+			)
+			.await
+			.unwrap();
+		roles(&ada()).await.xpect_eq(vec![RoleId::MEMBER]);
+		writer
+			.apply(&key, vec![RecordOp::Delete], None)
+			.await
+			.unwrap();
+		roles(&ada()).await.xpect_eq(vec![]);
 	}
 
 	/// Who is taken down is asked again within the bound, and stays so while

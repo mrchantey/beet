@@ -1113,11 +1113,26 @@ mod test {
 	const MESSAGE: &str = "org.beet.beetmania.message";
 	const KEY: &str = "3lf2a7kq3xc2a";
 
-	/// The package's router, and its owner's account.
-	async fn site() -> (World, Entity, Caller) {
+	/// A list whose package says who is in it, let in by its owner alone.
+	const KEEPS_MEMBERS: &str = r#"<Router>
+	<Collection name="org.beet.core.packageMember" owner="package"
+		read="members" create="role:admin" delete="role:admin"/>
+	<Collection name="org.beet.beetmania.todo" owner="package" key="tid"
+		read="members" create="members" delete="members" set="members">
+		<StringField name="title"/>
+	</Collection>
+	<InMemoryTableStore {PackageTableStore}/>
+	<ServeRecords/>
+</Router>"#;
+
+	/// The router of [`MAIN`], and its owner's account.
+	async fn site() -> (World, Entity, Caller) { site_of(MAIN).await }
+
+	/// The router of the package `entry`, and its owner's account.
+	async fn site_of(entry: &str) -> (World, Entity, Caller) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let router =
-			test_package::load_own_files(&mut world, &[("main.bsx", MAIN)])
+			test_package::load_own_files(&mut world, &[("main.bsx", entry)])
 				.await;
 		let owner = world.with_state::<LinkedPackageQuery, _>(|linked| {
 			linked.get(router).unwrap().loader().pds().did().clone()
@@ -1526,6 +1541,52 @@ mod test {
 		.value["visits"]
 			.clone()
 			.xpect_eq(value!(1));
+	}
+
+	/// A package keeping the list of its members lets in whom its owner adds
+	/// there, with no group and no space made, and nobody it took out from the
+	/// very next call. Somebody in it lets in nobody.
+	#[beet_core::test]
+	async fn a_package_lets_in_whom_it_lists() {
+		let member_of = |did: &Caller| {
+			PackageMember::key_of(did.did().unwrap())
+				.unwrap()
+				.to_string()
+		};
+		let (mut world, router, owner) = site_of(KEEPS_MEMBERS).await;
+		let mut listed = async |caller: &Caller, op, whom: &Caller| {
+			let request = call(
+				&RecordsClient::CHANGE_RECORD,
+				PackageMember::COLLECTION.as_str(),
+				Some(&member_of(whom)),
+			)
+			.with_body(
+				MediaType::Json
+					.serialize(&RecordChange::new(vec![op]))
+					.unwrap(),
+			)
+			.with_content_type(MediaType::Json);
+			let status =
+				send(&mut world, router, by(caller, request)).await.status();
+			let read =
+				send(&mut world, router, by(&member(), list(TODO))).await;
+			(status, read.status())
+		};
+		let add = || RecordOp::Create {
+			value: value!({ "name": "bea.example" }),
+		};
+		listed(&member(), add(), &member())
+			.await
+			.xpect_eq((StatusCode::FORBIDDEN, StatusCode::FORBIDDEN));
+		listed(&owner, add(), &member())
+			.await
+			.xpect_eq((StatusCode::OK, StatusCode::OK));
+		listed(&member(), add(), &stranger())
+			.await
+			.xpect_eq((StatusCode::FORBIDDEN, StatusCode::OK));
+		listed(&owner, RecordOp::Delete, &member())
+			.await
+			.xpect_eq((StatusCode::OK, StatusCode::FORBIDDEN));
 	}
 
 	/// A member's change to a group collection granted to `members` is answered

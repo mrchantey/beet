@@ -388,8 +388,10 @@ mod test {
 						roles: vec![RoleId::ADMIN, RoleId::MEMBER],
 						is_confirmed: true,
 						is_user: true,
+						is_removable: false,
 					}],
 					waiting: default(),
+					is_listed: false,
 				}));
 			},
 		);

@@ -1,6 +1,7 @@
 //! [`GroupMembers`]: who is in a group, and letting people in and out of it.
 use super::group_controls::GroupControlView;
 use super::group_view::GroupView;
+use super::listed_members::ListedMembers;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -22,6 +23,10 @@ use beet_net::prelude::*;
 /// for that and nothing else, so they press a button and let it at the
 /// group's host first, staying signed in as themselves. The site asks for
 /// what that needs by `<AtprotoSignInRoutes members=true/>`.
+///
+/// A package keeping the list of its members itself ([`PackageMember`]) needs
+/// no group: with `manage` whoever its collection lets do so lets people in and
+/// takes them out as themselves, asked for nothing first.
 ///
 /// Beside a list its collection grants to `members`, it answers who sees the
 /// list where that is asked.
@@ -59,6 +64,16 @@ impl GroupView for RosterView {
 	fn signed_out(&self) -> Option<&'static str> { Some(Self::SIGNED_OUT) }
 
 	async fn read(self, view: &AsyncEntity) -> Result<UserRoster> {
+		if self.group.is_none()
+			&& let Some(listed) = ListedMembers::of(view).await?
+		{
+			let user = view
+				.with_state::<AncestorQuery<&UserAccount>, _>(|view, users| {
+					users.get(view).ok()?.did.clone()
+				})
+				.await?;
+			return listed.read(view, user).await;
+		}
 		let group = Self::group(view, self.group).await?;
 		AskGroups::ask(view, ReadRoster { group }).await
 	}
@@ -66,17 +81,25 @@ impl GroupView for RosterView {
 	fn draw(self, world: &mut World, view: Entity, roster: UserRoster) {
 		let access = match (self.manage, roster.access) {
 			(_, RosterAccess::Outside) => {
-				let private =
-					format!("Only who is in {} sees who is", roster.name);
+				let private = match roster.is_listed {
+					true => format!(
+						"Only who is let in sees who is. Ask {} to let you in.",
+						roster.name
+					),
+					false => {
+						format!("Only who is in {} sees who is", roster.name)
+					}
+				};
 				world.spawn((ChildOf(view), rsx! { <p>{private}</p> }));
 				return;
 			}
 			(true, access) => access,
 			(false, _) => RosterAccess::Member,
 		};
+		let felt = Self::felt(&roster);
 		Self::draw_people(world, view, &roster, access);
 		if let Some(change) = self.change {
-			let said = Self::describe(&change);
+			let said = Self::describe(&change, &felt);
 			world.spawn((ChildOf(view), rsx! { <p role="status">{said}</p> }));
 		}
 		match access {
@@ -129,6 +152,28 @@ impl RosterView {
 		}
 	}
 
+	/// Change who is in the group of the control at `view`, or in the list its
+	/// package keeps.
+	async fn change(view: &AsyncEntity, group: Did, op: RosterOp) -> Result {
+		let of_package = view
+			.get::<Self, _>(|control| control.group.is_none())
+			.await?;
+		if of_package && let Some(listed) = ListedMembers::of(view).await? {
+			return listed.change(view, op).await.map(drop);
+		}
+		AskGroups::ask(view, ChangeRoster { group, op })
+			.await
+			.map(drop)
+	}
+
+	/// When somebody taken out of `roster` is out, in words.
+	fn felt(roster: &UserRoster) -> String {
+		match roster.is_listed {
+			true => "at once".into(),
+			false => format!("within {}", Self::within()),
+		}
+	}
+
 	/// How long somebody taken out may still be in, in words.
 	fn within() -> String {
 		let secs = RosterChange::REMOVED_WITHIN.as_secs();
@@ -139,8 +184,8 @@ impl RosterView {
 		}
 	}
 
-	/// What became of a change, in words.
-	fn describe(change: &RosterChange) -> String {
+	/// What became of a change, in words, a removal `felt` then.
+	fn describe(change: &RosterChange, felt: &str) -> String {
 		match change {
 			RosterChange::Invited(name) => format!(
 				"{name} is invited, and is in once they sign in and press Join"
@@ -150,8 +195,7 @@ impl RosterView {
 				format!("{name} was turned down")
 			}
 			RosterChange::Removed(name) => format!(
-				"{name} is out. It can take up to {} before they stop seeing and changing what is here.",
-				Self::within()
+				"{name} is out. They stop seeing and changing what is here {felt}."
 			),
 		}
 	}
@@ -166,11 +210,8 @@ impl RosterView {
 		let group = roster.group.clone();
 		let words = words.into();
 		let change = Self::on_press(move |view| {
-			let ask = ChangeRoster {
-				group: group.clone(),
-				op: op.clone(),
-			};
-			async move { AskGroups::ask(&view, ask).await.map(drop) }
+			let (group, op) = (group.clone(), op.clone());
+			async move { Self::change(&view, group, op).await }
 		});
 		rsx! { <Button variant=variant action=true {change}>{words}</Button> }
 	}
@@ -200,11 +241,11 @@ impl RosterView {
 				let name = person.name.clone();
 				// their own way out is `<GroupMembership/>`
 				let removes =
-					access == RosterAccess::Acting && !person.is_user;
+					access == RosterAccess::Acting && person.is_removable;
 				let remove = removes.then(|| {
 					let felt = format!(
-						"They stop seeing and changing what is here within {}. What they copied before stays with them.",
-						Self::within()
+						"They stop seeing and changing what is here {}. What they copied before stays with them.",
+						Self::felt(roster)
 					);
 					let button = Self::button(
 						roster,
@@ -299,20 +340,19 @@ impl RosterView {
 				let Some(account) = Self::said(&values, Self::ACCOUNT) else {
 					bevybail!("say who to invite, by their handle");
 				};
-				AskGroups::ask(&view, ChangeRoster {
-					group,
-					op: RosterOp::Invite { account },
-				})
-				.await
-				.map(drop)
+				Self::change(&view, group, RosterOp::Invite { account }).await
 			}
 		});
 		let group = roster.group;
-		let stop = Self::on_press(move |view| {
-			let ask = StopManagingGroup {
-				group: group.clone(),
-			};
-			async move { AskGroups::ask(&view, ask).await }
+		// one who acts as themselves has nothing to let go of
+		let stop = (!roster.is_listed).then(|| {
+			let stop = Self::on_press(move |view| {
+				let ask = StopManagingGroup {
+					group: group.clone(),
+				};
+				async move { AskGroups::ask(&view, ask).await }
+			});
+			rsx! { <Button variant=ButtonVariant::Text action=true {stop}>"Done with who is in"</Button> }
 		});
 		world.spawn((ChildOf(view), rsx! {
 			<Form {invite}>
@@ -324,7 +364,7 @@ impl RosterView {
 				<Button>"Invite"</Button>
 			</Form>
 			<p>"They need an account first, and its handle is what they sign in with."</p>
-			<Button variant=ButtonVariant::Text action=true {stop}>"Done with who is in"</Button>
+			{stop}
 		}));
 	}
 }
@@ -360,6 +400,7 @@ mod test {
 			},
 			is_confirmed: is_user,
 			is_user,
+			is_removable: !is_user,
 		}
 	}
 
@@ -387,6 +428,7 @@ mod test {
 					access: garden.access,
 					people: garden.people.clone(),
 					waiting: garden.waiting.clone(),
+					is_listed: false,
 				}));
 			},
 		);
@@ -500,7 +542,7 @@ mod test {
 		press(&mut world, "Take bea.example out").await;
 		text(&mut world, root)
 			.xpect_contains(&format!(
-				"bea.example is out. It can take up to {}",
+				"bea.example is out. They stop seeing and changing what is here within {}",
 				RosterView::within()
 			))
 			.xnot()

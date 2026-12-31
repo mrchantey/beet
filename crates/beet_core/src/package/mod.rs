@@ -118,6 +118,7 @@ mod names;
 mod package;
 #[cfg(feature = "serde")]
 mod package_ignore;
+mod package_member;
 mod paint_fields;
 #[cfg(feature = "serde")]
 mod patch;
@@ -180,6 +181,7 @@ pub use names::*;
 pub use package::*;
 #[cfg(feature = "serde")]
 pub use package_ignore::*;
+pub use package_member::*;
 pub use paint_fields::*;
 #[cfg(feature = "serde")]
 pub use patch::*;

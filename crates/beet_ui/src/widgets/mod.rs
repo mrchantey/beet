@@ -76,6 +76,7 @@ mod group_controls;
 #[cfg(feature = "scene")]
 mod group_view;
 mod icon;
+mod listed_members;
 #[cfg(feature = "scene")]
 mod moderation_controls;
 mod roster_view;

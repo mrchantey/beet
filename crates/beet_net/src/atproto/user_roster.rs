@@ -32,6 +32,9 @@ pub struct UserRoster {
 	/// Who asks to be let in, oldest first, shown while the page
 	/// [acts](RosterAccess::Acting).
 	pub waiting: Vec<RosterRequest>,
+	/// Whether it is no group but a package's own list ([`PackageMember`]),
+	/// where a change is felt at once and the page acts as its user.
+	pub is_listed: bool,
 }
 
 /// Someone let in to a group.
@@ -47,6 +50,29 @@ pub struct RosterPerson {
 	pub is_confirmed: bool,
 	/// Whether they are the runtime's user.
 	pub is_user: bool,
+	/// Whether the page may take them out, never the user themselves, whose
+	/// own way out is another control's.
+	pub is_removable: bool,
+}
+
+/// Find the account a person names, by the handle or did they type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindAccount {
+	/// What they typed, ie `bea.pds.example`.
+	pub account: SmolStr,
+}
+
+impl GroupAsk for FindAccount {
+	type Answer = FoundAccount;
+}
+
+/// The account a [`FindAccount`] names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundAccount {
+	/// Who it is.
+	pub did: Did,
+	/// Its handle, else its did.
+	pub name: SmolStr,
 }
 
 /// Someone asking to be let in to a group.

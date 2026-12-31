@@ -78,7 +78,9 @@ impl PackageCollections {
 		// asked only as the package's own rows are read here
 		if let Ok(space) = space {
 			let tables = tables.and_then(Result::ok);
-			records = records.with_space(SpaceMembers::new(space, tables));
+			records = records.with_space(
+				SpaceMembers::new(space, tables).with_collections(&collections),
+			);
 		}
 		for decl in &collections.0 {
 			if let Some(seed) = &decl.seed {
