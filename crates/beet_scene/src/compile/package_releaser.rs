@@ -725,9 +725,14 @@ impl PackageReleaser {
 	/// as is each prerelease. A public scene record stays, since a document
 	/// of the account's may link it.
 	///
+	/// While another process reads the account's directory
+	/// ([`Pds::alone`]), its releases alone go: what that process opened may
+	/// name the rest, which the next prune finds.
+	///
 	/// A pruned version is gone for whoever pinned it. Never run beside a
-	/// compile or a publish of the same account, whose folders and scenes no
-	/// record names until its last write.
+	/// compile or a publish of the same account over the network, whose
+	/// folders and scenes no record names until its last write; one in its
+	/// directory is waited for.
 	///
 	/// ## Errors
 	/// Errors when a repo cannot be listed or a delete is refused.
@@ -736,6 +741,8 @@ impl PackageReleaser {
 		package: &PackageName,
 		keep: usize,
 	) -> Result<PruneReport> {
+		let _holding = self.pds.hold().await?;
+		let alone = self.pds.alone()?;
 		let space = self.pds.package_space(package.as_str())?;
 		let mut report = PruneReport {
 			package: package.clone(),
@@ -831,11 +838,11 @@ impl PackageReleaser {
 			});
 
 			// what names a record goes before it
-			for entry in releases
-				.into_iter()
-				.chain(folders.into_values())
+			let unnamed = folders
+				.into_values()
 				.chain(scenes)
-			{
+				.filter(|_| alone.is_some());
+			for entry in releases.into_iter().chain(unnamed) {
 				repo.delete_record(entry.uri.collection(), entry.uri.rkey())
 					.await?;
 				for blob in entry.value.blob_refs() {

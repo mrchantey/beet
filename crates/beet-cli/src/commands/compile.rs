@@ -316,8 +316,7 @@ pub async fn Verify(
 
 /// One package the verbs over a compiled form act on: its entry resolved
 /// in the package store, its own folder, the `.beet/pds/` there that a
-/// launch of it compiles into too, held as its one writer, and a compiler of
-/// it.
+/// launch of it compiles into too, and a compiler of it.
 pub(crate) struct CompileRun {
 	/// The package's folder, a store of its own.
 	pub root: BlobStore,
@@ -372,18 +371,22 @@ impl CompileRun {
 	/// holding one.
 	///
 	/// ## Errors
-	/// Errors when no entry is found, or another process writes the
-	/// package's compiled form.
+	/// Errors when no entry is found.
 	pub(crate) async fn new(
 		cx: &ActionContext<RequestParts>,
 		path: &FwdPath,
 		branch: Option<BranchName>,
 		dry_run: bool,
 	) -> Result<Self> {
-		Self::with_pds(cx, path, branch, async |root| match dry_run {
-			// read beside whatever writes or serves it
-			true => PackageLoader::shared_pds(root).await?.0.dry().xok(),
-			false => PackageLoader::writable_pds(root).await,
+		// opened beside whatever writes or serves it, each write waiting its
+		// turn
+		Self::with_pds(cx, path, branch, async |root| {
+			let (pds, _) = PackageLoader::shared_pds(root).await?;
+			match dry_run {
+				true => pds.dry(),
+				false => pds,
+			}
+			.xok()
 		})
 		.await
 	}

@@ -40,13 +40,13 @@ pub struct CompileReport {
 }
 
 impl CompileReport {
-	/// Whether this compile and its dependencies' wrote nothing, every
-	/// record and blob already as compiled, and a dry run's would have.
-	pub fn wrote_nothing(&self) -> bool {
+	/// Whether what this and its dependencies compiled to was already there,
+	/// every record and blob, so nothing was written or, dry, would be.
+	pub fn is_unchanged(&self) -> bool {
 		self.written.is_empty()
 			&& self.uploaded.is_empty()
 			&& self.unkept.is_empty()
-			&& self.dependencies.iter().all(Self::wrote_nothing)
+			&& self.dependencies.iter().all(Self::is_unchanged)
 	}
 }
 

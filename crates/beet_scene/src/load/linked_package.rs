@@ -109,9 +109,9 @@ pub enum PreparedCompile {
 	/// The compiled form is what its sources compile to, so there is nothing
 	/// to write.
 	Current(CompileReport),
-	/// It is not, or does not compile, and this process may write it: held
-	/// until dropped where another process could.
-	Stale(Option<PdsWriter>),
+	/// It is not, does not compile or was not looked at, so it is due a
+	/// compile here: held until dropped where another process could write it.
+	Due(Option<PdsWriter>),
 }
 
 #[cfg(feature = "compile")]
@@ -140,11 +140,6 @@ impl SourceCompile {
 		self
 	}
 
-	/// How many times a compile beside a process serving the package looks
-	/// for that process to have written it, and how long apart.
-	const FOLLOWS: usize = 20;
-	const FOLLOW_WAIT: Duration = Duration::from_millis(250);
-
 	/// Whether the compiled form is what the sources compile to, read without
 	/// holding the package, and where it is not, the hold to write it, waiting
 	/// for another process's write to end.
@@ -154,7 +149,7 @@ impl SourceCompile {
 	/// the package.
 	pub async fn prepare(&self) -> Result<PreparedCompile> {
 		let Some(lock) = &self.lock else {
-			return PreparedCompile::Stale(None).xok();
+			return PreparedCompile::Due(None).xok();
 		};
 		match self
 			.compiler
@@ -162,47 +157,35 @@ impl SourceCompile {
 			.compile_current(&self.source, &self.entry)
 			.await
 		{
-			Ok(report) if report.wrote_nothing() => {
+			Ok(report) if report.is_unchanged() => {
 				return PreparedCompile::Current(report).xok();
 			}
 			Ok(_) => {}
 			// reported by the compile that writes
 			Err(err) => debug!("`{}` does not compile: {err}", self.entry),
 		}
-		PreparedCompile::Stale(lock.write().await?.xsome()).xok()
+		PreparedCompile::Due(lock.write().await?.xsome()).xok()
 	}
 
 	/// Compile, holding the package only where there is something to write
-	/// ([`prepare`](Self::prepare)). Beside a process serving the package,
-	/// which compiles the same sources as they change, its write is waited for.
+	/// ([`prepare`](Self::prepare)).
 	///
 	/// ## Errors
 	/// Errors when the package does not compile, and with a [`PdsHeld`] where
-	/// the process serving it does not write it.
+	/// there is something to write and another process serves the package,
+	/// which compiles the same sources as they change.
 	pub async fn compile(&self) -> Result<CompileReport> {
-		let mut follows = 0;
-		loop {
-			match self.prepare().await {
-				Err(err)
-					if PdsHeld::of(&err).is_some()
-						&& follows < Self::FOLLOWS =>
-				{
-					follows += 1;
-					time_ext::sleep(Self::FOLLOW_WAIT).await;
-				}
-				prepared => return self.compile_prepared(prepared?).await,
-			}
-		}
+		self.compile_prepared(self.prepare().await?).await
 	}
 
-	/// Compile what [`prepare`](Self::prepare) found stale, under its hold.
+	/// Compile what [`prepare`](Self::prepare) found due, under its hold.
 	async fn compile_prepared(
 		&self,
 		prepared: PreparedCompile,
 	) -> Result<CompileReport> {
 		match prepared {
 			PreparedCompile::Current(report) => report.xok(),
-			PreparedCompile::Stale(_writer) => {
+			PreparedCompile::Due(_writer) => {
 				self.compiler
 					.compile_current(&self.source, &self.entry)
 					.await
@@ -436,12 +419,13 @@ impl LinkedPackage {
 		entry: &FwdPath,
 		cache: BlobCache,
 	) -> Result<Self> {
-		let pds = PackageLoader::writable_pds(source).await?;
+		let (pds, lock) = PackageLoader::shared_pds(source).await?;
 		let compiler = world
 			.with(|world: &mut World| PackageCompiler::of_world(world, pds))
 			.await;
 		let entry = compiler.entry_of(source, entry).await?;
 		SourceCompile::new(compiler, source.clone(), entry, cache)
+			.with_lock(lock)
 			.link()
 			.await
 	}

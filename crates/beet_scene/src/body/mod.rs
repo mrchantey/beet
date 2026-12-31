@@ -98,6 +98,7 @@ pub use loader::TemplateLoader;
 pub use parse_context::*;
 pub(crate) use references::*;
 pub use saver::*;
+pub use scene_document::EditRefusal;
 pub use scene_document::SceneDocument;
 pub(crate) use scene_document::ScenePlan;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
