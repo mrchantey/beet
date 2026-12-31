@@ -366,42 +366,6 @@ impl Platform {
 		}
 	}
 
-	/// The platform of a machine by how it describes itself, `None` where it
-	/// is none a native runtime is built for: what `uname` answers, ie
-	/// `Linux-x86_64` or `Darwin-arm64`, or a browser's `User-Agent`. A
-	/// browser never tells which processor a mac has, so one is taken for the
-	/// kind still made.
-	///
-	/// ```
-	/// # use beet_core::prelude::*;
-	/// assert_eq!(Platform::of_machine("Linux-aarch64"), Some(Platform::LinuxArm64));
-	/// assert_eq!(
-	/// 	Platform::of_machine("Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101"),
-	/// 	Some(Platform::LinuxX64),
-	/// );
-	/// assert_eq!(Platform::of_machine("curl/8.5.0"), None);
-	/// ```
-	pub fn of_machine(machine: &str) -> Option<Self> {
-		let machine = machine.to_ascii_lowercase();
-		let is = |words: &[&str]| words.iter().any(|word| machine.contains(word));
-		let arm = is(&["aarch64", "arm64"]);
-		let x64 = is(&["x86_64", "amd64", "x64"]);
-		// a phone's browser says linux too, and runs none of its binaries
-		if is(&["android"]) {
-			None
-		} else if is(&["linux"]) {
-			match (arm, x64) {
-				(true, _) => Some(Self::LinuxArm64),
-				(_, true) => Some(Self::LinuxX64),
-				_ => None,
-			}
-		} else if is(&["darwin"]) {
-			arm.then_some(Self::MacosArm64)
-		} else {
-			is(&["macintosh"]).then_some(Self::MacosArm64)
-		}
-	}
-
 	/// The target triple the variant builds for, `None` for one that is no
 	/// build of a crate.
 	pub fn triple(&self) -> Option<&'static str> {

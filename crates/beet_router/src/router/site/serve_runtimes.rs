@@ -14,7 +14,7 @@ use beet_scene::prelude::*;
 /// once declared.
 ///
 /// `/runtime/<name>` downloads a native runtime, the archive for the machine
-/// asking ([`Platform::of_machine`]): the one `machine` describes, else the
+/// asking: the one `machine` describes, else the
 /// one a browser says it runs on. Asked by neither, it answers the only one
 /// there is, or names them.
 ///
@@ -142,16 +142,14 @@ pub(crate) async fn ServeRuntimesHandler(
 	}
 	let store = shipper.store();
 	// an archive saved from a browser is named for what it holds
-	let named = |response: Response| match path
-		.as_str()
-		.ends_with(Platform::ARCHIVE)
-	{
-		true => response.with_header(
-			"content-disposition",
-			&format!("attachment; filename=\"{name}-{platform}.tar.gz\""),
-		),
-		false => response,
-	};
+	let named =
+		|response: Response| match path.as_str().ends_with(Platform::ARCHIVE) {
+			true => response.with_header(
+				"content-disposition",
+				&format!("attachment; filename=\"{name}-{platform}.tar.gz\""),
+			),
+			false => response,
+		};
 	if let Some(worker) = workers.iter().find(|worker| {
 		runtime.platform == Platform::Browser
 			&& worker.runtime == runtime.name
@@ -239,7 +237,7 @@ fn download(
 		.filter(|agent| agent.starts_with("Mozilla/"));
 	let machine = machine.map(str::to_string).or(agent);
 	let found = match &machine {
-		Some(machine) => Platform::of_machine(machine).and_then(|platform| {
+		Some(machine) => platform_of(machine).and_then(|platform| {
 			runtimes.iter().find(|runtime| runtime.platform == platform)
 		}),
 		None if runtimes.len() == 1 => runtimes.first(),
@@ -289,6 +287,28 @@ fn download(
 		.xok()
 }
 
+/// The platform of a machine by how it describes itself, `None` where it is none
+/// a native runtime is built for: what `uname` answers, ie `Linux-x86_64` or
+/// `Darwin-arm64`, or a browser's `User-Agent`, which never tells which processor
+/// a mac has, so one is taken for the kind still made.
+fn platform_of(machine: &str) -> Option<Platform> {
+	let machine = machine.to_ascii_lowercase();
+	let is = |words: &[&str]| words.iter().any(|word| machine.contains(word));
+	let arm = is(&["aarch64", "arm64"]);
+	// a phone's browser says linux too, and runs none of its binaries
+	if is(&["android"]) {
+		None
+	} else if is(&["linux"]) {
+		match arm {
+			true => Some(Platform::LinuxArm64),
+			false => is(&["x86_64", "amd64"]).then_some(Platform::LinuxX64),
+		}
+	} else {
+		(is(&["macintosh"]) || is(&["darwin"]) && arm)
+			.then_some(Platform::MacosArm64)
+	}
+}
+
 /// The file at `path` as an earlier release of `shipper` shipped it, checked
 /// against the cid `build`, `None` where its repo holds no release that did:
 /// any other blob of the repo is no runtime, whatever asks for it as one.
@@ -334,6 +354,7 @@ fn manifest(_runtimes: &ExportRuntimes) -> Result<Response> {
 
 #[cfg(all(test, feature = "compile"))]
 pub(crate) mod test {
+	use super::platform_of;
 	use crate::launch::entry_build::resolve_entry;
 	use crate::launch::entry_build::test_package;
 	use crate::prelude::*;
@@ -428,10 +449,7 @@ pub(crate) mod test {
 		let mut get = async |path: &str, agent: &str| {
 			world
 				.entity_mut(router)
-				.exchange(
-					Request::get(path)
-						.with_header("user-agent", agent),
-				)
+				.exchange(Request::get(path).with_header("user-agent", agent))
 				.await
 		};
 		let location = |response: &Response| {
@@ -470,10 +488,35 @@ pub(crate) mod test {
 			.unwrap()
 			.xpect_contains("linux-x64, linux-arm64")
 			.xpect_contains("uname");
-		get("/runtime/todo-server", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-			.await
-			.status()
-			.xpect_eq(StatusCode::NOT_FOUND);
+		get(
+			"/runtime/todo-server",
+			"Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	#[beet_core::test]
+	fn reads_a_machine() {
+		for (machine, platform) in [
+			("Linux-x86_64", Some(Platform::LinuxX64)),
+			("Linux-aarch64", Some(Platform::LinuxArm64)),
+			("Darwin-arm64", Some(Platform::MacosArm64)),
+			("Darwin-x86_64", None),
+			(
+				"Mozilla/5.0 (X11; Linux x86_64; rv:140.0)",
+				Some(Platform::LinuxX64),
+			),
+			(
+				"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+				Some(Platform::MacosArm64),
+			),
+			("Mozilla/5.0 (Linux; Android 15; arm64)", None),
+			("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", None),
+		] {
+			platform_of(machine).xpect_eq(platform);
+		}
 	}
 
 	/// A runtime declared and not built when its package compiled answers a
