@@ -133,17 +133,24 @@ impl ThreadStore {
 				store.describe()
 			);
 		}
-		fn field<T: LexiconDef>(field: &str) -> SmolStr {
-			format!("{}/{field}", T::DEF).into()
-		}
+		// a kind by whoever said it first reads two components
+		let by_content = TableIndex {
+			name: Self::BY_CONTENT.into(),
+			fields: [
+				TableIndex::over("content", &Post::DEF, ["content"]),
+				TableIndex::over("author", &DocMeta::DEF, [FieldPath::parse(
+					"authors.[0]",
+				)]),
+			]
+			.into_iter()
+			.flat_map(|index| index.fields)
+			.collect(),
+		};
 		let tables = tables.with_indexes([
-			TableIndex::new(Self::BY_FOLDER, [field::<Thread>("folder")]),
-			TableIndex::new(Self::BY_SUBJECT, [field::<Post>("subject")]),
-			TableIndex::new(Self::BY_CONTENT, [
-				field::<Post>("content"),
-				field::<DocMeta>("authors/0"),
-			]),
-			TableIndex::new(Self::BY_ORIGIN, [field::<Post>("origin")]),
+			TableIndex::over(Self::BY_FOLDER, &Thread::DEF, ["folder"]),
+			TableIndex::over(Self::BY_SUBJECT, &Post::DEF, ["subject"]),
+			by_content,
+			TableIndex::over(Self::BY_ORIGIN, &Post::DEF, ["origin"]),
 		]);
 		Self {
 			documents: DocStore::new(tables.clone()),
