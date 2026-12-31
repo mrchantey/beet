@@ -94,6 +94,40 @@ impl BlobRef {
 	}
 }
 
+#[cfg(feature = "serde")]
+impl BlobRef {
+	/// Every reference `value` holds in its wire form, anywhere in it, each
+	/// blob once in the order first met.
+	pub fn all_in(value: &Value) -> Vec<Self> {
+		let mut found = Vec::new();
+		Self::collect(value, &mut found);
+		found
+	}
+
+	fn collect(value: &Value, found: &mut Vec<Self>) {
+		match value {
+			Value::Map(map) => {
+				if map.get("$type").ok().and_then(|ty| ty.as_str().ok())
+					== Some(Self::TYPE)
+					&& let Ok(blob) = value.clone().into_serde::<Self>()
+					&& !found.iter().any(|seen| seen.cid == blob.cid)
+				{
+					found.push(blob);
+				}
+				for (_, child) in map {
+					Self::collect(child, found);
+				}
+			}
+			Value::List(items) => {
+				for item in items {
+					Self::collect(item, found);
+				}
+			}
+			_ => {}
+		}
+	}
+}
+
 /// The wire form: the cid nested as a `$link`, the media type as its string.
 #[cfg(feature = "serde")]
 #[derive(Serialize, Deserialize)]

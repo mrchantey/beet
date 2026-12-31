@@ -125,35 +125,7 @@ impl AtprotoValue {
 	/// nested in any field counts, and this is the set a writer uploads before
 	/// the record that holds it.
 	#[cfg(feature = "serde")]
-	pub fn blob_refs(&self) -> Vec<BlobRef> {
-		let mut found = Vec::new();
-		Self::collect_blob_refs(&self.0, &mut found);
-		found
-	}
-
-	#[cfg(feature = "serde")]
-	fn collect_blob_refs(value: &Value, found: &mut Vec<BlobRef>) {
-		match value {
-			Value::Map(map) => {
-				if map.get("$type").ok().and_then(|ty| ty.as_str().ok())
-					== Some(BlobRef::TYPE)
-					&& let Ok(blob) = value.clone().into_serde::<BlobRef>()
-					&& !found.iter().any(|seen| seen.cid == blob.cid)
-				{
-					found.push(blob);
-				}
-				for (_, child) in map {
-					Self::collect_blob_refs(child, found);
-				}
-			}
-			Value::List(items) => {
-				for item in items {
-					Self::collect_blob_refs(item, found);
-				}
-			}
-			_ => {}
-		}
-	}
+	pub fn blob_refs(&self) -> Vec<BlobRef> { BlobRef::all_in(&self.0) }
 
 	fn encode(value: Value) -> Value {
 		match value {

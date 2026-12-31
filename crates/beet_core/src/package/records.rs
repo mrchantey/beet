@@ -1,6 +1,6 @@
 //! The record family: [`BranchRecord`], [`PackageRecord`], [`ReleaseRecord`],
-//! [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`], each an
-//! [`EntityBodyRecord`] whose identity components derive its rkey. The
+//! [`SceneRecord`], [`EntityRecord`], [`BackupRecord`] and [`HomeRecord`],
+//! each an [`EntityBodyRecord`] whose identity components derive its rkey. The
 //! folders they name are [`FolderRecord`]s.
 use crate::prelude::*;
 
@@ -234,6 +234,22 @@ entity_record! {
 		body.get::<Provenance>()
 			.map(|provenance| Rkey::from(Tid::from(provenance.created)))
 	},
+}
+
+entity_record! {
+	/// `org.beet.backup`: the latest backup of a folder kept in a store of
+	/// its own, in the package's space, rkey the digest of its
+	/// [`BackupFolder`]. Its [`RootFolder`] is a tree holding the store's
+	/// rows, a few SQLite files a partition, and the blobs those rows name,
+	/// so an unchanged partition is the file already there and the repo keeps
+	/// every blob. [`Provenance::created`] is when it was taken. `beet_net`'s
+	/// `TableBackup` writes it, once everything it names is there.
+	BackupRecord,
+	collection: "org.beet.backup",
+	key: "any",
+	required: [Provenance, BackupFolder],
+	optional: [RootFolder, DroppedFolders],
+	rkey: |body| body.get::<BackupFolder>().map(|folder| folder.rkey()),
 }
 
 entity_record! {

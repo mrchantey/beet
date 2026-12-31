@@ -41,6 +41,41 @@
       "key": "any",
       "record": {
         "properties": {
+          "org.beet.core#backupFolder": {
+            "ref": "org.beet.core#backupFolder",
+            "type": "ref"
+          },
+          "org.beet.core#droppedFolders": {
+            "ref": "org.beet.core#droppedFolders",
+            "type": "ref"
+          },
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          },
+          "org.beet.core#rootFolder": {
+            "ref": "org.beet.core#rootFolder",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance",
+          "org.beet.core#backupFolder"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.backup",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
           "org.beet.core#background": {
             "ref": "org.beet.core#background",
             "type": "ref"
@@ -131,6 +166,27 @@
       "required": [
         "reason",
         "runs_per_hour"
+      ],
+      "type": "object"
+    },
+    "backupFolder": {
+      "description": "`org.beet.core#backupFolder`, the identity of a backup record: the folder of a package kept in a store of its own whose rows the backup holds.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "package": {
+          "description": "The package.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder's path in it, ie `threads`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "path"
       ],
       "type": "object"
     },
@@ -2940,6 +2996,7 @@
         "org.beet.folder",
         "org.beet.entity",
         "org.beet.document",
+        "org.beet.backup",
         "org.beet.patch",
         "org.beet.upstream",
         "org.beet.authorization",
