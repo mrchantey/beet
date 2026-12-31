@@ -56,6 +56,7 @@ cargo install --locked --path crates/beet-cli
 beet run-wasm -- <module.wasm>            # eg the wasm test runner
 cd examples/beetmania && beet serve --server=http
 beet render examples/beetmania --route=/recipes/borscht --accept=text/vnd.beet.charcell --cols=80
+beet render . --route="/issues?state=ready" --root=main  # a page at an address with a query, without its navigation
 beet check examples/beetmania --accept=application/json
 beet schema Theme
 ```

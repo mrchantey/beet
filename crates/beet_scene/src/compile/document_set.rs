@@ -69,7 +69,8 @@ impl DocumentSet {
 
 	/// The document at `path` failed for `reason`: its last good version
 	/// stands in for it, or a page saying why where there is none, or where it
-	/// is what failed.
+	/// is what failed. The author is told what they wrote, never where beet
+	/// refused it.
 	///
 	/// ## Errors
 	/// Errors where the package's space does not answer.
@@ -77,11 +78,13 @@ impl DocumentSet {
 		&mut self,
 		last: &LastCompiled<'_>,
 		path: &FwdPath,
-		reason: SmolStr,
+		reason: &str,
 	) -> Result {
 		if self.is_failed(path) {
 			return self.set_aside(last, path);
 		}
+		debug!("`{path}` was refused with: {reason}");
+		let reason = SmolStr::new(BevyhowError::unlocated(reason));
 		let (document, stand_in) =
 			match (last.document(path).await?, last.scene(path)) {
 				(Some(document), _) => (document, StandIn::LastGood),

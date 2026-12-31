@@ -1,17 +1,22 @@
 //! A link to a document's file opens its page: as a [`ScenePage`] builds,
-//! each relative `href` naming a package document its url space serves is
-//! rewritten to that page's url, so one link serves an editor, which opens
-//! the file, and the site, which opens the page.
+//! each `href` naming a package document its url space serves is rewritten to
+//! that page's url, so one link serves an editor, which opens the file, and
+//! the site, which opens the page.
 //!
-//! A link is resolved against the document that wrote it, never the page's
-//! url, so `../diffs/4-the-folder-index.md` in a stop reads the same served
-//! on its own page, inside a page gathering several documents, or at a slug.
+//! A relative link is resolved against the document that wrote it, never the
+//! page's url, so `../diffs/4-the-folder-index.md` in a stop reads the same
+//! served on its own page, inside a page gathering several documents, or at a
+//! slug. A rooted one, ie `/designs/board.md`, is resolved against the package,
+//! as an editor and a git host do.
 //!
 //! ```mermaid
 //! flowchart TD
-//!     href[an a element's relative href] --> writer[the document that wrote it]
-//!     writer --> resolved[the href resolved against that document's folder]
-//!     resolved --> page{a page serves the resolved document?}
+//!     href[an a element's href] --> rooted{starts with a slash?}
+//!     rooted -->|no| writer[resolved against the folder of the document that wrote it]
+//!     rooted -->|yes| package[resolved against the package]
+//!     writer --> page
+//!     package --> page
+//!     page{a page serves the resolved document?}
 //!     page -->|yes| rewritten[the href is the page's url, its fragment kept]
 //!     page -->|no| kept[the href is kept as written]
 //! ```
@@ -19,7 +24,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// Rewrites the relative links of a page's tree naming a served document to
+/// Rewrites the links of a page's tree naming a served document to
 /// that document's page (see the module docs).
 #[derive(SystemParam)]
 pub struct DocumentLinks<'w, 's> {
@@ -46,7 +51,7 @@ impl DocumentLinks<'_, '_> {
 				.get(entity)
 				.ok()
 				.and_then(|element| element.attribute_str("href"))
-				.and_then(RelativeLink::parse)
+				.and_then(FileLink::parse)
 			else {
 				continue;
 			};
@@ -88,32 +93,36 @@ impl DocumentLinks<'_, '_> {
 	}
 }
 
-/// An href naming a file beside the document writing it: no scheme, no
-/// leading `/`, and a path before any query or fragment.
+/// An href that may name a file of the package: no scheme or host, and a
+/// path before any query or fragment.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RelativeLink<'a> {
-	/// The file, relative to the writer's folder, ie `../diffs/4.md`.
+struct FileLink<'a> {
+	/// The file, relative to the writer's folder, ie `../diffs/4.md`, or to
+	/// the package where it starts with a `/`.
 	path: &'a str,
 	/// The query and fragment, kept on the rewritten link, ie `#items`.
 	suffix: &'a str,
 }
 
-impl<'a> RelativeLink<'a> {
-	/// The relative link `href` is, `None` for a url, a rooted path or a
-	/// link within the page.
+impl<'a> FileLink<'a> {
+	/// The file link `href` may be, `None` for a url or a link within the
+	/// page.
 	fn parse(href: &'a str) -> Option<Self> {
 		let split = href.find(['?', '#']).unwrap_or(href.len());
 		let (path, suffix) = href.split_at(split);
 		let scheme = path
 			.split_once(':')
 			.is_some_and(|(scheme, _)| !scheme.contains('/'));
-		(!path.is_empty() && !path.starts_with('/') && !scheme)
+		(!path.is_empty() && !path.starts_with("//") && !scheme)
 			.then_some(Self { path, suffix })
 	}
 
 	/// The package path this link names from a document at `writer`, `None`
 	/// where it climbs out of the package.
 	fn target(&self, writer: &FwdPath) -> Option<FwdPath> {
+		if let Some(path) = self.path.strip_prefix('/') {
+			return FwdPath::new(path).ok();
+		}
 		// cleaned whole, so a `..` climbs the writer's folder before it is
 		// refused for leaving the package
 		let folder = writer.parent().unwrap_or_default();
@@ -130,36 +139,42 @@ mod test {
 	use super::*;
 
 	#[beet_core::test]
-	fn parses_relative_links() {
-		RelativeLink::parse("../diffs/4.md#items").xpect_eq(Some(
-			RelativeLink {
-				path: "../diffs/4.md",
-				suffix: "#items",
-			},
-		));
-		RelativeLink::parse("concept-diff.md").xpect_eq(Some(RelativeLink {
+	fn parses_file_links() {
+		FileLink::parse("../diffs/4.md#items").xpect_eq(Some(FileLink {
+			path: "../diffs/4.md",
+			suffix: "#items",
+		}));
+		FileLink::parse("concept-diff.md").xpect_eq(Some(FileLink {
 			path: "concept-diff.md",
 			suffix: "",
 		}));
+		FileLink::parse("/designs/board.md#cards").xpect_eq(Some(FileLink {
+			path: "/designs/board.md",
+			suffix: "#cards",
+		}));
 		for href in [
-			"/rooted.md",
+			"//beetstack.dev/rooted.md",
 			"#within",
 			"https://beetstack.dev",
 			"zed://file/home/a.rs:3",
 			"mailto:a@b.c",
 		] {
-			RelativeLink::parse(href).xpect_none();
+			FileLink::parse(href).xpect_none();
 		}
 	}
 
 	#[beet_core::test]
 	fn resolves_against_its_writer() {
 		let writer = fwd_path!("plans/folders/reviews/4-index/1-stop.md");
-		RelativeLink::parse("../../diffs/4.md")
+		FileLink::parse("../../diffs/4.md")
 			.unwrap()
 			.target(&writer)
 			.xpect_eq(Some(fwd_path!("plans/folders/diffs/4.md")));
-		RelativeLink::parse("../../../../../../out.md")
+		FileLink::parse("/designs/board.md")
+			.unwrap()
+			.target(&writer)
+			.xpect_eq(Some(fwd_path!("designs/board.md")));
+		FileLink::parse("../../../../../../out.md")
 			.unwrap()
 			.target(&writer)
 			.xpect_none();

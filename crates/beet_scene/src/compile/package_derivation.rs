@@ -145,7 +145,7 @@ impl PackageDerivation<'_> {
 				if &path == self.entry {
 					bevybail!("{reason}");
 				}
-				documents.fail(&self.last, &path, reason.into()).await?;
+				documents.fail(&self.last, &path, &reason).await?;
 			}
 		}
 	}

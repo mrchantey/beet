@@ -711,17 +711,18 @@ mod test {
 	}
 
 	/// A link to a document's file opens its page, resolved against the
-	/// document writing it, its fragment kept; a link to a file no page
-	/// serves is kept as written.
+	/// document writing it or the package's root, its fragment kept; a link to
+	/// a file no page serves is kept as written, as is one to a page.
 	#[beet_core::test]
 	async fn a_link_to_a_document_opens_its_page() {
 		let mut world = world();
 		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
 			(
 				"routes/reviews/4-index/1-stop.md",
-				"[diff](../../diffs/4-index.md#items) [log](run.log)",
+				"[diff](../../diffs/4-index.md#items) [log](run.log) [rooted](/routes/diffs/5-links.md#rooted) [page](/diffs/5-links) [gone](/routes/gone.md)",
 			),
 			("routes/diffs/4-index.md", "# Diff"),
+			("routes/diffs/5-links.md", "# Links"),
 		])
 		.await;
 		world
@@ -734,7 +735,10 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains(r#"href="/diffs/4-index#items""#)
-			.xpect_contains(r#"href="run.log""#);
+			.xpect_contains(r#"href="run.log""#)
+			.xpect_contains(r#"href="/diffs/5-links#rooted""#)
+			.xpect_contains(r#"href="/diffs/5-links""#)
+			.xpect_contains(r#"href="/routes/gone.md""#);
 	}
 
 	/// A gathered folder is one page of its pages, the numbered in number
@@ -897,7 +901,9 @@ new file mode 100644
 		get(&mut world, root, "bad")
 			.await
 			.xpect_contains("`routes/bad.md` does not compile")
-			.xpect_contains("has no field `name`");
+			.xpect_contains("has no field `name`")
+			.xnot()
+			.xpect_contains(".rs:");
 	}
 
 	/// The pages are in lexical path order whatever order the files were

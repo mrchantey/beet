@@ -1853,7 +1853,7 @@ impl PackageCompiler {
 				// a failed document is never cached, so the next compile
 				// raises it again until it is fixed
 				Err(err) => {
-					documents.fail(last, path, err.to_string().into()).await?;
+					documents.fail(last, path, &err.to_string()).await?;
 				}
 			}
 		}
@@ -4424,7 +4424,10 @@ pub(super) mod test {
 			"bad.bsx",
 		)
 		.await
-		.xpect_contains("`bx:nope`");
+		.xpect_contains("`bx:nope`")
+		// what the author wrote, never where beet refused it
+		.xnot()
+		.xpect_contains(".rs:");
 	}
 
 	/// Two documents alike beneath their frontmatter are two scenes, each
