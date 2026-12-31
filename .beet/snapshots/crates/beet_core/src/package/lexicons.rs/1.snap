@@ -41,8 +41,8 @@
       "key": "any",
       "record": {
         "properties": {
-          "org.beet.core#backupFolder": {
-            "ref": "org.beet.core#backupFolder",
+          "org.beet.core#backupOf": {
+            "ref": "org.beet.core#backupOf",
             "type": "ref"
           },
           "org.beet.core#droppedFolders": {
@@ -60,7 +60,7 @@
         },
         "required": [
           "org.beet.core#provenance",
-          "org.beet.core#backupFolder"
+          "org.beet.core#backupOf"
         ],
         "type": "object"
       },
@@ -143,6 +143,15 @@
 }
 {
   "defs": {
+    "backedFolders": {
+      "org.beet.core#shape": {
+        "values": {
+          "type": "string"
+        }
+      },
+      "properties": {},
+      "type": "object"
+    },
     "background": {
       "description": "`org.beet.core#background`, declared once in the entry: the package does something for a user while every device of theirs is off, by the runtime keeping their records (`RecordsKept::Runtime`), ie answering a message as it arrives.",
       "org.beet.core#shape": {
@@ -169,8 +178,8 @@
       ],
       "type": "object"
     },
-    "backupFolder": {
-      "description": "`org.beet.core#backupFolder`, the identity of a backup record: the folder of a package kept in a store of its own whose rows the backup holds.",
+    "backupOf": {
+      "description": "`org.beet.core#backupOf`, the identity of a backup record: the folder of a package kept in a store of its own whose rows the backup holds.",
       "org.beet.core#shape": {
         "closed": true
       },
@@ -2166,10 +2175,13 @@
       "properties": {},
       "type": "object"
     },
-    "storedFolders": {
+    "spilledRefs": {
       "org.beet.core#shape": {
         "values": {
-          "type": "string"
+          "items": {
+            "type": "blob"
+          },
+          "type": "array"
         }
       },
       "properties": {},
@@ -2196,6 +2208,10 @@
         "properties": {
           "org.beet.core#spilled": {
             "ref": "org.beet.core#spilled",
+            "type": "ref"
+          },
+          "org.beet.core#spilledRefs": {
+            "ref": "org.beet.core#spilledRefs",
             "type": "ref"
           }
         },
@@ -2974,6 +2990,10 @@
       "key": "any",
       "record": {
         "properties": {
+          "org.beet.core#backedFolders": {
+            "ref": "org.beet.core#backedFolders",
+            "type": "ref"
+          },
           "org.beet.core#background": {
             "ref": "org.beet.core#background",
             "type": "ref"
@@ -3040,10 +3060,6 @@
           },
           "org.beet.core#slots": {
             "ref": "org.beet.core#slots",
-            "type": "ref"
-          },
-          "org.beet.core#storedFolders": {
-            "ref": "org.beet.core#storedFolders",
             "type": "ref"
           }
         },

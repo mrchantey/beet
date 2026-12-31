@@ -47,6 +47,9 @@ pub(super) struct CompiledDocument {
 	///
 	/// [`stands_in`]: Self::stands_in
 	pub references: Vec<(DocPath, FwdPath)>,
+	/// Those of its references naming a document a folder's own store may
+	/// hold, which it imports nothing by ([`Namespace::is_kept`]).
+	pub kept: BTreeSet<FwdPath>,
 	/// The heads of the Automerge document it compiled from, none for any
 	/// other format.
 	pub heads: Vec<ChangeHash>,
@@ -70,6 +73,7 @@ impl CompiledDocument {
 				.complete(&self.path, reference)
 				.is_ok_and(|now| &now == resolved)
 				&& namespace.exists(resolved) != self.missing.contains(resolved)
+				&& namespace.is_kept(resolved) == self.kept.contains(resolved)
 		})
 	}
 
@@ -114,6 +118,9 @@ pub(super) struct Namespace {
 	pub dependencies: BTreeMap<PackageName, DependencyNames>,
 	/// Each name a prelude gives unprefixed, and the dependency giving it.
 	pub preludes: BTreeMap<FwdPath, PackageName>,
+	/// This package's folders with a store of their own, whose documents come
+	/// and go as it runs.
+	pub backed: BackedFolders,
 }
 
 /// What a dependency gives a reference through its prefix.
@@ -158,6 +165,7 @@ impl Namespace {
 			derived,
 			dependencies,
 			preludes: default(),
+			backed: default(),
 		}
 	}
 
@@ -224,7 +232,9 @@ impl Namespace {
 	/// ## Errors
 	/// Errors when it names no file, a file a dependency does not export, or
 	/// two by leaving off an extension they differ by, and as
-	/// [`DerivedFiles::resolve`] does.
+	/// [`DerivedFiles::resolve`] does. One into a folder with a store of its
+	/// own never does: its document may be written yet or be gone since, so
+	/// whoever reads it finds out.
 	pub fn complete(
 		&self,
 		document: &FwdPath,
@@ -271,6 +281,7 @@ impl Namespace {
 		match found.as_slice() {
 			[] => match self.derived.resolve(reference, &path) {
 				Some(resolved) => resolved,
+				None if self.is_kept(&path) => path.xok(),
 				None => {
 					bevybail!("`{reference}` names no file of the package")
 				}
@@ -286,12 +297,23 @@ impl Namespace {
 		}
 	}
 
+	/// Whether `path` is one the store of its folder may hold and this
+	/// package does not author.
+	pub fn is_kept(&self, path: &FwdPath) -> bool {
+		!self.files.0.contains_key(path)
+			&& self
+				.backed
+				.0
+				.keys()
+				.any(|folder| path.strip_prefix(folder).is_some())
+	}
+
 	/// Whether the file `path`, as [`complete`](Self::complete) answers it,
 	/// exists: false only for a file of an output folder not made yet.
 	pub fn exists(&self, path: &FwdPath) -> bool {
 		match self.dependency_of(path) {
 			Some((key, name)) => self.dependencies[&key].names.contains(&name),
-			None => self.files.0.contains_key(path),
+			None => self.files.0.contains_key(path) || self.is_kept(path),
 		}
 	}
 
@@ -361,6 +383,12 @@ impl CompiledDocument {
 		let mut record = SceneMetaHoist::new(&types, def_ids)
 			.meta(&body, path)
 			.map_err(|err| Self::placed(&positions, path, err))?;
+		let kept = references
+			.iter()
+			.map(|(_, resolved)| resolved)
+			.filter(|resolved| namespace.is_kept(resolved))
+			.cloned()
+			.collect();
 		let missing = imports
 			.0
 			.keys()
@@ -411,6 +439,7 @@ impl CompiledDocument {
 			attributes,
 			missing,
 			references,
+			kept,
 			heads,
 		}
 		.xok()
@@ -689,6 +718,17 @@ impl CompiledDocument {
 					*text = Value::Str(resolved.as_str().into());
 				}
 				references.push((reference.clone(), resolved.clone()));
+				// a store's document is no scene of the package's to import
+				if namespace.is_kept(&resolved) {
+					if is_instance || field.is_some() {
+						bevybail!(
+							"`{resolved}` is kept by its folder's own store, \
+							 so it is no scene of the package's: name one the \
+							 package authors"
+						);
+					}
+					return OK;
+				}
 				imports.insert(resolved, ImportEdge {
 					kind: edge,
 					instance: is_instance,
@@ -846,6 +886,67 @@ mod test {
 			.unwrap()
 			.to_string()
 			.xpect_contains("actors/bob.md");
+	}
+
+	/// A document kept by its folder's own store is named by its path,
+	/// written yet or not, and imported by nobody. A scene is made of one the
+	/// package authors alone.
+	#[beet_core::test]
+	fn names_a_document_a_store_keeps() {
+		let world = (ScenePlugin, RecordPlugin).into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Credits>();
+		let parsers = DocParsers::of(&world);
+		let mut namespace = Namespace::new(
+			FileIndex::from_iter([(
+				fwd_path!("threads/seed.md"),
+				BlobRef::of(b"# Seed", MediaType::Markdown),
+			)]),
+			default(),
+			default(),
+		);
+		let compile = |namespace: &Namespace, source: &str| {
+			CompiledDocument::compile(
+				&parsers,
+				namespace,
+				&FwdPath::new("pages/page.bsx").unwrap(),
+				&MediaBytes::new_str(MediaType::Bsx, source),
+			)
+		};
+		let page = r#"<Entity {Credits{by: ["../threads/chat", "../threads/seed.md"]}}/>"#;
+		compile(&namespace, page)
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("threads/chat");
+
+		namespace.backed =
+			BackedFolders([(fwd_path!("threads"), "threads".into())].into());
+		let compiled = compile(&namespace, page).unwrap();
+		let credits = compiled.record.get::<Credits>().unwrap();
+		credits
+			.by
+			.iter()
+			.map(|path| path.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["threads/chat", "threads/seed.md"]);
+		compiled
+			.record
+			.get::<Imports>()
+			.unwrap()
+			.0
+			.into_keys()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![fwd_path!("threads/seed.md")]);
+		compiled.missing.is_empty().xpect_true();
+		compiled.stands_in(&namespace).xpect_true();
+		compile(&namespace, r#"<Instance document="../threads/chat"/>"#)
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("kept by its folder's own store");
 	}
 
 	/// A document's frontmatter is its root's alone: the same component on an

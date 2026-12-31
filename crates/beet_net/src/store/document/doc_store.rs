@@ -6,7 +6,8 @@ use beet_core::prelude::*;
 
 /// A package's documents as one tree of paths, whatever backs each folder of
 /// it: a page, a board, a chat and an agent's context all read and write
-/// through this, by a path and nothing else.
+/// through this, by a path and nothing else. A package's compiled documents
+/// are read alone, a write to one refused naming what to do instead.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -38,6 +39,8 @@ use beet_core::prelude::*;
 ///   asked for components that never spill reads no blob.
 /// - **Who may** is asked once by every read and write, of
 ///   [`DocRequest::check`], as the [`DocCaller`] this acts for.
+/// - **A draft** is answered as any document is, its `draft` set
+///   ([`DocMeta::draft`]): whoever shows it to somebody leaves it out.
 #[derive(Clone, Component)]
 pub struct DocStore {
 	root: Arc<dyn DocProvider>,
@@ -99,19 +102,21 @@ impl DocStore {
 	pub fn caller(&self) -> &DocCaller { &self.caller }
 
 	/// Each folder with a store of its own.
-	pub fn folders(&self) -> impl Iterator<Item = &FwdPath> {
+	pub fn backed_folders(&self) -> impl Iterator<Item = &FwdPath> {
 		self.folders.keys()
 	}
 
 	/// Whether the documents beneath `folder` have `capability`.
 	pub fn supports(&self, folder: &FwdPath, capability: Capability) -> bool {
-		self.folder(folder).provider.supports_documents(capability)
+		self.backing_folder(folder)
+			.provider
+			.supports_documents(capability)
 	}
 
 	/// Where the document or folder at `path` is kept, for any error naming
 	/// it.
 	pub fn describe(&self, path: &FwdPath) -> String {
-		self.folder(path).provider.describe()
+		self.backing_folder(path).provider.describe()
 	}
 
 	/// The document at `path`, `None` where there is none.
@@ -122,8 +127,7 @@ impl DocStore {
 		&self,
 		path: &FwdPath,
 	) -> Result<Option<LoadedDocument<T>>> {
-		self.check(DocVerb::Read, path)?;
-		let place = self.document(path);
+		let place = self.document(DocVerb::Read, path)?;
 		match place.provider.get_document(&place.path).await? {
 			Some(document) => place.load::<T>(document).await?.xsome(),
 			None => None,
@@ -137,8 +141,7 @@ impl DocStore {
 		&self,
 		path: &FwdPath,
 	) -> Result<Option<DocumentRecord>> {
-		self.check(DocVerb::Read, path)?;
-		let place = self.document(path);
+		let place = self.document(DocVerb::Read, path)?;
 		let Some(document) = place.provider.get_document(&place.path).await?
 		else {
 			return Ok(None);
@@ -152,13 +155,16 @@ impl DocStore {
 		record.xsome().xok()
 	}
 
-	/// One page of the documents beneath a folder.
+	/// One page of the documents beneath a folder, without any the caller may
+	/// not read, so a page may hold fewer than it was asked for.
+	///
+	/// Above partitions ([`DocPartition::Child`]) that is each one's index
+	/// document and nothing else of it.
 	pub async fn list<T: DocComponents>(
 		&self,
 		scan: DocScan,
 	) -> Result<TablePage<LoadedDocument<T>>> {
-		self.check(DocVerb::Read, &scan.folder)?;
-		let place = self.folder(&scan.folder);
+		let place = self.folder(&scan.folder)?;
 		let scan = scan.try_map_paths(|path| place.within(&path))?;
 		let page = place.provider.list_documents(scan).await?;
 		self.load_page(place, page).await
@@ -181,7 +187,7 @@ impl DocStore {
 	}
 
 	/// One page of the documents beneath a folder in the order of one of its
-	/// store's indexes.
+	/// store's indexes, of those a [`list`](Self::list) of it answers.
 	///
 	/// ## Errors
 	/// A [`TableError::Unsupported`] where its store keeps none.
@@ -189,8 +195,7 @@ impl DocStore {
 		&self,
 		find: DocFind,
 	) -> Result<TablePage<LoadedDocument<T>>> {
-		self.check(DocVerb::Read, &find.folder)?;
-		let place = self.folder(&find.folder);
+		let place = self.folder(&find.folder)?;
 		let page = place
 			.provider
 			.find_documents(DocFind {
@@ -204,19 +209,28 @@ impl DocStore {
 	/// The component `C` of `document`, fetched where it had spilled.
 	///
 	/// ## Errors
-	/// Errors where the document lacks it.
+	/// Errors where the document lacks it, and where it has moved on since it
+	/// was listed, so no component of one version stands beside another's.
 	pub async fn load<C: LexiconDef + DeserializeOwned>(
 		&self,
 		document: &LoadedDocument<impl Sized>,
 	) -> Result<C> {
-		self.check(DocVerb::Read, document.path())?;
-		let place = self.document(document.path());
+		let place = self.document(DocVerb::Read, document.path())?;
 		let mut record = document.record().clone();
 		if !record.contains(&C::DEF)?
 			&& place.provider.unlisted().contains(&C::DEF)
 			&& let Some(whole) =
 				place.provider.get_document(&place.path).await?
 		{
+			if &whole.cid != document.cid() {
+				bevybail!(
+					"the document `{}` is at {}, and was read at {}: read it \
+					 again",
+					document.path(),
+					whole.cid,
+					document.cid()
+				);
+			}
 			record = whole.record;
 		}
 		place.fetch(&mut record, &[C::DEF]).await?;
@@ -321,13 +335,14 @@ impl DocStore {
 		else {
 			return Vec::new().xok();
 		};
-		for write in &writes {
-			self.check(write.verb(), write.path())?;
-		}
-		let place = self.document(&first);
+		// every write is asked of before any is made
+		let places = writes
+			.iter()
+			.map(|write| self.document(write.verb(), write.path()))
+			.collect::<Result<Vec<_>>>()?;
+		let place = self.backing_document(&first);
 		let mut within = Vec::with_capacity(writes.len());
-		for write in writes {
-			let other = self.document(write.path());
+		for (write, other) in writes.into_iter().zip(places) {
 			if other.folder != place.folder {
 				bevybail!(
 					"`{first}` and `{}` are kept by two stores, so no one \
@@ -345,7 +360,7 @@ impl DocStore {
 	}
 
 	/// Each document of `page`, listed at `place`, but any beneath a folder
-	/// with a store of its own.
+	/// with a store of its own and any the caller may not read.
 	async fn load_page<T: DocComponents>(
 		&self,
 		place: DocPlace<'_>,
@@ -353,13 +368,14 @@ impl DocStore {
 	) -> Result<TablePage<LoadedDocument<T>>> {
 		let unlisted = place.provider.unlisted();
 		let is_whole = T::defs().iter().all(|def| !unlisted.contains(def));
-		let place = &place;
+		let (place, unlisted) = (&place, &unlisted);
 		let rows = page
 			.rows
 			.into_iter()
 			.filter(|document| {
 				let path = place.folder.join(&document.path);
-				self.document(&path).folder == place.folder
+				self.backing_document(&path).folder == place.folder
+					&& self.check(DocVerb::Read, &path).is_ok()
 			})
 			.map(|document| async move {
 				let document = match is_whole {
@@ -370,7 +386,14 @@ impl DocStore {
 					}
 				};
 				match document {
-					Some(document) => place.load::<T>(document).await?.xsome(),
+					Some(document) => {
+						let loaded = place.load::<T>(document).await?;
+						match is_whole {
+							true => loaded.with_unlisted(unlisted.clone()),
+							false => loaded,
+						}
+						.xsome()
+					}
 					None => None,
 				}
 				.xok::<BevyError>()
@@ -398,18 +421,34 @@ impl DocStore {
 		.check()
 	}
 
-	/// What backs the document at `path`: one named as a folder with a store
-	/// of its own is beside that folder, never within it.
-	fn document(&self, path: &FwdPath) -> DocPlace<'_> {
-		self.place(path, |within| !within.is_empty())
+	/// Where the document at `path` is read or written, had by no other way
+	/// than asking whether the caller may.
+	fn document(&self, verb: DocVerb, path: &FwdPath) -> Result<DocPlace<'_>> {
+		self.check(verb, path)?;
+		self.backing_document(path).xok()
 	}
 
-	/// What backs the documents beneath the folder at `path`.
-	fn folder(&self, path: &FwdPath) -> DocPlace<'_> {
-		self.place(path, |_| true)
+	/// Where the documents beneath the folder at `path` are listed, asked for
+	/// as [`document`](Self::document) is.
+	fn folder(&self, path: &FwdPath) -> Result<DocPlace<'_>> {
+		self.check(DocVerb::Read, path)?;
+		self.backing_folder(path).xok()
 	}
 
-	fn place(
+	/// What backs the document at `path`, for saying so and nothing more: one
+	/// named as a folder with a store of its own is beside that folder, never
+	/// within it.
+	fn backing_document(&self, path: &FwdPath) -> DocPlace<'_> {
+		self.backing(path, |within| !within.is_empty())
+	}
+
+	/// What backs the documents beneath the folder at `path`, for saying so
+	/// and nothing more.
+	fn backing_folder(&self, path: &FwdPath) -> DocPlace<'_> {
+		self.backing(path, |_| true)
+	}
+
+	fn backing(
 		&self,
 		path: &FwdPath,
 		is_within: impl Fn(&FwdPath) -> bool,
@@ -565,7 +604,7 @@ mod test {
 		);
 		let store = DocStore::new(TableDocStore::temp())
 			.with_folder(fwd_path!("threads"), threads);
-		store.folders().count().xpect_eq(2);
+		store.backed_folders().count().xpect_eq(2);
 		let draft = fwd_path!("threads/chat/drafts/a");
 		let post = fwd_path!("threads/chat/posts/a");
 		store.create(&draft, words("a draft")).await.unwrap();

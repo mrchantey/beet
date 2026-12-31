@@ -389,6 +389,7 @@ impl SqlTable {
 				false => rows,
 			},
 			&scan,
+			StoredRow::key,
 		)
 		.xok()
 	}

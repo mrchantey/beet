@@ -35,7 +35,7 @@ pub trait DocIndexes {
 /// is found in any folder.
 impl DocIndexes for DocMeta {
 	fn indexes() -> Vec<TableIndex> {
-		vec![TableIndex::over("document_by_author", &Self::DEF, [
+		vec![TableIndex::over("document_by_first_author", &Self::DEF, [
 			FieldPath::parse("authors.[0]"),
 		])]
 	}
@@ -186,8 +186,11 @@ mod test {
 				// and every document's by its first author
 				let by = |author: &'static str| {
 					store.find::<()>(
-						DocFind::new(fwd_path!("jobs"), "document_by_author")
-							.with_scan(IndexScan::default().eq([author])),
+						DocFind::new(
+							fwd_path!("jobs"),
+							"document_by_first_author",
+						)
+						.with_scan(IndexScan::default().eq([author])),
 					)
 				};
 				by("actors/ben.md").await?.rows[0]

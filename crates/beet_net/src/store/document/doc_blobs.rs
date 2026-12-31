@@ -30,8 +30,7 @@ impl DocBlobs {
 		match self {
 			Self::Store(store) => {
 				let path = Self::path(&blob.cid)?;
-				// named by its content, so one already there is the same
-				match store.exists(&path).await? {
+				match store.holds_blob(&path, &blob).await? {
 					true => OK,
 					false => store.insert(&path, bytes).await,
 				}
@@ -46,14 +45,30 @@ impl DocBlobs {
 	/// The bytes `blob` names.
 	///
 	/// ## Errors
-	/// Errors naming it where they are gone or are another blob's.
+	/// A [`BlobMissing`] where they are gone, and an error naming it where
+	/// they are another blob's.
 	pub async fn get(&self, blob: &BlobRef) -> Result<Bytes> {
 		let bytes = match self {
-			Self::Store(store) => store.get(&Self::path(&blob.cid)?).await?,
+			Self::Store(store) => {
+				match store.get(&Self::path(&blob.cid)?).await {
+					Err(err) if BlobStore::is_not_found(&err) => {
+						return Err(BlobMissing {
+							repo: store.describe(),
+							cid: blob.cid.clone(),
+						}
+						.into());
+					}
+					bytes => bytes?,
+				}
+			}
 			// checked against the cid as it is read
 			Self::Pds(pds) => {
 				return pds.get_blob(&blob.cid).await?.ok_or_else(|| {
-					bevyhow!("{} holds no blob `{}`", pds.describe(), blob.cid)
+					BlobMissing {
+						repo: pds.describe(),
+						cid: blob.cid.clone(),
+					}
+					.into()
 				});
 			}
 		};

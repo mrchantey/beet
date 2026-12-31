@@ -16,7 +16,9 @@ use bytes::Bytes;
 /// - Under [`DocPartition::Child`] each folder directly beneath is a
 ///   partition of its own, isolated and written in batches of its own. The
 ///   listing above them holds each one's index document, a copy brought up
-///   to date after it is written, so a list of threads opens none.
+///   to date after it is written, so a list of threads opens none. One a
+///   crash left behind is made as the folder next opens
+///   ([`settle`](Self::settle)).
 #[derive(Debug, Clone)]
 pub struct TableDocStore {
 	tables: TableStore,
@@ -38,6 +40,24 @@ pub enum DocPartition {
 	Child,
 }
 
+/// A copy of a partition's index document that is owed to the listing above:
+/// noted before the document is written and forgotten once it is copied.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct OwedCopy {
+	/// The write it is owed for, one of its own each so no writer forgets
+	/// another's.
+	write: Tid,
+	/// The folder the partition is.
+	folder: SmolStr,
+	/// The index document, by its path there.
+	path: FwdPath,
+}
+
+impl TableStoreRow for OwedCopy {
+	fn table_name() -> SmolStr { "document_copies_owed".into() }
+	fn key(&self) -> TableKey { self.write.to_string().into() }
+}
+
 /// Which partition holds a document, and its path there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TablePlace {
@@ -53,6 +73,8 @@ impl TableDocStore {
 	pub const PARTITIONS: &'static str = "document_partitions";
 	/// The name of a partition's index document, its extension left off.
 	const INDEX: &'static str = "index";
+	/// How long a write may yet be landing whose copy is owed.
+	const LANDING: Duration = Duration::from_secs(60);
 
 	/// Documents in `tables`, what they spill in `blobs`.
 	pub fn new(tables: TableStore, blobs: DocBlobs) -> Self {
@@ -206,6 +228,31 @@ impl TableDocStore {
 			.await
 	}
 
+	/// Make every copy a process that died left owed, answering how many were:
+	/// a folder is settled as it opens, before anything lists it.
+	pub async fn settle(&self) -> Result<usize> {
+		if self.partition == DocPartition::Whole {
+			return 0.xok();
+		}
+		let owed = self.tables.table::<OwedCopy>();
+		let copies = owed.get_all().await?;
+		for copy in &copies {
+			let folder = PathSegment::parse(&copy.folder)?;
+			self.copy_index(
+				&self.partition(Some(&folder))?,
+				&folder,
+				&copy.path,
+			)
+			.await?;
+			// one another process may still be landing is owed until it has
+			let begun = copy.write.timestamp();
+			if (begun + Self::LANDING).millis() < Timestamp::now().millis() {
+				owed.remove(copy.key()).await?;
+			}
+		}
+		copies.len().xok()
+	}
+
 	/// Whether the document at `path` is its folder's index.
 	fn is_index(path: &FwdPath) -> bool {
 		path.as_smol_path().file_stem() == Some(Self::INDEX)
@@ -336,8 +383,19 @@ impl TableDocStore {
 				}
 			}
 		}
+		let copies = self.tables.table::<OwedCopy>();
+		let mut owed = Vec::new();
 		if let Some(folder) = &folder {
 			self.list_partition(folder).await?;
+			for path in indexes {
+				let copy = OwedCopy {
+					write: Tid::now(),
+					folder: folder.as_str().into(),
+					path,
+				};
+				copies.put(copy.clone()).await?;
+				owed.push((folder, copy));
+			}
 		}
 		let written = match rows.len() {
 			1 => match rows.remove(0) {
@@ -350,12 +408,23 @@ impl TableDocStore {
 			},
 			_ => partition.apply(rows).await,
 		};
-		written.map_err(|err| Self::conflict(folder.as_ref(), err))?;
-		if let Some(folder) = &folder {
-			for path in &indexes {
-				self.copy_index(&partition, folder, path).await?;
+		for (folder, copy) in owed {
+			// the write stands whether or not its copy does, so what fails
+			// here is made as the folder next opens
+			let copied = async {
+				if written.is_ok() {
+					self.copy_index(&partition, folder, &copy.path).await?;
+				}
+				copies.remove(copy.key()).await
+			};
+			if let Err(err) = copied.await {
+				warn!(
+					"the listing of {} is behind its folder `{folder}`: {err}",
+					self.tables.describe()
+				);
 			}
 		}
+		written.map_err(|err| Self::conflict(folder.as_ref(), err))?;
 		cids.xok()
 	}
 }
@@ -453,13 +522,7 @@ impl DocProvider for TableDocStore {
 	fn wants_seed(&self) -> SendBoxedFuture<Result<bool>> {
 		let tables = self.tables.clone();
 		Box::pin(async move {
-			tables
-				.get(
-					SeededMark::COLLECTION.as_str(),
-					DocumentRecord::COLLECTION.as_str(),
-				)
-				.await?
-				.is_none()
+			(!Records::is_marked(&tables, &DocumentRecord::COLLECTION).await?)
 				.xok()
 		})
 	}
@@ -467,13 +530,7 @@ impl DocProvider for TableDocStore {
 	fn set_seeded(&self, mark: SeededMark) -> SendBoxedFuture<Result> {
 		let tables = self.tables.clone();
 		Box::pin(async move {
-			let row = StoredRow::new(
-				DocumentRecord::COLLECTION.as_str(),
-				AtprotoValue::from_serde(&mark)?
-					.into_record(&SeededMark::COLLECTION)?
-					.into_wire()
-					.xmap(Row::from_value)?,
-			)?;
+			let row = Records::mark_row(&DocumentRecord::COLLECTION, &mark)?;
 			tables
 				.put(SeededMark::COLLECTION.as_str(), row, Precondition::Any)
 				.await
@@ -531,6 +588,48 @@ mod test {
 	async fn runs_the_suite_on_a_pds() {
 		doc_test::run_all(DocStore::new(TableDocStore::of_pds(Pds::temp())))
 			.await;
+	}
+
+	/// A listing behind an index, its writer dead before the copy was made,
+	/// is put right as the folder next opens.
+	#[beet_core::test]
+	async fn settles_a_copy_left_owed() {
+		let docs = TableDocStore::temp().with_partition(DocPartition::Child);
+		let store = DocStore::new(docs.clone());
+		let chat = fwd_path!("chat/index");
+		store.create(&chat, words("a chat")).await.unwrap();
+		docs.settle().await.unwrap().xpect_eq(0);
+		// what a writer leaves dying after its row and before the copy
+		let folder = PathSegment::parse("chat").unwrap();
+		let row = docs
+			.write(&fwd_path!("index"), words("renamed"))
+			.await
+			.unwrap();
+		docs.partition(Some(&folder))
+			.unwrap()
+			.put(docs.spec(), row, Precondition::Any)
+			.await
+			.unwrap();
+		let owed = docs.tables().table::<OwedCopy>();
+		owed.put(OwedCopy {
+			write: Tid::from_parts(1, 0),
+			folder: "chat".into(),
+			path: fwd_path!("index"),
+		})
+		.await
+		.unwrap();
+		let title = async || {
+			store
+				.list_all::<Words>(DocScan::beneath(default()))
+				.await
+				.unwrap()[0]
+				.0
+				.clone()
+		};
+		title().await.xpect_eq("a chat");
+		docs.settle().await.unwrap().xpect_eq(1);
+		title().await.xpect_eq("renamed");
+		docs.settle().await.unwrap().xpect_eq(0);
 	}
 
 	/// The folder above its partitions lists the index of each and nothing

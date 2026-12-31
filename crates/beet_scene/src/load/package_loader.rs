@@ -4,7 +4,6 @@ use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use bevy::platform::sync::RwLock;
 use bytes::Bytes;
 
 /// Reads a package from the repo its [`Pds`] is scoped to, given its name and
@@ -53,11 +52,8 @@ pub struct PackageLoader {
 	/// The repo's folders, kept across reads, so one after a change fetches
 	/// what changed.
 	folders: FolderStore,
-	/// The scene records read for what they say of their document, by cid.
-	scenes: Arc<RwLock<HashMap<Cid, Arc<SceneRecord>>>>,
-	/// The scene records being fetched, one reader fetching each as the rest
-	/// wait for it to be kept.
-	fetching: KeyedLocks,
+	/// The scene records read for what they say of their document.
+	scenes: SceneRecordStore,
 	cache: BlobCache,
 	/// The package store this was made of ([`of_store`](Self::of_store)),
 	/// told what each read finds the package's files at.
@@ -121,8 +117,7 @@ impl PackageLoader {
 	pub fn new(pds: Pds) -> Self {
 		Self {
 			folders: FolderStore::new(pds.clone()),
-			scenes: default(),
-			fetching: default(),
+			scenes: SceneRecordStore::new(pds.clone()),
 			pds,
 			cache: BlobCache::new(BlobStore::temp()),
 			store: None,
@@ -174,13 +169,16 @@ impl PackageLoader {
 		BlobStore::new(self.pds_store(package))
 	}
 
-	/// The documents of `package`, as it was read, sharing the folders and
-	/// the blobs this keeps.
+	/// The documents of `package`, as it was read, sharing the folders, the
+	/// scene records and the blobs this keeps.
 	pub fn documents(&self, package: &LoadedPackage) -> Result<DocStore> {
-		PackageDocStore::new(self.pds_store(package))
-			.at(package.body().try_get::<RootFolder>()?)
-			.xmap(DocStore::new)
-			.xok()
+		PackageDocStore::new(
+			self.pds_store(package),
+			self.scenes.clone(),
+			package.body().try_get::<RootFolder>()?,
+		)
+		.xmap(DocStore::new)
+		.xok()
 	}
 
 	fn pds_store(&self, package: &LoadedPackage) -> PdsStore {
@@ -365,7 +363,8 @@ impl PackageLoader {
 		let scene = package.files().scene(path).ok_or_else(|| {
 			bevyhow!("`{path}` is no document of its package")
 		})?;
-		self.scene_record(&scene.record)
+		self.scenes
+			.get(&scene.record)
 			.await?
 			.body()
 			.try_get::<Imports>()?
@@ -373,58 +372,8 @@ impl PackageLoader {
 			.xok()
 	}
 
-	/// The scene record `scene` names, read once: a record is named by its
-	/// content, so an edit of a package reads again only the scenes that
-	/// changed since the last.
-	///
-	/// ## Errors
-	/// Errors when the repo holds no such record, or another at its key.
-	pub(crate) async fn scene_record(
-		&self,
-		scene: &SceneKey,
-	) -> Result<Arc<SceneRecord>> {
-		let kept = || self.scenes.read().unwrap().get(&scene.cid).cloned();
-		if let Some(record) = kept() {
-			return record.xok();
-		}
-		let _fetching = self.fetching.lock(scene.cid.as_str()).await;
-		if let Some(record) = kept() {
-			return record.xok();
-		}
-		let named = self.pds.scene_ref(scene);
-		let found = self
-			.pds
-			.get::<SceneRecord>(named.uri.rkey())
-			.await?
-			.ok_or_else(|| bevyhow!("no scene record at `{}`", named.uri))?;
-		if found.cid != scene.cid {
-			bevybail!(
-				"the scene record at `{}` is {}, not the {} its package names",
-				named.uri,
-				found.cid,
-				scene.cid
-			);
-		}
-		let record = Arc::new(found.value);
-		self.scenes
-			.write()
-			.unwrap()
-			.insert(scene.cid.clone(), record.clone());
-		record.xok()
-	}
-
-	/// Drop every scene record kept that `files` does not name, so a server
-	/// taking edits holds one package's scenes and not each it ever had.
-	pub(crate) fn retain_scenes(&self, files: &FileIndex) {
-		let named = files
-			.scenes()
-			.map(|(_, scene)| &scene.record.cid)
-			.collect::<HashSet<_>>();
-		self.scenes
-			.write()
-			.unwrap()
-			.retain(|cid, _| named.contains(cid));
-	}
+	/// The scene records of the repo this reads.
+	pub(crate) fn scenes(&self) -> &SceneRecordStore { &self.scenes }
 
 	/// [`read`](Self::read) a record that must be the version `pin` names,
 	/// as a deploy names a release by its cid and a dependent its

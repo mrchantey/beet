@@ -21,12 +21,15 @@ use core::ops::Bound;
 ///
 /// - **The file**: `<partition>/@<table>/<key>.json`, the declaration's own
 ///   partition at the top, and a `:` in a key a folder, so a document kept by
-///   a [`TableDocStore`] is at its own path. The row is pretty json with sorted
+///   a [`TableDocStore`] is in the folder it is in, ie `notes/plan.md` in
+///   `@org.beet.document/notes/plan.md.json`. The row is pretty json with sorted
 ///   keys, a byte string `{"$bytes": "<base64>"}`, so a file may be read,
 ///   diffed and edited by hand, its cid computed as it is read. The key is the
 ///   file's path alone, so moving a file rekeys its row.
 /// - **What a file name cannot hold** is written as its `%XX` bytes, ie
-///   a partition `did:plc:abc` as `did%3Aplc%3Aabc`. Keys differing in case
+///   a partition `did:plc:abc` as `did%3Aplc%3Aabc`. What a key cannot hold
+///   its writer has escaped already, a document's `My plan.md` as
+///   `My~20plan.md`. Keys differing in case
 ///   alone share a file where the filesystem ignores case.
 /// - **A write costs its own row**, whatever its table holds, and one leaving
 ///   the row as it is writes nothing.
@@ -127,6 +130,8 @@ pub struct RowFileTableProvider {
 	/// The declaration's blob store, whichever the partition.
 	blobs: BlobStore,
 	partition: Option<PartitionId>,
+	/// One writer at a time per file in this process.
+	writing: KeyedLocks,
 }
 
 impl RowFileTableProvider {
@@ -147,6 +152,7 @@ impl RowFileTableProvider {
 		Self {
 			blobs,
 			partition: None,
+			writing: default(),
 		}
 		.xok()
 	}
@@ -161,17 +167,27 @@ impl RowFileTableProvider {
 		RowFilePath::table_folder(self.partition.as_ref(), table)
 	}
 
-	/// The row in `file` as it is now, and the version it was read at.
+	/// The row in `file` as it is now, `None` where there is no file.
 	async fn read(
 		&self,
 		file: &FwdPath,
 		key: &TableKey,
-	) -> Result<Option<(StoredRow, BlobVersion)>> {
-		let Some((bytes, version)) = self.blobs.get_versioned(file).await?
-		else {
-			return Ok(None);
-		};
-		let row = core::str::from_utf8(&bytes)
+	) -> Result<Option<StoredRow>> {
+		self.blobs
+			.get_versioned(file)
+			.await?
+			.map(|(bytes, _)| self.parse(file, key, &bytes))
+			.transpose()
+	}
+
+	/// The row at `key` whose `file` holds `bytes`.
+	fn parse(
+		&self,
+		file: &FwdPath,
+		key: &TableKey,
+		bytes: &[u8],
+	) -> Result<StoredRow> {
+		core::str::from_utf8(bytes)
 			.map_err(BevyError::from)
 			.and_then(Row::parse_json)
 			.and_then(|row| StoredRow::new(key, row))
@@ -180,13 +196,12 @@ impl RowFileTableProvider {
 					"`{file}` in `{}` is not a row: {err}",
 					self.blobs.describe()
 				)
-			})?;
-		Some((row, version)).xok()
+			})
 	}
 
 	/// Leave `row` at `key` in `table`, or nothing for `None`, where
-	/// `precondition` holds, replacing the file only while it is the one that
-	/// was checked: another writer's change in between is checked again.
+	/// `precondition` holds, checked again of what another writer left where
+	/// one came between.
 	async fn write(
 		&self,
 		table: &TableSpec,
@@ -195,33 +210,23 @@ impl RowFileTableProvider {
 		precondition: Precondition,
 	) -> Result {
 		let file = self.table_folder(table)?.join(&RowFilePath::of_key(key)?);
-		loop {
-			let (found, condition) = match self.read(&file, key).await? {
-				Some((found, version)) => {
-					(Some(found), BlobCondition::Matches(version))
+		self.blobs
+			.rewrite(&file, &self.writing, |bytes| {
+				let found = bytes
+					.map(|bytes| self.parse(&file, key, &bytes))
+					.transpose()?;
+				let found = found.as_ref().map(StoredRow::cid);
+				TableError::check(&precondition, &table.name, key, found)?;
+				match &row {
+					row if row.as_ref().map(StoredRow::cid) == found => {
+						BlobRewrite::Keep
+					}
+					Some(row) => BlobRewrite::Write(Self::to_json_bytes(row)),
+					None => BlobRewrite::Remove,
 				}
-				None => (None, BlobCondition::Absent),
-			};
-			let found = found.as_ref().map(StoredRow::cid);
-			TableError::check(&precondition, &table.name, key, found)?;
-			if found == row.as_ref().map(StoredRow::cid) {
-				return OK;
-			}
-			let written = match &row {
-				Some(row) => self
-					.blobs
-					.insert_if(&file, Self::to_json_bytes(row), condition)
-					.await
-					.map(drop),
-				None => self.blobs.remove_if(&file, condition).await,
-			};
-			match written {
-				Err(err) if err.downcast_ref::<BlobConflict>().is_some() => {
-					async_ext::yield_now().await;
-				}
-				written => return written,
-			}
-		}
+				.xok()
+			})
+			.await
 	}
 
 	/// The file `row` is written as.
@@ -305,6 +310,10 @@ impl StoreBackend for RowFileTableProvider {
 
 	fn region(&self) -> Option<String> { self.blobs.region() }
 
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.blobs.browser_database()
+	}
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.blobs.store_exists()
 	}
@@ -334,6 +343,7 @@ impl TableProvider for RowFileTableProvider {
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
 		Ok(Box::new(Self {
 			blobs: self.blobs.clone(),
+			writing: self.writing.clone(),
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
@@ -373,7 +383,7 @@ impl TableProvider for RowFileTableProvider {
 		Box::pin(async move {
 			let file =
 				this.table_folder(&table)?.join(&RowFilePath::of_key(&key)?);
-			this.read(&file, &key).await?.map(|(row, _)| row).xok()
+			this.read(&file, &key).await
 		})
 	}
 
@@ -433,21 +443,14 @@ impl TableProvider for RowFileTableProvider {
 		let table = table.clone();
 		Box::pin(async move {
 			let scan = scan.after_key_cursor();
-			let mut keys = this.keys(&table, &scan).await?;
-			if scan.reverse {
-				keys.reverse();
-			}
-			let limit = scan.limit.unwrap_or(usize::MAX);
-			let more = keys.len() > limit;
-			keys.truncate(limit);
-			// the last key asked for, whether or not its row is still there
-			let cursor = more
-				.then(|| keys.last().map(|key| ScanCursor::new(key.as_str())))
-				.flatten();
+			let keys = this.keys(&table, &scan).await?;
+			// its cursor the last key asked for, whether or not its row is
+			// still there
+			let page = TablePage::from_sorted(keys, &scan, |key| key);
 			let folder = this.table_folder(&table)?;
 			let rows = async_ext::try_join_all_bounded(
 				BlobStore::GET_ALL_CONCURRENCY,
-				keys.iter().map(|key| async {
+				page.rows.iter().map(|key| async {
 					let file = folder.join(&RowFilePath::of_key(key)?);
 					this.read(&file, key).await
 				}),
@@ -455,9 +458,12 @@ impl TableProvider for RowFileTableProvider {
 			.await?
 			.into_iter()
 			.flatten()
-			.map(|(row, _)| row)
 			.collect();
-			ScanPage { rows, cursor }.xok()
+			ScanPage {
+				rows,
+				cursor: page.cursor,
+			}
+			.xok()
 		})
 	}
 }
@@ -473,12 +479,8 @@ impl RowFilePath {
 	/// What begins a table's folder, which no partition's segment holds
 	/// ([`PartitionId`]), so a partition is never taken for a table.
 	const TABLE: char = '@';
-	/// What parts a key into folders: the one character a record's key has for
-	/// it, no `/` being an rkey's, as a document's key is parted.
-	const SEPARATOR: char = ':';
-	/// The character after [`SEPARATOR`](Self::SEPARATOR), where a folder's
-	/// keys end.
-	const PAST_SEPARATOR: char = ';';
+	const SEPARATOR: char = TableKey::FOLDER;
+	const PAST_SEPARATOR: char = TableKey::PAST_FOLDER;
 	/// The segment of a key naming nothing, ie the last of `posts:`, which is
 	/// no escape and so is written for nothing else.
 	const EMPTY: &'static str = "%";

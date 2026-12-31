@@ -46,8 +46,14 @@ pub struct DocRequest<'a> {
 
 impl DocRequest<'_> {
 	/// Refuse this where the caller may not do it. Every read and write
-	/// through a [`DocStore`](crate::prelude::DocStore) asks here and nothing else checks for itself,
-	/// so a rule about documents has one place to be.
+	/// through a [`DocStore`](crate::prelude::DocStore) asks here and nothing
+	/// else checks for itself, so a rule about documents has one place to be.
+	/// A listing asks of its folder, then of each document in it, and leaves
+	/// out one refused.
+	///
+	/// What is served beneath a store asks for itself: a page by the grants
+	/// and the space of its package, and a table store's wire of the
+	/// package's own runtimes alone.
 	///
 	/// There is none yet: a document is as open as whatever serves it.
 	pub fn check(&self) -> Result { OK }

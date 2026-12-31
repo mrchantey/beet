@@ -9,10 +9,8 @@ use beet_core::prelude::*;
 pub(crate) struct DocKey;
 
 impl DocKey {
-	const SEPARATOR: char = ':';
-	/// The character after [`SEPARATOR`](Self::SEPARATOR), where a folder's
-	/// keys end.
-	const PAST_SEPARATOR: char = ';';
+	const SEPARATOR: char = TableKey::FOLDER;
+	const PAST_SEPARATOR: char = TableKey::PAST_FOLDER;
 	const ESCAPE: char = '~';
 
 	/// The key of the document at `path`.
