@@ -31,7 +31,8 @@ use beet_core::prelude::*;
 /// - **Folders**, each perhaps with a store of its own
 ///   ([`with_folder`](Self::with_folder)). Paths and versions are the same on
 ///   either side of one, and it is opaque from above: listing the folder
-///   holding it does not list what is within.
+///   holding it does not list what is within, nor any document the outer
+///   store holds there, ie its seed.
 /// - **Large components** are read whole wherever a `T` names them, and by
 ///   [`load`](Self::load) otherwise, fetched where they had spilled. A page
 ///   asked for components that never spill reads no blob.
@@ -139,7 +140,7 @@ impl DocStore {
 		let place = self.folder(&scan.folder);
 		let scan = scan.try_map_paths(|path| place.within(&path))?;
 		let page = place.provider.list_documents(scan).await?;
-		place.load_page(page).await
+		self.load_page(place, page).await
 	}
 
 	/// Every document `scan` holds, a page at a time.
@@ -176,7 +177,7 @@ impl DocStore {
 				..find
 			})
 			.await?;
-		place.load_page(page).await
+		self.load_page(place, page).await
 	}
 
 	/// The component `C` of `document`, fetched where it had spilled.
@@ -189,6 +190,13 @@ impl DocStore {
 	) -> Result<C> {
 		let place = self.document(document.path());
 		let mut record = document.record().clone();
+		if !record.contains(&C::DEF)?
+			&& place.provider.unlisted().contains(&C::DEF)
+			&& let Some(whole) =
+				place.provider.get_document(&place.path).await?
+		{
+			record = whole.record;
+		}
 		place.fetch(&mut record, &[C::DEF]).await?;
 		record.get().map_err(|err| {
 			bevyhow!("the document `{}`: {err}", document.path())
@@ -314,6 +322,48 @@ impl DocStore {
 			.map_err(|err| place.conflict(err))
 	}
 
+	/// Each document of `page`, listed at `place`, but any beneath a folder
+	/// with a store of its own.
+	async fn load_page<T: DocComponents>(
+		&self,
+		place: DocPlace<'_>,
+		page: TablePage<StoredDocument>,
+	) -> Result<TablePage<LoadedDocument<T>>> {
+		let unlisted = place.provider.unlisted();
+		let is_whole = T::defs().iter().all(|def| !unlisted.contains(def));
+		let place = &place;
+		let rows = page
+			.rows
+			.into_iter()
+			.filter(|document| {
+				let path = place.folder.join(&document.path);
+				self.document(&path).folder == place.folder
+			})
+			.map(|document| async move {
+				let document = match is_whole {
+					true => Some(document),
+					// removed since it was listed, where there is none
+					false => {
+						place.provider.get_document(&document.path).await?
+					}
+				};
+				match document {
+					Some(document) => place.load::<T>(document).await?.xsome(),
+					None => None,
+				}
+				.xok::<BevyError>()
+			});
+		TablePage {
+			cursor: page.cursor,
+			rows: async_ext::try_join_all_bounded(Self::IN_FLIGHT, rows)
+				.await?
+				.into_iter()
+				.flatten()
+				.collect(),
+		}
+		.xok()
+	}
+
 	fn check(&self, verb: DocVerb, path: &FwdPath) -> Result {
 		DocRequest {
 			caller: &self.caller,
@@ -431,21 +481,6 @@ impl DocPlace<'_> {
 			.await
 			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
 		LoadedDocument::new(path, cid, record)
-	}
-
-	async fn load_page<T: DocComponents>(
-		&self,
-		page: TablePage<StoredDocument>,
-	) -> Result<TablePage<LoadedDocument<T>>> {
-		TablePage {
-			cursor: page.cursor,
-			rows: async_ext::try_join_all_bounded(
-				DocStore::IN_FLIGHT,
-				page.rows.into_iter().map(|document| self.load(document)),
-			)
-			.await?,
-		}
-		.xok()
 	}
 }
 

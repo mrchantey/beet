@@ -26,6 +26,10 @@ impl DocKey {
 			.xok()
 	}
 
+	/// Where the document at `path` stands among others, its key whatever
+	/// its length.
+	pub fn order(path: &FwdPath) -> TableKey { Self::encode(path).into() }
+
 	fn encode(path: &FwdPath) -> String {
 		let mut key = String::with_capacity(path.as_str().len());
 		for byte in path.as_str().bytes() {

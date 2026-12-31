@@ -27,11 +27,17 @@ use bevy::ecs::system::SystemParam;
 /// On an entry's root it watches its package: a change to the record it was
 /// read from relinks it and reloads every instance of what changed (see
 /// [`PackageWatchPlugin`]). Beside it lands the [`UpstreamRecord`] the
-/// records of the tree beneath it follow ([`upstream`](Self::upstream)).
+/// records of the tree beneath it follow ([`upstream`](Self::upstream)), and
+/// the [`DocStore`] of its documents, which [`DocStoreQuery`] lays each
+/// [`DocFolder`] over.
 #[derive(Debug, Clone, Component)]
 #[component(on_insert = hook_ext::component_hook(|linked: &LinkedPackage| {
 	let upstream = linked.upstream().ok();
+	let documents = linked.loader.documents(&linked.package).ok();
 	move |entity: &mut EntityCommands| {
+		if let Some(documents) = documents {
+			entity.insert(documents);
+		}
 		if let Some(upstream) = upstream {
 			entity.insert(upstream);
 		}
@@ -1164,6 +1170,7 @@ mod test {
 	fn world() -> World {
 		(
 			AsyncPlugin,
+			StorePlugin,
 			RecordPlugin,
 			SceneStorePlugin,
 			CrateCheckPlugin,
@@ -1273,6 +1280,75 @@ mod test {
 		text(&world, root).xpect_contains("card");
 		report.fetched.xpect_empty();
 		report.cached.len().xpect_eq(2);
+	}
+
+	/// A package's documents are one tree with the folder its entry gives a
+	/// store of its own: its compiled documents on one side, what is written
+	/// as it runs on the other, and no record of the package's changed.
+	#[beet_core::test]
+	async fn its_documents_are_one_tree() {
+		let (_, pds) = compiled(&[
+			(
+				"main.bsx",
+				r#"
+<Package name="todos" version="1.0.0"/>
+<InMemoryTableStore bx:ref="threads"/>
+<InMemoryBlobStore bx:ref="files" name="threads" subfolder=""/>
+<DocFolder
+	path="threads"
+	store=$entity:threads
+	blobs=$entity:files
+	partition="Child"
+/>
+"#,
+			),
+			("threads/seed.bsx", "<p>seed</p>"),
+			("Card.bsx", "<p>card</p>"),
+		])
+		.await;
+		let space = space(&pds);
+		let before = space.list_refs().await.unwrap();
+		let (mut world, root, _) =
+			boot(space.clone(), MAIN, BlobCache::new(BlobStore::temp()))
+				.await
+				.unwrap();
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let documents =
+					DocStoreQuery::resolve(&world.entity(root)).await?;
+				// what compiled, its scene fetched as it is asked for
+				let card =
+					documents.get::<()>(&fwd_path!("Card.bsx")).await?.unwrap();
+				documents
+					.load::<SceneBody>(&card)
+					.await?
+					.entities
+					.is_empty()
+					.xpect_false();
+				// what is written as it runs, reached alike
+				let post = fwd_path!("threads/chat/posts/a");
+				let written =
+					DocumentRecord::default().with(&Provenance::default())?;
+				let cid = documents.create(&post, written).await?;
+				documents
+					.get::<Provenance>(&post)
+					.await?
+					.unwrap()
+					.cid()
+					.xpect_eq(cid);
+				documents
+					.list::<()>(DocScan::beneath(default()))
+					.await?
+					.rows
+					.iter()
+					.map(|document| document.path().to_string())
+					.collect::<Vec<_>>()
+					.xpect_eq(vec!["Card.bsx", "main.bsx"]);
+				OK
+			})
+			.await
+			.unwrap();
+		space.list_refs().await.unwrap().xpect_eq(before);
 	}
 
 	/// One loader boots a branch's package record from the space and its

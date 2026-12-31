@@ -5,7 +5,10 @@
 //!   `list`, `find` by an index, `set`, `remove`, `edit` and an atomic
 //!   `apply`, each answering a [`LoadedDocument`]
 //! - [`DocProvider`], what backs a folder of one: [`TableDocStore`] over any
-//!   table store, a row a document
+//!   table store, a row a document, and [`PackageDocStore`] over what a
+//!   package compiled to
+//! - [`DocFolder`], an entry's word for which store backs a folder, and
+//!   [`DocStoreQuery`], the documents an entity's package has
 //! - [`DocBlobs`], where a component too large for its row goes
 //! - [`DocRequest`], the one question every read and write asks, of who may
 //!   do what to which document
@@ -15,16 +18,24 @@
 //! it. What a backing cannot do is a [`Capability`] it lacks, refused by name
 //! where a caller needs it.
 mod doc_blobs;
+#[cfg(feature = "std")]
+mod doc_folder;
 mod doc_key;
 mod doc_provider;
 mod doc_request;
 mod doc_store;
 #[cfg(test)]
 pub(crate) mod doc_test;
+#[cfg(feature = "dag_cbor")]
+mod package_doc_store;
 mod table_doc_store;
 pub use doc_blobs::*;
+#[cfg(feature = "std")]
+pub use doc_folder::*;
 pub(crate) use doc_key::*;
 pub use doc_provider::*;
 pub use doc_request::*;
 pub use doc_store::*;
+#[cfg(feature = "dag_cbor")]
+pub use package_doc_store::*;
 pub use table_doc_store::*;

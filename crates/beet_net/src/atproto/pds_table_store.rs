@@ -159,6 +159,11 @@ impl TableProvider for PdsTableStore {
 		Box::new(self.clone())
 	}
 
+	#[cfg(all(feature = "json", feature = "postcard"))]
+	fn document_blobs(&self) -> Option<DocBlobs> {
+		DocBlobs::Pds(self.pds.clone()).xsome()
+	}
+
 	/// Refused: another repo of the same account is another scope of
 	/// its [`Pds`], never a partition of this one.
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {

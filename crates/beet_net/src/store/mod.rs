@@ -370,6 +370,10 @@ impl Plugin for StorePlugin {
 			.add_observer(on_remove_json_table_blobs)
 			.add_observer(on_remove_json_tables);
 
+		// a folder of the package's documents and the store backing it
+		#[cfg(all(feature = "std", feature = "json", feature = "postcard"))]
+		app.register_type::<DocFolder>();
+
 		// a user's tables tell the origin's other runtimes what lands, and
 		// the next page what to paint
 		#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]

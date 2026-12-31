@@ -30,6 +30,11 @@ pub trait DocProvider: StoreBackend {
 		scan: DocScan,
 	) -> SendBoxedFuture<Result<TablePage<StoredDocument>>>;
 
+	/// Components a listing leaves out though the document may hold them,
+	/// so whoever wants one of a listed document reads it whole. None, for
+	/// one listing each document as it is.
+	fn unlisted(&self) -> Vec<DefId> { default() }
+
 	/// One page of the documents beneath a folder in the order of an index.
 	/// Refused by one keeping none ([`Capability::Indexes`]).
 	fn find_documents(
@@ -205,6 +210,37 @@ impl DocScan {
 	pub fn with_cursor(mut self, cursor: Option<ScanCursor>) -> Self {
 		self.cursor = cursor;
 		self
+	}
+
+	/// The page of this scan of `documents`, every one beneath its folder by
+	/// its path, for a backing that reads a folder whole.
+	pub(crate) fn page<T>(
+		&self,
+		documents: impl IntoIterator<Item = (FwdPath, T)>,
+	) -> Result<TablePage<(FwdPath, T)>> {
+		let scan = self.keys()?.after_key_cursor();
+		let mut rows = documents
+			.into_iter()
+			.map(|(path, document)| (DocKey::order(&path), path, document))
+			.filter(|(key, ..)| scan.contains(key))
+			.collect::<Vec<_>>();
+		rows.sort_by(|(left, ..), (right, ..)| match scan.reverse {
+			false => left.cmp(right),
+			true => right.cmp(left),
+		});
+		let has_more = scan.limit.is_some_and(|limit| rows.len() > limit);
+		rows.truncate(scan.limit.unwrap_or(usize::MAX));
+		TablePage {
+			cursor: rows
+				.last()
+				.filter(|_| has_more)
+				.map(|(key, ..)| ScanCursor::new(key.as_str())),
+			rows: rows
+				.into_iter()
+				.map(|(_, path, document)| (path, document))
+				.collect(),
+		}
+		.xok()
 	}
 
 	/// This scan with every path it names mapped.
