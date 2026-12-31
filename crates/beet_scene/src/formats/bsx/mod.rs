@@ -216,6 +216,8 @@
 //! a binding on the same entity. A tag read from its whole element
 //! ([`FromElement`]) binds only the attributes it names, each an attribute
 //! entity it reads at run time, ie `<Token value=$prop:tone/>`.
+//! A form control bound so writes what is typed or ticked back to the field:
+//! `<input value=$record:title/>`, `<input type="checkbox" checked=$record:done/>`.
 //!
 //! ## HTML's words and beet's
 //!
