@@ -1064,6 +1064,48 @@ mod test {
 		}
 	}
 
+	/// Whoever read a document just before it was written over has the whole
+	/// while to fetch what it spilled, however long ago the blob was first let
+	/// go of.
+	///
+	/// REGRESSION: a blob named again between two sweeps went at the second.
+	#[beet_core::test]
+	async fn the_while_begins_again_with_each_name() {
+		let docs = TableDocStore::temp();
+		let store = DocStore::new(docs.clone());
+		let path = fwd_path!("post");
+		let long = |text: &str| words(text.repeat(80_000));
+		let grace = Duration::from_millis(100);
+		store.create(&path, long("a")).await.unwrap();
+		store.set(&path, long("b")).await.unwrap();
+		docs.sweep_after(grace)
+			.await
+			.unwrap()
+			.unwrap()
+			.unnamed
+			.xpect_eq(1);
+		time_ext::sleep(grace).await;
+		store.set(&path, long("a")).await.unwrap();
+		let held = store.get::<()>(&path).await.unwrap().unwrap();
+		store.set(&path, long("b")).await.unwrap();
+		docs.sweep_after(grace).await.unwrap();
+		store
+			.load::<Words>(&held)
+			.await
+			.unwrap()
+			.0
+			.len()
+			.xpect_eq(80_000);
+		time_ext::sleep(grace).await;
+		docs.sweep_after(grace)
+			.await
+			.unwrap()
+			.unwrap()
+			.removed
+			.len()
+			.xpect_eq(1);
+	}
+
 	/// A repo reclaims its own blobs, and no sweep is had over tables without
 	/// atomic batches.
 	#[beet_core::test]
