@@ -1,0 +1,25 @@
+<!-- Who is on each day, written by whoever runs it and read by everyone on it. -->
+<Package name="roster" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+</Package>
+<RuntimeConfig title="A roster" homepage="http://127.0.0.1:8080"/>
+<!-- who is in, let in by whoever the package belongs to -->
+<Collection name="org.beet.core.packageMember" owner="package"
+	read="members" create="role:admin" delete="role:admin"/>
+<Collection name="org.beet.beetmania.shift" owner="package" key="tid"
+	read="members" create="role:admin" set="role:admin" delete="role:admin">
+	<StringField name="day"/>
+	<StringField name="who"/>
+</Collection>
+<CallOnReady {(HttpServer{port:8080}, DomServer, SweepDescendants)}>
+	<IndexedDbStore db_name="roster" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<DurableObjectStore binding="roster" {PackageTableStore}/>
+	<Router {Layout(Document("Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<ServeRecords/>
+		<ClientIoRoute/>
+		<AtprotoSignInRoutes/>
+		<Route path="/" {ScenePage{document:"Roster.bsx"}}/>
+	</Router>
+</CallOnReady>

@@ -28,6 +28,9 @@ site/runtime/
 # packages and their spaces, wherever the source directory sits
 **/.beet/pds
 **/.beet/pds.*
+# each copy a runtime serves of a package it offers, and what is kept in it
+**/.beet/copies
+**/.records/copies/
 # which package each entry last compiled to
 **/.beet/entries
 # what each file last synced at, a source directory's own (`beet pull`)

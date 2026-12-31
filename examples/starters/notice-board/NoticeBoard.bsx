@@ -1,0 +1,24 @@
+<main>
+	<h1>A notice board</h1>
+	<p>Everyone in it can post. Only you can change what you posted.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<ul {RecordRows{collection:"org.beet.beetmania.notice"}}>
+				<template><li>
+					<p>{$record:text}</p>
+					<p>{$record:from}</p>
+					<details {HeldVerb{verb:RecordVerb::Set, field:"text"}}>
+						<summary>Edit</summary>
+						<label>Notice <textarea value=$record:text/></label>
+						<label>From <input value=$record:from/></label>
+					</details>
+					<button bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+				</li></template>
+				<li><button bx:event:click="target.create_record('org.beet.beetmania.notice', {text: 'New notice'})" {HeldVerb{verb:RecordVerb::Create}}>Post a notice</button></li>
+			</ul>
+			<h2>Who is in</h2>
+			<GroupMembers manage=true/>
+		</template>
+	</Show>
+</main>
