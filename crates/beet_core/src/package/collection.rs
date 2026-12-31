@@ -733,6 +733,33 @@ impl CollectionDecl {
 		self.fields.as_ref().map(ValueSchema::default_value)
 	}
 
+	/// Refuse a created `value` omitting one of the `fields` a record of it
+	/// requires: a required field is never stored as its kind's zero.
+	///
+	/// ## Errors
+	/// Errors naming the field.
+	pub fn check_required(
+		&self,
+		fields: &ValueSchema,
+		value: &Value,
+	) -> Result {
+		let ValueSchema::Struct(schema) = fields else {
+			return OK;
+		};
+		match schema
+			.fields
+			.iter()
+			.find(|field| field.required && value.get(&field.key).is_none())
+		{
+			Some(field) => bevybail!(
+				"a record of `{}` is created without its required field `{}`",
+				self.name,
+				field.key
+			),
+			None => OK,
+		}
+	}
+
 	/// The key a created record takes: `self` where the kind is literal,
 	/// else a TID minted on the device.
 	#[cfg(feature = "rand")]

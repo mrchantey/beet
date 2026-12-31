@@ -306,14 +306,19 @@ impl From<serde_urlencoded::de::Error> for HttpError {
 	}
 }
 
+/// Tells the caller the message, never where in the source it was raised.
 impl From<HttpError> for Response {
 	fn from(error: HttpError) -> Response {
-		let mut response = if error.message.is_empty() {
+		let mut message = BevyhowError::unlocated(&error.message);
+		if error.message.ends_with('\n') && !message.is_empty() {
+			message.push('\n');
+		}
+		let mut response = if message.is_empty() {
 			Response::from_status(error.status_code)
 		} else {
 			Response::from_status_body(
 				error.status_code,
-				error.message.as_bytes(),
+				message.as_bytes(),
 				MediaType::Text,
 			)
 		};
@@ -364,6 +369,17 @@ mod test {
 			.xmap(HttpError::from_opaque)
 			.status_code
 			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// Who asked is told what they got wrong, and nothing of the source.
+	#[beet_core::test]
+	async fn a_response_names_no_source() {
+		HttpError::bad_request(bevyhow!("no such size").to_string())
+			.xmap(Response::from)
+			.text()
+			.await
+			.unwrap()
+			.xpect_eq("no such size\n");
 	}
 
 	/// What a PDS refuses is told to who asked, as its own status.

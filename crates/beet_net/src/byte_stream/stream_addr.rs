@@ -66,6 +66,23 @@ impl StreamAddr {
 			Self::Unix(_) => true,
 		}
 	}
+
+	/// The address another device on this machine's network reaches it at,
+	/// where it listens on every one the machine has: the one the machine's
+	/// own way out goes by, `None` where it has none. Nothing is sent to learn
+	/// it.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	pub fn network_addr(&self) -> Option<SocketAddr> {
+		let listening = self
+			.socket_addr()
+			.filter(|addr| addr.ip().is_unspecified())?;
+		// connecting a datagram socket only chooses its route, here to an
+		// address set aside for documentation
+		let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+		socket.connect(("198.51.100.1", 9)).ok()?;
+		SocketAddr::new(socket.local_addr().ok()?.ip(), listening.port())
+			.xsome()
+	}
 }
 
 impl From<SocketAddr> for StreamAddr {

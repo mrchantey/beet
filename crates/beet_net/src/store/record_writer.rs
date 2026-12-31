@@ -650,6 +650,13 @@ impl RecordWriter {
 				}
 				(RecordOp::Create { value }, None) => {
 					self.refuse_counters(key, value)?;
+					if let Some(fields) =
+						self.decl.fields.as_ref().filter(|_| !self.decl.typed)
+					{
+						self.decl.check_required(fields, value).map_err(
+							|err| HttpError::bad_request(err.to_string()),
+						)?;
+					}
 					let mut made = default();
 					made.merge(value.clone());
 					StoredRecord {
@@ -993,6 +1000,34 @@ mod test {
 		.await
 		.unwrap();
 		count(&writer(0)).await.xpect_eq(Value::Int(3));
+	}
+
+	/// A required field left out is the caller's to put right, never stored
+	/// empty.
+	#[beet_core::test]
+	async fn a_create_without_a_required_field_is_refused() {
+		let mut decl = decl("org.beet.beetmania.task", ["anyone"; 3], &[
+			("title", "anyone"),
+			("note", "anyone"),
+		]);
+		let Some(ValueSchema::Struct(fields)) = &mut decl.fields else {
+			unreachable!()
+		};
+		fields.fields[1].required = false;
+		let writer = RecordWriter::new(store(), decl, Caller::Anonymous);
+		let refused = writer
+			.apply(&key(), vec![create("note", "beets")], None)
+			.await
+			.unwrap_err();
+		refused.to_string().xpect_contains("required field `title`");
+		HttpError::from_opaque(refused)
+			.status_code
+			.xpect_eq(StatusCode::BAD_REQUEST);
+		writer.list().await.unwrap().xpect_empty();
+		writer
+			.apply(&key(), vec![create("title", "beets")], None)
+			.await
+			.unwrap();
 	}
 
 	#[beet_core::test]

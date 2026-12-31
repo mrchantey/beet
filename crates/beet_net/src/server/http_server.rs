@@ -343,6 +343,22 @@ mod std_impl {
 	use std::future::Future;
 
 	impl HttpServer {
+		/// Logs where `server` listens, and where it listens for the whole
+		/// network, the address another device opens.
+		pub(crate) fn log_listening(
+			server: &str,
+			scheme: &str,
+			addr: &StreamAddr,
+		) {
+			match addr.network_addr() {
+				Some(network) => info!(
+					"{server} listening on {scheme}://{addr}, open to every \
+					 device on this network at {scheme}://{network}"
+				),
+				None => info!("{server} listening on {scheme}://{addr}"),
+			}
+		}
+
 		/// An OS-assigned free port (bind, read, drop), for a server that must
 		/// be told its port up front: a markup entry under test whose
 		/// `<HttpServer port=..>` rebinds on a live-reload rebuild, where a

@@ -281,7 +281,13 @@ impl AsyncIoListener {
 				bevybail!("{addr}: unix sockets need a unix host")
 			}
 		}
-		.map_err(|err| bevyhow!("binding {addr} failed: {err}"))?;
+		.map_err(|err| match err.kind() {
+			std::io::ErrorKind::AddrInUse => bevyhow!(
+				"another program already listens on {addr}, maybe another run \
+				 of this one: stop it, or choose another port"
+			),
+			_ => bevyhow!("binding {addr} failed: {err}"),
+		})?;
 		Self { socket }.xok()
 	}
 
