@@ -252,6 +252,7 @@ test-all *args:
 	{{ _steps }}
 	step just check-patches
 	step just check-released
+	step just check-installs
 	step just check-embedded
 	step just check-runtimes
 	step just test-core-native --no-fail-fast {{ args }}
@@ -647,6 +648,11 @@ check-released:
 	cargo check $(printf -- '-p %s ' {{ _core-pkgs }}) $feats
 	cargo test -p beet_core -p beet_scene --lib $(just _core-features "beet_core beet_scene") -- {{ test-threads }}
 	echo "PASS check-released"
+
+# `beet-cli` installs from its crates as crates.io would serve them, and runs: the
+# `publish-crates` skill says what this finds that no build of the workspace does.
+check-installs:
+	.agents/skills/publish-crates/crates.py check target/installs
 
 check-embedded:
 	#!/usr/bin/env bash
@@ -1169,8 +1175,10 @@ tree:
 patch:
 	cargo set-version --bump patch
 
+# Every crate to crates.io, the forks they depend on first, as the
+# `publish-crates` skill says. It cannot be taken back, so `--dry-run` before.
 publish *args:
-	cargo publish --workspace {{ args }}
+	.agents/skills/publish-crates/crates.py publish {{ args }}
 
 # Cargo search but returns one line
 search *args:
