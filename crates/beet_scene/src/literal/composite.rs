@@ -207,8 +207,12 @@ fn struct_field_info(
 	info.field(name)
 		.ok_or_else(|| {
 			bevyhow!(
-				"`{}` has no field `{name}`",
-				info.type_path_table().short_path()
+				"`{}` has no field `{name}`: {}",
+				info.type_path_table().short_path(),
+				match info.field_names() {
+					[] => "it has none".to_string(),
+					names => format!("its fields are {}", names.join(", ")),
+				}
 			)
 		})?
 		.type_info()

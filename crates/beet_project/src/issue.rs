@@ -117,16 +117,30 @@ mod test {
 	#[beet_core::test]
 	fn refuses_what_is_no_issue() {
 		for (field, reason) in [
-			("asignee = \"actors/ada.md\"", "asignee"),
-			("outcome = \"finished\"", "finished"),
+			(
+				"asignee = \"actors/ada.md\"",
+				"`Issue` has no field `asignee`: its fields are assignee, waits, outcome",
+			),
+			(
+				"outcome = \"finished\"",
+				"unit variant of `IssueOutcome`; expected one of: Completed, Canceled",
+			),
 			// superseded says by what
-			("outcome = \"superseded\"", "superseded"),
+			(
+				"outcome = \"superseded\"",
+				"holds a value, so it is written with one, ie `{ superseded = .. }`",
+			),
 			("outcome = { superseded = \"\" }", "never empty"),
 			(
 				"outcome = { completed = \"./other.md\" }",
 				"`Completed` of `IssueOutcome` holds nothing",
 			),
 			("waits = [\"https://example.com\"]", "is a uri"),
+			// one wait is a list too, or it would wait on nothing
+			(
+				"waits = \"./other.md\"",
+				r#"a list goes here, so "./other.md" is written `["./other.md"]`"#,
+			),
 		] {
 			read(&format!("[Issue]\n{field}"))
 				.unwrap_err()

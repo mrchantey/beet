@@ -200,6 +200,16 @@ pub fn unit_variant_value(
 	{
 		return unit(variant.name()).xok();
 	}
+	if let Some(variant) = enum_info
+		.iter()
+		.find(|variant| variant.name().eq_ignore_ascii_case(name))
+		&& !is_unit(&variant)
+	{
+		bevybail!(
+			"`{name}` of `{}` holds a value, so it is written with one, ie `{{ {name} = .. }}` in frontmatter",
+			enum_info.type_path_table().short_path()
+		);
+	}
 	let matches = unit_variants()
 		.filter(|variant| variant.eq_ignore_ascii_case(name))
 		.collect::<Vec<_>>();
@@ -207,7 +217,7 @@ pub fn unit_variant_value(
 		[variant] => unit(variant).xok(),
 		[] => bevybail!(
 			"`{name}` names no unit variant of `{}`; expected one of: {}",
-			enum_info.type_path(),
+			enum_info.type_path_table().short_path(),
 			unit_variants().collect::<Vec<_>>().join(", ")
 		),
 		ambiguous => bevybail!(

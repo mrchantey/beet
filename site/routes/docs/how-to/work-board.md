@@ -1,0 +1,175 @@
++++
+title = "How to keep your work on a board"
+
+[RouteMeta]
+visibility = "unlisted"
++++
+
+# How to keep your work on a board
+
+This guide shows you how to keep a project's open work as files in its own repository, and see it on a board in a browser. Each piece of work is a markdown file. You say who has it, what it waits on and how it ended, and the board works out where it stands.
+
+It needs the `beet` binary, which the [first tutorial](/docs/tutorials/guestbook-scenes) installs. You will add these files to your repository, beside what is already there:
+
+```text
+main.bsx
+templates/Layout.bsx
+actors/robin.md
+issues/index.md
+issues/order-paint.md
+issues/paint-shed.md
+```
+
+## Write the work down
+
+`issues/index.md` is the whole project, and the board shows what is beneath it:
+
+```md
++++
+title = "The shed"
+description = "What is left to do on the shed."
+
+[Issue]
++++
+```
+
+Every other file in `issues` is a piece of work, with an `[Issue]` table even where there is nothing to put in it. This is `issues/order-paint.md`:
+
+```md
++++
+title = "Order the paint"
+description = "Two liters, for outdoors."
+
+[Issue]
+assignee = "actors/robin.md"
++++
+
+The shop on the corner closes at noon on Saturdays.
+```
+
+And `issues/paint-shed.md`, which can't start before the paint is here:
+
+```md
++++
+title = "Paint the shed"
+description = "Two coats, on a dry weekend."
+
+[Issue]
+waits = ["./order-paint.md"]
++++
+```
+
+Whoever has a piece of work has a file too, a person or an agent. This is `actors/robin.md`:
+
+```md
++++
+title = "Robin"
+
+[Actor]
+kind = "person"
++++
+```
+
+An agent's says `kind = "agent"`.
+
+## Serve the board
+
+`templates/Layout.bsx` is what every page is drawn inside. The header shows a page's title and description, and `<IssueBoard/>` draws the board of what is beneath it:
+
+```jsx
+<PageShell flow=ShellFlow::Document>
+	<Header/>
+	<main>
+		<FrontmatterHeader body=FrontmatterBody{title: true, description: true}/>
+		<slot/>
+		<IssueBoard/>
+	</main>
+	<Footer/>
+</PageShell>
+```
+
+`main.bsx` serves the two folders, and adds a command that checks them and one that explains them:
+
+```jsx
+<RuntimeConfig title="The Shed" description="What is left to do"/>
+<CliServer always=true {CallOnReady}>
+<Router {HelpHandler}>
+	<Route path="check" {Check}/>
+	<Route path="schema" {Schema}/>
+	<Route path="serve" {HttpServer{port:8080}}>
+		<Router {(Layout(Document("templates/Layout.bsx")), Theme{color:"#2f6f4f"})}>
+			<ClientIoRoute/>
+			<RoutesFolder src="issues"/>
+			<Route path="actors"><RoutesFolder src="actors"/></Route>
+		</Router>
+	</Route>
+</Router>
+</CliServer>
+```
+
+Start it, and open `http://127.0.0.1:8080`:
+
+```sh
+beet serve --watch
+```
+
+The paint is under "Doing" and the painting is Blocked, saying what it waits on and who has that. Leave the page open while you work, since each save shows by itself.
+
+If your repository is kept in git, add `.beet/` to its `.gitignore`. It holds what `beet` compiles your files into.
+
+## Change what is there
+
+Every change is an edit to a file, and the board never changes one.
+
+- **Take a piece of work** by writing yourself as its `assignee`.
+- **Finish it** with `outcome = "completed"`, saying what came of it in the body if that is worth keeping. What waited on it is then free to start.
+- **Drop it** with `outcome = "canceled"`, or `outcome = { superseded = "./other.md" }` where another took its place. Neither frees what waited on it, which is yours to change.
+- **Split it** by adding a folder of its name beside it. The files in `issues/paint-shed/` are the parts of `issues/paint-shed.md`, whose card then opens a board of its own and counts how many are done.
+- **Ask somebody** by writing the question as a piece of work assigned to them, and having what needs the answer wait on it. The answer goes in that file, with `outcome = "completed"`.
+- **Hold it back** with `draft = true` beneath its title, until it is ready for anybody to pick up.
+
+A path starting with `./` or `../` is relative to the file it is written in, and any other starts from the folder holding `main.bsx`.
+
+## Read the board
+
+| A card says | When |
+| --- | --- |
+| Ready | nobody has it and nothing is in its way |
+| Draft | you are still writing it down |
+| Assigned | somebody has it, whether or not they have begun |
+| In progress | it has parts, and some are still open |
+| To verify | it has parts and all of them have ended, so somebody checks the whole and ends it |
+| Blocked | it waits on something that isn't completed, which the card names |
+| Broken | its file has a mistake in it, which the card names |
+| Done | it has an outcome |
+
+The links above the columns choose what is shown, by state or by who has it. "Every piece of work" shows the parts of everything in one board.
+
+Pressing a card opens its own page, what you wrote and then the board of its parts.
+
+## Check it
+
+`beet check` reads every file and names each mistake, ie two pieces of work waiting on each other, or a path to a file that isn't there:
+
+```sh
+beet check .
+```
+
+It exits with a failure where it finds one, so it can run before each commit.
+
+`beet schema Issue` explains everything an `[Issue]` table takes, and `beet schema Actor` an `[Actor]` one.
+
+## Give work to an agent
+
+An agent works from the same files. Give it a file in `actors`, write it as the `assignee` of what it should do, and tell it how the folder works wherever it reads its instructions, ie `AGENTS.md`:
+
+```md
+Open work is in `issues/`, a file each. Yours are those whose `assignee` is `actors/claude.md`. Take only what has no open `waits`. When one is done, say what you did beneath `## Outcome`, add `outcome = "completed"` to its `[Issue]` table and run `beet check .`. To ask me something, write it as an issue assigned to `actors/robin.md`.
+```
+
+Nothing starts the agent for you. It finds its work the next time you start it.
+
+## Where to go from here
+
+- [How to make a site from a folder of markdown](/docs/how-to/markdown-site) explains the layout, the theme and the header.
+- [Beetmania's cook-off](https://github.com/mrchantey/beet/tree/main/examples/beetmania/routes/contest) is a larger board made the same way, on a site that does more than show it.

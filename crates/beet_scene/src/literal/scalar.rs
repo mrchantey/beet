@@ -122,6 +122,12 @@ pub(super) fn scalar_to_reflect(
 		);
 	}
 
+	// one value where a list goes would likewise leave the list empty
+	if let Some(TypeInfo::List(_) | TypeInfo::Array(_)) = field_info {
+		let value = value.to_json_string();
+		bevybail!("a list goes here, so {value} is written `[{value}]`");
+	}
+
 	// otherwise the value's natural reflect type.
 	let reflected: Box<dyn PartialReflect> = match value {
 		Value::Bool(b) => Box::new(*b),
