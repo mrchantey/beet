@@ -100,7 +100,7 @@ impl ScenePage {
 	/// document's own components, several into a `<section>` each. Where the
 	/// package last failed to reload ([`ReloadFailure`]), or one of
 	/// `documents` to compile, the page says so before its content, which is
-	/// the last that did.
+	/// the last that did, or an agent's definition as it is written.
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		request: Request,
@@ -117,18 +117,8 @@ impl ScenePage {
 			.await??;
 		// a document its last good version stands in for, which one with none
 		// says in its own page
-		let broken = linked
-			.package()
-			.body()
-			.try_get::<CompileWarnings>()?
-			.unwrap_or_default();
-		let broken = documents
-			.iter()
-			.filter_map(|document| match broken.failed_document(document) {
-				Some((reason, StandIn::LastGood)) => Some(reason.clone()),
-				_ => None,
-			})
-			.collect::<Vec<_>>();
+		let warnings = linked.package().compile_warnings();
+		let mut broken = Vec::new();
 		// each page's load set is held before it builds, so its instances
 		// build with it, under the request's context
 		let mut bodies = Vec::with_capacity(documents.len());
@@ -143,10 +133,15 @@ impl ScenePage {
 			})
 			.collect::<Vec<_>>();
 		for document in documents {
-			bodies.push(
+			let failed = match warnings.failed_document(&document) {
+				Some((reason, StandIn::LastGood)) => Some(reason.clone()),
+				_ => None,
+			};
+			let body =
 				PageBody::load(&caller.world(), &linked, document.into())
-					.await?,
-			);
+					.await?;
+			broken.extend(failed.map(|reason| (reason, body.is_as_written())));
+			bodies.push(body);
 		}
 		// activated onto a fresh entity per request, never the route node
 		// itself. The route node is persistent and shared: it serves http
@@ -194,14 +189,14 @@ impl ScenePage {
 						.with_state::<AncestorQuery<&ReloadFailure>, _>(
 							|failures| failures.get(route).ok().cloned(),
 						);
-					for reason in failure
-						.map(|failure| failure.reason)
+					for (reason, as_written) in failure
+						.map(|failure| (failure.reason, false))
 						.into_iter()
 						.chain(broken)
 					{
 						let notice = world
 							.spawn_template(rsx! {
-								<ReloadNotice reason=reason/>
+								<OutdatedNotice reason=reason as_written=as_written/>
 							})?
 							.id();
 						world.entity_mut(content).insert_children(0, &[notice]);
@@ -250,26 +245,20 @@ impl PageBody {
 	) -> Result<Self> {
 		let (owner, located) = linked.locate(&document)?;
 		let path = located.fwd_path()?;
-		let types = world.resource::<AppTypeRegistry>().await;
 		let agent = owner
-			.package()
-			.files()
-			.scene(&path)
-			.map(|scene| {
-				FrontmatterMirror::new(path.clone(), &scene.meta, &types.read())
-			})
-			.transpose()?
-			.filter(|meta| {
-				meta.get::<Actor>()
-					.is_some_and(|actor| actor.kind == ActorKind::Agent)
-			});
-		let Some(meta) = agent else {
+			.document_meta::<Actor>(&located)?
+			.is_some_and(|actor| actor.kind == ActorKind::Agent);
+		let scene = owner.package().files().scene(&path).filter(|_| agent);
+		let Some(scene) = scene else {
 			return linked
 				.prefab(world, &document)
 				.await?
 				.xmap(Self::Scene)
 				.xok();
 		};
+		let types = world.resource::<AppTypeRegistry>().await;
+		let meta =
+			FrontmatterMirror::new(path.clone(), &scene.meta, &types.read())?;
 		let bytes = owner.store().get(&path).await?;
 		Self::Definition {
 			meta,
@@ -278,6 +267,10 @@ impl PageBody {
 		}
 		.xok()
 	}
+
+	/// Whether it shows its document as last written, though what the package
+	/// runs is an earlier version, a scene keeping no source.
+	fn is_as_written(&self) -> bool { matches!(self, Self::Definition { .. }) }
 
 	/// Build the body onto `entity`.
 	fn build(self, entity: &mut EntityWorldMut) -> Result {
@@ -302,15 +295,27 @@ impl PageBody {
 	}
 }
 
-/// Says that a page is its last good version, its document having since
-/// failed to compile, or its package to reload, for `reason`.
+/// Says that a page's document failed to compile, or its package to reload,
+/// for `reason`, so the version before it stands.
 #[template]
-pub fn ReloadNotice(#[prop] reason: SmolStr) -> impl Bundle {
+pub fn OutdatedNotice(
+	#[prop] reason: SmolStr,
+	/// Whether the page shows what was last written, as an agent's definition
+	/// does, rather than the version that stands.
+	#[prop(default)]
+	as_written: bool,
+) -> impl Bundle {
+	let notice = match as_written {
+		true => {
+			"What is written below does not load, so the version before it still runs."
+		}
+		false => {
+			"This page is out of date: what was last written does not load."
+		}
+	};
 	rsx! {
 		<aside role="alert" {Classes::new([classes::CARD_FILLED])}>
-			<p {Classes::new([classes::ERROR_TEXT])}>
-				"This page is out of date: what was last written does not load."
-			</p>
+			<p {Classes::new([classes::ERROR_TEXT])}>{notice}</p>
 			<pre><code>{reason}</code></pre>
 		</aside>
 	}
@@ -406,6 +411,54 @@ mod test {
 			.xpect_contains("someday")
 			.xnot()
 			.xpect_contains("rewritten");
+	}
+
+	/// An agent's page whose definition no longer compiles shows it as written,
+	/// saying the version before it is what runs.
+	#[beet_core::test]
+	async fn a_broken_agents_page_says_what_runs() {
+		let agent = |title: &str, body: &str| {
+			format!("+++\n{title}\n[Actor]\nkind = \"agent\"\n+++\n\n{body}")
+		};
+		let store = test_package::store(&[
+			(
+				"hand.md",
+				&agent("title = \"Field Hand\"", "Survey the field."),
+			),
+			(
+				"main.bsx",
+				r#"<Router><Route path="hand" {ScenePage{document:"hand.md"}}/></Router>"#,
+			),
+		])
+		.await;
+		let page = async || {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = test_package::load(&mut world, &store).await;
+			world
+				.entity_mut(root)
+				.exchange(
+					Request::get("hand")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.unwrap_str()
+				.await
+		};
+		page().await.xpect_contains("Survey the field.");
+		store
+			.insert(
+				&fwd_path!("hand.md"),
+				agent("created = \"someday\"", "Burn the field."),
+			)
+			.await
+			.unwrap();
+		page()
+			.await
+			.xpect_contains("Burn the field.")
+			.xpect_contains("the version before it still runs")
+			.xpect_contains("someday")
+			.xnot()
+			.xpect_contains("out of date");
 	}
 
 	/// REGRESSION: a document marking its route a [`PageRoute`] was held to

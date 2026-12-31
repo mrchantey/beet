@@ -738,6 +738,21 @@ impl LoadedPackage {
 		}
 	}
 
+	/// What its compile warned of, nothing where its warnings do not read, ie
+	/// another version of beet wrote them: a page is served all the same.
+	pub fn compile_warnings(&self) -> CompileWarnings {
+		self.body
+			.try_get::<CompileWarnings>()
+			.unwrap_or_else(|err| {
+				warn!(
+					"the warnings of `{}` do not read: {err}",
+					self.package.name
+				);
+				None
+			})
+			.unwrap_or_default()
+	}
+
 	/// Whether `path` is a document of the package, compiled into a scene:
 	/// a file no parser of the compiling binary reads is a plain file.
 	pub fn is_document(&self, path: &FwdPath) -> bool {

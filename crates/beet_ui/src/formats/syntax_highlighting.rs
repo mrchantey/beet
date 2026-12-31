@@ -116,13 +116,13 @@ impl SyntaxHighlighting {
 		)
 	}
 
-	/// Register the javascript grammar.
+	/// Register the javascript grammar, the closest there is to BSX.
 	pub fn add_javascript(&mut self) -> &mut Self {
 		self.add_language(
 			"javascript",
 			tree_sitter_javascript::LANGUAGE.into(),
 			tree_sitter_javascript::HIGHLIGHT_QUERY,
-			&["js", "jsx", "mjs"],
+			&["js", "jsx", "mjs", "bsx"],
 		)
 	}
 
