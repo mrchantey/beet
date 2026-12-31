@@ -325,3 +325,47 @@ async fn keeps_work_on_a_board() {
 	}
 	server.get("/").await.xpect_contains("Done (1)");
 }
+
+/// The board put on the site its reader already has, drawn once in the site's
+/// own chrome.
+#[beet::test(timeout_ms = 120_000)]
+async fn puts_a_board_on_a_site() {
+	let site = Guide::new("site/routes/docs/how-to/markdown-site.md");
+	let board = Guide::new("site/routes/docs/how-to/work-board.md");
+	let write = |path: &str, body: &str| {
+		fs_ext::write(site.dir.path().join(path), body).unwrap()
+	};
+	let find = |guide: &Guide, text: &str| {
+		guide
+			.fences()
+			.into_iter()
+			.map(|(_, body)| body.to_string())
+			.find(|body| body.starts_with(text))
+			.unwrap()
+	};
+	write("templates/Layout.bsx", &find(&site, "<PageShell"));
+	write("routes/index.md", "# Field Notes\n");
+	write("templates/Board.bsx", &find(&board, "<FrontmatterHeader"));
+	write(
+		"issues/index.md",
+		"+++\ntitle = \"The shed\"\n\n[Issue]\n+++\n",
+	);
+	write("actors/robin.md", &find(&board, "+++\ntitle = \"Robin\""));
+	let routes = "\t<RoutesFolder src=\"routes\"/>\n";
+	write(
+		"main.bsx",
+		&find(&site, "<RuntimeConfig").replace(
+			routes,
+			&format!("{routes}{}", find(&board, "<Route path=\"work\"")),
+		),
+	);
+	site.run("beet check .");
+
+	let server = site.serve(&["--server=http"]);
+	let page = server.get("/work").await;
+	page.matches("<html").count().xpect_eq(1);
+	page.matches("id=\"page-footer\"").count().xpect_eq(1);
+	page.as_str()
+		.xpect_contains("The shed")
+		.xpect_contains("Doing");
+}

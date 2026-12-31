@@ -154,7 +154,7 @@ impl ReloadFailure {
 			}
 			Err(err) => {
 				let failure = Self {
-					reason: err.to_string().into(),
+					reason: BevyhowError::unlocated(&err.to_string()).into(),
 				};
 				if let Ok(mut root) = world.get_entity_mut(root)
 					&& root.get::<Self>() != Some(&failure)
@@ -629,6 +629,7 @@ impl PackageReload {
 		// activations wake, ie every page declaring its params again,
 		// settles once as it ends rather than once a page
 		let root = WorldBatch::scoped(world, |world| -> Result<Entity> {
+			relinked.land_version(world, root);
 			world.entity_mut(root).insert(relinked);
 			let sites = targets.iter().map(|(site, _)| *site).collect();
 			let mut root = root;
@@ -963,6 +964,37 @@ mod test {
 		edit(&mut world, &source, "main.bsx", "<b>two</b>").await;
 		world.query_once::<&ReloadFailure>().xpect_empty();
 		RaisedErrors::take().xpect_empty();
+	}
+
+	/// A runtime is of the version its package declares, an edit of it
+	/// included, and of none where it declares none.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn the_runtime_is_of_its_packages_version() {
+		let (mut world, source, _root) = load(
+			&[("main.bsx", r#"<Package name="todos" version="0.1.0"/>"#)],
+			Launched,
+		)
+		.await;
+		world.init_resource::<RuntimeConfig>();
+		let version =
+			|world: &World| world.resource::<RuntimeConfig>().version.clone();
+		edit(
+			&mut world,
+			&source,
+			"main.bsx",
+			r#"<Package name="todos" version="0.2.0"/>"#,
+		)
+		.await;
+		version(&world).xpect_eq(Some("0.2.0".into()));
+		edit(
+			&mut world,
+			&source,
+			"main.bsx",
+			r#"<Package name="todos"/>"#,
+		)
+		.await;
+		version(&world).xpect_none();
 	}
 
 	/// Run frames and tasks until no change is latched or reloading.

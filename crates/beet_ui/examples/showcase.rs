@@ -49,7 +49,7 @@ fn main() {
 			title: "Beet UI Showcase".into(),
 			description: "A gallery of beet_ui rules and widgets".into(),
 			package: package_name!("showcase"),
-			version: "0.0.0".into(),
+			version: Some("0.0.0".into()),
 			homepage: Some("https://beetmania.beet.org".into()),
 			..default()
 		})

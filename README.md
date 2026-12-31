@@ -103,7 +103,7 @@ Install the `beet` runtime from crates.io with its default capabilities:
 cargo install --locked beet-cli
 ```
 
-It is compiled on your machine, about twenty minutes on four cores, and needs [Rust](https://rustup.rs), a C compiler and CMake. The [first tutorial](https://beet.org/docs/tutorials/guestbook-scenes) starts from here.
+It is compiled on your machine, about twenty minutes on four cores, and needs [Rust](https://rustup.rs), a C compiler and CMake. The [first tutorial](https://beet.org/docs/tutorials/guestbook-scenes) goes on from here.
 
 ### From Source
 

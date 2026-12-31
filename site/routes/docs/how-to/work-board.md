@@ -20,6 +20,8 @@ issues/order-paint.md
 issues/paint-shed.md
 ```
 
+Where the repository holds a site of yours already, ie one from [a folder of markdown](/docs/how-to/markdown-site), keep its `main.bsx` and `templates/Layout.bsx`, and [put the board on it](#put-the-board-on-a-site-you-have) instead.
+
 If the folder is in a git repository, first add `.beet/` to its `.gitignore`. Beet makes that folder beside yours, and it holds what your files compile into.
 
 ## Write the work down
@@ -118,6 +120,27 @@ beet serve --watch
 ```
 
 The paint is under "Doing" and the painting is Blocked, saying what it waits on and who has that. Leave the page open while you work, since each save shows by itself.
+
+### Put the board on a site you have
+
+One layout is drawn inside another, so the board's holds only what the site's doesn't. Write it as `templates/Board.bsx`:
+
+```html
+<FrontmatterHeader body=FrontmatterBody{title: true, description: true}/>
+<slot/>
+<IssueBoard/>
+```
+
+Then add the two folders to the `<Router>` of your own `main.bsx`, beside its `<RoutesFolder src="routes"/>`, and the two commands where it has none:
+
+```html
+<Route path="work" {Layout(Document("templates/Board.bsx"))}><RoutesFolder src="issues"/></Route>
+<Route path="actors"><RoutesFolder src="actors"/></Route>
+<Route path="check" {Check}/>
+<Route path="schema" {Schema}/>
+```
+
+The board is then at `/work`, in the site's own header and sidebar.
 
 ## Change what is there
 

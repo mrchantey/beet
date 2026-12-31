@@ -27,7 +27,7 @@ fn with_runtime_config(mut world: World) -> World {
 		title: "Beet UI".into(),
 		description: "test".into(),
 		package: package_name!("beet-ui"),
-		version: "0.0.0".into(),
+		version: Some("0.0.0".into()),
 		homepage: Some("https://example.test".into()),
 		..default()
 	});

@@ -1310,7 +1310,7 @@ mod test {
 			.xpect_eq("A package built with beet");
 		config.package.as_str().xpect_eq("beet-app");
 		// version keeps the default since the markup did not set it
-		config.version.as_str().xpect_eq("0.0.1");
+		config.version.clone().xpect_none();
 	}
 }
 

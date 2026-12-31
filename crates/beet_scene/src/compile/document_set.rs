@@ -195,8 +195,9 @@ impl LastCompiled<'_> {
 	/// The page standing in for the document at `path`, which failed for
 	/// `reason`: the refusal where its content would be, so a reader of the
 	/// page sees why. It declares no metadata, since what the document says of
-	/// itself is not known, and takes any props, so whatever makes an instance
-	/// of it shows the refusal there rather than failing with it.
+	/// itself is not known, takes any props and holds a slot, so whatever makes
+	/// an instance of it, or is drawn inside it as a layout, shows the refusal
+	/// there rather than failing with it.
 	fn refusal(
 		&self,
 		path: &FwdPath,
@@ -210,7 +211,7 @@ impl LastCompiled<'_> {
 				MediaType::Mdx,
 				format!(
 					"<AnyField/>\n\n# `{path}` does not compile\n\n\
-					 ~~~~text\n{reason}\n~~~~\n"
+					 ~~~~text\n{reason}\n~~~~\n\n<slot/>\n"
 				),
 			),
 		)

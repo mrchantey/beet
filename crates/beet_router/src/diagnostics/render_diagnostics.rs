@@ -339,7 +339,7 @@ impl Diagnostic {
 			DiagnosticKind::Unregistered,
 			severity,
 			format!(
-				"unregistered `{name}`: no component, resource or template registered{}",
+				"this runtime has no `{name}`, so it does nothing here{}",
 				UnregisteredReport::meant(registry, name)
 			),
 		)
@@ -361,8 +361,8 @@ impl Diagnostic {
 	/// matching its [`DiagnosticSeverity`].
 	pub fn log(&self) {
 		match self.severity {
-			DiagnosticSeverity::Error => error!("render-diagnostic {self}"),
-			DiagnosticSeverity::Warn => warn!("render-diagnostic {self}"),
+			DiagnosticSeverity::Error => error!("{self}"),
+			DiagnosticSeverity::Warn => warn!("{self}"),
 			DiagnosticSeverity::Off => {}
 		}
 	}

@@ -189,7 +189,7 @@ pub fn Head(
 			// search result shows, so a site-wide default under every page is a
 			// site of identical results.
 			<meta name="description" content={&card_description}/>
-			<meta name="version" content={&version}/>
+			{version.map(|version| rsx!{<meta name="version" content={version}/>})}
 			<meta name="application-name" content={&title}/>
 			<meta name="theme-color" content={&tints.light} {tint(ColorScheme::Light)}/>
 			<meta name="theme-color" content={&tints.dark} {tint(ColorScheme::Dark)}/>
