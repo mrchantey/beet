@@ -2,7 +2,7 @@
 title = "Tool Engines"
 description = "Evaluating beet as an engine, not a framework, in the spirit of malleable software that calls for tools, not apps."
 created = "2026-07-13"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/eRpMQhOR93U"
 
 [RouteMeta]

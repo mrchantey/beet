@@ -29,8 +29,8 @@ use beet_ui::prelude::*;
 /// Each page in scope renders once inside [`LivePage::scoped`] with
 /// [`FolderPublication::request`], its document rendered off the tree and,
 /// when it differs from the record, the blobs it references uploaded before
-/// the tree is released. Its contributors are its authors matched to the
-/// declared accounts, and its announcement is the one the record already
+/// the tree is released. Its contributors are its authors who have an
+/// account ([`AtprotoIdentity`]), and its announcement is the one the record already
 /// carries. Every record is then converged at the rkey the public repo holds it at,
 /// or a freshly minted TID. A document whose page is gone or became a draft
 /// is an orphan, reported, and deleted under `--prune`; one merely outside
@@ -296,9 +296,7 @@ impl StandardSitePublish {
 			.map(|entry| entry.rkey().clone())
 			.unwrap_or_else(|| Tid::now().into());
 		let existing = published.map(|entry| entry.value.clone());
-		let contributors = publishing
-			.contributors(world, &page.path, &page.meta)
-			.await?;
+		let contributors = Contributor::authors(&page.credits);
 		let (publication, pds, site, page) = (
 			publishing.publication.clone(),
 			publishing.pds.clone(),

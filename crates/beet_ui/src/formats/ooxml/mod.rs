@@ -345,7 +345,7 @@
 //! |---|---|
 //! | `dc:title` | `title` |
 //! | `dc:description` | `description` |
-//! | `dc:creator` | `authors`, split on `;` and joined by `; ` |
+//! | `dc:creator` | `byline`, and written from every name credited, joined by `; ` |
 //! | `cp:keywords` | `tags`, split on `,` and `;`, each lowercase kebab |
 //! | `dcterms:created` | `created`, the day |
 //! | `dcterms:modified` | `updated`, the day |

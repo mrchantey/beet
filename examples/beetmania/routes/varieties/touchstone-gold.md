@@ -2,7 +2,7 @@
 title = "Touchstone Gold"
 description = "A golden beet bred to germinate better than older yellows, with rings of gold inside."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 10

@@ -1,6 +1,7 @@
 //! The schema.org description of a page, as the `<script type="application/ld+json">`
 //! block the document [`Head`](crate::prelude::Head) emits.
 
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A page described as schema.org structured data: the machine-readable twin of
@@ -24,8 +25,8 @@ pub(crate) struct JsonLd {
 	pub published: Option<String>,
 	/// Last modification as ISO 8601.
 	pub modified: Option<String>,
-	/// The authors' names, each rendered as a schema.org `Person`.
-	pub authors: Vec<SmolStr>,
+	/// Who the page credits, each rendered as what they are ([`author`]).
+	pub credits: Credits,
 	/// The page's social card image.
 	pub image: Option<Url>,
 	/// The site name, ie the publisher of every page on it.
@@ -58,20 +59,27 @@ impl JsonLd {
 				map.insert(key, Value::str(value));
 			}
 		}
-		// one author is a `Person`, several a list of them, as schema.org
+		// one author is written alone and several as a list, as schema.org
 		// allows either
-		match self.authors.as_slice() {
-			[] => {}
-			[author] => {
-				map.insert("author", named("Person", author));
+		let mut authors = self
+			.credits
+			.authors
+			.iter()
+			.map(author)
+			.chain(
+				self.credits
+					.byline
+					.as_deref()
+					.map(|name| named("Person", name)),
+			)
+			.collect::<Vec<_>>();
+		match authors.len() {
+			0 => {}
+			1 => {
+				map.insert("author", authors.remove(0));
 			}
-			authors => {
-				map.insert(
-					"author",
-					Value::new_list(
-						authors.iter().map(|author| named("Person", author)),
-					),
-				);
+			_ => {
+				map.insert("author", Value::new_list(authors));
 			}
 		}
 		// this document is embedded in a `<script>`, where a `</script>` in any
@@ -83,6 +91,16 @@ impl JsonLd {
 		value.sort_maps();
 		value.to_json_string().replace('<', "\\u003c")
 	}
+}
+
+/// An author as the schema.org type of what they are, an agent being software.
+fn author(author: &ListedActor) -> Value {
+	let kind = match author.actor.kind {
+		ActorKind::Person => "Person",
+		ActorKind::Agent => "SoftwareApplication",
+		ActorKind::Group => "Organization",
+	};
+	named(kind, &author.name())
 }
 
 /// A schema.org named entity, ie `{"@type":"Person","name":".."}`.
@@ -97,6 +115,25 @@ fn named(kind: &str, name: &str) -> Value {
 mod test {
 	use super::*;
 
+	/// Each named actor credited, in order.
+	fn credits<const N: usize>(actors: [(&str, Actor); N]) -> Credits {
+		Credits {
+			authors: actors
+				.into_iter()
+				.map(|(name, actor)| ListedActor {
+					path: fwd_path!("actors/somebody.md"),
+					actor,
+					meta: DocMeta {
+						title: Some(name.into()),
+						..default()
+					},
+					identity: None,
+				})
+				.collect(),
+			..default()
+		}
+	}
+
 	/// A dated page is an `Article` carrying its dates and its author. Keys are
 	/// written sorted, the one order that is the same every render.
 	#[beet_core::test]
@@ -106,7 +143,7 @@ mod test {
 			url: Some("https://beetmania.beet.org/blog/ecs-router".into()),
 			published: Some("2025-08-09T00:00:00.000Z".into()),
 			modified: Some("2025-09-01T00:00:00.000Z".into()),
-			authors: vec!["Beet Lover".into()],
+			credits: credits([("Beet Lover", Actor::PERSON)]),
 			image: Some("https://beetmania.beet.org/card.png".into()),
 			publisher: "Beetmania".into(),
 		}
@@ -116,19 +153,25 @@ mod test {
 		);
 	}
 
-	/// Several authors are a list of `Person`s, in credit order.
+	/// Several authors are a list, in credit order, each what they are.
 	#[beet_core::test]
 	fn lists_several_authors() {
 		JsonLd {
 			headline: "Beetmania".into(),
 			published: Some("2025-08-09T00:00:00.000Z".into()),
-			authors: vec!["Beet Lover".into(), "Ada Lovelace".into()],
+			credits: Credits {
+				byline: Some("Ada Lovelace".into()),
+				..credits([
+					("Beetmania", Actor::GROUP),
+					("Field Hand", Actor::AGENT),
+				])
+			},
 			publisher: "Beetmania".into(),
 			..default()
 		}
 		.to_json()
 		.xpect_contains(
-			r#""author":[{"@type":"Person","name":"Beet Lover"},{"@type":"Person","name":"Ada Lovelace"}]"#,
+			r#""author":[{"@type":"Organization","name":"Beetmania"},{"@type":"SoftwareApplication","name":"Field Hand"},{"@type":"Person","name":"Ada Lovelace"}]"#,
 		);
 	}
 

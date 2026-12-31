@@ -2,7 +2,7 @@
 title = "Golden"
 description = "A yellow beet that never stains, sweeter and milder than the reds, and kind to wooden boards."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 3

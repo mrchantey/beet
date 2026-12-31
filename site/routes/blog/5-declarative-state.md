@@ -3,7 +3,7 @@ title = "Declarative State"
 description = "What if HTMX were local-first? Binding state to the DOM with declarative directives and Automerge instead of client islands."
 tags = ["web", "local-first", "architecture"]
 created = "2025-11-05"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/BhLvfvw1rgw"
 
 [RouteMeta]

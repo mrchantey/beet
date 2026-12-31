@@ -590,6 +590,11 @@ binary serves the records and the comments (`atproto`).
 			<Route path="_tables" {ServeTables} {StoreRef($entity:tables)}/>
 			<PurgeCache path="_cache/purge"/>
 			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "presentations/**", "@pete/experience/**"]}/>
+			<!-- whoever the pages credit, each a document whose page shows who
+			     they are and what credits them -->
+			<Route path="actors" {Layout(Document("templates/ActorLayout.bsx"))}>
+				<RoutesFolder src="actors"/>
+			</Route>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
 			     posts are discovered here rather than by the root folder (which excludes
 			     them), so they render inside `ArticleLayout` nested within the site

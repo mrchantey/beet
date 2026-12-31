@@ -2,7 +2,7 @@
 title = "Cosmic Simulation"
 description = "VR spatial computing prototypes, presented as the first speaker of the inaugural Unity Sydney Meetup in 2017."
 created = "2017-03-23"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 
 [RouteMeta]
 slug = "cosmic-simulation"

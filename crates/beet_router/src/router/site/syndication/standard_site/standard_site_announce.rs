@@ -182,9 +182,7 @@ pub async fn StandardSiteAnnounce(
 			posted.insert(item.name.clone(), (post.clone(), reply));
 			credited.push(Credited {
 				post: post.clone(),
-				accounts: publishing
-					.contributors(&world, &item.name, &item.meta)
-					.await?
+				accounts: Contributor::authors(&item.credits)
 					.into_iter()
 					.map(|contributor| contributor.did)
 					.collect(),

@@ -90,7 +90,7 @@ impl SearchEntry {
 				url: scope.url(&page.path)?,
 				title: page.meta.title.clone(),
 				description: page.meta.description.clone(),
-				authors: page.meta.authors.clone(),
+				authors: page.credits.names(),
 				created: page.meta.created.map(|created| created.to_string()),
 				body,
 			});

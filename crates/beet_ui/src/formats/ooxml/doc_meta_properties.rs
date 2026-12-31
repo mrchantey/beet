@@ -22,8 +22,8 @@ impl DocMeta {
 		}
 	}
 
-	/// Reads a core properties part: the title, description, authors split
-	/// on `;`, tags split on `,` and `;` each lowercase kebab, and the days
+	/// Reads a core properties part: the title, description, creator as the
+	/// [`byline`](DocMeta::byline), tags split on `,` and `;` each lowercase kebab, and the days
 	/// the file was created and modified, every other property dropped.
 	pub(crate) fn from_core_properties(bytes: &[u8]) -> Result<Self> {
 		let nodes = OpcPackage::read_xml(bytes)?;
@@ -57,10 +57,7 @@ impl DocMeta {
 		Self {
 			title: field("title"),
 			description: field("description"),
-			authors: split(field("creator"), &[';'])
-				.into_iter()
-				.map(SmolStr::from)
-				.collect(),
+			byline: field("creator").map(SmolStr::from),
 			tags: split(field("keywords"), &[',', ';'])
 				.into_iter()
 				.map(|tag| SmolStr::from(tag.to_kebab_case()))
@@ -72,11 +69,22 @@ impl DocMeta {
 		.xok()
 	}
 
-	/// Writes the core properties into `package` and relates them from it,
-	/// unless this declares none of them.
-	pub(crate) fn write_package(&self, package: &mut OpcPackage) {
-		let Some(bytes) = self.core_properties() else {
-			return;
+	/// Writes the core properties of the document at `root` into `package`
+	/// and relates them from it, unless it declares none.
+	///
+	/// # Errors
+	/// Errors where it credits an author who is no actor of its package.
+	pub(crate) fn write_package(
+		world: &mut World,
+		root: Entity,
+		package: &mut OpcPackage,
+	) -> Result {
+		let Some(meta) = world.get::<Self>(root).cloned() else {
+			return Ok(());
+		};
+		let Some(bytes) = meta.core_properties(&Credits::of(world, root)?)
+		else {
+			return Ok(());
 		};
 		package.insert(
 			Self::CORE_PROPERTIES_PATH,
@@ -88,13 +96,14 @@ impl DocMeta {
 			OpcRelationship::CORE_PROPERTIES,
 			Self::CORE_PROPERTIES_PATH,
 		);
+		Ok(())
 	}
 
-	/// The core properties part, `None` when this declares none of them:
-	/// authors joined by `; `, tags by `, `, a date as the instant its unit
-	/// begins, UTC.
-	pub(crate) fn core_properties(&self) -> Option<Vec<u8>> {
-		let authors = self.authors.join("; ");
+	/// The core properties part, `None` when this declares none of them and
+	/// `credits` nobody: names joined by `; `, tags by `, `, a date as the
+	/// instant its unit begins, UTC.
+	pub(crate) fn core_properties(&self, credits: &Credits) -> Option<Vec<u8>> {
+		let authors = credits.names().join("; ");
 		let tags = self.tags.join(", ");
 		let day = |date: &Option<PrecisionDate>| {
 			date.and_then(|date| date.timestamp().ok())
@@ -159,7 +168,7 @@ impl DocMeta {
 		let fields = [
 			("title", self.title.as_deref().map(text)),
 			("description", self.description.as_deref().map(text)),
-			("authors", list(&self.authors)),
+			("byline", self.byline.as_deref().map(text)),
 			("tags", list(&self.tags)),
 			("created", self.created.map(|day| text(&day.to_string()))),
 			("updated", self.updated.map(|day| text(&day.to_string()))),
@@ -181,8 +190,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// Every mapped field reads and writes back: authors split and joined,
-	/// tags kebab cased, days as their midnight, and a dropped property
+	/// Every mapped field reads and writes back: the creator verbatim, tags kebab cased, days as their midnight, and a dropped property
 	/// ignored.
 	#[beet_core::test]
 	fn maps_every_field_both_ways() {
@@ -206,14 +214,18 @@ mod test {
 		meta.clone().xpect_eq(DocMeta {
 			title: Some("Plan".into()),
 			description: Some("The year ahead".into()),
-			authors: vec!["Ada Lovelace".into(), "Grace Hopper".into()],
+			byline: Some("Ada Lovelace; Grace Hopper".into()),
 			tags: vec!["machine-learning".into(), "budget".into(), "q3".into()],
 			created: PrecisionDate::parse("2024-03-01").ok(),
 			updated: PrecisionDate::parse("2024-04-02").ok(),
 			..default()
 		});
+		let credits = Credits {
+			byline: meta.byline.clone(),
+			..default()
+		};
 		let written =
-			String::from_utf8(meta.core_properties().unwrap()).unwrap();
+			String::from_utf8(meta.core_properties(&credits).unwrap()).unwrap();
 		written
 			.clone()
 			.xpect_contains("<dc:creator>Ada Lovelace; Grace Hopper</dc:creator>")
@@ -226,6 +238,6 @@ mod test {
 		DocMeta::from_core_properties(written.as_bytes())
 			.unwrap()
 			.xpect_eq(meta);
-		DocMeta::default().core_properties().xpect_none();
+		DocMeta::default().core_properties(&default()).xpect_none();
 	}
 }

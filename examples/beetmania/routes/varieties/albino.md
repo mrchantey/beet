@@ -2,7 +2,7 @@
 title = "Albino"
 description = "A white beet with all the sweetness and none of the color, handy for sneaking into anything."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 6

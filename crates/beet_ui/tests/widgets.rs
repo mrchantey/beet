@@ -130,13 +130,16 @@ fn head_prefers_doc_metadata() {
 		description: Some("routing as a tree of entities".into()),
 		created: PrecisionDate::parse("2025-08-09").ok(),
 		updated: PrecisionDate::parse("2025-09-01").ok(),
-		authors: vec!["Beet Lover".into()],
 		video_url: Some("https://youtu.be/7koepBSRoUI".into()),
+		..default()
+	};
+	let credits = Credits {
+		byline: Some("Beet Lover".into()),
 		..default()
 	};
 	let root = world
 		.spawn_template(rsx! {
-			<Head meta=meta url="https://example.test/blog/ecs-router"/>
+			<Head meta=meta credits=credits url="https://example.test/blog/ecs-router"/>
 		})
 		.unwrap()
 		.id();

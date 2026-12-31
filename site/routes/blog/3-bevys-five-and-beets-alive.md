@@ -3,7 +3,7 @@ title = "Bevy's Five and Beet's Alive!"
 description = "Reflections on data-oriented paradigms like ECS as a paradigm shift in software architecture, and a path that takes practice to fully understand."
 tags = ["architecture", "ecs", "bevy"]
 created = "2025-09-06"
-authors = ["Pete Hayman"]
+authors = ["actors/pete.md"]
 video_url = "https://youtu.be/J0zxMdsAk_I"
 
 [RouteMeta]

@@ -2,7 +2,7 @@
 title = "Chioggia"
 description = "An Italian heirloom whose flesh is ringed red and white like a target, at its prettiest sliced raw."
 created = "2026-12-01"
-authors = ["Beet Lover"]
+authors = ["actors/beetlover.md"]
 
 [RouteMeta]
 order = 2

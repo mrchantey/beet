@@ -3,7 +3,7 @@ title = "Pickled Beets, Two Ways"
 description = "One of us pickles with cinnamon and cloves, the other with horseradish and no patience. Two jars from one bunch of beets, and still no agreement on which to make again."
 tags = ["recipes"]
 created = "2026-11-25"
-authors = ["Beetmania", "Beet Lover"]
+authors = ["actors/beetmania.md", "actors/beetlover.md"]
 
 [RouteMeta]
 slug = "pickled-beets-two-ways"
