@@ -92,17 +92,6 @@ impl ContentTraits {
 		}
 	}
 
-	/// The def id of every content this runtime knows.
-	pub fn installed() -> impl Iterator<Item = DefId> {
-		INSTALLED
-			.read()
-			.unwrap_or_else(|poisoned| poisoned.into_inner())
-			.keys()
-			.cloned()
-			.collect::<Vec<_>>()
-			.into_iter()
-	}
-
 	/// The traits of the content `def` names, a [`LOG`](Self::LOG)'s where no
 	/// installed type has it.
 	pub fn of(def: &DefId) -> Self {
