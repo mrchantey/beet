@@ -14,6 +14,13 @@
 //! 	<RoutesFolder src="actors"/>
 //! </Route>
 //!
+//! <!-- actors/ada.md, its title who she is wherever she is credited -->
+//! +++
+//! title = "Ada Lovelace"
+//! [Actor]
+//! kind = "person"
+//! +++
+//!
 //! <!-- templates/ActorLayout.bsx -->
 //! <ActorProfile/>
 //! <slot/>
@@ -47,25 +54,22 @@ pub fn ActorProfile(
 		.transpose()?
 		.flatten()
 		.map(|actor| {
-				let name = actor.name().to_string();
-				let picture = actor.meta.image_url.as_ref().map(|src| {
-					rsx! { <img src={src.to_string()} alt={name.clone()}/> }
-				});
-				let account = actor.identity.as_ref().map(|identity| {
-					let href = format!(
-						"{}/profile/{}",
-						FeedPost::WEB_APP,
-						identity.did
-					);
-					let handle = format!("@{}", identity.handle);
-					rsx! { <p><a href=href>{handle}</a></p> }
-				});
-				rsx! {
-					{picture}
-					<h1>{name}</h1>
-					{account}
-				}
+			let name = actor.name().to_string();
+			let picture = actor.meta.image_url.as_ref().map(|src| {
+				rsx! { <img src={src.to_string()} alt={name.clone()}/> }
 			});
+			let account = actor.identity.as_ref().map(|identity| {
+				let href =
+					format!("{}/profile/{}", FeedPost::WEB_APP, identity.did);
+				let handle = format!("@{}", identity.handle);
+				rsx! { <p><a href=href>{handle}</a></p> }
+			});
+			rsx! {
+				{picture}
+				<h1>{name}</h1>
+				{account}
+			}
+		});
 	rsx! { {profile} }.xok()
 }
 
@@ -228,15 +232,21 @@ mod test {
 	async fn a_byline_follows_a_renamed_actor() {
 		for name in ["Beet Lover", "Beet Admirer"] {
 			let (mut world, root) = site(name).await;
-			let set = world
+			let linked = world
 				.with_state::<LinkedPackageQuery, _>(|linked| linked.get(root))
-				.unwrap()
+				.unwrap();
+			let actor = linked
 				.package()
 				.files()
-				.load_set(&fwd_path!("routes/harvest.md"))
-				.cloned()
+				.scene(&fwd_path!("actors/beetlover.md"))
 				.unwrap();
-			format!("{set:?}").xnot().xpect_contains("beetlover");
+			linked
+				.package()
+				.load_set(&fwd_path!("routes/harvest.md"))
+				.unwrap()
+				.scenes
+				.contains(&actor.record.body)
+				.xpect_false();
 			page(&mut world, root, "harvest")
 				.await
 				// the header, its name the way to their page

@@ -158,7 +158,31 @@ impl SyndicationQuery<'_, '_> {
 		entity: Entity,
 		root: &FwdPath,
 	) -> Result<Vec<SyndicationPage>> {
-		let tree = self.trees.get(entity)?;
+		self.pages_of(self.trees.get(entity)?, root)
+	}
+
+	/// [`listed`](Self::listed), `None` until `entity`'s url space has its
+	/// [`RouteTree`], for what is asked as a site loads.
+	///
+	/// # Errors
+	/// Errors where a page credits an author who is no actor of its package.
+	pub fn try_listed(
+		&self,
+		entity: Entity,
+		root: &FwdPath,
+	) -> Result<Option<Vec<SyndicationPage>>> {
+		self.trees
+			.get(entity)
+			.ok()
+			.map(|tree| self.pages_of(tree, root))
+			.transpose()
+	}
+
+	fn pages_of(
+		&self,
+		tree: &RouteTree,
+		root: &FwdPath,
+	) -> Result<Vec<SyndicationPage>> {
 		// a draft is invisible in production exactly as it is to dispatch;
 		// the syndication routes additionally drop every
 		// page that is not public, the unlisted (which serve but are

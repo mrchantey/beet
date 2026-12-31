@@ -1210,25 +1210,17 @@ mod test {
 		// the posts and whom they credit, copied into a package of their own,
 		// never compiled where the site keeps them
 		let store = BlobStore::temp();
-		for (folder, within) in
-			[("routes/blog", None), ("actors", Some(fwd_path!("actors")))]
-		{
-			let source = BlobStore::new(FsStore::new(
-				AbsPath::new(
-					fs_ext::workspace_root().join("site").join(folder),
-				)
-				.unwrap(),
-			));
-			for path in source.list().await.unwrap() {
-				let copied = match &within {
-					Some(within) => within.join(&path),
-					None => path.clone(),
-				};
-				store
-					.insert(&copied, source.get(&path).await.unwrap())
-					.await
-					.unwrap();
-			}
+		let site = BlobStore::new(FsStore::new(
+			AbsPath::new(fs_ext::workspace_root().join("site")).unwrap(),
+		));
+		for (from, to) in [
+			(fwd_path!("routes/blog"), fwd_path!("")),
+			(fwd_path!("actors"), fwd_path!("actors")),
+		] {
+			BlobSync::new(site.with_subfolder(from), store.with_subfolder(to))
+				.run()
+				.await
+				.unwrap();
 		}
 		store
 			.insert(&fwd_path!("main.bsx"), "<RoutesFolder/>")

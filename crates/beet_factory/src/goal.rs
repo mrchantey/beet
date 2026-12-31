@@ -170,17 +170,17 @@ impl Goals {
 				.or_default()
 				.push(GoalFault::Unread { reason });
 		};
-		// a page naming the refusal stands in for a document that failed to
-		// compile, and declares nothing
+		// a document that failed to compile is read as its last version that
+		// did, or as a page naming the refusal, which declares nothing
 		let warnings = package.body().try_get::<CompileWarnings>();
 		let unknown = warnings.as_ref().err().map(ToString::to_string);
-		for warning in warnings.ok().flatten().unwrap_or_default().0 {
-			if let CompileWarning::FailedDocument {
-				document, reason, ..
-			} = warning
-			{
-				fault(&document, reason);
-			}
+		for (document, reason) in warnings
+			.ok()
+			.flatten()
+			.unwrap_or_default()
+			.failed_documents()
+		{
+			fault(document, reason.clone());
 		}
 		let mut goals = Vec::new();
 		for (document, scene) in package.files().scenes() {

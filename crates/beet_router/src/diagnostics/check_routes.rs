@@ -1928,6 +1928,10 @@ mod test {
 		let store = test_package::store(&[
 			("main.bsx", "<Router/>"),
 			("notes.md", "---\nname: notes\n---\n\n# Notes"),
+			(
+				"post.md",
+				"+++\nauthors = [\"actors/moved.md\"]\n+++\n\n# Post",
+			),
 		])
 		.await;
 		let root = test_package::load(&mut world, &store).await;
@@ -1939,12 +1943,14 @@ mod test {
 				diagnostic.kind == DiagnosticKind::FailedDocument
 			})
 			.collect::<Vec<_>>();
-		failed.len().xpect_eq(1);
-		failed[0].severity.xpect_eq(DiagnosticSeverity::Error);
-		failed[0]
-			.message
-			.as_str()
-			.xpect_contains("`notes.md` does not compile");
+		failed.len().xpect_eq(2);
+		for (failed, message) in failed.iter().zip([
+			"`notes.md` does not compile",
+			"`actors/moved.md` names no file of the package",
+		]) {
+			failed.severity.xpect_eq(DiagnosticSeverity::Error);
+			failed.message.as_str().xpect_contains(message);
+		}
 	}
 
 	/// What a check a plugin adds finds is an error, unless the site turns

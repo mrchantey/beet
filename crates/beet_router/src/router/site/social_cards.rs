@@ -80,6 +80,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 
 /// `<SocialCards font="assets/fonts/InterVariable.ttf"/>`: the module docs'
@@ -212,21 +213,21 @@ impl SocialCards {
 					|(cards, query)| {
 						cards
 							.iter()
-							.map(|(entity, cards)| {
+							.map(|(entity, cards)| -> Result<_> {
 								let derivation =
-									query.inputs(entity).into_iter().fold(
+									query.inputs(entity)?.into_iter().fold(
 										cards.derivation(),
 										Derivation::with_input,
 									);
 								let derivation = query
-									.values(entity)
+									.values(entity)?
 									.into_iter()
 									.fold(derivation, Derivation::with_value);
-								(entity, derivation)
+								(entity, derivation).xok()
 							})
-							.collect::<Vec<_>>()
+							.collect::<Result<Vec<_>>>()
 					},
-				);
+				)?;
 		for (entity, derivation) in derivations {
 			if world.get::<Derivation>(entity) != Some(&derivation) {
 				world.entity_mut(entity).insert(derivation);
@@ -238,13 +239,15 @@ impl SocialCards {
 
 impl TypeInstaller for SocialCards {
 	/// Registers the declaration and refreshes each set's inputs whenever
-	/// something a card names lands: a route tree, a route's metadata or the
-	/// logo, never the metadata of an entity no card is drawn from, ie a
-	/// listing's card instance. The resources the frame is drawn from need none, being read as
-	/// the set's freshness is checked.
+	/// something a card names lands: a route tree, a route's metadata, the
+	/// package its credits are read from or the logo, never the metadata of an
+	/// entity no card is drawn from, ie a listing's card instance. The
+	/// resources the frame is drawn from need none, being read as the set's
+	/// freshness is checked.
 	fn install(app: &mut App) {
 		app.register_type::<Self>()
 			.add_observer(queue_refresh::<RouteTree>)
+			.add_observer(queue_refresh::<LinkedPackage>)
 			.add_observer(queue_route_refresh::<DocMeta>)
 			.add_observer(queue_refresh::<IconSet>);
 	}
@@ -282,7 +285,8 @@ impl SocialCardQuery<'_, '_> {
 	/// since a crawler needs an absolute `og:image`.
 	///
 	/// # Errors
-	/// Errors when the world declares more than one set.
+	/// Errors when the world declares more than one set, and where a page
+	/// credits an author who is no actor.
 	pub fn preview(&self, route: Entity) -> Result<Option<(Url, String)>> {
 		let Some(listed) = self.listed()? else {
 			return Ok(None);
@@ -304,7 +308,7 @@ impl SocialCardQuery<'_, '_> {
 	/// empty without a set: the thumbnail a listing falls back to.
 	///
 	/// # Errors
-	/// Errors when the world declares more than one set.
+	/// As [`preview`](Self::preview).
 	pub fn hrefs(&self) -> Result<HashMap<Entity, SmolStr>> {
 		self.listed()?
 			.unwrap_or_default()
@@ -320,7 +324,7 @@ impl SocialCardQuery<'_, '_> {
 	/// or outside a url space.
 	///
 	/// # Errors
-	/// Errors when the world declares more than one set.
+	/// As [`preview`](Self::preview).
 	fn listed(&self) -> Result<Option<Vec<SyndicationPage>>> {
 		let cards = match self.cards.iter().collect::<Vec<_>>().as_slice() {
 			[] => return Ok(None),
@@ -330,8 +334,7 @@ impl SocialCardQuery<'_, '_> {
 			),
 		};
 		self.syndication
-			.listed(cards, &default())
-			.ok()
+			.try_listed(cards, &default())?
 			.map(SocialCards::drawn)
 			.xok()
 	}
@@ -397,13 +400,19 @@ struct SocialCardsQuery<'w, 's> {
 
 impl SocialCardsQuery<'_, '_> {
 	/// Every page the set at `cards` draws a card for, in route-tree order,
-	/// each with its source file.
+	/// each with its source file, none until its url space has a tree.
+	///
+	/// # Errors
+	/// Errors where a page credits an author who is no actor.
 	fn pages(
 		&self,
 		cards: Entity,
 	) -> Result<Vec<(SyndicationPage, Option<FwdPath>)>> {
 		let store = self.stores.get(cards)?;
-		SocialCards::drawn(self.syndication.listed(cards, &default())?)
+		self.syndication
+			.try_listed(cards, &default())?
+			.map(SocialCards::drawn)
+			.unwrap_or_default()
 			.into_iter()
 			.map(|page| -> Result<_> {
 				let source = self.source(store, &page)?;
@@ -414,28 +423,26 @@ impl SocialCardsQuery<'_, '_> {
 
 	/// The sources the set at `cards` reads beside its font, as far as the
 	/// world can name them now: the logo and each page's source file.
-	fn inputs(&self, cards: Entity) -> Vec<FwdPath> {
+	fn inputs(&self, cards: Entity) -> Result<Vec<FwdPath>> {
 		let logo = self
 			.logo()
 			.ok()
 			.flatten()
 			.and_then(|logo| IconSet::file(&logo.src).ok());
 		let sources = self
-			.pages(cards)
+			.pages(cards)?
 			.into_iter()
-			.flatten()
 			.filter_map(|(_, source)| source);
-		logo.into_iter().chain(sources).collect()
+		logo.into_iter().chain(sources).collect::<Vec<_>>().xok()
 	}
 
 	/// The values the set at `cards` draws off the world, as far as it can
 	/// name them now: each card's text and media url, named by the card's
 	/// path. A value is the drawn fields joined, so it changes exactly when
 	/// the drawing could.
-	fn values(&self, cards: Entity) -> Vec<ProvenanceValue> {
-		self.pages(cards)
+	fn values(&self, cards: Entity) -> Result<Vec<ProvenanceValue>> {
+		self.pages(cards)?
 			.into_iter()
-			.flatten()
 			.map(|(page, _)| {
 				let card = SocialCards::card(&page.path);
 				// a poster url is only ever a video's, so the url implies the badge
@@ -449,7 +456,8 @@ impl SocialCardsQuery<'_, '_> {
 					media.as_deref(),
 				])
 			})
-			.collect()
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// The value `name` over `fields`, each delimited so no two sets of
@@ -1306,7 +1314,6 @@ impl Card {
 #[cfg(all(test, feature = "site_images", feature = "markdown"))]
 mod test {
 	use super::*;
-	use beet_scene::prelude::*;
 
 	/// Where the test store holds [`FontFace::TEST_FONT`].
 	const FONT_PATH: FwdPath = fwd_path!("fonts/inter.ttf");
@@ -1469,6 +1476,34 @@ mod test {
 		};
 		alt(&mut world, &[]).xnot().xpect_contains("2025");
 		alt(&mut world, &["blog", "post"]).xpect_contains("1 May 2025");
+	}
+
+	/// A set is stale once somebody its pages credit is renamed, though no
+	/// page's own file changed.
+	#[beet_core::test]
+	async fn follows_a_renamed_actor() {
+		let actor = |title: &str| {
+			post(title, "[Actor]\nkind = \"person\"").into_bytes()
+		};
+		let (mut world, cards, store) = setup(&[
+			("actors/lover.md", actor("Beet Lover")),
+			(
+				"routes/post.md",
+				post("A Post", "authors = [\"actors/lover.md\"]").into_bytes(),
+			),
+		])
+		.await;
+		let derivation =
+			|world: &World| world.get::<Derivation>(cards).unwrap().clone();
+		let first = derivation(&world);
+		settle(&mut world).await;
+		derivation(&world).xpect_eq(first.clone());
+		store
+			.insert(&fwd_path!("actors/lover.md"), actor("Beet Admirer"))
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		derivation(&world).xpect_not_eq(first);
 	}
 
 	#[beet_core::test]
