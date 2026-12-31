@@ -775,7 +775,9 @@ impl Publishing {
 					.map(|author| {
 						accounts
 							.by_display_name(author)
-							.map(|(_, account)| Contributor::author(account))
+							.map(|(_, account, identity)| {
+								Contributor::author(account, identity)
+							})
 							.map_err(|err| {
 								bevyhow!(
 									"page '{path}' credits {author}: {err}"
@@ -1213,30 +1215,33 @@ pub(super) mod test {
 			publisher: Pds,
 		) -> Self {
 			let beetmania = world
-				.spawn(AtprotoAccount::new(
-					"beetmania.beet.org",
-					publisher.did().clone(),
-					"Beetmania",
+				.spawn((
+					AtprotoAccount::default().with_display_name("Beetmania"),
+					AtprotoIdentity::new(
+						"beetmania.beet.org",
+						publisher.did().clone(),
+					),
 				))
 				.id();
 			let beetlover = world
-				.spawn(
-					AtprotoAccount::new(
+				.spawn((
+					AtprotoAccount::default()
+						.with_display_name("Beet Lover")
+						.with_auto_repost(true),
+					AtprotoIdentity::new(
 						"beetlover.beet.org",
 						Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
-						"Beet Lover",
-					)
-					.with_auto_repost(true),
-				)
+					),
+				))
 				.id();
 			// the attach lands a network PDS first, which the fixture's
 			// replace
 			world.flush();
 			let beetlover_pds = Pds::new(EmulatorPds::new(
 				world
-					.get::<AtprotoAccount>(beetlover)
+					.get::<AtprotoIdentity>(beetlover)
 					.unwrap()
-					.did()
+					.did
 					.clone(),
 				BlobStore::temp(),
 			));

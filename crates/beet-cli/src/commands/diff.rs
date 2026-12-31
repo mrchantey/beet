@@ -1129,30 +1129,6 @@ mod test {
 			.xpect_snapshot();
 	}
 
-	/// The beetmania example's sources, without its compiled form or built
-	/// runtimes, in a temp dir.
-	fn beetmania_copy() -> TempDir {
-		let source = AbsPath::new_workspace_rel("examples/beetmania").unwrap();
-		let dir = TempDir::new().unwrap();
-		for entry in ReadDir::all(&source).unwrap() {
-			let name = path_ext::file_name(&entry)
-				.unwrap()
-				.to_string_lossy()
-				.to_string();
-			match (entry.is_dir(), name.as_str()) {
-				(_, ".beet" | "runtime") => {}
-				(true, _) => {
-					fs_ext::copy_recursive(&entry, dir.path().join(&name))
-						.unwrap();
-				}
-				(false, _) => {
-					fs_ext::copy(&entry, dir.path().join(&name)).unwrap();
-				}
-			}
-		}
-		dir
-	}
-
 	/// `line` with each cid as `<cid>`, so a snapshot holds across builds.
 	fn mask_cids(line: &str) -> String {
 		line.split(' ')

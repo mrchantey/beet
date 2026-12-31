@@ -136,19 +136,19 @@ impl PackageCompiler {
 	}
 
 	/// Refuse a `<Collection>` or a `<SchemaDef>` declared outside the entry,
-	/// a name of `collections` or `schema_defs`, the entry's, outside the
-	/// package's authority and a seed its collection's fields refuse,
+	/// a name of `collections` or of `scenes`'s schemas, the entry's, outside
+	/// the package's authority and a seed its collection's fields refuse,
 	/// answering each key a seed holds that they do not declare. A typed row
 	/// table's name is its type's, under the authority of the crate defining
 	/// it.
 	///
-	/// A name is checked against each `<AtprotoAccount handle>` the entry
-	/// declares, its handle reversed: under one of them or refused, and with
+	/// A name is checked against each `<AtprotoAccount/>` the entry declares,
+	/// its actor's handle reversed: under one of them or refused, and with
 	/// none declared a warning that publishing will check it.
 	pub(super) async fn check_collections(
 		documents: &[Arc<CompiledDocument>],
 		collections: &Collections,
-		schema_defs: &SchemaDefs,
+		scenes: &SceneSet,
 		entry: &FwdPath,
 		seeds: &BTreeMap<FwdPath, Bytes>,
 	) -> Result<Vec<CompileWarning>> {
@@ -178,15 +178,12 @@ impl PackageCompiler {
 			}
 		}
 		let mut warnings = Vec::new();
-		if collections.0.is_empty() && schema_defs.0.is_empty() {
-			return warnings.xok();
-		}
 		let entry_document = documents
 			.iter()
 			.find(|document| document.path == *entry)
 			.expect("the entry is a document");
-		let authorities = Self::authorities(entry_document)?;
-		for (def, _) in schema_defs.offered() {
+		let authorities = Self::authorities(scenes, entry_document)?;
+		for (def, _) in scenes.schema_defs.offered() {
 			Self::check_authority("schema", def.as_str(), &authorities)?;
 		}
 		for decl in collections
@@ -216,19 +213,43 @@ impl PackageCompiler {
 		warnings.xok()
 	}
 
-	/// The authority each account the entry declares names, its handle
+	/// The authority of each account the entry declares: the handle of the
+	/// [`AtprotoIdentity`] its actor document holds, or spread beside it,
 	/// reversed.
-	fn authorities(entry: &CompiledDocument) -> Result<Vec<String>> {
+	///
+	/// ## Errors
+	/// Errors when an account's actor holds no identity.
+	fn authorities(
+		scenes: &SceneSet,
+		entry: &CompiledDocument,
+	) -> Result<Vec<String>> {
 		let body = MediaType::Postcard.deserialize::<SceneBody>(&entry.blob)?;
-		let account = DefId::of::<AtprotoAccount>();
-		body.entities
-			.values()
-			.filter_map(|entity| entity.get(account.as_str()).ok())
-			.filter_map(|account| account.get("handle").cloned())
-			.filter_map(|handle| handle.as_str().ok().map(str::to_string))
-			.map(|handle| handle.split('.').rev().collect::<Vec<_>>().join("."))
-			.collect::<Vec<_>>()
-			.xok()
+		let mut authorities = Vec::new();
+		for entity in body.entities.values() {
+			if entity.contains_typed::<AtprotoIdentity>() {
+				authorities.push(
+					entity.get_typed::<AtprotoIdentity>()?.authority(),
+				);
+			}
+			let Some(actor) = entity
+				.get(DefId::of::<AtprotoAccount>().as_str())
+				.ok()
+				.and_then(|account| account.get("actor"))
+				.and_then(|actor| actor.as_str().ok())
+			else {
+				continue;
+			};
+			let path = DocPath::parse(actor)?.resolve(&entry.path)?;
+			let identity =
+				scenes.meta::<AtprotoIdentity>(&path)?.ok_or_else(|| {
+					bevyhow!(
+						"an account names the actor `{path}`, whose \
+						 frontmatter holds no `[AtprotoIdentity]`"
+					)
+				})?;
+			authorities.push(identity.authority());
+		}
+		authorities.xok()
 	}
 
 	/// Refuse `name`, a `kind`'s, outside each of `authorities`, warning
@@ -301,5 +322,48 @@ impl PackageCompiler {
 			}));
 		}
 		warnings.xok()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::super::package_compiler::test::*;
+	use beet_core::prelude::*;
+
+	const ACTOR: &str = "+++\n[AtprotoIdentity]\nhandle = \
+	                     \"beetmania.beet.org\"\ndid = \
+	                     \"did:plc:7bxw2ljdoqcny4rio7oiqsru\"\n+++\n";
+
+	/// An entry signing in as the actor above, keeping a collection `name`.
+	fn entry(name: &str) -> String {
+		format!(
+			r#"<AtprotoAccount actor="actors/beetmania"/>
+<Collection name="{name}" key="tid"><StringField name="title"/></Collection>"#
+		)
+	}
+
+	/// A collection is named under the handle of the actor the entry signs
+	/// in as, read from the actor's own document.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn names_are_the_actors() {
+		let entry = entry("org.beet.beetmania.recipe");
+		let source = source(&[
+			("todos/main.bsx", &entry),
+			("todos/actors/beetmania.md", ACTOR),
+		])
+		.await;
+		compile(&source).await.unwrap();
+	}
+
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn refuses_a_name_outside_the_actors() {
+		compile_err(&[
+			("todos/main.bsx", &entry("org.beet.beetlover.recipe")),
+			("todos/actors/beetmania.md", ACTOR),
+		])
+		.await
+		.xpect_contains("name it under `org.beet.beetmania`");
 	}
 }

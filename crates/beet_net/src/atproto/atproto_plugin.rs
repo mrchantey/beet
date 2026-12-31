@@ -15,6 +15,7 @@ pub struct AtprotoPlugin;
 impl Plugin for AtprotoPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<AtprotoAccount>()
+			.register_type::<AtprotoIdentity>()
 			.register_type::<AccountRef>()
 			.register_type::<UserAccount>()
 			.register_type::<IdentityChange>()

@@ -329,7 +329,7 @@ impl DeclaredAccount {
 		caller
 			.world()
 			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
-				let (entity, declared) = accounts.by_handle(&account)?;
+				let (entity, declared, _) = accounts.by_handle(&account)?;
 				DeclaredAccount::new(&accounts, entity, declared).xok()
 			})
 			.await
@@ -343,13 +343,13 @@ impl DeclaredAccount {
 			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
 				let mut clients = accounts
 					.iter()
-					.filter(|(_, account)| account.client().is_some());
-				let Some((entity, first)) = clients.next() else {
+					.filter(|(_, account, _)| account.client().is_some());
+				let Some((entity, first, _)) = clients.next() else {
 					bevybail!(
 						"no `<AtprotoAccount/>` declares a confidential `client`"
 					);
 				};
-				if clients.any(|(_, other)| {
+				if clients.any(|(_, other, _)| {
 					other.client() != first.client()
 						|| other.client_key() != first.client_key()
 				}) {
@@ -436,13 +436,16 @@ mod test {
 		let secrets = SecretStore::new(MemorySecretStore::default());
 		let root = world
 			.spawn((package.clone(), PackageStore, secrets.clone(), children![
-				AtprotoAccount::new(
-					"a.example.com",
-					Did::parse(EmulatorPds::TEST_DID).unwrap(),
-					"Example",
+				(
+					AtprotoAccount::default()
+						.with_display_name("Example")
+						.with_client("https://a.example.com")
+						.with_client_key(CLIENT_KEY),
+					AtprotoIdentity::new(
+						"a.example.com",
+						Did::parse(EmulatorPds::TEST_DID).unwrap(),
+					),
 				)
-				.with_client("https://a.example.com")
-				.with_client_key(CLIENT_KEY)
 			]))
 			.id();
 		world.flush();

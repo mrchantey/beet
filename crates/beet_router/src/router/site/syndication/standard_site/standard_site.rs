@@ -169,7 +169,7 @@ impl StandardSite {
 		let account = &publication.declaration.account;
 		let entity = world
 			.with_state::<AtprotoAccountQuery, _>(|accounts| {
-				accounts.by_handle(account).map(|(entity, _)| entity)
+				accounts.by_handle(account).map(|(entity, ..)| entity)
 			})
 			.map_err(|err| {
 				bevyhow!(

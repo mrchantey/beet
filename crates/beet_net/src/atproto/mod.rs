@@ -101,6 +101,7 @@
 //! `None` with a note naming the secret when it is absent, so a machine
 //! never signed in passes without it.
 mod atproto_account;
+mod atproto_identity;
 mod atproto_plugin;
 mod blob_cache;
 mod bsky;
@@ -130,6 +131,7 @@ mod user_account;
 mod user_group;
 mod user_moderation;
 pub use atproto_account::*;
+pub use atproto_identity::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
 pub use bsky::*;

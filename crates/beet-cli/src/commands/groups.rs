@@ -24,7 +24,7 @@ impl PersonParams {
 				Query<&Pds>,
 				Option<Res<DidResolver>>,
 			), _>(move |(accounts, repos, resolver)| {
-				let (entity, _) = match &name {
+				let (entity, ..) = match &name {
 					Some(name) => accounts.by_handle(name)?,
 					None => accounts.only_signed_in("whose groups they are")?,
 				};
@@ -51,7 +51,7 @@ async fn group_did(
 				accounts
 					.by_handle(&name)
 					.ok()
-					.map(|(_, account)| account.did().clone())
+					.map(|(_, _, identity)| identity.did.clone())
 			}
 		})
 		.await;
@@ -230,8 +230,8 @@ async fn make_group(
 	};
 	let group = session_account(did.clone(), resolver, store, reference);
 	let declaration = format!(
-		"<AtprotoAccount handle=\"{handle}\" did=\"{did}\" \
-		 secret=\"{secret}\" session_store=\"User\"/>\n{unkept}"
+		"<AtprotoAccount secret=\"{secret}\" session_store=\"User\" \
+		 {{AtprotoIdentity{{handle:\"{handle}\", did:\"{did}\"}}}}/>\n{unkept}"
 	);
 	GroupRoster::new(group)
 		.set_join_policy(JoinPolicy::Invite)
@@ -524,14 +524,14 @@ mod test {
 				.0;
 			let declared =
 				self.world.with_state::<AtprotoAccountQuery, _>(|accounts| {
-					accounts.by_handle(handle).ok().map(|(entity, _)| entity)
+					accounts.by_handle(handle).ok().map(|(entity, ..)| entity)
 				});
 			let entity = declared.unwrap_or_else(|| {
 				self.world
-					.spawn(
-						AtprotoAccount::new(handle, did(handle), "")
-							.with_secret("SESSION"),
-					)
+					.spawn((
+						AtprotoAccount::default().with_secret("SESSION"),
+						AtprotoIdentity::new(handle, did(handle)),
+					))
 					.id()
 			});
 			self.world.entity_mut(entity).insert(pds);

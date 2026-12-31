@@ -13,11 +13,12 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Every custom-domain atproto handle published under one domain, ie the
-/// `beet.org` behind `pete.beet.org`, each read off an `<AtprotoAccount/>`:
+/// `beet.org` behind `pete.beet.org`, each read off the [`AtprotoIdentity`]
+/// of an `<AtprotoAccount/>`:
 ///
 /// ```html
-/// <AtprotoAccount bx:ref="beet_org" handle="beet.org" did="did:plc:.." display_name="Beet"/>
-/// <AtprotoAccount bx:ref="pete" handle="pete.beet.org" did="did:plc:.." display_name="Pete"/>
+/// <AtprotoAccount bx:ref="beet_org" actor="actors/beet.md"/>
+/// <AtprotoAccount bx:ref="pete" actor="actors/pete.md"/>
 /// <AtprotoHandleBlock domain="beet.org" stage="prod" accounts=[$entity:beet_org, $entity:pete]/>
 /// ```
 ///
@@ -120,7 +121,7 @@ impl AtprotoHandleBlock {
 	/// typo and the cheapest place to catch a typo is before any record exists.
 	pub fn handles(
 		&self,
-		accounts: &Query<&AtprotoAccount>,
+		accounts: &Query<&AtprotoIdentity>,
 	) -> Result<Vec<AtprotoHandle>> {
 		DnsProvider::validate_label(&self.slug(), "handle domain")?;
 		let mut seen = HashSet::<Option<SmolStr>>::default();
@@ -129,8 +130,9 @@ impl AtprotoHandleBlock {
 			.map(|entity| {
 				let account = accounts.get(*entity).map_err(|_| {
 					bevyhow!(
-						"'{}' publishes entity {entity}, which is not an \
-						 `<AtprotoAccount/>`",
+						"'{}' publishes entity {entity}, which is no \
+						 `<AtprotoAccount/>` naming an actor with an \
+						 `AtprotoIdentity`",
 						self.domain
 					)
 				})?;
@@ -160,7 +162,7 @@ impl AtprotoHandleBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &AtprotoHandleBlock)>,
-		accounts: Query<&AtprotoAccount>,
+		accounts: Query<&AtprotoIdentity>,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
@@ -250,8 +252,8 @@ impl AtprotoHandle {
 
 	/// The handle `account` takes under `domain`: the domain itself, or one
 	/// legal, unreserved label under it.
-	pub fn new(domain: &str, account: &AtprotoAccount) -> Result<Self> {
-		let handle = account.handle().to_ascii_lowercase();
+	pub fn new(domain: &str, account: &AtprotoIdentity) -> Result<Self> {
+		let handle = account.handle.to_ascii_lowercase();
 		let name = match handle.strip_suffix(domain) {
 			Some("") => None,
 			Some(prefix) if prefix.ends_with('.') => {
@@ -273,7 +275,7 @@ impl AtprotoHandle {
 		}
 		Self {
 			name,
-			did: account.did().clone(),
+			did: account.did.clone(),
 		}
 		.xok()
 	}
@@ -319,8 +321,11 @@ mod test {
 	const BOB: &str = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
 	const COMPANY: &str = "did:plc:cccccccccccccccccccccccc";
 
-	fn account(handle: &str, did: &str) -> AtprotoAccount {
-		AtprotoAccount::new(handle, Did::parse(did).unwrap(), handle)
+	fn account(handle: &str, did: &str) -> impl Bundle {
+		(
+			AtprotoAccount::default(),
+			AtprotoIdentity::new(handle, Did::parse(did).unwrap()),
+		)
 	}
 
 	/// Render `example.com` publishing `accounts` under `stack`, the block
