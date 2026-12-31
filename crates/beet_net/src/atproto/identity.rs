@@ -349,25 +349,37 @@ impl HandleResolver {
 			Ok(None) => {
 				refusals.push(format!("`_atproto.{handle}` holds no record"));
 			}
-			Err(err) => refusals.push(err.to_string()),
+			Err(err) => refusals.push(Self::said(&err)),
 		}
 		match Self::well_known(handle, Outbound::of(doh)).await {
 			Ok(did) => return Ok(did),
-			Err(err) => refusals.push(err.to_string()),
+			Err(err) => refusals.push(Self::said(&err)),
 		}
 		for host in Self::lenders(handle) {
 			match Self::ask(&format!("https://{host}"), handle).await {
 				Ok(did) => return Ok(did),
-				Err(err) => refusals.push(err.to_string()),
+				Err(err) => refusals.push(Self::said(&err)),
 			}
 		}
 		bevybail!(
-			"@{handle} was not found from this page: its host may not let a \
+			"no account was found by the name @{handle}, so check how it is \
+			 spelled. Where it is right, its host may not let a \
 			 page read `/.well-known/atproto-did`, which an \
 			 `_atproto.{handle}` TXT record needs no leave for. The account's \
 			 did signs in without its handle. Asked: {}",
 			refusals.join("; ")
 		)
+	}
+
+	/// What `err` says, its first line: a browser's holds the stack it was
+	/// thrown from.
+	fn said(err: &BevyError) -> String {
+		let text = err.to_string();
+		text.lines()
+			.next()
+			.unwrap_or_default()
+			.trim_start_matches("JsValue(")
+			.to_string()
 	}
 
 	/// The hosts a provider that lent `handle` may be at: the handle's own,
@@ -431,7 +443,10 @@ impl HandleResolver {
 			true => SmolStr::from(handle).xok(),
 			false => Err(PdsRefusal::new(
 				"InvalidHandle",
-				format!("`{handle}` is no handle"),
+				format!(
+					"`{handle}` is no handle, which is a whole name with a \
+					 dot in it, ie `ada.example.com`"
+				),
 			)
 			.into()),
 		}
@@ -545,6 +560,20 @@ struct DnsRecord {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+
+	/// A mistyped name is told as something to put right, never as the stack
+	/// of the browser's failed call.
+	#[beet_core::test]
+	fn says_what_to_put_right() {
+		HandleResolver::normal("ines")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("a whole name with a dot in it");
+		HandleResolver::said(&bevyhow!(
+			"JsValue(TypeError: Failed to fetch\n    at main.wasm:1)"
+		))
+		.xpect_eq("TypeError: Failed to fetch");
+	}
 
 	/// A lent handle is asked of the handle's own host and the name it is
 	/// beneath, never of a whole top level domain.

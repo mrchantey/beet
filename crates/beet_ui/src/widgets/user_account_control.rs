@@ -258,6 +258,13 @@ impl UserAccountOffer {
 #[derive(Debug, Clone, Component)]
 pub(crate) struct UserAccountRefusal(SmolStr);
 
+impl UserAccountRefusal {
+	/// What `err` says, without where in beet's source it was raised.
+	fn new(err: &BevyError) -> Self {
+		Self(BevyhowError::unlocated(&err.to_string()).into())
+	}
+}
+
 impl UserAccountView {
 	/// Observer: the form asks for its account's sign in.
 	fn sign_in(
@@ -335,8 +342,7 @@ impl UserAccountView {
 				match offer.wait().await {
 					Ok(offer) => view.insert(UserAccountOffer(offer)).await,
 					Err(err) => {
-						view.insert(UserAccountRefusal(err.to_string().into()))
-							.await
+						view.insert(UserAccountRefusal::new(&err)).await
 					}
 				}
 				.ok();
@@ -390,9 +396,7 @@ impl UserAccountView {
 		commands.entity(view).queue_async(
 			async move |view: AsyncEntity| -> Result {
 				if let Err(err) = outcome.wait().await {
-					view.insert(UserAccountRefusal(err.to_string().into()))
-						.await
-						.ok();
+					view.insert(UserAccountRefusal::new(&err)).await.ok();
 				}
 				OK
 			},
@@ -739,7 +743,10 @@ mod test {
 		let (mut refused, root) = world(Some(|| bevybail!("no such handle")));
 		submit(&mut refused, " beetlover.example ");
 		AsyncRunner::settle_async_tasks(&mut refused).await;
-		text(&mut refused, root).xpect_contains("no such handle");
+		text(&mut refused, root)
+			.xpect_contains("no such handle")
+			.xnot()
+			.xpect_contains(".rs:");
 
 		let (mut unanswered, root) = world(None);
 		submit(&mut unanswered, "beetlover.example");

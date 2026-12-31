@@ -210,6 +210,7 @@ impl AuthorizePage {
 					.xok()
 				})
 				.transpose()?;
+				let other = Self::other(visitor, expected.as_ref()).await?;
 				let form =
 					sign_in_form(visitor, Self::PATH, request.hint.as_deref())?;
 				(
@@ -217,6 +218,7 @@ impl AuthorizePage {
 					Some(rsx! {
 						<p>"Your account is kept by "<strong>{host}</strong>
 							". Only type its password on this page."</p>
+						{other}
 						{create}
 						{form}
 					}),
@@ -234,6 +236,36 @@ impl AuthorizePage {
 				{sign_in}
 			</div></main>
 		}
+		.xok()
+	}
+
+	/// Who is signed in here, where the app asked for someone else, ie one who
+	/// began an account on the way.
+	async fn other(
+		visitor: &PdsVisitor,
+		expected: Option<&Did>,
+	) -> Result<Option<impl Bundle + use<>>> {
+		let (Some(visit), Some(expected)) = (
+			visitor
+				.visit
+				.as_ref()
+				.filter(|_| visitor.field("other").is_none()),
+			expected,
+		) else {
+			return Ok(None);
+		};
+		if visit.did == *expected {
+			return Ok(None);
+		}
+		let name = visitor.handle(&visit.did).await?.to_string();
+		let asked = visitor.handle(expected).await?.to_string();
+		let begin = name.clone();
+		rsx! {
+			<p role="status">"You are signed in here as "<strong>{name}</strong>
+				", and the app asks for "<strong>{asked}</strong>
+				". To go on as "{begin}", go back to the app and sign in with that name."</p>
+		}
+		.xsome()
 		.xok()
 	}
 

@@ -370,18 +370,34 @@ mod test {
 				.unwrap(),
 		)
 		.unwrap();
+		// one who began an account of their own on the way, still asked for
+		// ada's
+		let other = Browser::new(&served);
+		other
+			.sign_up(&served, "ben@example.com", "ben", PASSWORD)
+			.await;
 		let (visitor, account) = (Browser::new(&served), did.clone());
 		let pds = served
 			.sign_in_by(&did, move |page| {
 				let (visitor, account) = (visitor.clone(), account.clone());
+				let other = other.clone();
 				Box::pin(async move {
 					let url = Url::parse(&page)?;
 					let uri = url.get_param("request_uri").unwrap().to_string();
+					other
+						.open(&page)
+						.await
+						.text
+						.xpect_contains("You are signed in here as")
+						.xpect_contains("ben.pds.example")
+						.xpect_contains("go back to the app");
 					visitor
 						.open(&page)
 						.await
 						.text
-						.xpect_contains("Only type its password on this page");
+						.xpect_contains("Only type its password on this page")
+						.xnot()
+						.xpect_contains("You are signed in here as");
 					let next = visitor
 						.post(PdsHost::AUTHORIZE_PATH, "sign-in", &[
 							("request_uri", &uri),
