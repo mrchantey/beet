@@ -260,11 +260,12 @@ async fn shares_a_list() {
 	.into_result()
 	.await
 	.unwrap();
+	server.get("/terminal").await.xpect_contains("login");
 	drop(server);
 
 	guide
 		.run(&read)
-		.xpect_contains(r#""done":false,"title":"login""#);
+		.xpect_contains(r#""title":"login","done":false"#);
 }
 
 /// The board as its reader makes it, checked and served: the painting waits on
