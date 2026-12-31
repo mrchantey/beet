@@ -752,7 +752,7 @@ binary serves the records and the comments (`atproto`).
 			     deploy never touches the production apex: ssh on the DNS-only
 			     `app` names, since Cloudflare does not proxy raw TCP. The web
 			     names are the Worker's, see "The deploy" above. -->
-			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key])}>
+			<LightsailBlock bundle_id="small_3_0" runtime="beet-site-server" allow_ssh=true exec_route="serve" {ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key])}>
 				<DnsRecord authority="app.beet.org" stage="prod"/>
 				<DnsRecord authority="app.dev.beet.org" stage="dev"/>
 			</LightsailBlock>

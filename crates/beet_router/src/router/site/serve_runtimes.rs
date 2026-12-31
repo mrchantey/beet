@@ -14,9 +14,8 @@ use beet_scene::prelude::*;
 /// once declared.
 ///
 /// `/runtime/<name>` downloads a native runtime, the archive for the machine
-/// asking: the one `machine` describes, else the
-/// one a browser says it runs on. Asked by neither, it answers the only one
-/// there is, or names them.
+/// asking: the one `machine` describes, else the one a browser says it runs
+/// on. Asked by neither, it answers the only one there is, or names them.
 ///
 /// ```sh
 /// curl -fL "https://example.com/runtime/todo?machine=$(uname)-$(uname -m)" | tar xz
