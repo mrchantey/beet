@@ -134,6 +134,25 @@ impl ActorQuery<'_, '_> {
 	/// Errors where no package is linked, and where `path` names no document
 	/// of it or one describing nobody.
 	pub fn get(&self, entity: Entity, path: &DocPath) -> Result<ListedActor> {
+		self.find(entity, path)?.ok_or_else(|| {
+			bevyhow!(
+				"`{path}` describes nobody: an actor's document \
+					 declares what they are, ie `[Actor]` with \
+					 `kind = \"person\"`"
+			)
+		})
+	}
+
+	/// [`get`](Self::get), `None` where the document describes nobody.
+	///
+	/// # Errors
+	/// Errors where no package is linked, and where `path` names no document
+	/// of it.
+	pub fn find(
+		&self,
+		entity: Entity,
+		path: &DocPath,
+	) -> Result<Option<ListedActor>> {
 		let (owner, document) = self.linked.get(entity)?.locate(path)?;
 		let (document, _) = owner.package().scene(&document)?;
 		let scene =
@@ -147,13 +166,7 @@ impl ActorQuery<'_, '_> {
 		)?
 		.xref()
 		.xmap(ListedActor::read)
-		.ok_or_else(|| {
-			bevyhow!(
-				"`{document}` describes nobody: an actor's document \
-					 declares what they are, ie `[Actor]` with \
-					 `kind = \"person\"`"
-			)
-		})
+		.xok()
 	}
 
 	/// Who `meta` credits, the metadata of a document of the package linked

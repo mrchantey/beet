@@ -544,6 +544,24 @@ impl PackageLoader {
 		false.xok()
 	}
 
+	/// The source of the last version that compiled of the document at `path`
+	/// of `package`, `None` where what is written compiles or none did.
+	pub async fn standing_source(
+		&self,
+		package: &LoadedPackage,
+		path: &FwdPath,
+	) -> Result<Option<Bytes>> {
+		let warnings = package.compile_warnings();
+		let Some((_, Some(standing))) = warnings.failed_document(path) else {
+			return None.xok();
+		};
+		self.blob(&standing.cid, path.as_str())
+			.await?
+			.0
+			.xsome()
+			.xok()
+	}
+
 	/// The blob `cid`, `path` the file it is of for an error, from the cache
 	/// or else fetched and kept.
 	pub(crate) async fn blob(
@@ -736,6 +754,21 @@ impl LoadedPackage {
 					.join(", ")
 			),
 		}
+	}
+
+	/// What its compile warned of, nothing where its warnings do not read, ie
+	/// another version of beet wrote them: a page is served all the same.
+	pub fn compile_warnings(&self) -> CompileWarnings {
+		self.body
+			.try_get::<CompileWarnings>()
+			.unwrap_or_else(|err| {
+				warn!(
+					"the warnings of `{}` do not read: {err}",
+					self.package.name
+				);
+				None
+			})
+			.unwrap_or_default()
 	}
 
 	/// Whether `path` is a document of the package, compiled into a scene:

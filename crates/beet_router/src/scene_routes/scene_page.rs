@@ -117,11 +117,7 @@ impl ScenePage {
 			.await??;
 		// a document its last good version stands in for, which one with none
 		// says in its own page
-		let broken = linked
-			.package()
-			.body()
-			.try_get::<CompileWarnings>()?
-			.unwrap_or_default();
+		let broken = linked.package().compile_warnings();
 		let broken = documents
 			.iter()
 			.filter_map(|document| match broken.failed_document(document) {
@@ -201,7 +197,7 @@ impl ScenePage {
 					{
 						let notice = world
 							.spawn_template(rsx! {
-								<ReloadNotice reason=reason/>
+								<OutdatedNotice reason=reason/>
 							})?
 							.id();
 						world.entity_mut(content).insert_children(0, &[notice]);
@@ -250,27 +246,29 @@ impl PageBody {
 	) -> Result<Self> {
 		let (owner, located) = linked.locate(&document)?;
 		let path = located.fwd_path()?;
-		let types = world.resource::<AppTypeRegistry>().await;
 		let agent = owner
-			.package()
-			.files()
-			.scene(&path)
-			.map(|scene| {
-				FrontmatterMirror::new(path.clone(), &scene.meta, &types.read())
-			})
-			.transpose()?
-			.filter(|meta| {
-				meta.get::<Actor>()
-					.is_some_and(|actor| actor.kind == ActorKind::Agent)
-			});
-		let Some(meta) = agent else {
+			.document_meta::<Actor>(&located)?
+			.is_some_and(|actor| actor.kind == ActorKind::Agent);
+		let scene = owner.package().files().scene(&path).filter(|_| agent);
+		let Some(scene) = scene else {
 			return linked
 				.prefab(world, &document)
 				.await?
 				.xmap(Self::Scene)
 				.xok();
 		};
-		let bytes = owner.store().get(&path).await?;
+		let types = world.resource::<AppTypeRegistry>().await;
+		let meta =
+			FrontmatterMirror::new(path.clone(), &scene.meta, &types.read())?;
+		// the text is of the version its frontmatter was read from
+		let standing = owner
+			.loader()
+			.standing_source(owner.package(), &path)
+			.await?;
+		let bytes = match standing {
+			Some(standing) => standing,
+			None => owner.store().get(&path).await?,
+		};
 		Self::Definition {
 			meta,
 			text: String::from_utf8(bytes.to_vec())?,
@@ -305,7 +303,7 @@ impl PageBody {
 /// Says that a page is its last good version, its document having since
 /// failed to compile, or its package to reload, for `reason`.
 #[template]
-pub fn ReloadNotice(#[prop] reason: SmolStr) -> impl Bundle {
+pub fn OutdatedNotice(#[prop] reason: SmolStr) -> impl Bundle {
 	rsx! {
 		<aside role="alert" {Classes::new([classes::CARD_FILLED])}>
 			<p {Classes::new([classes::ERROR_TEXT])}>
@@ -406,6 +404,54 @@ mod test {
 			.xpect_contains("someday")
 			.xnot()
 			.xpect_contains("rewritten");
+	}
+
+	/// An agent's page whose definition no longer compiles shows the text of
+	/// the version that did, under what that version declares.
+	#[beet_core::test]
+	async fn a_broken_agents_page_shows_its_last_good_version() {
+		let agent = |title: &str, body: &str| {
+			format!("+++\n{title}\n[Actor]\nkind = \"agent\"\n+++\n\n{body}")
+		};
+		let store = test_package::store(&[
+			(
+				"hand.md",
+				&agent("title = \"Field Hand\"", "Survey the field."),
+			),
+			(
+				"main.bsx",
+				r#"<Router><Route path="hand" {ScenePage{document:"hand.md"}}/></Router>"#,
+			),
+		])
+		.await;
+		let page = async || {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = test_package::load(&mut world, &store).await;
+			world
+				.entity_mut(root)
+				.exchange(
+					Request::get("hand")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.unwrap_str()
+				.await
+		};
+		page().await.xpect_contains("Survey the field.");
+		store
+			.insert(
+				&fwd_path!("hand.md"),
+				agent("created = \"someday\"", "Burn the field."),
+			)
+			.await
+			.unwrap();
+		page()
+			.await
+			.xpect_contains("Survey the field.")
+			.xpect_contains("out of date")
+			.xpect_contains("someday")
+			.xnot()
+			.xpect_contains("Burn the field.");
 	}
 
 	/// REGRESSION: a document marking its route a [`PageRoute`] was held to

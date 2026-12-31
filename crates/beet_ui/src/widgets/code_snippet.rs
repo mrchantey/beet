@@ -16,18 +16,17 @@ use beet_net::prelude::*;
 
 /// Include a source file of the package as a syntax-highlighted code block.
 /// `src` is relative to the document writing it when it leads with a `.`, else
-/// to the package; `language` overrides the
-/// highlighter language (otherwise inferred from the file extension, with a `.bsx`
-/// entry highlighted as `jsx`).
+/// to the package; `language` overrides the highlighter language, otherwise the
+/// file's extension.
 ///
-/// `<CodeSnippet src="../../demo/01-scripting.bsx" language="jsx"/>`
+/// `<CodeSnippet src="../../demo/01-scripting.bsx"/>`
 #[template]
 pub fn CodeSnippet(
 	/// The source file.
 	#[prop(required)]
 	src: DocPath,
-	/// The highlighter language (eg `jsx`, `rust`, `sh`); inferred from the file
-	/// extension when empty.
+	/// The highlighter language (ie `bsx`, `rust`, `sh`), the file's extension
+	/// when empty.
 	#[prop(default)]
 	language: String,
 	/// Strip a leading `<!-- … -->` doc comment (and the blank lines after it),
@@ -57,7 +56,7 @@ pub fn CodeSnippet(
 			source
 		};
 		let lang = if language.is_empty() {
-			infer_language(blob.path().as_str())
+			blob.path().extension().unwrap_or_default().to_string()
 		} else {
 			language.clone()
 		};
@@ -85,15 +84,6 @@ fn strip_leading_doc(source: &str) -> String {
 			rest[end + 3..].trim_start_matches(['\r', '\n']).to_string()
 		}
 		None => source.to_string(),
-	}
-}
-
-/// Infer the highlighter language from a file extension, treating a `.bsx` entry
-/// as `jsx` (its closest highlightable grammar).
-fn infer_language(src: &str) -> String {
-	match src.rsplit('.').next().unwrap_or("") {
-		"bsx" => "jsx".to_string(),
-		ext => ext.to_string(),
 	}
 }
 
