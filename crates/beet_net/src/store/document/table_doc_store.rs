@@ -79,6 +79,9 @@ impl TableDocStore {
 	const INDEX: &'static str = "index";
 	/// How long a write may yet be landing whose copy is owed.
 	const LANDING: Duration = Duration::from_secs(60);
+	/// How many partitions are read or written at once.
+	#[cfg(feature = "sqlite")]
+	const IN_FLIGHT: usize = 8;
 
 	/// Documents in `tables`, what they spill in `blobs`.
 	pub fn new(tables: TableStore, blobs: DocBlobs) -> Self {
@@ -349,6 +352,88 @@ impl TableDocStore {
 				}
 			})
 			.await
+	}
+
+	/// Make every copy again from the partition it is of, for a store restored
+	/// from a backup, which read the two at two moments.
+	#[cfg(feature = "sqlite")]
+	pub(crate) async fn copy_indexes(&self) -> Result {
+		let spec = self.spec();
+		// a copy whose index is gone goes with it
+		let mut indexes = self
+			.copies()
+			.await?
+			.iter()
+			.map(|key| self.place(&DocKey::path(key)?, false))
+			.collect::<Result<Vec<_>>>()?
+			.into_iter()
+			.filter_map(|place| (place.folder?, place.path).xsome())
+			.collect::<HashSet<_>>();
+		let listed = self
+			.tables
+			.scan_all(Self::PARTITIONS, Scan::default())
+			.await?;
+		let found = async_ext::try_join_all_bounded(
+			Self::IN_FLIGHT,
+			listed.iter().map(|row| async {
+				let folder = DocKey::path(row.key())?;
+				let folder = PathSegment::parse(folder.as_str())?;
+				// each at the partition's top, its extension after its name
+				let scan = Scan::default()
+					.from(Self::INDEX)
+					.before(format!("{}/", Self::INDEX));
+				self.partition(Some(&folder))?
+					.scan_all(&spec, scan)
+					.await?
+					.iter()
+					.map(|row| DocKey::path(row.key()))
+					.filter(|path| path.as_ref().map_or(true, Self::is_index))
+					.map(|path| (folder.clone(), path?).xok::<BevyError>())
+					.collect::<Result<Vec<_>>>()
+			}),
+		)
+		.await?;
+		indexes.extend(found.into_iter().flatten());
+		async_ext::try_join_all_bounded(
+			Self::IN_FLIGHT,
+			indexes.iter().map(|(folder, path)| async {
+				self.copy_index(&self.partition(Some(folder))?, folder, path)
+					.await
+			}),
+		)
+		.await?;
+		OK
+	}
+
+	/// Remove every copy, for a restore cut short once it had made some, which
+	/// the backup does not hold as they are.
+	#[cfg(feature = "sqlite")]
+	pub(crate) async fn remove_copies(&self) -> Result {
+		let spec = self.spec();
+		for key in self.copies().await? {
+			self.tables.remove(&spec, &key, Precondition::Any).await?;
+		}
+		OK
+	}
+
+	/// The key of every copy the store's own partition holds.
+	#[cfg(feature = "sqlite")]
+	async fn copies(&self) -> Result<Vec<TableKey>> {
+		self.tables
+			.scan_all(self.spec(), Scan::default())
+			.await?
+			.into_iter()
+			.map(|row| row.key().clone())
+			.filter(|key| self.is_copy(key))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Whether the row at `key` of the store's own partition is its copy
+	/// of a partition's index, which is read with what it spilled from there.
+	#[cfg(feature = "sqlite")]
+	pub(crate) fn is_copy(&self, key: &TableKey) -> bool {
+		self.partition == DocPartition::Child && key.contains(DocKey::SEPARATOR)
 	}
 
 	/// The page an index would answer, over every row of a `partition` that
@@ -1134,6 +1219,102 @@ mod test {
 		for removed in [0, 1] {
 			let swept = docs.sweep_after(Duration::ZERO).await.unwrap();
 			swept.unwrap().removed.len().xpect_eq(removed);
+		}
+	}
+
+	/// A backup reads a partition and the store's copy of its index at two
+	/// moments, so a restore makes each copy again, one stopped anywhere
+	/// finished by the next.
+	///
+	/// REGRESSION: a folder restored listed the index its backup had read
+	/// before another was written.
+	#[cfg(all(feature = "sqlite", feature = "postcard"))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_restored_listing_is_its_indexes() {
+		let docs = TableDocStore::temp().with_partition(DocPartition::Child);
+		let store = DocStore::new(docs.clone());
+		let long = |text: &str| text.repeat(80_000);
+		for name in ["attic", "lobby"] {
+			let path = FwdPath::new(format!("{name}/index.md")).unwrap();
+			store.create(&path, words(long("a"))).await.unwrap();
+		}
+		// as one read before each of these was written and the other after
+		let write = async |folder: &str, words: Option<String>| {
+			let segment = PathSegment::parse(folder).unwrap();
+			let partition = docs.partition(Some(&segment)).unwrap();
+			let path = fwd_path!("index.md");
+			let Some(text) = words else {
+				partition
+					.remove(
+						docs.spec(),
+						DocKey::of(&path).unwrap(),
+						Precondition::Any,
+					)
+					.await
+					.unwrap();
+				return;
+			};
+			docs.list_partition(&segment).await.unwrap();
+			let (row, blobs) =
+				docs.write(&path, doc_test::words(text)).unwrap();
+			let write = TableWrite::Put {
+				table: docs.spec(),
+				row,
+				precondition: Precondition::Any,
+			};
+			docs.land(Some(&segment), blobs, vec![write]).await.unwrap();
+		};
+		write("lobby", Some(long("b"))).await;
+		write("attic", None).await;
+		write("hall", Some("c".into())).await;
+
+		let pds = Pds::temp().package_space("todos").unwrap();
+		pds.create_space().await.unwrap();
+		let folder = BackupOf::new(
+			PackageName::parse("todos").unwrap(),
+			fwd_path!("threads"),
+		);
+		TableBackup::of_documents(&docs, pds.clone(), folder.clone())
+			.run()
+			.await
+			.unwrap()
+			.missing
+			.xpect_empty();
+		for writes in 0.. {
+			let (tables, blobs) = (
+				TableStore::new(InMemoryTableStore::new()),
+				BlobStore::temp(),
+			);
+			let restore = async |tables: TableStore| {
+				let docs =
+					TableDocStore::new(tables, DocBlobs::Store(blobs.clone()))
+						.with_partition(DocPartition::Child);
+				TableBackup::of_documents(&docs, pds.clone(), folder.clone())
+					.restore()
+					.await
+					.map(|_| DocStore::new(docs))
+			};
+			let stopping =
+				FaultyTableStore::over(tables.clone()).stop_after(writes);
+			let is_over = restore(TableStore::new(stopping)).await.is_ok();
+			if is_over {
+				break;
+			}
+			restore(tables)
+				.await
+				.unwrap()
+				.list_all::<Words>(DocScan::beneath(default()))
+				.await
+				.unwrap()
+				.into_iter()
+				.map(|document| {
+					(document.path().to_string(), document.value().0.clone())
+				})
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![
+					("hall/index.md".to_string(), "c".to_string()),
+					("lobby/index.md".to_string(), long("b")),
+				]);
 		}
 	}
 

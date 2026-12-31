@@ -81,6 +81,11 @@ pub struct TableBackup {
 	/// The tables whose secondary indexes a [`restore`](Self::restore) keeps,
 	/// see [`BackedUpTables::indexed`].
 	indexed: Vec<TableSpec>,
+	/// The documents the tables are of, whose copies of each partition's index
+	/// a [`restore`](Self::restore) makes again.
+	#[cfg(feature = "postcard")]
+	#[set_with(skip)]
+	documents: Option<TableDocStore>,
 }
 
 /// What a [`TableBackup`] did.
@@ -146,9 +151,6 @@ impl TableStoreRow for BackupMark {
 #[derive(Default)]
 struct BackupFiles {
 	files: BTreeMap<FwdPath, PackageFile>,
-	/// The blobs a row names that neither the partition's folder nor the repo
-	/// held, each by its path in the tree.
-	lacking: Vec<(FwdPath, Cid)>,
 	report: TableBackupReport,
 }
 
@@ -167,6 +169,8 @@ impl TableBackup {
 			partition_table: None,
 			blobs: None,
 			indexed: Vec::new(),
+			#[cfg(feature = "postcard")]
+			documents: None,
 		}
 	}
 
@@ -178,9 +182,10 @@ impl TableBackup {
 		pds: Pds,
 		folder: BackupOf,
 	) -> Self {
-		let backup = Self::new(documents.tables().clone(), pds, folder)
+		let mut backup = Self::new(documents.tables().clone(), pds, folder)
 			.with_partition_table(TableDocStore::PARTITIONS)
 			.with_indexed(vec![documents.spec()]);
+		backup.documents = Some(documents.clone());
 		match documents.blobs() {
 			DocBlobs::Store(blobs) => backup.with_blobs(blobs.clone()),
 			// in the repo already, which each is asked of
@@ -287,14 +292,23 @@ impl TableBackup {
 		else {
 			return Ok(None);
 		};
+		let mark = self.marked().await?;
+		#[cfg(feature = "postcard")]
+		if let (true, Some(documents)) = (mark.is_restoring, &self.documents) {
+			documents.remove_copies().await?;
+		}
 		self.write_mark(BackupMark {
 			is_restoring: true,
-			..self.marked().await?
+			..mark
 		})
 		.await?;
 		let backup = backup.with_indexed(self.indexed.clone());
 		let report =
 			backup.copy_into(&self.tables, self.blobs.as_ref()).await?;
+		#[cfg(feature = "postcard")]
+		if let Some(documents) = &self.documents {
+			documents.copy_indexes().await?;
+		}
 		self.mark(backup.root(), &report.missing).await?;
 		report.xsome().xok()
 	}
@@ -396,28 +410,13 @@ impl TableBackup {
 		let mut whole = BackupFiles::default();
 		for part in parts {
 			whole.files.extend(part.files);
-			whole.lacking.extend(part.lacking);
 			let (total, part) = (&mut whole.report, part.report);
 			total.rows += part.rows;
 			total.files += part.files;
 			total.sent_files += part.sent_files;
 			total.sent_blobs += part.sent_blobs;
 			total.sent_bytes += part.sent_bytes;
-		}
-		// a row copied from one partition into another, ie a thread's index,
-		// names a blob the first alone keeps
-		let kept = whole
-			.files
-			.values()
-			.map(|file| (file.blob.cid.clone(), file.clone()))
-			.collect::<HashMap<_, _>>();
-		for (path, cid) in core::mem::take(&mut whole.lacking) {
-			match kept.get(&cid) {
-				Some(file) => {
-					whole.files.insert(path, file.clone());
-				}
-				None => whole.report.missing.push(cid),
-			}
+			total.missing.extend(part.missing);
 		}
 		whole.report.missing.sort();
 		whole.report.missing.dedup();
@@ -449,7 +448,9 @@ impl TableBackup {
 				let page = tables.scan(table.clone(), scan.clone()).await?;
 				made.report.rows += page.rows.len();
 				for row in page.rows {
-					for (_, value) in row.row().iter() {
+					// a copy's are kept where its document is
+					let is_copy = id.is_none() && self.is_copy(&table, &row);
+					for (_, value) in row.row().iter().filter(|_| !is_copy) {
 						for blob in BlobRef::all_in(value) {
 							named.entry(blob.cid.clone()).or_insert(blob);
 						}
@@ -480,10 +481,22 @@ impl TableBackup {
 				Some(kept) => {
 					made.files.insert(path, PackageFile::new(kept));
 				}
-				None => made.lacking.push((path, cid)),
+				None => made.report.missing.push(cid),
 			}
 		}
 		made.xok()
+	}
+
+	/// Whether `row` of `table`, in the declaration's own partition, is the
+	/// copy of a document in another.
+	#[cfg_attr(not(feature = "postcard"), allow(unused_variables))]
+	fn is_copy(&self, table: &TableSpec, row: &StoredRow) -> bool {
+		#[cfg(feature = "postcard")]
+		if let Some(documents) = &self.documents {
+			return table.name == DocumentRecord::COLLECTION.as_str()
+				&& documents.is_copy(row.key());
+		}
+		false
 	}
 
 	/// Add `run` to `made` as the next file of the partition `id`, sending it
@@ -1091,7 +1104,7 @@ mod test {
 			let record = DocumentRecord::default().with(&Words(words)).unwrap();
 			store.set(&path, record).await.unwrap();
 		};
-		// its copy in the listing above names a blob only the lobby keeps
+		// its copy in the listing above names a blob the lobby alone keeps
 		write(fwd_path!("lobby/index"), "the lobby ".repeat(20_000)).await;
 		write(fwd_path!("lobby/posts/1"), "word ".repeat(40_000)).await;
 		run().await.xmap(|report| {
@@ -1114,7 +1127,7 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.blobs
-			.xpect_eq(3);
+			.xpect_eq(2);
 		let read = async |documents: TableDocStore| {
 			let store = DocStore::new(documents);
 			let mut read = Vec::new();
