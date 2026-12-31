@@ -19,7 +19,7 @@ use beet_net::prelude::*;
 /// authority's `_lexicon` TXT record naming the declared account:
 ///
 /// ```html
-/// <AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org" did="did:plc:.." display_name="Beetmania"/>
+/// <AtprotoAccount bx:ref="beetmania" actor="actors/beetmania.md"/>
 /// <AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
 /// ```
 ///
@@ -113,12 +113,13 @@ impl AtprotoLexiconBlock {
 	/// none.
 	pub fn publisher<'a>(
 		&self,
-		accounts: &'a Query<&AtprotoAccount>,
-	) -> Result<&'a AtprotoAccount> {
+		accounts: &'a Query<&AtprotoIdentity>,
+	) -> Result<&'a AtprotoIdentity> {
 		accounts.get(self.account).map_err(|_| {
 			bevyhow!(
-				"'{}' names entity {} as its lexicons' publisher, which is not \
-				 an `<AtprotoAccount/>`",
+				"'{}' names entity {} as its lexicons' publisher, which is \
+				 no `<AtprotoAccount/>` naming an actor with an \
+				 `AtprotoIdentity`",
 				self.domain,
 				self.account
 			)
@@ -156,7 +157,7 @@ impl AtprotoLexiconBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &AtprotoLexiconBlock)>,
-		accounts: Query<&AtprotoAccount>,
+		accounts: Query<&AtprotoIdentity>,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
@@ -166,7 +167,7 @@ impl AtprotoLexiconBlock {
 			let (_deployment, config) = scope.cx();
 			if let Err(err) = block
 				.publisher(&accounts)
-				.and_then(|account| block.emit(&stack, config, account.did()))
+				.and_then(|account| block.emit(&stack, config, &account.did))
 			{
 				scope.error(bevyhow!(
 					"AtprotoLexiconBlock '{}': {err}",
@@ -213,7 +214,7 @@ impl Block for AtprotoLexiconBlock {
 pub struct AtprotoLexiconQuery<'w, 's> {
 	stacks: StackQuery<'w, 's>,
 	blocks: Query<'w, 's, &'static AtprotoLexiconBlock>,
-	accounts: Query<'w, 's, &'static AtprotoAccount>,
+	accounts: Query<'w, 's, &'static AtprotoIdentity>,
 	pds: PdsQuery<'w, 's>,
 }
 
@@ -259,7 +260,7 @@ impl AtprotoLexiconQuery<'_, '_> {
 			declared.push(DeclaredLexicons {
 				lexicons: block.lexicons()?,
 				authority: block.authority(),
-				did: account.did().clone(),
+				did: account.did.clone(),
 				pds: self.pds.get(block.account)?,
 				owned: block.owns_names(&stack),
 			});
@@ -293,10 +294,12 @@ mod test {
 			),
 			|parent| {
 				let account = parent
-					.spawn(AtprotoAccount::new(
-						"beetmania.beet.org",
-						Did::parse(PUBLISHER).unwrap(),
-						"Beetmania",
+					.spawn((
+						AtprotoAccount::default(),
+						AtprotoIdentity::new(
+							"beetmania.beet.org",
+							Did::parse(PUBLISHER).unwrap(),
+						),
 					))
 					.id();
 				parent.spawn(block(AtprotoLexiconBlock::new(domain, account)));
@@ -416,7 +419,7 @@ mod test {
 			&mut world,
 			&format!(
 				r#"<Entity>
-					<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org" did="{PUBLISHER}"/>
+					<AtprotoAccount bx:ref="beetmania" {{AtprotoIdentity{{handle:"beetmania.beet.org", did:"{PUBLISHER}"}}}}/>
 					<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
 					<AtprotoLexiconPublish/>
 					<AtprotoLexiconProbe/>
@@ -432,8 +435,8 @@ mod test {
 			.clone();
 		block.authority().xpect_eq("org.beet.beetmania");
 		world
-			.run_system_once(move |accounts: Query<&AtprotoAccount>| {
-				block.publisher(&accounts).unwrap().did().clone()
+			.run_system_once(move |accounts: Query<&AtprotoIdentity>| {
+				block.publisher(&accounts).unwrap().did.clone()
 			})
 			.unwrap()
 			.xpect_eq(Did::parse(PUBLISHER).unwrap());

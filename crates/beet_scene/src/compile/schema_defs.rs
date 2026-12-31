@@ -496,7 +496,7 @@ mod test {
 		.await
 		.xpect_contains("is offered as both");
 		refused(&format!(
-			r#"<AtprotoAccount handle="turtle.example.com"/>{}"#,
+			r#"<AtprotoAccount {{AtprotoIdentity{{handle:"turtle.example.com", did:"did:plc:7bxw2ljdoqcny4rio7oiqsru"}}}}/>{}"#,
 			offer(id, "TodoItem.bsx")
 		))
 		.await

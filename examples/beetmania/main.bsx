@@ -198,17 +198,17 @@ judge or delete.
 	<!-- the tags a post may carry; `beet check` fails any other -->
 	<DocMetaRules tags=["recipes", "growing", "news"]/>
 	<!-- the publisher, a test org, and the contributor, a test user who
-	     reposts and replies: each handle, did and display name written
-	     literally (see the README's "Test accounts"). Both sign in
+	     reposts and replies, each handle and did in the actor document
+	     named (see the README's "Test accounts"). Both sign in
 	     through the one confidential client this site serves, its key in
 	     `BEETMANIA_CLIENT_KEY`, and keep their sessions in this machine's
 	     per-user store, outside every checkout -->
-	<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org"
-		did="did:plc:7bxw2ljdoqcny4rio7oiqsru" display_name="Beetmania"
+	<AtprotoAccount bx:ref="beetmania" actor="actors/beetmania.md"
+		display_name="Beetmania"
 		secret="BEETMANIA_BEET_ORG_OAUTH" session_store="User"
 		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
-	<AtprotoAccount bx:ref="beetlover" handle="beetlover.beet.org"
-		did="did:plc:xfhml5eyathkdgloyiresv4d" display_name="Beet Lover"
+	<AtprotoAccount bx:ref="beetlover" actor="actors/beetlover.md"
+		display_name="Beet Lover"
 		secret="BEETLOVER_BEET_ORG_OAUTH" session_store="User" auto_repost=true
 		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
 	<!-- a user's own tables in a browser, what they set for this site (the

@@ -417,20 +417,16 @@ impl StandardSiteAnnounce {
 		let mut excluded = enclosing.to_vec();
 		excluded.push(publishing.pds.did().clone());
 		let reposters = world
-			.with_state::<Query<(Entity, &AtprotoAccount)>, _>(
-				move |accounts| {
-					accounts
-						.iter()
-						.filter(|(_, account)| {
-							account.auto_repost()
-								&& !excluded.contains(account.did())
-						})
-						.map(|(entity, account)| {
-							(entity, account.did().clone())
-						})
-						.collect::<Vec<_>>()
-				},
-			)
+			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
+				accounts
+					.iter()
+					.filter(|(_, account, identity)| {
+						account.auto_repost()
+							&& !excluded.contains(&identity.did)
+					})
+					.map(|(entity, _, identity)| (entity, identity.did.clone()))
+					.collect::<Vec<_>>()
+			})
 			.await;
 		let announcements = announced
 			.iter()
