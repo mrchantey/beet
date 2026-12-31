@@ -575,17 +575,28 @@ impl LinkedPackage {
 		let linked = packages.get(ev.entity)?;
 		// what it was read from stands though its documents cannot open
 		let mut entity = commands.entity(ev.entity);
-		entity.insert(linked.repo());
+		entity.insert(linked.repo()?);
 		entity.insert(linked.documents()?);
 		OK
 	}
 
-	/// Where the package was read from, landed beside this.
-	pub fn repo(&self) -> LinkedRepo {
+	/// Where the package was read from, landed beside this, with the copies of
+	/// folders a release keeps.
+	///
+	/// ## Errors
+	/// Errors when those copies do not read.
+	pub fn repo(&self) -> Result<LinkedRepo> {
 		LinkedRepo::new(
 			self.loader.pds().clone(),
 			self.package.package().name.clone(),
 		)
+		.with_frozen(
+			self.package
+				.body()
+				.try_get::<FrozenFolders>()?
+				.unwrap_or_default(),
+		)
+		.xok()
 	}
 
 	/// The package by did and name, whatever release or branch is linked:
@@ -1665,6 +1676,25 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.xpect_eq("then".as_bytes().to_vec());
+		// which whoever runs the release finds, a branch keeping none
+		for (pds, variant, kept) in [
+			(
+				public,
+				PackageVariant::Latest,
+				frozen.0.get(&fwd_path!("threads")),
+			),
+			(space.clone(), MAIN, None),
+		] {
+			let (world, root, _) =
+				boot(pds, variant, BlobCache::new(BlobStore::temp()))
+					.await
+					.unwrap();
+			world
+				.get::<LinkedRepo>(root)
+				.unwrap()
+				.frozen(&fwd_path!("threads"))
+				.xpect_eq(kept);
+		}
 
 		// the package's own files are in every release
 		releaser

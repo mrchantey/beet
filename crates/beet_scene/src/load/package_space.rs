@@ -29,7 +29,7 @@ impl PackageSpaceQuery<'_, '_> {
 	pub fn of_account(&self, entity: Entity) -> Result<Option<Pds>> {
 		self.linked
 			.get(entity)?
-			.repo()
+			.repo()?
 			.account_space(self.accounts.declared(entity)?.as_ref())
 	}
 

@@ -9,6 +9,8 @@ use beet_core::prelude::*;
 pub struct LinkedRepo {
 	pds: Pds,
 	name: PackageName,
+	/// The folders it keeps a copy of, being a release that froze them.
+	frozen: FrozenFolders,
 }
 
 impl LinkedRepo {
@@ -17,7 +19,28 @@ impl LinkedRepo {
 	pub const LOCAL_DID: &'static str = "did:web:localhost";
 
 	/// The package `name` read from `pds`.
-	pub fn new(pds: Pds, name: PackageName) -> Self { Self { pds, name } }
+	pub fn new(pds: Pds, name: PackageName) -> Self {
+		Self {
+			pds,
+			name,
+			frozen: default(),
+		}
+	}
+
+	/// With the copies of folders the record read keeps, a release's.
+	pub fn with_frozen(mut self, frozen: FrozenFolders) -> Self {
+		self.frozen = frozen;
+		self
+	}
+
+	/// The repo its records were read from.
+	pub fn pds(&self) -> &Pds { &self.pds }
+
+	/// The root of the copy it keeps of the folder at `path`, `None` where it
+	/// keeps none.
+	pub fn frozen(&self, path: &FwdPath) -> Option<&Cid> {
+		self.frozen.0.get(path)
+	}
 
 	/// The package's name.
 	pub fn name(&self) -> &PackageName { &self.name }

@@ -292,6 +292,20 @@ impl TableBackup {
 		else {
 			return Ok(None);
 		};
+		self.restore_from(backup).await?.xsome().xok()
+	}
+
+	/// [`restore`](Self::restore), from the version of this backup whose files
+	/// are the tree at `root`, ie the one a release keeps.
+	pub async fn restore_at(&self, root: &Cid) -> Result<TableRestoreReport> {
+		let backup = BackedUpTables::at(&self.pds, root).await?;
+		self.restore_from(backup).await
+	}
+
+	async fn restore_from(
+		&self,
+		backup: BackedUpTables,
+	) -> Result<TableRestoreReport> {
 		let mark = self.marked().await?;
 		#[cfg(feature = "postcard")]
 		if let (true, Some(documents)) = (mark.is_restoring, &self.documents) {
@@ -310,7 +324,7 @@ impl TableBackup {
 			documents.copy_indexes().await?;
 		}
 		self.mark(backup.root(), &report.missing).await?;
-		report.xsome().xok()
+		report.xok()
 	}
 
 	/// Whether a [`restore`](Self::restore) of these tables began and has not

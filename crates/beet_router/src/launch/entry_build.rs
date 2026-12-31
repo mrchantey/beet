@@ -2103,6 +2103,109 @@ mod test {
 		counting.repeated_reads().xpect_eq(vec![]);
 	}
 
+	/// Whoever runs a release that keeps a copy of a folder begins with that
+	/// copy, in a store of their own, before what the package authors there.
+	#[cfg(all(
+		feature = "compile",
+		feature = "sqlite",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_fork_begins_with_the_copy_released() {
+		/// What a document says.
+		#[derive(Reflect, LexiconDef, serde::Serialize, serde::Deserialize)]
+		struct Words(String);
+		let source = test_package::store(&[
+			(
+				"main.bsx",
+				r#"
+<Package name="todos" version="1.0.0"/>
+<InMemoryTableStore bx:ref="posts"/>
+<InMemoryBlobStore bx:ref="files" name="fork-blobs" subfolder=""/>
+<DocFolder path="threads" store=$entity:posts blobs=$entity:files/>
+<Router><Route path="backup"><BackupVerbs/></Route></Router>
+"#,
+			),
+			("threads/seed.bsx", "<p>seed</p>"),
+		])
+		.await;
+		let paths = ["threads/seed.bsx", "threads/then.md", "threads/since.md"]
+			.map(|path| FwdPath::new(path).unwrap());
+		let [seed, then, since] = paths.clone();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let resolved =
+			ResolvedEntry::source(source.clone(), fwd_path!("main.bsx"));
+		let root = load(&mut world, resolved).await.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		let router = world.query_filtered_once::<Entity, With<Router>>()[0];
+		world
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let documents =
+					DocStoreQuery::resolve(&world.entity(root)).await?;
+				documents.remove(&seed).await?;
+				// too long for its row, so it is a blob of the folder's
+				let words = "word ".repeat(DocumentRecord::INLINE_MAX / 4);
+				let written = DocumentRecord::default().with(&Words(words))?;
+				documents.create(&then, written.clone()).await?;
+				world
+					.entity(router)
+					.exchange(Request::post("backup/now"))
+					.await
+					.into_result()
+					.await?;
+				documents.create(&since, written).await?;
+				OK
+			})
+			.await
+			.unwrap();
+
+		let name = PackageName::parse("todos").unwrap();
+		let pds = PackageLoader::local_pds(&source);
+		let package = pds
+			.package_space(name.as_str())
+			.unwrap()
+			.get_record(
+				&PackageRecord::COLLECTION,
+				&PackageVariant::Branch(BranchName::MAIN).rkey(&name),
+			)
+			.await
+			.unwrap()
+			.unwrap();
+		let releaser = PackageReleaser::new(default(), pds.clone())
+			.with_frozen_folders([fwd_path!("threads")]);
+		let release = releaser.release(&package.strong_ref()).await.unwrap();
+		releaser.publish(&release.record, true).await.unwrap();
+
+		// whoever runs it has none of the folder's blobs
+		let blobs = BlobStore::new(InMemoryBlobStore::named("fork-blobs"));
+		let spilled = blobs.list().await.unwrap();
+		// the seed's scene and the words
+		spilled.len().xpect_eq(2);
+		for path in &spilled {
+			blobs.remove(path).await.unwrap();
+		}
+		let mut fork = (AsyncPlugin, RouterPlugin).into_world();
+		let resolved = ResolvedEntry::records(PdsStore::new(
+			pds,
+			name,
+			PackageVariant::Latest,
+		))
+		.kept_in(&BlobCache::new(BlobStore::temp()));
+		let root = load(&mut fork, resolved).await.unwrap();
+		TemplatePending::settle_owned(&mut fork).await;
+		fork.run_async_local_then(async move |world: AsyncWorld| {
+			let documents = DocStoreQuery::resolve(&world.entity(root)).await?;
+			let mut found = Vec::new();
+			for path in &paths {
+				found.push(documents.get::<Words>(path).await?.is_some());
+			}
+			found.xok::<BevyError>()
+		})
+		.await
+		.unwrap()
+		.xpect_eq(vec![false, true, false]);
+	}
+
 	/// A runtime following a package reads each changed file as the release it
 	/// moved to holds it, though every file is kept and the package store asks
 	/// for no record itself, and fetches again only the record that moved.

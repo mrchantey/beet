@@ -84,12 +84,13 @@ impl FolderBackup {
 		self.backup.is_restoring().await
 	}
 
-	/// Bring the latest backup into the folder's new store, if there is one.
+	/// Bring the latest backup into the folder's new store, answering whether
+	/// there is one.
 	///
 	/// ## Errors
 	/// Errors where there may be one and it cannot be had: a folder opened
 	/// without it would go on from nothing.
-	pub(super) async fn begin(&self) -> Result {
+	pub(super) async fn begin(&self) -> Result<bool> {
 		let restored = Backoff::default()
 			.with_max_attempts(5)
 			.retry_async(|_| async {
@@ -106,7 +107,7 @@ impl FolderBackup {
 					self.folder().path
 				)
 			})?;
-		if let Some(report) = restored {
+		if let Some(report) = &restored {
 			info!(
 				"restored the folder `{}` from its backup: {} rows, {} blobs",
 				self.folder().path,
@@ -115,7 +116,7 @@ impl FolderBackup {
 			);
 			self.warn_missing(&report.missing);
 		}
-		OK
+		restored.is_some().xok()
 	}
 
 	/// Back the folder up now, its package's space made where there is none,
@@ -200,6 +201,69 @@ impl FolderBackup {
 		};
 		let due = (taken + self.every).millis() - Timestamp::now().millis();
 		Duration::from_millis(due.max(0) as u64).max(settled)
+	}
+}
+
+/// The copy of a [`DocFolder`] that the release a runtime runs from keeps
+/// ([`FrozenFolders`]): what the folder begins with for whoever runs somebody
+/// else's package, whose store goes its own way from there.
+pub(super) struct FrozenCopy {
+	/// The backup the copy is a version of, in the release's repo.
+	backup: TableBackup,
+	/// The root of its files.
+	root: Cid,
+}
+
+impl FrozenCopy {
+	/// The copy of `folder`, whose documents are `documents`, `None` where the
+	/// package read keeps none.
+	pub(super) async fn new(
+		entity: &AsyncEntity,
+		folder: &DocFolder,
+		documents: &TableDocStore,
+	) -> Result<Option<Self>> {
+		if documents.tables().is_records_only() {
+			return Ok(None);
+		}
+		let path = folder.path.clone();
+		entity
+			.with_state::<AncestorQuery<&LinkedRepo>, _>(
+				move |entity, repos| {
+					let repo = repos.get(entity).ok()?;
+					let root = repo.frozen(&path)?.clone();
+					(
+						repo.pds().clone(),
+						BackupOf::new(repo.name().clone(), path),
+						root,
+					)
+						.xsome()
+				},
+			)
+			.await?
+			.map(|(pds, of, root)| Self {
+				backup: TableBackup::of_documents(documents, pds, of),
+				root,
+			})
+			.xok()
+	}
+
+	/// Whether a [`begin`](Self::begin) of an earlier run was cut short.
+	pub(super) async fn is_beginning(&self) -> Result<bool> {
+		self.backup.is_restoring().await
+	}
+
+	/// Bring the copy into the folder's new store.
+	pub(super) async fn begin(&self) -> Result {
+		let report = self.backup.restore_at(&self.root).await?;
+		info!(
+			"began the folder `{}` with the copy its release keeps: {} rows, \
+			 {} blobs, {} missing",
+			self.backup.folder().path,
+			report.rows,
+			report.blobs,
+			report.missing.len()
+		);
+		OK
 	}
 }
 
@@ -499,6 +563,106 @@ mod test {
 
 	/// A folder whose restore was cut short stays shut, and opens whole once
 	/// the rest of its backup is had: never on the part that came.
+	/// Whoever runs somebody else's release begins its folder with the copy it
+	/// keeps, one cut short finished by the next run, and goes their own way:
+	/// a later release's copy brings nothing.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_release_begins_its_folder() {
+		let repo = BlobStore::temp();
+		let name = PackageName::parse("todos").unwrap();
+		let author = Did::parse("did:web:author.test").unwrap();
+		let pds = Pds::new(EmulatorPds::new(author, repo.clone()))
+			.package_space("todos")
+			.unwrap();
+		pds.create_package_space().await.unwrap();
+		// the author's folder, what they first wrote there removed since
+		let released_docs =
+			TableDocStore::temp().with_partition(DocPartition::Child);
+		let documents = DocStore::new(released_docs.clone());
+		// as a folder is once opened, so nothing authored is brought in again
+		documents
+			.root()
+			.set_seeded(SeededMark {
+				seed: "authored".into(),
+			})
+			.await
+			.unwrap();
+		let attic = fwd_path!("attic/index.md");
+		documents.create(&attic, words("the attic")).await.unwrap();
+		let backup = TableBackup::of_documents(
+			&released_docs,
+			pds.clone(),
+			BackupOf::new(name.clone(), fwd_path!("threads")),
+		);
+		let copy = async || {
+			backup.run().await.unwrap();
+			BackedUpTables::open(&pds, backup.folder())
+				.await
+				.unwrap()
+				.unwrap()
+				.root()
+				.unwrap()
+				.clone()
+		};
+		let post = fwd_path!("lobby/posts/1.md");
+		documents.create(&post, words("a post")).await.unwrap();
+		let released = copy().await;
+		let late = fwd_path!("lobby/posts/2.md");
+		documents.create(&late, words("a late one")).await.unwrap();
+		let since = copy().await;
+
+		let machine = machine();
+		let open = async |root: Cid| {
+			let (mut world, package) = package(&pds, &machine, default()).await;
+			world.entity_mut(package).insert(
+				LinkedRepo::new(pds.clone(), name.clone()).with_frozen(
+					FrozenFolders([(fwd_path!("threads"), root)].into()),
+				),
+			);
+			world
+				.run_async_local_then(async move |world: AsyncWorld| {
+					let documents =
+						DocStoreQuery::resolve(&world.entity(package)).await?;
+					let mut found = Vec::new();
+					for path in [
+						SEED,
+						fwd_path!("threads/attic/index.md"),
+						POST,
+						fwd_path!("threads/lobby/posts/2.md"),
+					] {
+						found.push(documents.get::<()>(&path).await?.is_some());
+					}
+					found.xok::<BevyError>()
+				})
+				.await
+		};
+		// the lobby's rows as released are out of reach
+		let mut lost = Vec::new();
+		for path in repo.list().await.unwrap() {
+			let bytes = repo.get(&path).await.unwrap();
+			let text = String::from_utf8_lossy(&bytes);
+			if text.contains("a post") && !text.contains("a late one") {
+				repo.remove(&path).await.unwrap();
+				lost.push((path, bytes));
+			}
+		}
+		lost.len().xpect_eq(1);
+		open(released.clone())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`threads` could not be opened");
+		for (path, bytes) in lost {
+			repo.insert(&path, bytes).await.unwrap();
+		}
+		for root in [released, since] {
+			open(root)
+				.await
+				.unwrap()
+				.xpect_eq(vec![false, true, true, false]);
+		}
+	}
+
 	#[beet_core::test(timeout_ms = 20_000)]
 	async fn a_restore_cut_short_is_finished() {
 		let repo = BlobStore::temp();
