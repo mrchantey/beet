@@ -85,7 +85,7 @@ pub fn UserAccountControl(
 	});
 	let provider = OnSpawn::insert_option(provider.map(UserAccountProvider));
 	rsx! {
-		<div {(UserAccountView, provider, Classes::new([UserAccountControl::CLASS]))}>
+		<div {(UserAccountView, provider)}>
 			<Form {(UserAccountPart::Visitor, OnSpawn::observe(UserAccountView::sign_in))}>
 				<TextField
 					name={UserAccountControl::FIELD}
@@ -156,8 +156,6 @@ pub fn UserAccountControl(
 }
 
 impl UserAccountControl {
-	/// The class the control carries.
-	pub const CLASS: ClassName = ClassName::new_static("user-account");
 	/// What a user ought to know of where their account keeps things, said
 	/// where they sign in: a space is private by permission alone.
 	pub const PRIVACY: &'static str = "What you save to your account is private but not encrypted: the server \

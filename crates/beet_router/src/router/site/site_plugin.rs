@@ -70,6 +70,9 @@ impl Plugin for SitePlugin {
 		// any document in the store a request names, rendered as it
 		// accepts (`{DocumentView}`, `view docs/plan.docx`)
 		.register_type::<DocumentView>();
+		// each copy somebody makes of a package offered here
+		#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+		app.register_type::<CopyServer>();
 		// the search index is a json document, and the analytics beacon at
 		// `/analytics` is opted into beside the middleware recording page views
 		#[cfg(feature = "json")]

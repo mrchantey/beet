@@ -1,0 +1,38 @@
+<main>
+	<h1>Start something</h1>
+	<p>Pick one and it is yours: you say who is in it, and nobody else sees it.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<ul>
+				<li>
+					<strong>A shared list</strong> Who does what by when.
+					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'shared-list'})">Start a shared list</button>
+				</li>
+				<li>
+					<strong>A sign up sheet</strong> Slots you write, each filled by a name.
+					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'sign-up-sheet'})">Start a sign up sheet</button>
+				</li>
+				<li>
+					<strong>A notice board</strong> Short posts by whoever you let in.
+					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'notice-board'})">Start a notice board</button>
+				</li>
+				<li>
+					<strong>A roster</strong> Who is on each day, written by you.
+					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'roster'})">Start a roster</button>
+				</li>
+				<li>
+					<strong>A poll</strong> One question, and everybody's answer.
+					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'poll'})">Start a poll</button>
+				</li>
+			</ul>
+			<h2>Yours</h2>
+			<ul {RecordRows{collection:"org.beet.core.packageCopy"}}>
+				<template><li {HeldVerb{verb:RecordVerb::Delete}}>
+					<a href=$record:address>Open your {$record:starter}</a> {$record:address}
+					<button bx:event:click="target.delete_record()">Stop it</button>
+				</li></template>
+			</ul>
+		</template>
+	</Show>
+</main>
