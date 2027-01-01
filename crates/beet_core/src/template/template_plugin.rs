@@ -102,6 +102,7 @@ impl Plugin for PackageTypesPlugin {
 			.register_type::<FrozenFolders>()
 			.register_type::<Collection>()
 			.register_type::<Collections>()
+			.register_type::<PackageCopy>()
 			.register_type::<PackageMember>()
 			.register_type::<DocumentGrants>()
 			.register_type::<SchemaDef>()

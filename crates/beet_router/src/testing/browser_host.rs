@@ -118,16 +118,22 @@ impl BrowserHost {
 		command: &str,
 		plugins: impl 'static + Send + bevy::app::Plugins<M>,
 	) -> Self {
-		Self::serve_app(
-			store,
-			entry,
-			command,
-			default(),
-			default(),
-			move |app| {
-				app.add_plugins(plugins);
-			},
-		)
+		Self::serve_in_with_plugins(default(), store, entry, command, plugins)
+			.await
+	}
+
+	/// [`serve_with_plugins`](Self::serve_with_plugins) in the browser
+	/// `driver` drives.
+	pub async fn serve_in_with_plugins<M>(
+		driver: Driver,
+		store: impl BlobProvider + Component + Clone,
+		entry: &str,
+		command: &str,
+		plugins: impl 'static + Send + bevy::app::Plugins<M>,
+	) -> Self {
+		Self::serve_app(store, entry, command, driver, default(), move |app| {
+			app.add_plugins(plugins);
+		})
 		.await
 	}
 
@@ -223,7 +229,7 @@ impl BrowserHost {
 	/// Its graph is that of the binary the served runtimes are built from, read
 	/// off the manifest, so an entry is checked against the runtime its page
 	/// boots and not one written out here.
-	fn registration() -> CrateRegistration {
+	pub fn registration() -> CrateRegistration {
 		let manifest = WsPath::new("crates/beet-cli/Cargo.toml")
 			.unwrap()
 			.into_abs();

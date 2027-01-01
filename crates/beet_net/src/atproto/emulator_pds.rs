@@ -203,7 +203,7 @@ impl EmulatorPds {
 	/// The file or folder name `value` takes: its text with each `:` an `@`,
 	/// since a Windows path holds no `:` and an rkey or a did no `@`, so
 	/// [`text_of`](Self::text_of) reads it back.
-	pub(crate) fn name_of(value: &impl SegmentText) -> PathSegment {
+	pub fn name_of(value: &impl SegmentText) -> PathSegment {
 		PathSegment::parse(&value.to_string().replace(':', "@"))
 			.expect("a segment is still one with its colons replaced")
 	}

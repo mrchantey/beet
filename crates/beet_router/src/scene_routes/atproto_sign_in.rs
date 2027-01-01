@@ -567,9 +567,10 @@ if (answer) {
 ///   keeps them, whose copy and whereabouts are there, that copy's files
 ///   ([`RuntimeCopy::SCOPE`]) with it;
 /// - each method of the package's records service ([`RecordsClient`]), where
-///   the package serves collections of its own at its homepage, so a change
-///   there is made as the user, the one its runtime keeps their own records
-///   by, where it keeps any, and each action run as the user
+///   the package serves collections of its own, at its homepage or where a
+///   page on this machine was opened from, so a change there is made as the
+///   user, the one its runtime keeps their own records by, where it keeps any,
+///   and each action run as the user
 ///   ([`PartitionAction::Account`]), and a shell of its machine's where one is
 ///   opened to accounts ([`ShellAttach`]).
 ///
@@ -596,6 +597,7 @@ pub struct SignInScope<'w, 's> {
 	#[cfg(feature = "shell")]
 	shells: Query<'w, 's, &'static super::shell::ShellDecl>,
 	config: Option<Res<'w, RuntimeConfig>>,
+	origin: Option<Res<'w, OriginRecords>>,
 	connected: AncestorQuery<'w, 's, (), With<ConnectedUser>>,
 }
 
@@ -776,12 +778,7 @@ impl SignInScope<'_, '_> {
 		{
 			methods.push(ShellAttach::METHOD);
 		}
-		let host = self
-			.config
-			.as_ref()
-			.and_then(|config| config.homepage.as_ref())
-			.and_then(|homepage| homepage.authority());
-		let own = host.map(RecordsClient::service);
+		let own = self.service();
 		if let Some(service) = &own {
 			methods.extend(account_methods.iter().cloned());
 			scopes.extend(methods.iter().map(|method| {
@@ -797,6 +794,26 @@ impl SignInScope<'_, '_> {
 			})
 		}));
 		scopes.join(" ").xok()
+	}
+
+	/// The records service the package's pages call: that of its homepage,
+	/// as a hosted client's metadata lists it, but of wherever a page on this
+	/// machine was opened, whose client is described by what it asks alone.
+	fn service(&self) -> Option<SmolStr> {
+		let local = self
+			.origin
+			.as_ref()
+			.filter(|records| {
+				records.origin_url().is_some_and(|url| url.is_loopback())
+			})
+			.and_then(|records| records.service().cloned());
+		local.or_else(|| {
+			self.config
+				.as_ref()
+				.and_then(|config| config.homepage.as_ref())
+				.and_then(|homepage| homepage.authority())
+				.map(RecordsClient::service)
+		})
 	}
 }
 
@@ -1264,6 +1281,45 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::BAD_REQUEST);
+	}
+
+	/// A page opened on this machine calls the runtime it was opened from, at
+	/// whatever port, so that is who it asks to call as its user, not the
+	/// homepage its package was compiled with.
+	#[beet_core::test]
+	async fn asks_for_the_runtime_a_local_page_was_opened_from() {
+		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
+		let note = r#"<ServeRecords/><Collection name="org.beet.beetmania.note" owner="package" read="members"><StringField name="title"/></Collection>"#;
+		for (origin, asked) in [
+			(None, "garden.example"),
+			(Some("https://dev.garden.example"), "garden.example"),
+			(Some("http://127.0.0.1:9000"), "127.0.0.1:9000"),
+		] {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			world.insert_resource(RuntimeConfig {
+				homepage: Some(Url::coerce("https://garden.example")),
+				..default()
+			});
+			if let Some(origin) = origin {
+				let client =
+					RecordsClient::http(format!("{origin}/xrpc")).unwrap();
+				let host = Url::coerce(origin);
+				world.insert_resource(OriginRecords::new(client).with_service(
+					RecordsClient::service(host.authority().unwrap()),
+				));
+			}
+			let root = site(&mut world, &group, note).await;
+			let reads = AtprotoOAuth::rpc_scope(
+				&RecordsClient::LIST_RECORDS,
+				&RecordsClient::service(asked),
+			);
+			world
+				.with_state::<SignInScope, _>(|scope| scope.get(root))
+				.unwrap()
+				.split(' ')
+				.any(|scope| scope == reads)
+				.xpect_true();
+		}
 	}
 
 	/// A site asks for each method of its runtime its pages call as the user,

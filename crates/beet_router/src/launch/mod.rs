@@ -8,8 +8,13 @@
 //! [`FetchWorld`] the world a fetch host builds once and drives a request at
 //! a time, and [`PackageRepo`] the repo a runtime booted from records
 //! publishes to the tabs its pages boot. [`ServeHandles`] loads another
-//! account's home package the same way, at `/@<handle>`. A binary composes
+//! account's home package the same way, at `/@<handle>`, and `CopyServer` serves
+//! each copy somebody makes of a package it offers. A binary composes
 //! this with its chosen capability plugins.
+#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+mod copy_server;
+#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+pub use copy_server::*;
 pub mod entry_build;
 pub use entry_build::EntryLink;
 pub use entry_build::EntrySource;
@@ -21,6 +26,8 @@ mod fetch_world;
 pub use entry_build::test_package;
 #[cfg(feature = "std")]
 pub use fetch_world::*;
+mod launch_app;
+pub use launch_app::*;
 mod launch_plugin;
 #[cfg(all(test, feature = "compile", not(target_arch = "wasm32")))]
 pub(crate) mod test_server;
