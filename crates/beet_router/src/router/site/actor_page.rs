@@ -179,11 +179,20 @@ mod test {
 	}
 
 	async fn page(world: &mut World, root: Entity, path: &str) -> String {
+		page_as(world, root, path, MediaType::Html).await
+	}
+
+	async fn page_as(
+		world: &mut World,
+		root: Entity,
+		path: &str,
+		media_type: MediaType,
+	) -> String {
 		world
 			.entity_mut(root)
 			.exchange(
 				Request::get(path)
-					.with_header::<header::Accept>(vec![MediaType::Html]),
+					.with_header::<header::Accept>(vec![media_type]),
 			)
 			.await
 			.unwrap_str()
@@ -216,11 +225,14 @@ mod test {
 		page(&mut world, root, "actors/field-hand")
 			.await
 			.xpect_contains("<h1>Field Hand</h1>")
-			.xpect_contains("&lt;Actor kind=")
 			// wrapped, an instruction being as long as its author wrote it
 			.xpect_contains(r#"<pre class="inline-"#)
 			.xnot()
 			.xpect_contains("<p>Survey the field.</p>");
+		// its text, which a build that colors it leaves alone
+		page_as(&mut world, root, "actors/field-hand", MediaType::Markdown)
+			.await
+			.xpect_contains("<Actor kind=");
 	}
 
 	/// A page credits an actor by the name their document gives, wherever the
