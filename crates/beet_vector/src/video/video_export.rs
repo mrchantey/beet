@@ -533,7 +533,9 @@ mod test {
 		.collect::<Vec<_>>();
 		// AAC's frames of 1024 samples round the end
 		(sound.len() as f32 / 48_000.).xpect_close_within(0.5, 0.03);
-		signal_ext::frequency(&sound, 48_000).xpect_close_within(440., 2.);
+		// within the tone: noise in the last frame's padding crosses zero too
+		signal_ext::frequency(&sound[2_400..21_600], 48_000)
+			.xpect_close_within(440., 2.);
 		signal_ext::rms(&sound).xpect_close_within(0.5 / 2f32.sqrt(), 0.03);
 	}
 
