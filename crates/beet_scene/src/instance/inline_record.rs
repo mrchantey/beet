@@ -1160,10 +1160,12 @@ impl RecordFailures {
 		failures.0.push(failure.clone());
 		// a warning: one record that fails is its own element's problem,
 		// never the runtime's, and no fault at all where it is not its
-		// reader's to see
+		// reader's to see: a served page's caller, or the user of a runtime
+		// reading its package from an origin
 		let is_expected = failure.kind == RecordFailureKind::Refused
-			&& AncestorQuery::world_get::<PageCaller>(world, entity)
-				.is_some_and(|caller| *caller != PageCaller::PACKAGE);
+			&& (world.contains_resource::<OriginRecords>()
+				|| AncestorQuery::world_get::<PageCaller>(world, entity)
+					.is_some_and(|caller| *caller != PageCaller::PACKAGE));
 		world.handle_command_error::<Self>(
 			BevyError::from(failure).with_severity(match is_expected {
 				true => bevy::ecs::error::Severity::Debug,
