@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;
+// the macros name this crate `beet_router`, here as anywhere
+extern crate self as beet_router;
 
 beet_core::test_main!();
 

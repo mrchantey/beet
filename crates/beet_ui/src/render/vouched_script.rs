@@ -14,7 +14,7 @@ use beet_net::prelude::VouchedScripts;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_ui::prelude::*;
-/// let program = include_str!("vouched_script.rs");
+/// let program = "document.documentElement.dataset.ready = true";
 /// rsx! { <script {VouchedScript::new(program)}>{program}</script> };
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
