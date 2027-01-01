@@ -27,22 +27,26 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::input::keyboard::Key;
 
-/// Marks an open `<select>`, pointing at its spawned dropdown panel.
-#[derive(Debug, Clone, Copy, Component)]
-pub struct SelectOpen {
+/// Marks an open `<select>`, for as long as its dropdown panel exists.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+#[relationship_target(relationship = SelectDropdown)]
+pub struct SelectOpen(Entity);
+
+impl SelectOpen {
 	/// The spawned `.select-dropdown` panel.
-	pub dropdown: Entity,
+	pub fn dropdown(&self) -> Entity { self.0 }
 }
 
-/// A spawned dropdown panel, pointing back at its owning `<select>` and
-/// carrying the text its rows are refined by.
-#[derive(Debug, Clone, Component)]
-pub struct SelectDropdown {
-	pub select: Entity,
-	/// What has been typed since the panel opened: only options whose label
-	/// contains it (case-insensitively) have a row.
-	pub filter: String,
-}
+/// A spawned dropdown panel, pointing back at its owning `<select>`.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+#[relationship(relationship_target = SelectOpen)]
+#[require(SelectFilter)]
+pub struct SelectDropdown(pub Entity);
+
+/// What has been typed since a [`SelectDropdown`] opened: only options whose
+/// label contains it (case-insensitively) have a row.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deref, DerefMut, Component)]
+pub struct SelectFilter(pub String);
 
 /// Marks the panel's filter line, showing what its rows are refined by.
 #[derive(Debug, Clone, Copy, Component)]
@@ -67,7 +71,8 @@ impl Plugin for SelectPlugin {
 			.add_observer(choose_option_on_click)
 			.add_observer(close_on_press_away)
 			.add_observer(close_on_dismiss)
-			.add_systems(Update, refine_on_type);
+			// after the press, which may have closed the select typed into
+			.add_systems(Update, refine_on_type.after(PointerInputSet));
 	}
 }
 
@@ -96,7 +101,7 @@ fn toggle_select_on_click(
 		return;
 	}
 	match open.get(select) {
-		Ok(open) => close_select(&mut commands, select, open.dropdown, true),
+		Ok(open) => close_select(&mut commands, select, open.dropdown(), true),
 		Err(_) => open_select(&mut commands, &elements, &values, select),
 	}
 }
@@ -124,7 +129,7 @@ fn choose_option_on_click(
 		}
 	}
 	if let Ok(open) = open.get(row.select) {
-		close_select(&mut commands, row.select, open.dropdown, true);
+		close_select(&mut commands, row.select, open.dropdown(), true);
 	}
 }
 
@@ -144,7 +149,7 @@ fn close_on_press_away(
 		let inside = ancestors_inclusive(ev.original_event_target(), &parents)
 			.any(|entity| entity == select);
 		if !inside {
-			close_select(&mut commands, select, select_open.dropdown, false);
+			close_select(&mut commands, select, select_open.dropdown(), false);
 		}
 	}
 }
@@ -164,7 +169,7 @@ fn close_on_dismiss(
 		.iter()
 		.filter(|(select, _)| surfaces.share_root(*select, ev.entity))
 	{
-		close_select(&mut commands, select, select_open.dropdown, true);
+		close_select(&mut commands, select, select_open.dropdown(), true);
 	}
 }
 
@@ -179,7 +184,7 @@ fn refine_on_type(
 	elements: ElementQuery,
 	values: Query<&Value>,
 	open: Query<&SelectOpen>,
-	mut dropdowns: Query<&mut SelectDropdown>,
+	mut filters: Query<&mut SelectFilter>,
 	parents: Query<&ChildOf>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
@@ -225,8 +230,8 @@ fn refine_on_type(
 		let mut filter = open
 			.get(select)
 			.ok()
-			.and_then(|open| dropdowns.get(open.dropdown).ok())
-			.map(|dropdown| dropdown.filter.clone())
+			.and_then(|open| filters.get(open.dropdown()).ok())
+			.map(|filter| filter.0.clone())
 			.unwrap_or_default();
 		for edit in edits {
 			match edit {
@@ -238,16 +243,16 @@ fn refine_on_type(
 		}
 		let first_row = match open.get(select) {
 			Ok(open) => {
-				if let Ok(mut dropdown) = dropdowns.get_mut(open.dropdown) {
-					dropdown.filter = filter.clone();
+				if let Ok(mut shown) = filters.get_mut(open.dropdown()) {
+					shown.0 = filter.clone();
 				}
-				commands.entity(open.dropdown).despawn_children();
+				commands.entity(open.dropdown()).despawn_children();
 				spawn_rows(
 					&mut commands,
 					&elements,
 					&values,
 					select,
-					open.dropdown,
+					open.dropdown(),
 					&filter,
 				)
 			}
@@ -290,19 +295,12 @@ fn open_select_filtered(
 		.spawn((
 			Element::new("div"),
 			Classes::new([classes::SELECT_DROPDOWN]),
-			SelectDropdown {
-				select,
-				filter: filter.clone(),
-			},
+			SelectDropdown(select),
+			SelectFilter(filter.clone()),
 			ChildOf(select),
 		))
 		.id();
-	let first_row =
-		spawn_rows(commands, elements, values, select, panel, &filter);
-	commands
-		.entity(select)
-		.insert(SelectOpen { dropdown: panel });
-	first_row
+	spawn_rows(commands, elements, values, select, panel, &filter)
 }
 
 /// The panel's rows: the filter line when there is a filter, then one
@@ -361,7 +359,6 @@ fn close_select(
 	refocus: bool,
 ) {
 	commands.entity(dropdown).despawn();
-	commands.entity(select).remove::<SelectOpen>();
 	if refocus {
 		commands.entity(select).insert(Focus);
 	}
@@ -734,6 +731,78 @@ mod test {
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::str("designer"));
+	}
+
+	/// A select whose children are built again while it is open, its panel
+	/// among them, opens again at the next character typed.
+	#[beet_core::test]
+	fn typing_outlives_a_rebuilt_panel() {
+		let mut host = select_host();
+		let surface = host.host;
+		let select = select_entity(&mut host);
+		host.app
+			.world_mut()
+			.entity_mut(select)
+			.insert((Focus, SurfaceRef(surface)));
+		host.step();
+		activate(&mut host, select);
+		let panel = dropdown(&mut host).unwrap();
+		host.app.world_mut().entity_mut(panel).despawn();
+		host.step();
+		host.send_input(b"des");
+		host.step();
+		host.step();
+		dropdown(&mut host).xpect_some();
+		rows(&mut host).len().xpect_eq(1);
+	}
+
+	/// An open select's panel and the characters after a press elsewhere, read
+	/// in one frame as a slow terminal reads them.
+	#[beet_core::test]
+	fn a_press_away_and_typing_share_a_frame() {
+		let mut host = typed_select();
+		host.send_input(b"\x1b[<0;1;13Mde");
+		host.step();
+		host.step();
+		expect_whole(&mut host);
+	}
+
+	/// The same for the row chosen with Enter and the characters after it.
+	#[beet_core::test]
+	fn a_choice_and_typing_share_a_frame() {
+		let mut host = typed_select();
+		host.send_input(b"\rde");
+		host.step();
+		host.step();
+		expect_whole(&mut host);
+	}
+
+	/// A focused select opened by typing `d`.
+	fn typed_select() -> TestHost {
+		let mut host = select_host();
+		let surface = host.host;
+		let select = select_entity(&mut host);
+		host.app
+			.world_mut()
+			.entity_mut(select)
+			.insert((Focus, SurfaceRef(surface)));
+		host.step();
+		host.send_input(b"d");
+		host.step();
+		host.step();
+		dropdown(&mut host).xpect_some();
+		host
+	}
+
+	/// The select names the panel there is, or there is none.
+	fn expect_whole(host: &mut TestHost) {
+		let select = select_entity(host);
+		let named = host
+			.app
+			.world()
+			.get::<SelectOpen>(select)
+			.map(SelectOpen::dropdown);
+		dropdown(host).xpect_eq(named);
 	}
 
 	/// Typing on a focused select opens it refined to the matching options,
