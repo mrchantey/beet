@@ -575,8 +575,11 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 									EditRefusal::Moved(written.dropped.clone())
 								});
 							match &written.merged_over {
-								// a merged scene is opened by the reload below
+								// a merged scene is opened by the reload below,
+								// what is edited until then a change to what
+								// was sent, its undo among them
 								Some(before) => {
+									scene.kept.0 = sent;
 									scene.merged = Some(MergedEdit {
 										before: before.clone(),
 										shown: written.shown.clone(),
@@ -1896,6 +1899,61 @@ mod test {
 					world.get::<Health>(entity(&world, site, name)).unwrap().0
 				})
 				.xpect_eq([7, 9]);
+		}
+	}
+
+	/// An edit taken back before the page reloads what it was merged into is
+	/// taken back there too, what the other runtime saved kept.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_merged_edit_is_taken_back_before_its_reload() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let parsers = DocParsers::of(&world);
+		let other = parsers
+			.body(&MediaBytes::new_bsx(CARD.replace("Health(1)", "Health(7)")))
+			.unwrap();
+		world
+			.run_async_local_then(async move |_| {
+				linked
+					.write_patches(&parsers, &fwd_path!("Card.bsx"), &other)
+					.await
+			})
+			.await
+			.unwrap();
+		let settle = async |world: &mut World| {
+			for _ in 0..8 {
+				world.update_local();
+				AsyncRunner::settle_async_tasks(world).await;
+			}
+		};
+		let set = |world: &mut World, health: u64| {
+			edit(world, host, move |scene| {
+				entities(scene)
+					.insert_component(key(B), &HEALTH, health)
+					.unwrap();
+			})
+			.unwrap();
+		};
+		// the reload of the merged scene waits
+		world.entity_mut(root).insert(PackageLoading);
+		set(&mut world, 9);
+		settle(&mut world).await;
+		world
+			.get::<SceneDocument>(host)
+			.unwrap()
+			.is_written()
+			.xpect_true();
+		set(&mut world, 2);
+		settle(&mut world).await;
+		world.entity_mut(root).remove::<PackageLoading>();
+		settle(&mut world).await;
+		for site in instances(&mut world, "Card.bsx") {
+			[A, B]
+				.map(|name| {
+					world.get::<Health>(entity(&world, site, name)).unwrap().0
+				})
+				.xpect_eq([7, 2]);
 		}
 	}
 
