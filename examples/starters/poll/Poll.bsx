@@ -6,19 +6,19 @@
 		<template>
 			<div {Record{id:"org.beet.beetmania.question/self"}}>
 				<h2>{$record:text}</h2>
-				<label {HeldVerb{verb:RecordVerb::Set, field:"text"}}>Question <input value=$record:text/></label>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"text"}}>Question <input class="input input-outlined" value=$record:text/></label>
 			</div>
 			<ul {RecordRows{collection:"org.beet.beetmania.answer"}}>
-				<template><li>
+				<template><li class="card-outlined">
 					<strong>{$record:who}</strong> {$record:choice}
 					<details {HeldVerb{verb:RecordVerb::Set, field:"choice"}}>
 						<summary>Edit</summary>
-						<label>Who <input value=$record:who/></label>
-						<label>Answer <input value=$record:choice/></label>
+						<label>Who <input class="input input-outlined" value=$record:who/></label>
+						<label>Answer <input class="input input-outlined" value=$record:choice/></label>
 					</details>
-					<button bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+					<button class="btn btn-outlined" bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
 				</li></template>
-				<li><button bx:event:click="target.create_record('org.beet.beetmania.answer', {who: 'Me', choice: 'My answer'})" {HeldVerb{verb:RecordVerb::Create}}>Add your answer</button></li>
+				<li><button class="btn btn-filled" bx:event:click="target.create_record('org.beet.beetmania.answer', {who: 'Me', choice: 'My answer'})" {HeldVerb{verb:RecordVerb::Create}}>Add your answer</button></li>
 			</ul>
 			<h2>Who is in</h2>
 			<GroupMembers manage=true/>

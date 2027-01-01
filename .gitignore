@@ -32,6 +32,7 @@ site/runtime/
 # each copy a runtime serves of a package it offers, and what is kept in it
 **/.beet/copies
 **/.records/copies/
+examples/starters/.records/
 # which package each entry last compiled to
 **/.beet/entries
 # what each file last synced at, a source directory's own (`beet pull`)
