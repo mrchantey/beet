@@ -82,12 +82,14 @@ impl FollowedCollection {
 
 	/// Read every list and record at or below `root` again by who it is for
 	/// now ([`PageCaller`]), its surface held until each lands
-	/// ([`Loading`]).
+	/// ([`Loading`]), a list that fails to be read keeping no row.
 	fn read_below(world: &mut World, root: Entity) {
 		for (entity, id) in Self::shown_below(world, root) {
 			match id {
 				None => {
-					world.entity_mut(entity).insert(Loading::Pending);
+					world
+						.entity_mut(entity)
+						.insert((Loading::Pending, RowsOfAnother));
 					RecordRows::list(world, entity);
 				}
 				Some(id) => NamedRecords::place_again(world, entity, id),
@@ -269,6 +271,45 @@ mod test {
 		hear(&mut ben);
 		settle(&mut ben).await;
 		shown(&mut ben).0.xpect_empty();
+	}
+
+	/// Tables that stop answering leave a page what it showed, until it is
+	/// somebody else's: what was read for another goes, read again or not.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_failed_read_keeps_nothing_of_another() {
+		let tables = FaultyTableStore::new(InMemoryTableStore::default());
+		let mut world = try_boot(
+			&[("main.bsx", ENTRY)],
+			(PackageTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
+		let (list, _, page) =
+			world.query_once::<(Entity, &RecordRows, &ChildOf)>()[0];
+		let page = page.parent();
+		world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection: TODO,
+			value: value!({ "title": "plant" }),
+			key: Some(Rkey::parse(PLANT).unwrap()),
+		});
+		settle(&mut world).await;
+		hear(&mut world);
+		settle(&mut world).await;
+		let plant = (vec!["plant, ".to_string()], "plant, ".to_string());
+		shown(&mut world).xpect_eq(plant);
+
+		for op in [TableOp::Get, TableOp::Scan] {
+			tables.set_fault(op, Some(TableFault::Unavailable));
+		}
+		hear(&mut world);
+		settle(&mut world).await;
+		shown(&mut world).0.len().xpect_eq(1);
+
+		world.entity_mut(page).insert(PageCaller::ANYONE);
+		settle(&mut world).await;
+		shown(&mut world).xpect_eq((vec![], ", ".into()));
+		RaisedErrors::take().is_empty().xpect_false();
 	}
 
 	/// An edit made as another's change is read stays, and is stored over it.
