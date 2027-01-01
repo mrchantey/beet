@@ -1416,6 +1416,32 @@ impl PdsProvider for EmulatorPds {
 		Box::pin(async move { this.writing().await })
 	}
 
+	fn shared(&self) -> SendBoxedFuture<Result<Box<dyn PdsProvider>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			#[cfg(feature = "std")]
+			{
+				// joined where it is, never made by looking for it
+				let is_there = match this.root.write_dir() {
+					Some(root) => fs_ext::exists(root)?,
+					None => false,
+				};
+				if is_there && this.lock.is_none() {
+					match this.clone().shared().await {
+						Ok(shared) => return Ok(shared.box_clone()),
+						// one only read has no writer to share it with
+						Err(err)
+							if err
+								.downcast_ref::<FsError>()
+								.is_some_and(FsError::is_access_refused) => {}
+						Err(err) => return Err(err),
+					}
+				}
+			}
+			Ok(this.box_clone())
+		})
+	}
+
 	fn alone(&self) -> Result<Option<PdsAlone>> {
 		match &self.lock {
 			Some(lock) => lock.try_alone(),

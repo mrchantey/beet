@@ -610,9 +610,11 @@ impl EntryLink {
 			}
 			EntrySource::Records(store) => {
 				let _ = world;
-				// one reader with the package store, so neither fetches what
-				// the other has
-				let loader = PackageLoader::of_store(store)
+				// beside whatever else uses the directory it is kept in, and one
+				// reader with the package store, so neither fetches what the
+				// other has
+				let store = store.clone().shared().await?;
+				let loader = PackageLoader::of_store(&store)
 					.with_cache(cache)
 					.with_directory(PdsDirectory::network_or_offline());
 				let package =
@@ -2229,6 +2231,103 @@ mod test {
 					PdsHeld::of(&err).unwrap().is_apart.xpect_true();
 				}
 			}
+		}
+	}
+
+	/// A package launched from the records a folder keeps is used as any
+	/// process uses that folder: counted among its readers, and its edits
+	/// refused while another serves it. One it may only read launches as well.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_launch_from_records_joins_its_folders_locks() {
+		let package = SharedPackage::new();
+		fs_ext::write(
+			package.dir.join("main.bsx"),
+			"<Router><i>one</i><b>two</b></Router>",
+		)
+		.unwrap();
+		drop(package.launch().await.unwrap());
+		let path = fwd_path!("main.bsx");
+		let name = CompiledEntries::read(&package.store(), &path)
+			.await
+			.unwrap()
+			.unwrap();
+		let uri = PackageUri::parse(&format!(
+			"at:space/{}/org.beet.space.package/{}?pds=fs:{}",
+			LinkedRepo::LOCAL_DID,
+			name.as_str(),
+			package.dir.join(".beet/pds")
+		))
+		.unwrap();
+		let open = async || {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = load(&mut world, ResolvedEntry::package(&uri).unwrap())
+				.await
+				.unwrap();
+			(world, root)
+		};
+		// another process deleting what no other reads
+		let deleter =
+			std::fs::File::open(package.dir.join(".beet/pds.readers")).unwrap();
+		deleter.try_lock().unwrap();
+		deleter.unlock().unwrap();
+
+		let (mut world, root) = open().await;
+		deleter.try_lock().is_err().xpect_true();
+		let document = DocPath::from(path.clone());
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let prefab = linked.held(&mut world, &document).unwrap().unwrap();
+		let parsers = DocParsers::of(&world);
+		let edited = parsers
+			.body(&MediaBytes::new_bsx(
+				"<Router><i>one</i><b>typed</b></Router>",
+			))
+			.unwrap();
+		let write = async |world: &mut World| {
+			let (linked, parsers, path, edited, prefab) = (
+				linked.clone(),
+				parsers.clone(),
+				path.clone(),
+				edited.clone(),
+				prefab.clone(),
+			);
+			world
+				.run_async_local_then(async move |_| {
+					linked
+						.write_edit(
+							&parsers,
+							&path,
+							(prefab.body(), prefab.cid()),
+							&edited,
+						)
+						.await
+				})
+				.await
+		};
+		let server = package.held("pds.serving");
+		let err = write(&mut world).await.unwrap_err();
+		PdsHeld::of(&err).unwrap().holder.xpect_eq(" (pid 7)");
+		server.unlock().unwrap();
+		write(&mut world).await.xpect_ok();
+		drop((world, linked));
+
+		// only read, as a deploy mounts it
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			let folder = package.dir.join(".beet");
+			let allow = |mode: u32| {
+				std::fs::set_permissions(
+					&folder,
+					std::fs::Permissions::from_mode(mode),
+				)
+				.unwrap();
+			};
+			std::fs::remove_file(folder.join("pds.readers")).unwrap();
+			allow(0o555);
+			let (world, root) = open().await;
+			allow(0o755);
+			world.get::<LinkedPackage>(root).xpect_some();
 		}
 	}
 

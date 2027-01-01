@@ -123,6 +123,20 @@ impl Pds {
 		self.provider.hold().await
 	}
 
+	/// This repo used beside the other processes sharing its directory, as
+	/// [`EmulatorPds::shared`] does, and as it is where none can: it is in no
+	/// local directory, or in one this process may only read.
+	///
+	/// ## Errors
+	/// Errors as [`EmulatorPds::shared`] does.
+	pub async fn shared(&self) -> Result<Self> {
+		Self {
+			provider: Arc::from(self.provider.shared().await?),
+			..self.clone()
+		}
+		.xok()
+	}
+
 	/// Keep every other process from reading the repo until the answer drops,
 	/// so what no record names can go: `None` while one reads it, which may
 	/// yet open what it found named. Asked under a [`hold`](Self::hold).
@@ -1151,6 +1165,13 @@ pub trait PdsProvider: 'static + Send + Sync {
 	/// nothing.
 	fn hold(&self) -> SendBoxedFuture<Result<Option<PdsWriter>>> {
 		Box::pin(async { Ok(None) })
+	}
+
+	/// See [`Pds::shared`]; a repo no process shares the directory of is used
+	/// as it is.
+	fn shared(&self) -> SendBoxedFuture<Result<Box<dyn PdsProvider>>> {
+		let this = self.box_clone();
+		Box::pin(async move { Ok(this) })
 	}
 
 	/// See [`Pds::alone`]; a repo other processes share no directory of is

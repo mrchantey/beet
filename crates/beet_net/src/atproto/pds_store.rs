@@ -180,6 +180,16 @@ impl PdsStore {
 		.xok()
 	}
 
+	/// This store beside the other processes sharing its repo's directory
+	/// ([`Pds::shared`]), one reader still with every other view of it.
+	///
+	/// ## Errors
+	/// Errors as [`Pds::shared`] does.
+	pub async fn shared(mut self) -> Result<Self> {
+		self.pds = self.pds.shared().await?;
+		self.xok()
+	}
+
 	/// The repo this reads.
 	pub fn pds(&self) -> &Pds { &self.pds }
 

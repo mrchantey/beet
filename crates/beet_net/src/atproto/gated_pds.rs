@@ -134,6 +134,15 @@ impl PdsProvider for GatedPds {
 		Box::pin(async move { repo.hold().await })
 	}
 
+	fn shared(&self) -> SendBoxedFuture<Result<Box<dyn PdsProvider>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			let repo = this.repo.shared().await?;
+			let shared: Box<dyn PdsProvider> = Box::new(Self { repo, ..this });
+			shared.xok()
+		})
+	}
+
 	fn alone(&self) -> Result<Option<PdsAlone>> { self.repo.alone() }
 
 	fn scope(&self) -> &RepoScope { self.repo.scope() }
