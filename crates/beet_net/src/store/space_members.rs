@@ -17,8 +17,9 @@ use beet_core::prelude::*;
 /// A package keeping the list itself ([`PackageMember`]) is asked of its own
 /// tables and never of the space's host.
 ///
-/// Where it cannot be read the answer is [`CallerAccess::Unread`], which
-/// refuses what members and roles hold and nothing else.
+/// Where it cannot be read and no reading still stands the answer is
+/// [`CallerAccess::Unread`], which refuses what members and roles hold and
+/// nothing else.
 #[derive(Debug, Clone)]
 pub struct SpaceMembers {
 	/// The package's space, as the account the server reads it by.
@@ -108,21 +109,49 @@ impl SpaceMembers {
 	/// Errors where the package's tables fail; the space's host failing is
 	/// [`CallerAccess::Unread`].
 	pub async fn access(&self, did: &Did) -> Result<CallerAccess> {
-		if self.is_listed {
-			return self.listed(did).await;
-		}
+		self.confirmed_access(did, Self::BOUND)
+			.await
+			.map(|(access, _)| access)
+	}
+
+	/// [`access`](Self::access), by a reading no older than `within`, or the last
+	/// where the space's host is out of reach, with when it was confirmed, for
+	/// what holds on to the answer: it stands until [`BOUND`](Self::BOUND)
+	/// after that.
+	///
+	/// ## Errors
+	/// Errors as [`access`](Self::access).
+	pub async fn confirmed_access(
+		&self,
+		did: &Did,
+		within: Duration,
+	) -> Result<(CallerAccess, Timestamp)> {
 		// dated before it is read, so a change meanwhile is after it
 		let confirmed = (self.clock)();
+		if self.is_listed {
+			return (self.listed(did).await?, confirmed).xok();
+		}
 		let readings = self
 			.tables
 			.as_ref()
 			.map(|tables| tables.table::<MemberReading>());
-		if let Some(readings) = &readings
-			&& let Some(reading) =
-				readings.get(MemberReading::key_of(did)).await?
-			&& self.is_current(reading.confirmed, confirmed)
+		let held = match &readings {
+			Some(readings) => readings
+				.get(MemberReading::key_of(did))
+				.await?
+				.filter(|held| {
+					self.is_within(Self::BOUND, held.confirmed, confirmed)
+				}),
+			None => None,
+		};
+		let answer = |held: MemberReading| {
+			(CallerAccess::Known(held.access), held.confirmed)
+		};
+		if let Some(held) = held
+			.clone()
+			.filter(|held| self.is_within(within, held.confirmed, confirmed))
 		{
-			return CallerAccess::Known(reading.access).xok();
+			return answer(held).xok();
 		}
 		let authority =
 			self.space.scope().space_ref().map(|space| &space.authority);
@@ -130,10 +159,18 @@ impl SpaceMembers {
 			Ok(read) => read,
 			// an account is its own authority, whether or not it is asked
 			Err(_) if authority == Some(did) => {
-				return CallerAccess::Known(MemberAccess::authority(
-					did.clone(),
-				))
-				.xok();
+				return (
+					CallerAccess::Known(MemberAccess::authority(did.clone())),
+					confirmed,
+				)
+					.xok();
+			}
+			// one that still stands answers, and is asked again next time
+			Err(err) if let Some(held) = held => {
+				warn!(
+					"who is in the package's space did not read again: {err}"
+				);
+				return answer(held).xok();
 			}
 			Err(err) => {
 				// every member is refused by it, and none of them can mend it
@@ -141,13 +178,13 @@ impl SpaceMembers {
 					"who is in the package's space did not read, so what its \
 					 members and roles hold is refused: {err}"
 				);
-				return CallerAccess::Unread {
+				let unread = CallerAccess::Unread {
 					// told to whoever called, so never where in the code
 					why: BevyhowError::unlocated(&err.to_string())
 						.trim()
 						.into(),
-				}
-				.xok();
+				};
+				return (unread, confirmed).xok();
 			}
 		};
 		if let Some(readings) = &readings
@@ -160,7 +197,7 @@ impl SpaceMembers {
 				})
 				.await?;
 		}
-		CallerAccess::Known(access).xok()
+		(CallerAccess::Known(access), confirmed).xok()
 	}
 
 	/// The accounts taken down in the space, whose rows of the package's own
@@ -245,11 +282,6 @@ impl SpaceMembers {
 		};
 		let access = self.space.member_access_under(&policy, did).await?;
 		(policy.group()?.is_some(), access).xok()
-	}
-
-	/// Whether a reading `asked` then still answers at `now`.
-	fn is_current(&self, asked: Timestamp, now: Timestamp) -> bool {
-		self.is_within(Self::BOUND, asked, now)
 	}
 
 	fn is_within(
@@ -389,8 +421,46 @@ mod test {
 		hold(&space, vec![]).await;
 		NOW.store(bound - 1, Ordering::SeqCst);
 		reads(&members).await.xpect_true();
-		NOW.store(bound, Ordering::SeqCst);
+		// what holds on to the answer is told when it was so, and may ask for
+		// a newer one
+		let confirmed = async |within: i64| {
+			let within = Duration::from_millis(within as u64);
+			let (access, confirmed) =
+				members.confirmed_access(&ada(), within).await.unwrap();
+			(access.known().unwrap().read, confirmed.millis())
+		};
+		confirmed(bound).await.xpect_eq((true, 0));
+		confirmed(bound - 1).await.xpect_eq((false, bound - 1));
+		hold(&space, vec![RoleId::MEMBER]).await;
+		NOW.store(2 * bound - 2, Ordering::SeqCst);
 		reads(&members).await.xpect_false();
+		NOW.store(2 * bound - 1, Ordering::SeqCst);
+		reads(&members).await.xpect_true();
+	}
+
+	/// A space out of reach leaves what it last said standing until the bound,
+	/// however new a reading is asked for.
+	#[beet_core::test]
+	async fn a_reading_stands_while_its_host_is_out_of_reach() {
+		static NOW: AtomicI64 = AtomicI64::new(0);
+		let space = space(SpacePolicy::of_group(&GroupPolicy::package())).await;
+		hold(&space, vec![RoleId::MEMBER]).await;
+		let tables = tables();
+		let over = |space: Pds| SpaceMembers {
+			clock: || Timestamp::from_millis(NOW.load(Ordering::SeqCst)),
+			..SpaceMembers::new(space, tables.clone())
+		};
+		reads(&over(space)).await.xpect_true();
+		// a public repo is no space to ask
+		let away = over(Pds::temp());
+		let bound = SpaceMembers::BOUND.as_millis() as i64;
+		NOW.store(bound - 1, Ordering::SeqCst);
+		let (access, confirmed) =
+			away.confirmed_access(&ada(), Duration::ZERO).await.unwrap();
+		access.known().unwrap().read.xpect_true();
+		confirmed.millis().xpect_eq(0);
+		NOW.store(bound, Ordering::SeqCst);
+		away.access(&ada()).await.unwrap().known().xpect_none();
 	}
 
 	/// A role taken away is refused at the next call once the runtime is

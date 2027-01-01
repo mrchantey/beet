@@ -1037,9 +1037,11 @@ pub async fn load_entry_owned(
 
 /// Linking a hand-built tree in a test, and loading a package as a launch
 /// does.
-#[cfg(all(test, feature = "compile"))]
-pub(crate) mod test_package {
+#[cfg(all(any(test, feature = "testing"), feature = "compile"))]
+pub mod test_package {
 	use super::*;
+	#[allow(unused_imports)]
+	use crate::prelude::*;
 
 	/// A store holding `files`.
 	pub async fn store(files: &[(&str, &str)]) -> BlobStore {

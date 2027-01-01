@@ -3768,16 +3768,12 @@ impl RecordsQuery<'_, '_> {
 			};
 		// what somebody may read and change of the package's is what its
 		// server would let them, and what is on no page is its own process's
-		let caller = match is_connected || is_shared {
-			true => session_user
-				.filter(|_| !is_shared)
-				.and_then(|(_, _, _, _, account)| account?.did.clone())
-				.map(Caller::Account)
-				.unwrap_or_default(),
-			false => {
-				page_caller.map_or(Caller::Package, |caller| (**caller).clone())
-			}
-		};
+		let caller = PageCaller::reader(
+			is_connected,
+			is_shared,
+			session_user.and_then(|(_, _, _, _, account)| account),
+			page_caller,
+		);
 		let runtime_tables = match session_user.filter(|_| is_connected) {
 			None => Err(Records::NO_RUNTIME_TABLES.into()),
 			Some((surface, ..)) => self

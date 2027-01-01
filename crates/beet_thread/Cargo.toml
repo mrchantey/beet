@@ -122,6 +122,8 @@ beet_av = { workspace = true, features = ["ring"] }
 # a test's documents compiled and linked as a package
 beet_scene = { workspace = true, features = ["std", "bsx", "compile"] }
 beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
+# a test's package loaded as a launch loads it
+beet_router = { workspace = true, features = ["testing"] }
 # tables failing the operations a test names
 beet_net = { workspace = true, features = ["testing"] }
 

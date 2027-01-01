@@ -9,22 +9,27 @@ prompt, the user's turn (`{UserInput}`) waits for their post, looped forever.
 `{RunThread}` runs it on the servers' start notification.
 
 The entry is a server root with a router child, like every other beet entry: a
-bare run boots the local `TuiServer` only, `--server=ssh` serves the same page over
-a terminal per connection and `--server=http` as html, to read, since a served
-page's composer posts nothing. `--color-scheme=light|dark` seeds the session's theme, which its
-navigator pins on every request.
+bare run boots the local `TuiServer` only, and `--server=ssh` and `--server=http` serve
+the same page to others. A thread written here, kept by no folder, is this machine's
+terminal's alone, so they are told it is closed to them: `group_chat.bsx` keeps one in a
+folder whose `read` says who is shown it. `--color-scheme=light|dark` seeds the session's
+theme, which its navigator pins on every request.
 
-The page is a `{FixedPage}` route: its children are one live tree served by every
-request, so the view and composer stay bound to the thread the loop drives (the
-`bx:ref="thread"` / `$entity:thread` reference) and repaint reactively. The behavior tree
-is a sibling of the page, kicked by the same start.
+The page is a `{PrefabPage}` route: each surface is given its own copy of what its
+`<template>` holds, a view and a composer bound to the one thread the loop drives (the
+`bx:ref="thread"` / `$entity:thread` reference), repainting as it changes. So what one
+terminal scrolls to or types is its own, and the person at this one keeps their chat
+while somebody it is closed to looks in over `--server=tui,ssh`. The behavior tree is a
+sibling of the page, kicked by the same start.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:thread)}/>
-			<CreatePostForm {ThreadRef($entity:thread)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:thread)}/>
+				<CreatePostForm {ThreadRef($entity:thread)}/>
+			</template>
 		</Route>
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>

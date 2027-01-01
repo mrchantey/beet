@@ -324,10 +324,10 @@ async fn a_tab_outlives_its_server() {
 	page.kill().await.unwrap();
 }
 
-/// A browser that never signed in reads a session's window, and one that did
-/// answers its review there: the list and the decisions are the server's
-/// islands in the tab's own page, each press posted and back at the window,
-/// which holds the answer.
+/// A browser that never signed in is shown nothing of a session, its folder
+/// naming nobody, and one that did answers its review there: the list and the
+/// decisions are the server's islands in the tab's own page, each press posted
+/// and back at the window, which holds the answer.
 #[beet::test(timeout_ms = 120_000)]
 #[ignore = "smoketest: needs `just build-wasm-thread`"]
 async fn a_review_is_answered_in_its_sessions_tab() {
@@ -367,13 +367,27 @@ async fn a_review_is_answered_in_its_sessions_tab() {
 	)
 	.await;
 
-	// read by anyone, answered and posted to by nobody yet
+	// closed to whoever has yet to sign in, the thread, the list and the
+	// decisions alike
 	host.load("/sessions/r1/roof").await;
-	shows(&host, "What covers it?").await;
-	shows(&host, "r1, stopped").await;
+	shows(&host, ThreadReaders::CLOSED).await;
 	until(
 		&host,
-		"document.querySelector('form:not([action]) input') === null",
+		"document.body.innerText.split('No session here is open to you.').length === 3",
+	)
+	.await;
+	for closed in ["What covers it?", "r1, stopped"] {
+		until(
+			&host,
+			&format!(
+				"!document.documentElement.outerHTML.includes({closed:?})"
+			),
+		)
+		.await;
+	}
+	until(
+		&host,
+		"[...document.querySelectorAll('form:not([action]) input')].every((input) => input.offsetParent === null)",
 	)
 	.await;
 
