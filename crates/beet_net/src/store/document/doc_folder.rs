@@ -437,7 +437,8 @@ impl DocStoreQuery<'_, '_> {
 			.map_err(|_| {
 				bevyhow!(
 					"no documents at or above {entity}: a runtime's package \
-					 lands its `DocStore` as it links"
+					 lands its `DocStore` as it links, where `SceneStorePlugin` \
+					 is installed"
 				)
 			})?
 			.clone()

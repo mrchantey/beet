@@ -90,7 +90,8 @@ async fn browser() -> BrowserHost {
 }
 
 /// One document placed twice holds two counts, each surviving a reload,
-/// the next session of the same user.
+/// the next session of the same user, and each keeping the default of the
+/// `verb` field neither passes.
 async fn two_counters_hold_two_counts(mut host: impl SurfaceHost) {
 	host.wait_for("beets counted 0").await;
 	host.wait_for("carrots counted 0").await;

@@ -145,4 +145,14 @@ mod test {
 		// the minimal world spawns a template without panicking.
 		world.spawn_template(Noop).unwrap();
 	}
+
+	/// A device loads a document that declares a field, where no package is.
+	#[crate::test]
+	fn world_holds_field_types() {
+		TemplatePlugin::world()
+			.resource::<AppTypeRegistry>()
+			.read()
+			.contains(core::any::TypeId::of::<StringField>())
+			.xpect_true();
+	}
 }

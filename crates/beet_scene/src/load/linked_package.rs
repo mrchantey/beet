@@ -27,24 +27,13 @@ use bevy::ecs::system::SystemParam;
 /// On an entry's root it watches its package: a change to the record it was
 /// read from relinks it and reloads every instance of what changed (see
 /// [`PackageWatchPlugin`]). Beside it lands the [`UpstreamRecord`] the
-/// records of the tree beneath it follow ([`upstream`](Self::upstream)), and
-/// the [`DocStore`] of its documents, which [`DocStoreQuery`] lays each
-/// [`DocFolder`] over.
+/// records of the tree beneath it follow ([`upstream`](Self::upstream)). Where
+/// [`SceneStorePlugin`] is installed, the [`DocStore`] of its documents lands
+/// too, which [`DocStoreQuery`] lays each [`DocFolder`] over.
 #[derive(Debug, Clone, Component)]
 #[component(on_insert = hook_ext::component_hook(|linked: &LinkedPackage| {
 	let upstream = linked.upstream().ok();
-	let documents = linked.loader.documents(&linked.package);
-	let repo = linked.repo();
 	move |entity: &mut EntityCommands| {
-		entity.insert(repo);
-		match documents {
-			Ok(documents) => {
-				entity.insert(documents);
-			}
-			Err(err) => entity
-				.commands_mut()
-				.handle_command_error::<LinkedPackage>(err),
-		}
 		if let Some(upstream) = upstream {
 			entity.insert(upstream);
 		}
@@ -518,6 +507,22 @@ impl LinkedPackage {
 		}
 		.xmap(UpstreamRecord::new)
 		.xok()
+	}
+
+	/// Observer: lands the package's [`DocStore`] and the [`LinkedRepo`] it was
+	/// read from beside it. An observer, not the component's own hook, so a
+	/// binary reading no documents links none of what serves them.
+	pub(crate) fn land_documents(
+		ev: On<Insert<LinkedPackage>>,
+		packages: Query<&LinkedPackage>,
+		mut commands: Commands,
+	) -> Result {
+		let linked = packages.get(ev.entity)?;
+		// what it was read from stands though its documents cannot open
+		let mut entity = commands.entity(ev.entity);
+		entity.insert(linked.repo());
+		entity.insert(linked.loader.documents(&linked.package)?);
+		OK
 	}
 
 	/// Where the package was read from, landed beside this.
