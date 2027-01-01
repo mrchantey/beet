@@ -28,6 +28,10 @@ pub struct CrateRegistration {
 	/// The lexicon authority its manifest declares, the one its types are
 	/// named under in place of `org.beet.vnd.<crate>`.
 	lexicon: Option<SmolStr>,
+	/// What a document can name only where a feature is on, a line for each
+	/// feature, ie `factory AgentSession Runners`, so a name this build lacks
+	/// is told from a misspelled one ([`left_out`](Self::left_out)).
+	names: SmolStr,
 }
 
 impl CrateRegistration {
@@ -40,6 +44,7 @@ impl CrateRegistration {
 			features: HashSet::default(),
 			graph: HashMap::default(),
 			lexicon: None,
+			names: SmolStr::default(),
 		}
 	}
 
@@ -108,6 +113,7 @@ impl CrateRegistration {
 			features: enabled,
 			graph: self.graph.clone(),
 			lexicon: self.lexicon.clone(),
+			names: self.names.clone(),
 		}
 		.xok()
 	}
@@ -158,6 +164,89 @@ impl CrateRegistration {
 	pub fn with_lexicon(mut self, lexicon: Option<&str>) -> Self {
 		self.lexicon = lexicon.map(SmolStr::new);
 		self
+	}
+
+	/// This registration knowing what a document can name only where a
+	/// feature is on, a line for each feature, then its names.
+	pub fn with_names(mut self, names: impl Into<SmolStr>) -> Self {
+		self.names = names.into();
+		self
+	}
+
+	/// What a document can name in another build of this crate and not in this
+	/// one, each name after the feature that has it.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+	/// 	.with_names("web Page Link\ntui Terminal")
+	/// 	.with_feature("web")
+	/// 	.left_out()
+	/// 	.collect::<Vec<_>>()
+	/// 	.xpect_eq(vec![("tui", "Terminal")]);
+	/// ```
+	pub fn left_out(&self) -> impl Iterator<Item = (&str, &str)> {
+		self.names
+			.lines()
+			.filter_map(|line| line.split_once(' '))
+			.filter(|(feature, _)| !self.has_feature(feature))
+			.flat_map(|(feature, names)| {
+				names.split(' ').map(move |name| (feature, name))
+			})
+	}
+
+	/// The command installing this crate with `features` beside those this
+	/// build has, naming none that another brings.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+	/// 	.with_graph(&[
+	/// 		("default", &["scene"]),
+	/// 		("scene", &[]),
+	/// 		("net", &[]),
+	/// 		("web", &["net"]),
+	/// 		("tui", &[]),
+	/// 	])
+	/// 	.with_feature("scene")
+	/// 	.with_feature("net")
+	/// 	.with_feature("web")
+	/// 	.cargo_install(&["tui".into()])
+	/// 	.xpect_eq("cargo install --locked app --features=tui,web");
+	/// ```
+	pub fn cargo_install(&self, features: &[SmolStr]) -> String {
+		let brought_by = |feature: &SmolStr| {
+			self.built_with(core::slice::from_ref(feature))
+				.map(|build| build.features)
+				.unwrap_or_default()
+		};
+		// a small build is installed as small
+		let (flag, default) = match self.has_default_features() {
+			true => ("", brought_by(&"default".into())),
+			false if self.graph.is_empty() => ("", HashSet::default()),
+			false => (" --no-default-features", HashSet::default()),
+		};
+		let wanted = self
+			.features
+			.iter()
+			.chain(features)
+			.filter(|feature| !default.contains(*feature))
+			.collect::<HashSet<_>>();
+		let mut named = wanted
+			.iter()
+			.filter(|feature| {
+				!wanted.iter().any(|other| {
+					other != *feature && brought_by(other).contains(**feature)
+				})
+			})
+			.map(|feature| feature.as_str())
+			.collect::<Vec<_>>();
+		named.sort();
+		format!(
+			"cargo install --locked {}{flag} --features={}",
+			self.crate_name,
+			named.join(",")
+		)
 	}
 
 	/// The lexicon authority the crate's manifest declares.

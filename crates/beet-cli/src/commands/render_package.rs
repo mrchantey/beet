@@ -289,6 +289,10 @@ mod test {
 			.unwrap();
 		let pages = RouteTree::of(&world, root).unwrap().public_pages(&world);
 		written.lines().count().xpect_eq(pages.len());
+		// a footer names the year it is drawn in, which no golden outlasts
+		let copyright =
+			|year: &dyn core::fmt::Display| format!("© Beetmania {year}");
+		let this_year = copyright(&Date::today().civil().0);
 		for page in pages {
 			let name = match page.as_str() {
 				"" => "index",
@@ -298,6 +302,7 @@ mod test {
 			// request's diff as the page it changes
 			fs_ext::read_to_string(out.path().join(format!("{name}.txt")))
 				.unwrap()
+				.replace(&this_year, &copyright(&"YEAR"))
 				.xpect_snapshot_as(&format!("pages/{name}"));
 		}
 		world

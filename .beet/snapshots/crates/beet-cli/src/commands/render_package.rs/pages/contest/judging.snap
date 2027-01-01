@@ -23,13 +23,13 @@
      │  Once hot and once cold, a      │
      │  clean fork each time.          │
      │  • Judge the entries, above     │
-     │  it, waits on Gather the        │
-     │  entries, to verify, held by    │
-     │  Beet Lover                     │
+     │    it, waits on Gather the      │
+     │    entries, to verify, held by  │
+     │    Beet Lover                   │
      │  • Judge the entries, above     │
-     │  it, waits on May an entry use  │
-     │  tinned beets?, assigned to     │
-     │  Beetmania                      │
+     │    it, waits on May an entry    │
+     │    use tinned beets?, assigned  │
+     │    to Beetmania                 │
      │  Hazel Ladle                    │
      └─────────────────────────────────┘
 
@@ -39,19 +39,19 @@
      │  Should two dishes score the    │
      │  same.                          │
      │  • Waits on Taste each dish     │
-     │  twice, blocked, held by Hazel  │
-     │  Ladle                          │
+     │    twice, blocked, held by      │
+     │    Hazel Ladle                  │
      │  • Judge the entries, above     │
-     │  it, waits on Gather the        │
-     │  entries, to verify, held by    │
-     │  Beet Lover                     │
+     │    it, waits on Gather the      │
+     │    entries, to verify, held by  │
+     │    Beet Lover                   │
      │  • Judge the entries, above     │
-     │  it, waits on May an entry use  │
-     │  tinned beets?, assigned to     │
-     │  Beetmania                      │
+     │    it, waits on May an entry    │
+     │    use tinned beets?, assigned  │
+     │    to Beetmania                 │
      │  Nobody                         │
      └─────────────────────────────────┘
 
 
 ────────────────────────────────────────────────────────────────────────────────
-                       © Beetmania 2026                     v0.0.1 | stage=dev
+                       © Beetmania YEAR                     v0.1.0 | stage=dev

@@ -953,10 +953,11 @@ pub async fn load_launch(
 	{
 		world
 			.with(|world: &mut World| {
-				if CrateRegistration::primary(world).is_some_and(
-					|registration| registration.has_default_features(),
-				) {
-					world.init_resource::<UnregisteredReport>();
+				if let Some(registration) = CrateRegistration::primary(world)
+					.filter(CrateRegistration::has_default_features)
+				{
+					world
+						.insert_resource(UnregisteredReport::new(registration));
 				}
 			})
 			.await;

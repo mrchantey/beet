@@ -49,8 +49,8 @@ pub async fn Check(
 		.xok()
 }
 
-/// The report as a person reads it: a count, each diagnostic on a line of its
-/// own, then the release the package would be.
+/// The report as a person reads it: a count, each problem on a line of its own
+/// over every place it is in, then the release the package would be.
 fn summary(report: &CheckReport) -> impl Bundle {
 	let summary = format!(
 		"checked {} routes: {} error(s), {} warning(s)",
@@ -59,9 +59,20 @@ fn summary(report: &CheckReport) -> impl Bundle {
 		report.warn_count(),
 	);
 	let lines = report
-		.diagnostics
+		.problems()
 		.iter()
-		.map(|diagnostic| rsx! { <li>{diagnostic.to_string()}</li> })
+		.map(|problem| {
+			let places = problem
+				.places()
+				.into_iter()
+				.map(|place| rsx! { <li>{place}</li> })
+				.collect::<Vec<_>>();
+			match places.is_empty() {
+				true => rsx! { <li>{problem.heading()}</li> }.any_bundle(),
+				false => rsx! { <li>{problem.heading()}<ul>{places}</ul></li> }
+					.any_bundle(),
+			}
+		})
 		.collect::<Vec<_>>();
 	let release = report.release.as_ref().map(|release| match release {
 		Ok(next) => next_release(next).any_bundle(),
@@ -131,6 +142,56 @@ mod test {
 			.as_str()
 			.xpect_contains("checked")
 			.xpect_contains("0 error(s)");
+	}
+
+	/// REGRESSION: a build without the `factory` feature called every file
+	/// holding an `[AgentSession]` wrong. A name of a feature left out is said
+	/// once over its files, as no mistake of theirs, and a misspelled one says
+	/// what it means.
+	#[beet::test]
+	async fn tells_a_feature_left_out_from_a_mistake() {
+		let site = crate::commands::clean_site();
+		for (path, table) in [
+			("about", "Lantern"),
+			("index", "Lantern"),
+			("typo", "DocMta"),
+		] {
+			fs_ext::write(
+				site.path().join(format!("routes/{path}.md")),
+				format!("+++\ntitle = \"Page\"\n\n[{table}]\n+++\n\n# Page"),
+			)
+			.unwrap();
+		}
+		let mut world = crate::commands::render_world();
+		world.spawn(
+			CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+				.with_graph(&[("default", &[]), ("lamps", &[])])
+				.with_names("lamps Lantern")
+				.with_skip_prefix(),
+		);
+		let host = world
+			.spawn((Router, children![route::new("check", Check)]))
+			.id();
+		let response = call_tokens(
+			&mut world,
+			host,
+			&["check", &site.path().to_string()],
+			MediaType::Text,
+		)
+		.await;
+		response.status().is_success().xpect_false();
+		let answer = response.text().await.unwrap();
+		answer
+			.as_str()
+			.xpect_contains("2 error(s)")
+			.xpect_contains("The name is right: it needs the feature `lamps`")
+			.xpect_contains("`cargo install --locked app --features=lamps`")
+			.xpect_contains("[/about] routes/about.md:")
+			.xpect_contains("[/] routes/index.md:")
+			.xpect_contains(
+				"this runtime has no `DocMta`, so it does nothing here, did you mean `DocMeta`?",
+			);
+		answer.matches("no `Lantern`").count().xpect_eq(1);
 	}
 
 	/// `check` of `site` answering JSON: its status and its diagnostics.

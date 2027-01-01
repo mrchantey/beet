@@ -325,23 +325,23 @@ impl Diagnostic {
 	///
 	/// The loader warns and builds on, so the whole document loads in every
 	/// binary; this is the other half of that bargain, raised by a pass whose
-	/// binary registers everything, where a held component means a typo. A type
-	/// only a browser or a Worker acts on is registered natively too, a
-	/// declaration that lands nothing there, ie [`IndexedDbStore`].
+	/// binary registers what its features have, where a held component means
+	/// a typo or a feature left out. A type only a browser or a Worker acts on
+	/// is registered natively too, a declaration that lands nothing there, ie
+	/// [`IndexedDbStore`].
 	///
-	/// It says what of `registry` the name most likely misspells.
+	/// It says which it is as far as `registry`, and `binary`'s knowledge of
+	/// its other builds, can tell ([`UnregisteredReport::message`]).
 	pub fn unregistered(
 		registry: &TypeRegistry,
+		binary: Option<&CrateRegistration>,
 		name: &str,
 		severity: DiagnosticSeverity,
 	) -> Self {
 		Self::new(
 			DiagnosticKind::Unregistered,
 			severity,
-			format!(
-				"this runtime has no `{name}`, so it does nothing here{}",
-				UnregisteredReport::meant(registry, name)
-			),
+			UnregisteredReport::message(registry, binary, name),
 		)
 	}
 
@@ -357,10 +357,78 @@ impl Diagnostic {
 		self.severity == DiagnosticSeverity::Error
 	}
 
-	/// Log this diagnostic through the cross-platform `log` facade at the level
-	/// matching its [`DiagnosticSeverity`].
+	/// Where it was found, `[/route] path:line:col`, less whatever is unknown,
+	/// `None` where nothing is.
+	pub fn place(&self) -> Option<String> {
+		let route = self
+			.route
+			.as_ref()
+			.map(|route| format!("[{}]", route.with_leading_slash()));
+		let position = self.position.as_ref().map(ToString::to_string);
+		let place = route
+			.into_iter()
+			.chain(position)
+			.collect::<Vec<_>>()
+			.join(" ");
+		(!place.is_empty()).then_some(place)
+	}
+}
+
+/// One problem and every [`Diagnostic`] that says it, in the order found: what
+/// has one cause, ie a feature the build leaves out, reads as one thing to mend
+/// however many files it shows in.
+#[derive(Debug, Clone)]
+pub struct Problem<'a>(Vec<&'a Diagnostic>);
+
+impl<'a> Problem<'a> {
+	/// The problems `diagnostics` are of, those of one kind, severity and
+	/// message being one.
+	pub fn of(
+		diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
+	) -> Vec<Self> {
+		let mut problems = Vec::<Self>::new();
+		let mut indices = HashMap::<_, usize>::default();
+		for diagnostic in diagnostics {
+			let index = *indices
+				.entry((
+					diagnostic.kind,
+					diagnostic.severity,
+					diagnostic.message.as_str(),
+				))
+				.or_insert(problems.len());
+			match problems.get_mut(index) {
+				Some(problem) => problem.0.push(diagnostic),
+				None => problems.push(Self(vec![diagnostic])),
+			}
+		}
+		problems
+	}
+
+	/// How severe it is.
+	pub fn severity(&self) -> DiagnosticSeverity { self.0[0].severity }
+
+	/// It on one line, its place first where it is in one alone.
+	pub fn heading(&self) -> String {
+		match self.0.as_slice() {
+			[only] => only.to_string(),
+			several => several[0].message.clone(),
+		}
+	}
+
+	/// Each place it is in, none where the heading says the one it has.
+	pub fn places(&self) -> Vec<String> {
+		match self.0.as_slice() {
+			[_] => Vec::new(),
+			several => several
+				.iter()
+				.filter_map(|diagnostic| diagnostic.place())
+				.collect(),
+		}
+	}
+
+	/// Log it at the level matching its [`DiagnosticSeverity`].
 	pub fn log(&self) {
-		match self.severity {
+		match self.severity() {
 			DiagnosticSeverity::Error => error!("{self}"),
 			DiagnosticSeverity::Warn => warn!("{self}"),
 			DiagnosticSeverity::Off => {}
@@ -368,16 +436,29 @@ impl Diagnostic {
 	}
 }
 
+/// The [`heading`](Self::heading), then each of the [`places`](Self::places) on
+/// a line of its own.
+impl core::fmt::Display for Problem<'_> {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(&self.heading())?;
+		for place in self.places() {
+			write!(f, "\n  {place}")?;
+		}
+		Ok(())
+	}
+}
+
 /// `[/route] path:line:col: message`, less whatever is unknown.
 impl core::fmt::Display for Diagnostic {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		if let Some(route) = &self.route {
-			write!(f, "[{}] ", route.with_leading_slash())?;
+		if let Some(place) = self.place() {
+			f.write_str(&place)?;
+			f.write_str(match self.position {
+				Some(_) => ": ",
+				None => " ",
+			})?;
 		}
-		match &self.position {
-			Some(position) => write!(f, "{position}: {}", self.message),
-			None => write!(f, "{}", self.message),
-		}
+		f.write_str(&self.message)
 	}
 }
 
@@ -414,6 +495,7 @@ pub(super) struct DiagnosticsQuery<'w, 's> {
 	sources: SourceQuery<'w, 's>,
 	packages: LinkedPackageQuery<'w, 's>,
 	types: Res<'w, AppTypeRegistry>,
+	binaries: Query<'w, 's, &'static CrateRegistration>,
 }
 
 impl DiagnosticsQuery<'_, '_> {
@@ -521,6 +603,7 @@ impl DiagnosticsQuery<'_, '_> {
 		severity: DiagnosticSeverity,
 	) -> Vec<Diagnostic> {
 		let registry = self.types.read();
+		let binary = self.binary();
 		self.unregistered
 			.collect(root)
 			.into_iter()
@@ -529,12 +612,21 @@ impl DiagnosticsQuery<'_, '_> {
 				unregistered
 					.keys()
 					.map(|name| {
-						Diagnostic::unregistered(&registry, name, severity)
-							.with_position(position.clone())
+						Diagnostic::unregistered(
+							&registry, binary, name, severity,
+						)
+						.with_position(position.clone())
 					})
 					.collect::<Vec<_>>()
 			})
 			.collect()
+	}
+
+	/// The binary this runs in, where it registers itself.
+	fn binary(&self) -> Option<&CrateRegistration> {
+		self.binaries
+			.iter()
+			.find(|registration| registration.skip_prefix())
 	}
 
 	/// Run the per-element checks (literal uppercase tag, internal href, classes).
@@ -552,15 +644,13 @@ impl DiagnosticsQuery<'_, '_> {
 		if tag_severity != DiagnosticSeverity::Off && is_uppercase_tag(el.tag())
 		{
 			out.push(
-				Diagnostic::new(
-				DiagnosticKind::Unregistered,
-				tag_severity,
-				format!(
-					"unknown tag `<{}>`: no component, resource, template or tag-resolver registered",
-					el.tag()
-				),
-			)
-			.with_position(position()),
+				Diagnostic::unregistered(
+					&self.types.read(),
+					self.binary(),
+					el.tag(),
+					tag_severity,
+				)
+				.with_position(position()),
 			);
 		}
 

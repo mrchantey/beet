@@ -120,10 +120,28 @@ impl RequireCfg {
 		if failures.is_empty() {
 			return Ok(None);
 		}
+		// the command that builds it, where features of this binary's own are
+		// all it lacks
+		let rebuild = registrations
+			.iter()
+			.find(|registration| registration.skip_prefix())
+			.and_then(|registration| {
+				failures
+					.iter()
+					.map(|failure| {
+						failure
+							.strip_prefix("feature:")
+							.filter(|feature| !feature.contains('/'))
+							.map(SmolStr::new)
+					})
+					.collect::<Option<Vec<_>>>()
+					.map(|features| registration.cargo_install(&features))
+			})
+			.map(|command| format!(", ie `{command}`"))
+			.unwrap_or_default();
 		format!(
 			"this binary does not satisfy `<RequireCfg cfg=\"{}\"/>`, unmet:\n  {}\n\
-			rebuild with what it names, ie `cargo install --path \
-			crates/beet-cli --all-features`",
+			rebuild with what it names{rebuild}",
 			self.cfg,
 			failures.join("\n  ")
 		)
@@ -292,5 +310,23 @@ mod test {
 		.xpect_contains("version:9.0.0")
 		.xnot()
 		.xpect_contains("feature:sockets\"");
+	}
+
+	/// The command that would satisfy a requirement is given where features of
+	/// the binary's own are all it lacks.
+	#[crate::test]
+	fn names_the_rebuild() {
+		let mut world = world();
+		let mut refusal = |cfg: &str| {
+			RequireCfg::assert_all(&mut world, &[RequireCfg::new(cfg)])
+				.unwrap_err()
+				.to_string()
+		};
+		refusal("feature:winit").xpect_contains(
+			"rebuild with what it names, ie `cargo install --locked beet-cli --features=sockets,winit`",
+		);
+		refusal("feature:winit && version:9.0.0")
+			.xnot()
+			.xpect_contains("cargo install");
 	}
 }
