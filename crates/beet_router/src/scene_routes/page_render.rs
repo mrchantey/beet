@@ -14,7 +14,8 @@ use beet_ui::prelude::ColorSchemeParams;
 ///
 /// Every page answers one request shape: its `Accept`, the render params it
 /// carries ([`RenderParams`], ie the charcell width `--cols`, and the color
-/// scheme) and whether each server island shows its fallback
+/// scheme), those of its own address ([`with_query`](Self::with_query)) and
+/// whether each server island shows its fallback
 /// ([`IslandFallbacks`]) rather than fetching its content. With a fixed
 /// width and fallbacks a render is the same on every machine, offline
 /// included.
@@ -48,7 +49,7 @@ use beet_ui::prelude::ColorSchemeParams;
 pub struct PageRender {
 	/// The media types every page is asked for, preferred first.
 	accept: Vec<MediaType>,
-	/// The render params every page is asked with, ie `cols`.
+	/// The params every page is asked with, ie `cols`.
 	params: RequestParams,
 	/// Show each island's fallback rather than fetch its content.
 	island_fallbacks: bool,
@@ -82,6 +83,15 @@ impl PageRender {
 			let root = entry.key.split('.').next().unwrap_or_default();
 			declaration.fields().any(|field| field.matches(root))
 		}) {
+			self.params.push(entry.key.clone(), entry.input.clone());
+		}
+		self
+	}
+
+	/// Ask every page with the params of an address's `query`, all of them, ie
+	/// a board's `state=ready`.
+	pub fn with_query(mut self, query: &str) -> Self {
+		for entry in RequestParams::parse_query(query).iter() {
 			self.params.push(entry.key.clone(), entry.input.clone());
 		}
 		self

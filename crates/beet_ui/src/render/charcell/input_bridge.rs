@@ -328,7 +328,7 @@ mod test {
 	}
 
 	/// A paste is typed into the focused field whole, one of a single line
-	/// losing the breaks a `<textarea>` keeps, after what was typed before
+	/// having spaces for the breaks a `<textarea>` keeps, after what was typed before
 	/// it and ahead of what follows, and pressing no other key.
 	#[beet_core::test]
 	fn pastes_into_a_field() {
@@ -355,7 +355,7 @@ mod test {
 				.unwrap()
 				.to_string()
 		};
-		pasted("input").xpect_eq("> aone\ttwothreez");
+		pasted("input").xpect_eq("> aone \ttwo threez");
 		pasted("textarea").xpect_eq("> aone\n\ttwo\nthreez");
 	}
 

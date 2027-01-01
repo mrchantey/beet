@@ -47,23 +47,30 @@ impl CheckReport {
 		self.diagnostics.iter().any(Diagnostic::is_error)
 	}
 
-	/// The number of error-level diagnostics.
-	pub fn error_count(&self) -> usize {
-		self.diagnostics.iter().filter(|d| d.is_error()).count()
+	/// The problems its diagnostics are of, each said once over every place it
+	/// is in.
+	pub fn problems(&self) -> Vec<Problem<'_>> {
+		Problem::of(&self.diagnostics)
 	}
 
-	/// The number of warning-level diagnostics.
-	pub fn warn_count(&self) -> usize {
-		self.diagnostics
+	/// The number of error-level [`problems`](Self::problems).
+	pub fn error_count(&self) -> usize { self.count(DiagnosticSeverity::Error) }
+
+	/// The number of warning-level [`problems`](Self::problems).
+	pub fn warn_count(&self) -> usize { self.count(DiagnosticSeverity::Warn) }
+
+	/// The number of [`problems`](Self::problems) at `severity`.
+	fn count(&self, severity: DiagnosticSeverity) -> usize {
+		self.problems()
 			.iter()
-			.filter(|d| d.severity == DiagnosticSeverity::Warn)
+			.filter(|problem| problem.severity() == severity)
 			.count()
 	}
 
-	/// Log every diagnostic through the `log` facade at its severity level.
+	/// Log every problem through the `log` facade at its severity level.
 	pub fn log(&self) {
-		for diagnostic in &self.diagnostics {
-			diagnostic.log();
+		for problem in self.problems() {
+			problem.log();
 		}
 	}
 }
@@ -1551,7 +1558,7 @@ mod test {
 		errors(r#"<IndexedDbStor db_name="todos"/>"#)
 			.await
 			.xpect_eq(vec![
-				"unregistered `IndexedDbStor`: no component, resource or template registered, did you mean `IndexedDbStore`?"
+				"this runtime has no `IndexedDbStor`, so it does nothing here, did you mean `IndexedDbStore`?"
 					.to_string(),
 			]);
 	}
@@ -1751,7 +1758,8 @@ mod test {
 			"Card.bsx:2:2 broken internal link `href=\"/lost\"`".to_string(),
 			"post.md:7:1 broken internal link `href=\"/gone\"`".into(),
 			"post.md:9:1 unknown class `nope`".into(),
-			"post.md:9:19 unregistered `Typo`".into(),
+			"post.md:9:19 this runtime has no `Typo`, so it does nothing here"
+				.into(),
 		]);
 	}
 

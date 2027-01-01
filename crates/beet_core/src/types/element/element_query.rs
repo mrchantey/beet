@@ -19,11 +19,11 @@ pub struct ElementQuery<'w, 's> {
 		),
 	>,
 	ancestors: Query<'w, 's, &'static ChildOf>,
-	attributes: Query<
-		'w,
-		's,
-		(Entity, &'static Attribute, &'static Value, Has<FieldRef>),
-	>,
+	attributes: Query<'w, 's, (Entity, &'static Attribute, &'static Value)>,
+	/// The attributes following a field of a record, which are there
+	/// whatever they last read.
+	#[cfg(feature = "serde")]
+	following: Query<'w, 's, (), With<FieldRef>>,
 	values: Query<'w, 's, &'static Value, Without<Element>>,
 	/// What renders, so never a script nor a held or disabled entity, which
 	/// Bevy's default filters leave out.
@@ -48,10 +48,10 @@ impl ElementQuery<'_, '_> {
 				attrs
 					.iter()
 					.filter_map(|attr| self.attributes.get(attr).ok())
-					.filter(|(_, attribute, value, follows)| {
-						!attribute.is_absent(value, *follows)
+					.filter(|(entity, attribute, value)| {
+						!attribute.is_absent(value, self.is_following(*entity))
 					})
-					.map(|(entity, attribute, value, _)| AttributeView {
+					.map(|(entity, attribute, value)| AttributeView {
 						entity,
 						attribute,
 						value,
@@ -59,6 +59,18 @@ impl ElementQuery<'_, '_> {
 					.collect()
 			})
 			.unwrap_or_default()
+	}
+
+	/// Whether the attribute `entity` follows a field of a record.
+	fn is_following(&self, entity: Entity) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "serde")] {
+				self.following.contains(entity)
+			} else {
+				let _ = entity;
+				false
+			}
+		}
 	}
 
 	/// The [`Value`] of the sole child when present, ie the text content

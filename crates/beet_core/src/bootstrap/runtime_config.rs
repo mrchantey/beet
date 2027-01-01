@@ -32,11 +32,11 @@ pub struct RuntimeConfig {
 	/// disagree. (The live incident this guards was two INDEPENDENT
 	/// derivations, not the existence of a fallback.)
 	pub package: PackageName,
-	/// The package version, defaulting to `0.0.1`: a binary's own via
-	/// `CARGO_PKG_VERSION` in [`pkg_config!`], and a launch's the version of
-	/// the package record its entry links, the release a deploy picked or
+	/// The package version, `None` where nothing declares one: a binary's own
+	/// via `CARGO_PKG_VERSION` in [`pkg_config!`], and a launch's the version
+	/// of the package record its entry links, the release a deploy picked or
 	/// the `<Package version>` a source launch compiled.
-	pub version: SmolStr,
+	pub version: Option<SmolStr>,
 	/// The site's origin, ie `https://beetmania.beet.org`, usually set via
 	/// `CARGO_PKG_HOMEPAGE` in [`pkg_config!`]. The base every absolute url the
 	/// package publishes is resolved against (see
@@ -64,7 +64,7 @@ impl Default for RuntimeConfig {
 			title: "My Beet Package".into(),
 			description: "A package built with beet".into(),
 			package: Self::DEFAULT_PACKAGE,
-			version: "0.0.1".into(),
+			version: None,
 			homepage: None,
 			repository: None,
 			social_image: None,
@@ -144,7 +144,7 @@ macro_rules! pkg_config {
 				))
 				.unwrap_or($crate::prelude::RuntimeConfig::DEFAULT_PACKAGE)
 			},
-			version: env!("CARGO_PKG_VERSION").into(),
+			version: Some(env!("CARGO_PKG_VERSION").into()),
 			// an unset manifest key is no homepage, not an empty url
 			homepage: match env!("CARGO_PKG_HOMEPAGE") {
 				"" => None,
@@ -214,7 +214,7 @@ mod test {
 			.as_str()
 			.xpect_eq("A package built with beet");
 		config.package.as_str().xpect_eq("beet-app");
-		config.version.as_str().xpect_eq("0.0.1");
+		config.version.xpect_none();
 		config.homepage.xpect_none();
 		config.repository.xpect_none();
 	}

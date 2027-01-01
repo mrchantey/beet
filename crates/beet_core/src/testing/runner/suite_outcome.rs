@@ -325,6 +325,33 @@ mod tests {
 		}
 	}
 
+	/// An escape a test excuses by what it says fails it no more, and any
+	/// other still does.
+	#[crate::test]
+	async fn an_excused_escape_leaves_the_others() {
+		let test = test_ext::new_auto(|| {
+			register_test(TestCaseParams::new(), async {
+				let mut world = AsyncPlugin::world();
+				for lost in ["lost pizza", "lost pasta"] {
+					world.run_async_local(async move |_| -> Result {
+						bevybail!("{lost}")
+					});
+				}
+				AsyncRunner::settle_async_tasks(&mut world).await;
+				TestScope::excuse_escapes("lost pizza");
+				Ok::<(), String>(())
+			});
+			Ok(())
+		});
+		let TestOutcome::Fail(TestFail::Escaped(escapes)) =
+			test_runner_ext::run(None, test).await
+		else {
+			panic!("expected an escape");
+		};
+		escapes.len().xpect_eq(1);
+		escapes[0].to_string().xpect_contains("lost pasta");
+	}
+
 	/// A test holding the runner's thread starves every test in flight, so
 	/// the starved one's timeout report names the test that held it.
 	#[crate::test]

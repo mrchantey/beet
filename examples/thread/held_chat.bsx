@@ -7,9 +7,9 @@ A held thread: a chat per topic, entered by its url. Run it through the one bina
 
 `chat.bsx` runs its thread with `{RunThread}`, fixed in the entry and running as long
 as the runtime does. Here the route holds it instead: `{HoldThread}` names the behavior,
-`templates/HeldChat.bsx`, and `MountThreadStore{path:"held_chat/{topic}"}` the thread,
-so each topic is a thread of its own, stored as rows of the json file under
-`target/held_chat` that `{JsonTableStore}` keeps. The behavior starts when a person
+`templates/HeldChat.bsx`, and `MountThreadStore{path:"threads/{topic}"}` the thread,
+so each topic is a thread of its own in the `<DocFolder/>` keeping them, as rows of json
+under `target/held_chat`. The behavior starts when a person
 navigates to the topic and runs while anyone is there.
 
 The route is a `{PrefabPage}`, so each surface on a topic builds its own page, and its
@@ -31,14 +31,14 @@ starts no behavior and draws no composer.
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<FsStore path="target/held_chat" {JsonTableStore}>
-			<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("templates/HeldChat.bsx")})}>
-				<template>
-					<Thread bx:ref="chat" {PageWindow}/>
-					<ThreadView {ThreadRef($entity:chat)}/>
-					<CreatePostForm {ThreadRef($entity:chat)}/>
-				</template>
-			</Route>
-		</FsStore>
+		<FsStore bx:ref="threads" path="target/held_chat" {JsonTableStore}/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"threads/{topic}"}, HoldThread{source:Document("templates/HeldChat.bsx")})}>
+			<template>
+				<Thread bx:ref="chat" {PageWindow}/>
+				<ThreadView {ThreadRef($entity:chat)}/>
+				<CreatePostForm {ThreadRef($entity:chat)}/>
+			</template>
+		</Route>
 	</Router>
 </CallOnReady>

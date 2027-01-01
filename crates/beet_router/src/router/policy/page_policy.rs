@@ -390,6 +390,7 @@ mod test {
 					.unwrap()
 					.split_whitespace()
 					.filter(|source| source.starts_with("https:"))
+					.map(|source| source.trim_end_matches(';'))
 					.collect::<Vec<_>>()
 					.join(" ")
 			})
@@ -691,13 +692,14 @@ mod test {
 			);
 	}
 
-	/// A page no compile saw is never answered with a host its site lacks.
+	/// A page no compile saw is never answered with a host its site lacks, nor
+	/// runs a script file from one.
 	#[beet_core::test]
 	async fn a_page_is_held_to_its_site_as_it_is_answered() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let files = [FILES, &[(
 			"notes.bsx",
-			r#"<img src="https://c.example/a.png"/><img src="https://a.example/a.png"/>"#,
+			r#"<img src="https://c.example/a.png"/><img src="https://a.example/a.png"/><script src="https://c.example/a.js"/><script src="https://a.example/a.js"/>"#,
 		)]]
 		.concat();
 		let root = test_package::load_files(&mut world, &files).await;
@@ -710,9 +712,9 @@ mod test {
 			route::new("notes", ScenePage::new(fwd_path!("notes.bsx"))),
 			HttpMethod::Get,
 		));
-		policy(&mut world, root, "notes")
-			.await
-			.xpect_eq(Some("https://a.example".to_string()));
+		policy(&mut world, root, "notes").await.xpect_eq(Some(
+			"https://a.example https://a.example/a.js".to_string(),
+		));
 	}
 
 	/// A page or layout whose document is not found refuses the compile rather

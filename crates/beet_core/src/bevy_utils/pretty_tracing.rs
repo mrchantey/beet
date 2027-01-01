@@ -167,6 +167,23 @@ impl PrettyTracing {
 		}
 	}
 
+	/// `error` as whoever reads the log is told it: at a
+	/// [terminal](Self::is_interactive) what went wrong alone, less each
+	/// place in beet's source it was raised ([`BevyhowError::unlocated`]),
+	/// which a log keeps.
+	pub fn told(error: impl core::fmt::Display) -> String {
+		Self::told_to(error, Self::is_interactive())
+	}
+
+	/// See [`told`](Self::told).
+	fn told_to(error: impl core::fmt::Display, interactive: bool) -> String {
+		let error = error.to_string();
+		match interactive {
+			true => BevyhowError::unlocated(&error),
+			false => error,
+		}
+	}
+
 	/// Builds the subscriber, writing formatted events to `writer` through
 	/// the environment's [`env_targets`](Self::env_targets).
 	fn dispatch<W>(&self, writer: W) -> tracing::Dispatch
@@ -394,6 +411,16 @@ mod test {
 	use std::io;
 	use std::sync::Arc;
 	use std::sync::Mutex;
+
+	/// A person at a terminal is told what went wrong, a log where it was
+	/// raised as well.
+	#[crate::test]
+	fn tells_a_person_no_place_in_the_source() {
+		let error = bevyhow!("reading: {}", bevyhow!("no such file"));
+		PrettyTracing::told_to(&error, true).xpect_eq("reading: no such file");
+		PrettyTracing::told_to(&error, false)
+			.xpect_contains("pretty_tracing.rs");
+	}
 
 	/// A [`MakeWriter`] collecting formatted events into a shared buffer.
 	#[derive(Default, Clone)]

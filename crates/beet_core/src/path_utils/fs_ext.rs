@@ -1616,6 +1616,7 @@ mod test {
 
 	/// A symlink is removed itself, whether what it points to is a directory
 	/// or gone.
+	#[cfg(feature = "uuid")]
 	#[cfg(unix)]
 	#[crate::test]
 	fn removes_a_symlink_alone() {

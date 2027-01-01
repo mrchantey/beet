@@ -142,8 +142,8 @@ pub(crate) const CARET: &str = "▏";
 fn split_at_display_width(text: &str, max_cols: usize) -> (&str, &str) {
 	let mut width = 0;
 	let mut byte_idx = text.len();
-	for (i, ch) in text.char_indices() {
-		let w = unicode_width(ch) as usize;
+	for ((i, _), (_, w)) in text.char_indices().zip(char_widths(text.chars())) {
+		let w = w as usize;
 		// past the first char, stop once adding this glyph would overflow
 		if i > 0 && width + w > max_cols {
 			byte_idx = i;
@@ -181,25 +181,26 @@ pub(crate) fn word_wrap(text: &str, max_w: u32, space: char) -> Vec<String> {
 	for para in text.split('\n') {
 		let mut current = String::new();
 		for word in para.split(collapsible).filter(|word| !word.is_empty()) {
-			if current.is_empty() {
-				// hard-break words longer than the column
-				let mut w = word;
-				while text_ext::display_width(w) > max_w {
-					let (head, tail) = split_at_display_width(w, max_w);
-					lines.push(head.to_string());
-					w = tail;
-				}
-				current = w.to_string();
-			} else if text_ext::display_width(&current)
-				+ space_w + text_ext::display_width(word)
-				<= max_w
+			if !current.is_empty()
+				&& text_ext::display_width(&current)
+					+ space_w + text_ext::display_width(word)
+					<= max_w
 			{
 				current.push(space);
 				current.push_str(word);
-			} else {
-				lines.push(core::mem::take(&mut current));
-				current = word.to_string();
+				continue;
 			}
+			if !current.is_empty() {
+				lines.push(core::mem::take(&mut current));
+			}
+			// hard-break words longer than the column
+			let mut word = word;
+			while text_ext::display_width(word) > max_w {
+				let (head, tail) = split_at_display_width(word, max_w);
+				lines.push(head.to_string());
+				word = tail;
+			}
+			current = word.to_string();
 		}
 		// Preserve trailing whitespace from original paragraph
 		if para.ends_with(collapsible) && !current.is_empty() {
@@ -223,6 +224,19 @@ pub(crate) fn align_line(line: &str, width: u32, align: TextAlign) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A word longer than its column breaks wherever in the text it stands,
+	/// never running past the edge.
+	#[beet_core::test]
+	fn a_long_word_breaks_after_others() {
+		word_wrap("see abcdefghij, ok", 4, ' ').xpect_eq(vec![
+			"see".to_string(),
+			"abcd".to_string(),
+			"efgh".to_string(),
+			"ij,".to_string(),
+			"ok".to_string(),
+		]);
+	}
 
 	/// Render a bundle into a 10×1 buffer and return the ANSI output.
 	fn render(bundle: impl Bundle) -> String {

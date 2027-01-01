@@ -176,10 +176,8 @@ mod test {
 			ThreadActor::new("Owner", ActorRole::User).unwrap(),
 			ThreadActor::new("Coach", ActorRole::Agent).unwrap(),
 		);
-		let table = TableStore::new(InMemoryTableStore::new());
-		let store =
-			ThreadStore::new(table.clone(), fwd_path!("threads")).unwrap();
-		store.try_create().await.unwrap();
+		let package = ThreadStore::temp_package();
+		let store = ThreadStore::new(&package, fwd_path!("threads")).unwrap();
 		let thread = Thread::new("Stopped");
 		let say = |text: &str| {
 			AgentPost::new_text(
@@ -210,18 +208,18 @@ mod test {
 			.await
 			.unwrap();
 
-		entered(table, default()).await
+		entered(package, default()).await
 	}
 
 	/// A window looping the owner's turn then the coach's, entered at
-	/// `entry` onto the threads `table` keeps.
-	async fn entered(table: TableStore, entry: ThreadEntry) -> (App, Entity) {
+	/// `entry` onto the threads `package` keeps.
+	async fn entered(package: DocStore, entry: ThreadEntry) -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
 		let root = app
 			.world_mut()
-			.spawn((table, Repeat::new(), children![(
+			.spawn((package, Repeat::new(), children![(
 				Thread::default(),
 				Sequence::new(),
 				MountThreadStore::new(fwd_path!("threads")),
@@ -349,10 +347,9 @@ mod test {
 				true,
 			),
 		] {
-			let table = TableStore::new(InMemoryTableStore::new());
+			let package = ThreadStore::temp_package();
 			let store =
-				ThreadStore::new(table.clone(), fwd_path!("threads")).unwrap();
-			store.try_create().await.unwrap();
+				ThreadStore::new(&package, fwd_path!("threads")).unwrap();
 			let actors = || vec![coach.clone()];
 			let posts = vec![call.clone(), answer.clone()];
 			store.store_thread(&parent, actors(), posts).await.unwrap();
@@ -363,7 +360,7 @@ mod test {
 					.unwrap();
 			}
 			let (app, window) =
-				entered(table, ThreadEntry::new(default(), entry)).await;
+				entered(package, ThreadEntry::new(default(), entry)).await;
 			let records = records(app.world(), window);
 			records
 				.model_posts(&records.shown(..), coach.id(), None)

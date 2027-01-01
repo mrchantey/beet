@@ -286,7 +286,6 @@ impl ThreadRecords {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	use beet_net::prelude::*;
 
 	/// Two windows on one thread, a person and the agent `Coach` in each, the
 	/// second opened on the newest post alone.
@@ -294,10 +293,7 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
-		let root = app
-			.world_mut()
-			.spawn(TableStore::new(InMemoryTableStore::new()))
-			.id();
+		let root = app.world_mut().spawn(ThreadStore::temp_package()).id();
 		let windows = [50, 1].map(|load| {
 			let mut mount = MountThreadStore::new(fwd_path!("threads"));
 			mount.load = load;

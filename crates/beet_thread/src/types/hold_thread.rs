@@ -544,29 +544,46 @@ pub(crate) mod held_test {
 	/// [`url_space`] in `app`, whose plugins are the caller's, ie the served
 	/// stack a surface navigates.
 	pub async fn url_space_in(
-		mut app: App,
+		app: App,
 		templates: &[(&str, &str)],
 		routes: &str,
 	) -> (App, Entity, BlobStore) {
-		AsyncRunner::settle_async_tasks(app.world_mut()).await;
 		let store = BlobStore::temp();
+		let (app, router) =
+			url_space_over(app, &store, templates, routes).await;
+		(app, router, store)
+	}
+
+	/// [`url_space_in`] with its package in `store`.
+	pub async fn url_space_over(
+		mut app: App,
+		store: &BlobStore,
+		templates: &[(&str, &str)],
+		routes: &str,
+	) -> (App, Entity) {
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
 		for (name, source) in templates {
 			store
 				.insert(&FwdPath::new(*name).unwrap(), source.to_string())
 				.await
 				.unwrap();
 		}
-		let linked = request_test::link(&mut app, &store).await;
+		let linked = request_test::link(&mut app, store).await;
 		let body =
 			BsxParser::body(app.world(), &format!("<Router>{routes}</Router>"))
 				.unwrap();
 		let router = app.world_mut().spawn_template(body).unwrap().id();
-		app.world_mut().entity_mut(router).insert((
-			store.clone(),
-			linked,
-			JsonTableStore::over(store.clone()).unwrap(),
-		));
-		(app, router, store)
+		app.world_mut()
+			.entity_mut(router)
+			.insert((store.clone(), linked));
+		let documents = templates.iter().map(|(_, source)| *source);
+		ThreadStore::declare(
+			app.world_mut(),
+			router,
+			store,
+			documents.chain([routes]),
+		);
+		(app, router)
 	}
 
 	/// The route mounting `path`.
@@ -821,11 +838,7 @@ pub(crate) mod held_test {
 
 	/// The thread store under `path` of `store`.
 	pub fn thread_store(store: &BlobStore, path: &str) -> ThreadStore {
-		ThreadStore::new(
-			JsonTableStore::over(store.clone()).unwrap(),
-			FwdPath::new(path).unwrap(),
-		)
-		.unwrap()
+		ThreadStore::declared_in(store, FwdPath::new(path).unwrap())
 	}
 
 	/// Store a thread under `path` of `store` holding `texts`, each posted
@@ -1390,6 +1403,7 @@ mod test {
 	#[beet_core::test]
 	async fn people_alone_join_one_thread() {
 		let (mut app, router, store) = app().await;
+		ThreadStore::declare_folder(app.world_mut(), router, &store, "people");
 		let window = |app: &mut App, id: ActorId, name: &str| {
 			app.world_mut()
 				.spawn((

@@ -7,11 +7,11 @@ Run it through the one binary, serving the local terminal and ssh:
 
 Each route is a `{PrefabPage}`, so every surface on it builds its own page, and each
 page's `<Thread {PageWindow}>` is a window onto the one thread stored under
-`group_chat`, the mount both routes declare. Ann sits at `/` and Bob at `/guest`, each
+`threads`, the mount both routes declare. Ann sits at `/` and Bob at `/guest`, each
 page's thread declaring its own actor. Two ssh clients on `/guest` each have their own
 view and composer, both posting as Bob. A post in any window shows in every other at
-once (window sync) and is stored once, as rows of the json file under
-`target/group_chat` that `{JsonTableStore}` keeps, so a re-run continues the chat.
+once (window sync) and is stored once, in the `<DocFolder/>` keeping the package's threads
+as rows of json under `target/group_chat`, so a re-run continues the chat.
 
 Adding `http` to the servers serves the same pages to a browser, once its runtime is
 built:
@@ -41,25 +41,25 @@ each composer names its author and each window finds the stored thread's actors.
 		<ServeRuntimes/>
 		<Route path="tab" {ServeBlobs} {FsStore{path:"examples/thread/group_chat"}}/>
 		<ClientIoRoute/>
-		<FsStore path="target/group_chat" {JsonTableStore}>
-			<Route path="/" {(PrefabPage, MountThreadStore{path:"group_chat"}, ThreadTabs{admits:Local})}>
-				<template>
-					<Thread bx:ref="home" {PageWindow}>
-						<Actor kind="Person" {DocMeta{title:"Ann"}}/>
-					</Thread>
-					<ThreadView {ThreadRef($entity:home)}/>
-					<CreatePostForm actor="ann" {ThreadRef($entity:home)}/>
-				</template>
-			</Route>
-			<Route path="guest" {(PrefabPage, MountThreadStore{path:"group_chat"}, ThreadTabs{admits:Local})}>
-				<template>
-					<Thread bx:ref="guest" {PageWindow}>
-						<Actor kind="Person" {DocMeta{title:"Bob"}}/>
-					</Thread>
-					<ThreadView {ThreadRef($entity:guest)}/>
-					<CreatePostForm actor="bob" {ThreadRef($entity:guest)}/>
-				</template>
-			</Route>
-		</FsStore>
+		<FsStore bx:ref="threads" path="target/group_chat" {JsonTableStore}/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<Route path="/" {(PrefabPage, MountThreadStore{path:"threads"}, ThreadTabs{admits:Local})}>
+			<template>
+				<Thread bx:ref="home" {PageWindow}>
+					<Actor kind="Person" {DocMeta{title:"Ann"}}/>
+				</Thread>
+				<ThreadView {ThreadRef($entity:home)}/>
+				<CreatePostForm actor="ann" {ThreadRef($entity:home)}/>
+			</template>
+		</Route>
+		<Route path="guest" {(PrefabPage, MountThreadStore{path:"threads"}, ThreadTabs{admits:Local})}>
+			<template>
+				<Thread bx:ref="guest" {PageWindow}>
+					<Actor kind="Person" {DocMeta{title:"Bob"}}/>
+				</Thread>
+				<ThreadView {ThreadRef($entity:guest)}/>
+				<CreatePostForm actor="bob" {ThreadRef($entity:guest)}/>
+			</template>
+		</Route>
 	</Router>
 </CallOnReady>

@@ -100,9 +100,11 @@ impl ScenePage {
 	/// body ([`RequestContext::extensions`], [`RequestContext::body`]). One
 	/// document is activated onto the root itself, so it carries the
 	/// document's own components, several into a `<section>` each. Where the
-	/// package last failed to reload ([`ReloadFailure`]), or one of
-	/// `documents` to compile, the page says so before its content, which is
-	/// the last that did, or an agent's definition as it is written.
+	/// package last failed to reload ([`ReloadFailure`]), or a document the
+	/// page is drawn from to compile ([`LinkedPackage::outdated`]), one of
+	/// `documents`, a [`Layout`] around them or what either holds, the page
+	/// says so before its content, which is the last that did, or an agent's
+	/// definition as it is written.
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		request: Request,
@@ -112,15 +114,28 @@ impl ScenePage {
 		let parts = request.parts().clone();
 		let extensions = request.extensions.clone();
 		let body = RequestContext::read_body(request).await?;
-		let linked = caller
-			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
-				linked.get(entity)
-			})
+		let (linked, layouts) = caller
+			.with_state::<(LinkedPackageQuery, AncestorQuery<&Layout>), _>(
+				|entity, (linked, layouts)| -> Result<_> {
+					let around = layouts
+						.get_entities(entity)
+						.into_iter()
+						.filter_map(|declarer| {
+							let TemplateSource::Document(document) =
+								&layouts.query().get(declarer).ok()?.0
+							else {
+								return None;
+							};
+							Some((linked.get(declarer).ok()?, document.clone()))
+						})
+						.collect::<Vec<_>>();
+					(linked.get(entity)?, around).xok()
+				},
+			)
 			.await??;
-		// a document its last good version stands in for, which one with none
-		// says in its own page
-		let warnings = linked.package().compile_warnings();
-		let mut broken = Vec::new();
+		// what its last good version stands in for, which a document with none
+		// says in its own place
+		let mut broken = Vec::<(FwdPath, SmolStr, bool)>::new();
 		// each page's load set is held before it builds, so its instances
 		// build with it, under the request's context
 		let mut bodies = Vec::with_capacity(documents.len());
@@ -135,16 +150,32 @@ impl ScenePage {
 			})
 			.collect::<Vec<_>>();
 		for document in documents {
-			let failed = match warnings.failed_document(&document) {
-				Some((reason, StandIn::LastGood)) => Some(reason.clone()),
-				_ => None,
-			};
-			let body =
-				PageBody::load(&caller.world(), &linked, document.into())
-					.await?;
-			broken.extend(failed.map(|reason| (reason, body.is_as_written())));
+			let outdated = linked
+				.outdated(&document.clone().into())
+				.unwrap_or_default();
+			let body = PageBody::load(
+				&caller.world(),
+				&linked,
+				document.clone().into(),
+			)
+			.await?;
+			broken.extend(outdated.into_iter().map(|(failed, reason)| {
+				let as_written = failed == document && body.is_as_written();
+				(failed, reason, as_written)
+			}));
 			bodies.push(body);
 		}
+		// a layout that does not load fails the page as it wraps it
+		broken.extend(
+			layouts
+				.into_iter()
+				.flat_map(|(linked, document)| {
+					linked.outdated(&document).unwrap_or_default()
+				})
+				.map(|(failed, reason)| (failed, reason, false)),
+		);
+		let mut told = HashSet::<FwdPath>::default();
+		broken.retain(|(failed, ..)| told.insert(failed.clone()));
 		// activated onto a fresh entity per request, never the route node
 		// itself. The route node is persistent and shared: it serves http
 		// alongside many live TUI surfaces (one per SSH session), and the live
@@ -194,8 +225,9 @@ impl ScenePage {
 					for (reason, as_written) in failure
 						.map(|failure| (failure.reason, false))
 						.into_iter()
-						.chain(broken)
-					{
+						.chain(broken.into_iter().map(
+							|(_, reason, as_written)| (reason, as_written),
+						)) {
 						let notice = world
 							.spawn_template(rsx! {
 								<OutdatedNotice reason=reason as_written=as_written/>
@@ -373,6 +405,92 @@ mod test {
 			.xpect_contains("as written")
 			.xpect_contains("out of date")
 			.xpect_contains("a record is too large");
+	}
+
+	/// A page says that its layout, or a card the layout holds, no longer
+	/// compiles, the version that did drawn around it, and a layout that never
+	/// did shows why around the page.
+	#[beet_core::test]
+	async fn a_page_says_its_layout_does_not_compile() {
+		let store = test_package::store(&[
+			("page.md", "# as written"),
+			("Card.bsx", "<i>card</i>"),
+			(
+				"Layout.bsx",
+				r#"<main><Instance document="Card.bsx"/><slot/></main>"#,
+			),
+			(
+				"main.bsx",
+				r#"<Router {Layout(Document("Layout.bsx"))}><Route path="page" {ScenePage{document:"page.md"}}/></Router>"#,
+			),
+		])
+		.await;
+		let page = async || {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = test_package::load(&mut world, &store).await;
+			world
+				.entity_mut(root)
+				.exchange(
+					Request::get("page")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.unwrap_str()
+				.await
+		};
+		page()
+			.await
+			.xpect_contains("<i>card</i>")
+			.xpect_contains("as written")
+			.xnot()
+			.xpect_contains("out of date");
+		let write = async |path: &str, text: &str| {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
+				.await
+				.unwrap()
+		};
+		write("Card.bsx", "<i>card").await;
+		page()
+			.await
+			.xpect_contains("<i>card</i>")
+			.xpect_contains("as written")
+			.xpect_contains("out of date")
+			.xpect_contains("Card.bsx:1:1")
+			.xnot()
+			.xpect_contains(".rs:");
+		write("Card.bsx", "<i>card</i>").await;
+		write("Layout.bsx", "<main><slot/>").await;
+		page()
+			.await
+			.xpect_contains("as written")
+			.xpect_contains("Layout.bsx:1:1");
+	}
+
+	/// A page whose layout never compiled shows why, and its own content.
+	#[beet_core::test]
+	async fn a_layout_that_never_compiled_says_why() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, &[
+			("page.md", "# as written"),
+			("Layout.bsx", "<main><slot/>"),
+			(
+				"main.bsx",
+				r#"<Router {Layout(Document("Layout.bsx"))}><Route path="page" {ScenePage{document:"page.md"}}/></Router>"#,
+			),
+		])
+		.await;
+		world
+			.entity_mut(root)
+			.exchange(
+				Request::get("page")
+					.with_header::<header::Accept>(vec![MediaType::Html]),
+			)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("as written")
+			.xpect_contains("Layout.bsx:1:1");
 	}
 
 	/// A page whose document no longer compiles shows the version that did,

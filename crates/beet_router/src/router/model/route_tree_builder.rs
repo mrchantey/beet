@@ -381,7 +381,7 @@ mod test {
 			.id();
 		let detached = world.spawn(Element::new("main")).id();
 		let paragraph = world.get::<Children>(page).unwrap()[0];
-		let mut dirtied = |world: &mut World| {
+		let dirtied = |world: &mut World| {
 			world.with_state::<RouteTreeBuilder, _>(|builder| {
 				builder.namespaces_built(&[page, paragraph, detached])
 			})

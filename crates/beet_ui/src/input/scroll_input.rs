@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use crate::render::layout::LayoutNodeQuery;
 use crate::render::layout::LayoutTree;
-use crate::render::layout::scrollable_extent;
+use crate::render::layout::scrollable_state;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 // bevy's same-named ui types arrive through `beet_core::prelude` under
@@ -17,14 +17,17 @@ use bevy::math::Vec2;
 
 /// Lines of text a step scrolls.
 const STEP_LINES: i32 = 1;
-/// Lines of text a page scrolls.
-const PAGE_LINES: i32 = 10;
+/// Lines of text a page scrolled keeps in view, so a reader keeps their place.
+const PAGE_OVERLAP: i32 = 2;
 
 /// How far an intent scrolls.
 #[derive(Debug, Clone, Copy)]
 pub enum KeyScroll {
 	/// This many lines each way.
 	Lines(i32, i32),
+	/// This many pages down, each the height of what is scrolled but for the
+	/// lines kept in view.
+	Pages(i32),
 	/// To an end, one of [`ScrollPosition`]'s.
 	End(i32),
 }
@@ -42,9 +45,9 @@ crate::intent_table! {
 		/// Scrolls right a column.
 		ScrollRight, "scroll-right", KeyScroll::Lines(STEP_LINES, 0), "ArrowRight";
 		/// Scrolls up a page.
-		ScrollPageUp, "scroll-page-up", KeyScroll::Lines(0, -PAGE_LINES), "PageUp";
+		ScrollPageUp, "scroll-page-up", KeyScroll::Pages(-1), "PageUp";
 		/// Scrolls down a page.
-		ScrollPageDown, "scroll-page-down", KeyScroll::Lines(0, PAGE_LINES), "PageDown";
+		ScrollPageDown, "scroll-page-down", KeyScroll::Pages(1), "PageDown";
 		/// Scrolls to the top.
 		ScrollToTop, "scroll-to-top", KeyScroll::End(ScrollPosition::START), "Home";
 		/// Scrolls to the bottom.
@@ -65,6 +68,13 @@ pub(super) fn scroll_by_intent(
 	{
 		let delta = match scroll {
 			KeyScroll::Lines(x, y) => IVec2::new(x, y) * line,
+			KeyScroll::Pages(pages) => {
+				let toward = IVec2::new(0, pages);
+				let Some(page) = scroller.page(surface, toward) else {
+					return;
+				};
+				toward * (page.y - PAGE_OVERLAP * line.y).max(line.y)
+			}
 			KeyScroll::End(end) => IVec2::new(0, end),
 		};
 		scroller.scroll(surface, delta);
@@ -141,63 +151,23 @@ impl SurfaceScroller<'_, '_> {
 			.map(|surface| surface.line().as_ivec2())
 	}
 
+	/// The size of what a scroll of `surface` toward `delta` moves, in its
+	/// units, `None` where nothing can.
+	fn page(&mut self, surface: Entity, delta: IVec2) -> Option<IVec2> {
+		let container = self.container(surface, delta)?;
+		scrollable_state(
+			container,
+			&self.params.p0(),
+			self.contexts.get(surface)?,
+		)
+		.map(|state| state.scrollport.as_ivec2())
+	}
+
 	/// Scrolls `surface` by `delta` of its units.
-	///
-	/// The container scrolled is, as in the DOM:
-	/// 1. the nearest scrollable ancestor of the hovered element (a wheel sets
-	///    its own hover the same frame, so a wheel always lands here),
-	/// 2. else the nearest scrollable ancestor of the focused element (so the
-	///    keyboard scrolls the focused scrollable with nothing under the
-	///    pointer),
-	/// 3. else the outermost scroll container of the surface's tree (the page
-	///    scrollport), so a key scrolls the document by default.
-	///
-	/// One that cannot move the way `delta` goes is passed over, so a wheel
-	/// falls through a pinned inner container to the scrollport beneath it.
 	fn scroll(&mut self, surface: Entity, delta: IVec2) {
-		if delta == IVec2::ZERO {
-			return;
-		}
-		// the surface's own context, so the box model resolves the same way
-		// layout did and the scrollable extent matches the geometry.
-		let Some(surface_cx) = self.contexts.get(surface) else {
+		let Some(container) = self.container(surface, delta) else {
 			return;
 		};
-		let container = {
-			let nodes = self.params.p0();
-			// whether `entity` is a scroll container that can move on the delta axis.
-			let can_scroll = |entity: Entity| {
-				scrollable_extent(entity, &nodes, surface_cx).is_some_and(
-					|max| {
-						(delta.y != 0 && max.y > 0)
-							|| (delta.x != 0 && max.x > 0)
-					},
-				)
-			};
-			let scrollable_ancestor = |start: Entity| {
-				self.render_tree
-					.iter_ancestors_inclusive(start)
-					.find(|entity| can_scroll(*entity))
-			};
-			self.pointers
-				.get(surface)
-				.ok()
-				.and_then(|pointer| pointer.hover)
-				.and_then(scrollable_ancestor)
-				.or_else(|| {
-					self.focused
-						.iter()
-						.find(|entity| self.surfaces.matches(*entity, surface))
-						.and_then(scrollable_ancestor)
-				})
-				.or_else(|| {
-					self.tree
-						.pre_order(surface)
-						.into_iter()
-						.find(|entity| can_scroll(*entity))
-				})
-		};
-		let Some(container) = container else { return };
 		if let Ok(mut scroll) = self.params.p1().get_mut(container) {
 			// the clamp_scroll_positions system settles this into range next frame.
 			// saturating so the end sentinels can't overflow.
@@ -209,5 +179,56 @@ impl SurfaceScroller<'_, '_> {
 				scroll.offset = next;
 			}
 		}
+	}
+
+	/// The container a scroll of `surface` by `delta` moves, `None` where
+	/// nothing can. It is, as in the DOM:
+	/// 1. the nearest scrollable ancestor of the hovered element (a wheel sets
+	///    its own hover the same frame, so a wheel always lands here),
+	/// 2. else the nearest scrollable ancestor of the focused element (so the
+	///    keyboard scrolls the focused scrollable with nothing under the
+	///    pointer),
+	/// 3. else the outermost scroll container of the surface's tree (the page
+	///    scrollport), so a key scrolls the document by default.
+	///
+	/// One that cannot move the way `delta` goes is passed over, so a wheel
+	/// falls through a pinned inner container to the scrollport beneath it.
+	fn container(&mut self, surface: Entity, delta: IVec2) -> Option<Entity> {
+		if delta == IVec2::ZERO {
+			return None;
+		}
+		// the surface's own context, so the box model resolves the same way
+		// layout did and the scrollable extent matches the geometry.
+		let surface_cx = self.contexts.get(surface)?;
+		let nodes = self.params.p0();
+		// whether `entity` is a scroll container that can move on the delta axis.
+		let can_scroll = |entity: Entity| {
+			scrollable_state(entity, &nodes, surface_cx).is_some_and(|state| {
+				let max = state.max_offset();
+				(delta.y != 0 && max.y > 0) || (delta.x != 0 && max.x > 0)
+			})
+		};
+		let scrollable_ancestor = |start: Entity| {
+			self.render_tree
+				.iter_ancestors_inclusive(start)
+				.find(|entity| can_scroll(*entity))
+		};
+		self.pointers
+			.get(surface)
+			.ok()
+			.and_then(|pointer| pointer.hover)
+			.and_then(scrollable_ancestor)
+			.or_else(|| {
+				self.focused
+					.iter()
+					.find(|entity| self.surfaces.matches(*entity, surface))
+					.and_then(scrollable_ancestor)
+			})
+			.or_else(|| {
+				self.tree
+					.pre_order(surface)
+					.into_iter()
+					.find(|entity| can_scroll(*entity))
+			})
 	}
 }

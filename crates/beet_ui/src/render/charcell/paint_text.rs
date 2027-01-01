@@ -170,7 +170,7 @@ pub(super) fn paint_inline_flow(
 		FontScale::Normal => {}
 	}
 	let width = content_rect.width().max(0) as u32;
-	let lines = flow_inline(&runs, width, is_preformatted(node));
+	let lines = flow_inline(&runs, width, InlineWrap::of(node));
 	let align = node.visual_style().text_align;
 
 	for (row, line) in lines.iter().enumerate() {

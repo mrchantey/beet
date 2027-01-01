@@ -22,7 +22,7 @@
      • <RouteHead> fills the page title and description from frontmatter.
      • <Stylesheet/> bakes the active design tokens into a <style> tag.
      • <RouteSidebar/> collects the route tree into the collapsible nav
-     rail.
+       rail.
      • <Header>, <Footer> and <MenuButton/> are ordinary beet widgets.
 
      The same layout renders on the web and in the terminal: document
@@ -30,4 +30,4 @@
 
 
 ────────────────────────────────────────────────────────────────────────────────
-                       © Beetmania 2026                     v0.0.1 | stage=dev
+                       © Beetmania YEAR                     v0.1.0 | stage=dev

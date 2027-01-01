@@ -31,7 +31,8 @@ const openSandbox = (src) => {
 		removeEventListener("message", onmessage);
 		frame.remove();
 	};
-	document.body.append(frame);
+	// beside the body, whose children a runtime booting meanwhile paints
+	document.documentElement.append(frame);
 	return sandbox;
 };
 

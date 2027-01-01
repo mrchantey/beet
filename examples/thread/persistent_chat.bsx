@@ -5,8 +5,8 @@ binary:
     beet --entry=examples/thread/persistent_chat.bsx
     beet --entry=examples/thread/persistent_chat.bsx --new   # start fresh
 
-`{MountThreadStore}` persists the thread as a partition of rows, listed under its
-path in the table store around it; `{RunThread}` continues the newest thread stored there
+`<DocFolder/>` gives the package's folder `threads` a store of its own, each thread in it
+a partition of rows, and `{MountThreadStore}` persists the thread there; `{RunThread}` continues the newest thread stored there
 before the first turn, so a re-run resumes where it left off. `--new` starts a fresh
 thread, which the next run continues. The system
 prompt is the seed, written once when a thread is created, so an edited prompt
@@ -17,9 +17,10 @@ The table store here is `{JsonTableStore}`, rows as json files in a folder, one
 a thread and `target/persistent_chat/@root.json` listing them, which any binary runs
 and a person reads. Each
 write costs the size of the file, so a chat kept for years belongs in a database. With
-the `sqlite` feature, swap the line declaring it for:
+the `sqlite` feature, swap the line declaring it for the one below, and the folder's
+`backup="0s"` for how often it is backed up to the package's space, a day without it:
 
-    <SqliteStore path="target/persistent_chat.db">
+    <SqliteStore bx:ref="threads" path="target/persistent_chat.db"/>
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
@@ -28,16 +29,16 @@ the `sqlite` feature, swap the line declaring it for:
 			<ThreadView {ThreadRef($entity:thread)}/>
 			<CreatePostForm {ThreadRef($entity:thread)}/>
 		</Route>
-		<FsStore path="target/persistent_chat" {JsonTableStore}>
-			<Repeat {RunThread}>
-				<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"persistent_chat"})}>
-					<Participant role="System">
-						<PostText text="Ask a single brief, challenging question about the user's life choices. Followup with more brief questions based on the users' answers"/>
-					</Participant>
-					<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}/>
-					<Actor kind="Person" {UserInput}/>
-				</Thread>
-			</Repeat>
-		</FsStore>
+		<FsStore bx:ref="threads" path="target/persistent_chat" {JsonTableStore}/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<Repeat {RunThread}>
+			<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"threads"})}>
+				<Participant role="System">
+					<PostText text="Ask a single brief, challenging question about the user's life choices. Followup with more brief questions based on the users' answers"/>
+				</Participant>
+				<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}/>
+				<Actor kind="Person" {UserInput}/>
+			</Thread>
+		</Repeat>
 	</Router>
 </CallOnReady>

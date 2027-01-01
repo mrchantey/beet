@@ -69,7 +69,8 @@ impl DocumentSet {
 
 	/// The document at `path` failed for `reason`: its last good version
 	/// stands in for it, or a page saying why where there is none, or where it
-	/// is what failed.
+	/// is what failed. The author is told what they wrote, never where beet
+	/// refused it.
 	///
 	/// ## Errors
 	/// Errors where the package's space does not answer.
@@ -77,11 +78,13 @@ impl DocumentSet {
 		&mut self,
 		last: &LastCompiled<'_>,
 		path: &FwdPath,
-		reason: SmolStr,
+		reason: &str,
 	) -> Result {
 		if self.is_failed(path) {
 			return self.set_aside(last, path);
 		}
+		debug!("`{path}` was refused with: {reason}");
+		let reason = SmolStr::new(BevyhowError::unlocated(reason));
 		let (document, stand_in) =
 			match (last.document(path).await?, last.scene(path)) {
 				(Some(document), _) => (document, StandIn::LastGood),
@@ -192,8 +195,9 @@ impl LastCompiled<'_> {
 	/// The page standing in for the document at `path`, which failed for
 	/// `reason`: the refusal where its content would be, so a reader of the
 	/// page sees why. It declares no metadata, since what the document says of
-	/// itself is not known, and takes any props, so whatever makes an instance
-	/// of it shows the refusal there rather than failing with it.
+	/// itself is not known, takes any props and holds a slot, so whatever makes
+	/// an instance of it, or is drawn inside it as a layout, shows the refusal
+	/// there rather than failing with it.
 	fn refusal(
 		&self,
 		path: &FwdPath,
@@ -207,7 +211,7 @@ impl LastCompiled<'_> {
 				MediaType::Mdx,
 				format!(
 					"<AnyField/>\n\n# `{path}` does not compile\n\n\
-					 ~~~~text\n{reason}\n~~~~\n"
+					 ~~~~text\n{reason}\n~~~~\n\n<slot/>\n"
 				),
 			),
 		)

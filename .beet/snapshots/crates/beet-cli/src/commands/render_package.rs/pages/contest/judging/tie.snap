@@ -10,12 +10,12 @@
      │    Blocked                                                         │
      │  • Waits on Taste each dish twice, blocked, held by Hazel Ladle    │
      │  • Judge the entries, above it, waits on Gather the entries, to    │
-     │  verify, held by Beet Lover                                        │
+     │    verify, held by Beet Lover                                      │
      │  • Judge the entries, above it, waits on May an entry use tinned   │
-     │  beets?, assigned to Beetmania                                     │
+     │    beets?, assigned to Beetmania                                   │
      │  Assigned to nobody                                                │
      └────────────────────────────────────────────────────────────────────┘
 
 
 ────────────────────────────────────────────────────────────────────────────────
-                       © Beetmania 2026                     v0.0.1 | stage=dev
+                       © Beetmania YEAR                     v0.1.0 | stage=dev

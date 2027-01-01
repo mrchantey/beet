@@ -542,10 +542,12 @@ impl PageRuntimeQuery<'_, '_> {
 /// Finds the script of a served page that nothing will run: an [`OnEvent`],
 /// ie a `<button bx:event:click=".."/>`, in a page whose package ships no
 /// runtime for a browser. The page looks right and its button does nothing,
-/// so the server says so as it serves it, once for each route.
+/// so the server says so as it serves it, once for each route. What stands in
+/// a `<noscript>` is not for a browser running scripts, so is let be.
 #[derive(SystemParam)]
 pub(crate) struct UnansweredScript<'w, 's> {
 	scripts: Query<'w, 's, (&'static OnEvent, &'static ChildOf)>,
+	elements: Query<'w, 's, &'static Element>,
 	tree: RenderTreeQuery<'w, 's>,
 	linked: LinkedPackageQuery<'w, 's>,
 	told: Query<'w, 's, (), With<ToldUnanswered>>,
@@ -599,7 +601,16 @@ impl UnansweredScript<'_, '_> {
 			.collect::<HashSet<_>>();
 		self.scripts
 			.iter()
-			.find(|(_, parent)| page.contains(&parent.parent()))
+			.filter(|(_, parent)| page.contains(&parent.parent()))
+			.find(|(_, parent)| {
+				!self.tree.iter_ancestors_inclusive(parent.parent()).any(
+					|ancestor| {
+						self.elements
+							.get(ancestor)
+							.is_ok_and(|element| element.tag() == "noscript")
+					},
+				)
+			})
 			.map(|(script, _)| {
 				format!(
 					"the page `{path}` runs a script on a `{}`, and in a \
@@ -916,9 +927,11 @@ mod page_test {
 	async fn tells_of_a_button_nothing_answers() {
 		const BUTTON: &str =
 			r#"<button bx:event:click="target.reset_space()">Reset</button>"#;
+		const NO_SCRIPT: &str = r#"<noscript><button bx:event:click="target.reset_space()">Reset</button></noscript>"#;
 		for (package, page, is_told) in [
 			(r#"<Package name="todos"/>"#, BUTTON, true),
 			(r#"<Package name="todos"/>"#, "<p>still</p>", false),
+			(r#"<Package name="todos"/>"#, NO_SCRIPT, false),
 			(
 				r#"<Package name="todos"><Runtime name="ui" platform="browser" features=["web_ui"]/></Package>"#,
 				BUTTON,

@@ -4,25 +4,31 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Declare where a thread's records persist, in the table store at or above
-/// the thread: `<Thread {(Sequence, MountThreadStore{path:"threads/coach/{claim}"})}>`.
-/// The table store is declared too, ie
-/// `<FsStore path="target/chat" {JsonTableStore}>` or `<SqliteStore path="chat.db">`
-/// around it: entering with none is an error, a blob store not being one.
+/// Declare where a thread's records persist, a path beneath a folder of its
+/// package that a store of its own keeps
+/// ([`DocFolder`](beet_net::prelude::DocFolder)):
+///
+/// ```html
+/// <SqliteStore bx:ref="chats" path="target/chat/threads.db"/>
+/// <FsStore bx:ref="files" path="target/chat"/>
+/// <DocFolder path="threads" store=$entity:chats blobs=$entity:files partition="Child"/>
+/// <Thread {(Sequence, MountThreadStore{path:"threads/coach/{claim}"})}>
+/// ```
+///
+/// Entering with no such folder is an error. The folder decides what keeps its
+/// threads, each a partition of its own, and how often they are backed up.
 ///
 /// The path names the thread. Each `{param}` is filled from the request
 /// entering it ([`ThreadEntry::fill_path`]), and the newest thread in the
 /// filled folder continues, so `threads/coach/{claim}` continues a thread
-/// per claim. The records are rows of the [`TableStore`] at or above the
-/// thread, each thread its own partition, listed under the filled path
-/// ([`ThreadStore`]).
+/// per claim. That path lists the thread and is not where its documents are,
+/// which is `threads/<thread id>`, so filing it elsewhere breaks no reference
+/// to it ([`ThreadStore`]).
 ///
-/// The bytes of a post's file, a `media` post's or a tool's answer, go to
-/// `blobs/<thread>/<cid>` in the nearest [`BlobStore`] at or above the thread. That
-/// may be the repo store, and the thread is then as public as the repo. A
-/// thread with no blob store above it holds bytes in memory on its window,
-/// only those its agents' contexts carry ([`KeepBlobs`]), so a file older
-/// than any context keeps is gone when the runtime stops.
+/// The bytes of a post's file, a `media` post's or a tool's answer, are kept
+/// in the folder's blob store. A thread mounting nothing holds bytes in memory
+/// on its window, only those its agents' contexts carry ([`KeepBlobs`]), so a
+/// file older than any context keeps is gone when the runtime stops.
 ///
 /// A window opens on the newest posts and reads older ones as its reader
 /// scrolls to them, `load` at a time; a window holding an agent opens on the
@@ -88,18 +94,18 @@ impl MountThreadStore {
 		names
 	}
 
-	/// The [`ThreadStore`] `entry` opens: the filled path in `table`.
+	/// The [`ThreadStore`] `entry` opens: the filled path in `documents`.
 	///
 	/// ## Errors
 	///
 	/// Errors when the path names a param the request lacks or one whose
-	/// value would leave the mount's prefix.
+	/// value would leave the mount's prefix, and as [`ThreadStore::new`].
 	pub fn build(
 		&self,
-		table: &TableStore,
+		documents: &DocStore,
 		entry: &ThreadEntry,
 	) -> Result<ThreadStore> {
-		ThreadStore::new(table.clone(), entry.fill_path(&self.path)?)?
+		ThreadStore::new(documents, entry.fill_path(&self.path)?)?
 			.with_load(self.load)
 			.xok()
 	}
@@ -331,29 +337,23 @@ impl ThreadEntry {
 		mount: &MountThreadStore,
 		store: &ThreadStore,
 	) -> Result<Option<Thread>> {
-		let exists = store.exists().await?;
-		if exists {
-			store.settle().await?;
-		}
 		match (&self.params.thread, &self.params.branch_of) {
 			(Some(_), Some(_)) => bevybail!(
 				"`--branch-of` creates a thread, so it cannot continue `--thread`"
 			),
-			(Some(id), None) => match exists {
-				true => store.thread(*id).await?,
-				false => None,
-			}
-			.ok_or_else(|| {
-				bevyhow!("the mount `{}` holds no thread {id}", mount.path)
-			})?
-			.xsome()
-			.xok(),
+			(Some(id), None) => store
+				.thread(*id)
+				.await?
+				.ok_or_else(|| {
+					bevyhow!("the mount `{}` holds no thread {id}", mount.path)
+				})?
+				.xsome()
+				.xok(),
 			(None, Some(point)) => {
-				Self::assert_branch_point(mount, store, exists, point).await?;
+				Self::assert_branch_point(mount, store, point).await?;
 				Ok(None)
 			}
 			(None, None) if self.params.new || mount.new => Ok(None),
-			(None, None) if !exists => Ok(None),
 			(None, None) => store.newest().await,
 		}
 	}
@@ -364,18 +364,14 @@ impl ThreadEntry {
 	async fn assert_branch_point(
 		mount: &MountThreadStore,
 		store: &ThreadStore,
-		exists: bool,
 		point: &DocPath,
 	) -> Result {
 		let (parent, post) = ThreadPaths::parse_post(point)?;
-		let parent = match exists {
-			true => store.thread(parent).await?,
-			false => None,
-		};
-		let is_listed = parent.as_ref().is_some_and(|parent| {
+		// kept here and listed by the mount, at the path it was named by
+		let parent = store.thread(parent).await?.filter(|parent| {
 			parent.post_path(post).ok().as_ref() == Some(point)
 		});
-		let parent = parent.filter(|_| is_listed).ok_or_else(|| {
+		let parent = parent.ok_or_else(|| {
 			bevyhow!(
 				"`--branch-of={point}` names a thread the mount `{}` lacks",
 				mount.path
@@ -491,8 +487,7 @@ impl ThreadEntry {
 pub struct ResolvedThread {
 	/// The mount, `None` for a thread mounting no store.
 	mount: Option<MountThreadStore>,
-	/// The store the mount's filled path names: its table store, folder
-	/// and blob store.
+	/// The store the mount's filled path names.
 	store: Option<ThreadStore>,
 	/// The request entering.
 	#[set_with]
@@ -517,12 +512,12 @@ impl ResolvedThread {
 		Ok(())
 	}
 
-	/// The key every window resolving the same folder of the same table
-	/// store shares, `None` for a thread mounting no store.
+	/// The key every window resolving the same path of the same store shares,
+	/// `None` for a thread mounting none.
 	pub(crate) fn folder(&self) -> Option<(String, FwdPath)> {
 		self.store
 			.as_ref()
-			.map(|store| (store.describe(), store.folder().clone()))
+			.map(|store| (store.describe(), store.mount().clone()))
 	}
 }
 
@@ -543,14 +538,13 @@ impl Thread {
 	///    when joining creates one.
 	///
 	/// The stores are the nearest `anchor`'s: the thread entity itself, or
-	/// the route a detached page's thread is declared by. A store whose
-	/// tables do not exist yet resolves as no thread. A thread mounting no
+	/// the route a detached page's thread is declared by. A thread mounting no
 	/// store resolves as storeless, so joining creates it.
 	///
 	/// ## Errors
 	///
-	/// Errors when the mount's path cannot be filled, when no table store is
-	/// declared at or above `anchor`, and when the params name a thread or
+	/// Errors when the mount's path cannot be filled, when no folder of the
+	/// package of `anchor` keeps it, and when the params name a thread or
 	/// post the store lacks, or a store a storeless thread has none of.
 	#[cfg(feature = "action")]
 	pub async fn resolve(
@@ -570,28 +564,8 @@ impl Thread {
 			.xok();
 		};
 		let anchor = world.entity(anchor);
-		let table = TableStore::nearest(
-			&anchor,
-			format!("the thread mounted at `{}`", mount.path),
-		)
-		.await?;
-		let (blobs, package) = anchor
-			.with_state::<(AncestorQuery<&BlobStore>, DocStoreQuery), _>(
-				|entity, (blobs, documents)| {
-					(
-						blobs.get(entity).ok().cloned(),
-						documents.package(entity).ok(),
-					)
-				},
-			)
-			.await?;
-		let mut store = mount.build(&table, entry)?;
-		if let Some(blobs) = blobs {
-			store = store.with_blobs(blobs);
-		}
-		if let Some(package) = package {
-			store = store.with_package(package);
-		}
+		let documents = DocStoreQuery::resolve(&anchor).await?;
+		let store = mount.build(&documents, entry)?;
 		let thread = entry.find(mount, &store).await?;
 		ResolvedThread {
 			mount: Some(mount.clone()),
@@ -649,8 +623,7 @@ impl Thread {
 	/// runs, making it a window, the one place that knows whether its thread
 	/// is created or continued:
 	///
-	/// 1. claim the thread, creating the store's tables, and refuse a second
-	///    canonical window ([`ThreadWindows::assert_canonical`]);
+	/// 1. claim the thread, refusing a second canonical window ([`ThreadWindows::assert_canonical`]);
 	/// 2. creating: record `spawned_by` and `branch_of`, and for a fresh
 	///    thread write each seed post without its text yet, in author order, and reduce the
 	///    scene keeping its seed posts;
@@ -681,7 +654,7 @@ impl Thread {
 	///
 	/// ## Errors
 	///
-	/// Errors when the store cannot be created or read, when another window
+	/// Errors when the store cannot be read, when another window
 	/// holds the thread's behavior, when a seed cannot be read, naming it,
 	/// and when the request's message has no author.
 	#[cfg(feature = "action")]
@@ -697,9 +670,6 @@ impl Thread {
 			..
 		} = resolved;
 		// 1. claim the thread as this window's
-		if let Some(store) = &store {
-			store.try_create().await?;
-		}
 		// a branch opens with its parent's posts, so only a fresh thread seeds
 		let keep_seeds = stored.is_none() && entry.params.branch_of.is_none();
 		let creating = stored.is_none() && store.is_some();
@@ -971,10 +941,8 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		let thread = app
 			.world_mut()
-			.spawn((
-				store.clone(),
-				JsonTableStore::over(store.clone()).unwrap(),
-				children![(Thread::default(), mount, children![
+			.spawn((store.clone(), ThreadStore::package_in(&store), children![
+				(Thread::default(), mount, children![
 					(
 						Participant::SYSTEM,
 						ActorRef(actor_id!("actor-1")),
@@ -985,8 +953,8 @@ mod test {
 						DocMeta::titled("Person"),
 						ActorRef(actor_id!("actor-2"))
 					),
-				])],
-			))
+				])
+			]))
 			.get::<Children>()
 			.unwrap()[0];
 		(app, thread)
@@ -1127,12 +1095,26 @@ mod test {
 			})
 			.await
 			.unwrap();
-		enter(&store, mount("threads"), seed(), request(&[]))
+		// the next process, whose folder opens over the same store
+		let (mut app, thread) = spawned(&store, mount("threads"), seed());
+		let kept = app
+			.world_mut()
+			.spawn((JsonTableStore::over(store.clone()).unwrap(), store))
+			.id();
+		app.world_mut().spawn(DocFolder {
+			path: fwd_path!("threads"),
+			store: Some(kept),
+			partition: DocPartition::Child,
+			backup: Duration::ZERO,
+			..default()
+		});
+		opened(&mut app, thread, request(&[]))
 			.await
 			.unwrap()
-			.0
-			.id()
-			.xpect_eq(created.id());
+			.thread()
+			.as_ref()
+			.map(Thread::id)
+			.xpect_eq(Some(created.id()));
 	}
 
 	/// A mount at `path`.
@@ -1165,7 +1147,7 @@ mod test {
 	/// The thread store of `path` in `store`.
 	fn threads(store: &BlobStore, path: &str) -> ThreadStore {
 		ThreadStore::new(
-			JsonTableStore::over(store.clone()).unwrap(),
+			&ThreadStore::package_in(&store),
 			FwdPath::new(path).unwrap(),
 		)
 		.unwrap()

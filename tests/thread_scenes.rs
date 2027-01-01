@@ -166,26 +166,27 @@ fn record_counts(app: &mut App) -> (usize, usize) {
 	(records.actors().len(), records.content_posts().count())
 }
 
-/// Declare one temp table store on every thread mounting one, nearer than the
-/// one its example declares, which is on disk, answering those threads.
-fn declare_temp_tables(app: &mut App) -> Vec<Entity> {
-	let tables = TableStore::new(InMemoryTableStore::new());
+/// `source`, what it keeps beneath `target` kept in `dir` instead.
+fn kept_in(source: &str, dir: &TempDir) -> String {
+	source.contains("path=\"target/").xpect_true();
+	source.replace("path=\"target/", &format!("path=\"{}/", dir.path()))
+}
+
+/// Enter every thread mounting a store, in the folder its example declares,
+/// as its start would: a mounted thread reduces once its entry knows whether
+/// it creates its thread.
+async fn enter_mounted(app: &mut App) {
 	let threads = app
 		.world_mut()
 		.query_filtered_once::<Entity, With<MountThreadStore>>()
 		.into_iter()
 		.collect::<Vec<_>>();
 	for thread in &threads {
-		app.world_mut().entity_mut(*thread).insert(tables.clone());
+		// a scene reduced with no package has no documents of one
+		app.world_mut()
+			.entity_mut(*thread)
+			.insert(DocStore::new(TableDocStore::temp()));
 	}
-	threads
-}
-
-/// Enter every thread mounting a store, over a temp store, as its start
-/// would: a mounted thread reduces once its entry knows whether it creates
-/// its thread.
-async fn enter_mounted(app: &mut App) {
-	let threads = declare_temp_tables(app);
 	app.world_mut()
 		.run_async_local_then(async move |world: AsyncWorld| -> Result {
 			for thread in threads {
@@ -367,8 +368,12 @@ async fn coding_agent_scene_reduces() {
 
 #[beet::test]
 async fn persistent_chat_scene_reduces() {
-	let mut app =
-		reduce(include_str!("../examples/thread/persistent_chat.bsx")).await;
+	let dir = TempDir::new().unwrap();
+	let mut app = reduce(&kept_in(
+		include_str!("../examples/thread/persistent_chat.bsx"),
+		&dir,
+	))
+	.await;
 	enter_mounted(&mut app).await;
 	assert_crate_check_passed(&mut app);
 	assert_served_shape(&mut app);
@@ -421,8 +426,8 @@ async fn group_chat_scene_serves_two_pages() {
 		})
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![
-			("".to_string(), "group_chat".to_string(), false),
-			("guest".to_string(), "group_chat".to_string(), false),
+			("".to_string(), "threads".to_string(), false),
+			("guest".to_string(), "threads".to_string(), false),
 		]);
 	held::<PageWindow>(&mut app).len().xpect_eq(2);
 	// people alone: no actor takes a turn, and nothing runs the thread
@@ -457,7 +462,7 @@ async fn held_chat_scene_holds_its_behavior() {
 	routes.len().xpect_eq(1);
 	let (path, mount, hold) = &routes[0];
 	path.as_str().xpect_eq("chat/:topic");
-	mount.path.as_str().xpect_eq("held_chat/{topic}");
+	mount.path.as_str().xpect_eq("threads/{topic}");
 	match &hold.as_ref().unwrap().source {
 		TemplateSource::Document(document) => {
 			document.as_str().xpect_eq("templates/HeldChat.bsx")
@@ -573,24 +578,30 @@ async fn long_chat_compacts_on_the_mock() {
 		)
 		.await
 		.unwrap();
+	let dir = TempDir::new().unwrap();
 	let mut app = reduce_in(
-		&mock(include_str!("../examples/thread/long_chat.bsx")),
+		&kept_in(
+			&mock(include_str!("../examples/thread/long_chat.bsx")),
+			&dir,
+		),
 		Some(package),
 	)
 	.await;
-	enter_mounted(&mut app).await;
+	// live, so its own start enters it and takes the agent's first turn
+	app_ext::update_until(&mut app, |world| {
+		world
+			.query_once::<&ThreadRecords>()
+			.iter()
+			.any(|records| records.content_posts().count() == 2)
+	})
+	.await
+	.xpect_true();
 	assert_crate_check_passed(&mut app);
 	let window = app
 		.world_mut()
 		.query_filtered_once::<Entity, With<ThreadRecords>>()[0];
-	let agent = app
-		.world_mut()
-		.query_once::<(Entity, &ActorRef)>()
-		.into_iter()
-		.find(|(_, actor)| actor.0 == actor_id!("agent"))
-		.unwrap()
-		.0;
-	// a person says enough for the agent's context to pass `at`
+	// a person says enough for the agent's context to pass `at`, the scene
+	// taking the agent's turn each time
 	for turn in 0..12 {
 		let mut entity = app.world_mut().entity_mut(window);
 		let thread = entity.get::<Thread>().unwrap().id();
@@ -602,12 +613,30 @@ async fn long_chat_compacts_on_the_mock() {
 				PostStatus::Completed,
 			),
 		);
-		app.world_mut()
-			.entity_mut(agent)
-			.call::<(), Outcome>(())
-			.await
-			.unwrap();
+		app_ext::update_until(&mut app, |world| {
+			world
+				.get::<ThreadRecords>(window)
+				.unwrap()
+				.last_word()
+				.is_some_and(|post| {
+					post.author() == &actor_id!("agent")
+						&& post.status() == PostStatus::Completed
+				})
+		})
+		.await
+		.xpect_true();
 	}
+	// only the conversation is left: each compaction thread despawned, a
+	// later turn's compaction settled first, since it runs on past the turn
+	// that started it
+	app_ext::update_until(&mut app, |world| {
+		world
+			.query_filtered::<(), With<Thread>>()
+			.iter(world)
+			.count() == 1
+	})
+	.await
+	.xpect_true();
 	let records = app.world().get::<ThreadRecords>(window).unwrap();
 	let compaction = records.compaction(&actor_id!("agent")).unwrap().clone();
 	compaction
@@ -632,17 +661,6 @@ async fn long_chat_compacts_on_the_mock() {
 		.xnot()
 		.xpect_contains("TURN-0 ")
 		.xpect_contains("TURN-11 ");
-	// only the conversation is left: each compaction thread despawned, a
-	// later turn's compaction settled first, since it runs on past the turn
-	// that started it
-	app_ext::update_until(&mut app, |world| {
-		world
-			.query_filtered::<(), With<Thread>>()
-			.iter(world)
-			.count() == 1
-	})
-	.await
-	.xpect_true();
 	// and the conversation parked on the person counts idle, waiting on a
 	// person being no work, nor a caller waiting on that wait: the served
 	// `TuiServer`, a listener, is all that is left in flight

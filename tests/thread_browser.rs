@@ -16,7 +16,7 @@ use beet::prelude::*;
 
 /// A page beside the example's own whose agent echoes each post, held by the
 /// server while a tab shows it.
-const ECHO_ROUTE: &str = r#"<Route path="echo" {(PrefabPage, MountThreadStore{path:"echo"}, ThreadTabs{admits:Local}, HoldThread{source:Document("templates/Echo.bsx")})}>
+const ECHO_ROUTE: &str = r#"<Route path="echo" {(PrefabPage, MountThreadStore{path:"threads/echo"}, ThreadTabs{admits:Local}, HoldThread{source:Document("templates/Echo.bsx")})}>
 	<template>
 		<Thread bx:ref="echo" {PageWindow}/>
 		<ThreadView {ThreadRef($entity:echo)}/>
@@ -78,8 +78,7 @@ impl Chat {
 			"\"examples/thread/group_chat\"",
 			&format!("\"{}\"", chat.dir.join("group_chat")),
 		);
-		let entry =
-			edit(entry, "</FsStore>", &format!("{ECHO_ROUTE}</FsStore>"));
+		let entry = edit(entry, "</Router>", &format!("{ECHO_ROUTE}</Router>"));
 		chat.write("main.bsx", entry);
 		chat.write("templates/TabShell.bsx", read("templates/TabShell.bsx"));
 		chat.write("templates/Echo.bsx", ECHO.into());

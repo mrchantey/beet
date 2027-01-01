@@ -671,6 +671,12 @@ impl LoadedPackage {
 	/// The package's identity.
 	pub fn package(&self) -> &Package { &self.package }
 
+	/// The version it declares, `None` where its declaration names none.
+	pub fn declared_version(&self) -> Option<Version> {
+		Some(self.package.version.clone())
+			.filter(|version| *version != Version::IMPLICIT)
+	}
+
 	/// The document a runtime activates.
 	pub fn entry(&self) -> &FwdPath { &self.entry }
 

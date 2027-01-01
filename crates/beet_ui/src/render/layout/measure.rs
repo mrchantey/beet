@@ -276,7 +276,9 @@ pub(crate) fn min_content_width(
 			let columns = split_pre_lines(&chars)
 				.iter()
 				.map(|line| {
-					line.iter().map(|(ch, _)| unicode_width(*ch) as u32).sum()
+					char_widths(line.iter().map(|(ch, _)| *ch))
+						.map(|(_, width)| width as u32)
+						.sum()
 				})
 				.max()
 				.unwrap_or(0);

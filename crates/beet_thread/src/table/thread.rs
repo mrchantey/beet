@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// A conversation's record, for its whole life, named by its [`ThreadId`]: a
 /// component of its folder's `index` document, and of each window open onto
@@ -34,7 +35,7 @@ use beet_core::prelude::*;
 	Component,
 	LexiconDef,
 )]
-#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef, DocIndexes)]
 pub struct Thread {
 	/// Its folder's name, never in its document: a thread read without one, ie
 	/// authored as `<Thread name="Chat"/>`, mints its own.
@@ -48,6 +49,10 @@ pub struct Thread {
 	/// id's alone.
 	#[serde(default, skip_serializing_if = "Thread::is_unmounted")]
 	mount: FwdPath,
+	/// The folder of its package that keeps it, its own directly beneath, empty
+	/// until it is stored: where its store is, never in its document.
+	#[serde(skip)]
+	folder: FwdPath,
 	/// The post whose action started this thread.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	spawned_by: Option<DocPath>,
@@ -66,12 +71,22 @@ impl Default for Thread {
 	fn default() -> Self { Self::new(Self::default_name()) }
 }
 
+/// By the mount listing it.
+impl DocIndexes for Thread {
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::over(Self::BY_MOUNT, &Self::DEF, ["mount"])]
+	}
+}
+
 impl Thread {
+	pub(super) const BY_MOUNT: &str = "thread_by_mount";
+
 	pub fn new(name: impl Into<String>) -> Self {
 		Self {
 			id: ThreadId::now(),
 			name: name.into(),
 			mount: default(),
+			folder: default(),
 			spawned_by: None,
 			branch_of: None,
 			seed: None,
@@ -85,13 +100,15 @@ impl Thread {
 	fn is_unmounted(mount: &FwdPath) -> bool { mount.as_str().is_empty() }
 
 	/// This record as read from the document of the thread `id`, `title` its
-	/// title.
+	/// title and `folder` where it is kept.
 	pub(crate) fn stored(
 		mut self,
 		id: ThreadId,
 		title: Option<String>,
+		folder: FwdPath,
 	) -> Self {
 		self.id = id;
+		self.folder = folder;
 		if let Some(title) = title {
 			self.name = title;
 		}
@@ -111,13 +128,18 @@ impl Thread {
 	/// What names its post `post` from anywhere in its package, ie another
 	/// thread it spawns: the path of the post's document.
 	pub fn post_path(&self, post: PostId) -> Result<DocPath> {
-		ThreadPaths::post_reference(&self.mount, self.id, post)
+		ThreadPaths::post_reference(&self.folder, self.id, post)
 	}
 
 	/// The filled path of the mount that lists it, empty until it is created.
 	pub fn mount(&self) -> &FwdPath { &self.mount }
 	#[cfg(feature = "action")]
 	pub(crate) fn set_mount(&mut self, mount: FwdPath) { self.mount = mount; }
+	/// Name the folder of its package its store keeps it in.
+	#[cfg(feature = "action")]
+	pub(crate) fn set_folder(&mut self, folder: FwdPath) {
+		self.folder = folder;
+	}
 
 	/// The post whose action started this thread.
 	pub fn spawned_by(&self) -> Option<&DocPath> { self.spawned_by.as_ref() }

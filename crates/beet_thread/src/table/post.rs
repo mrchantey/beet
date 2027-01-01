@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
+use beet_net::prelude::*;
 
 /// What only a post has, beside the components any document may carry: which
 /// of them is its content, its status, its subject and where it was brought
@@ -20,7 +21,7 @@ use beet_net::exports::bytes::Bytes;
 	Component,
 	LexiconDef,
 )]
-#[reflect(Default, Serialize, Deserialize, Component, LexiconDef)]
+#[reflect(Default, Serialize, Deserialize, Component, LexiconDef, DocIndexes)]
 pub struct Post {
 	/// The component that is its content ([`PostContent`]), text where a post
 	/// names none.
@@ -44,7 +45,36 @@ impl Default for Post {
 	fn default() -> Self { Self::new(Self::default_content()) }
 }
 
+/// By what it is about, by what it is and who said it, and by where it was
+/// brought from.
+impl DocIndexes for Post {
+	fn indexes() -> Vec<TableIndex> {
+		// a kind by whoever said it first reads two components
+		let by_content = TableIndex {
+			name: Self::BY_CONTENT.into(),
+			fields: [
+				TableIndex::over("content", &Self::DEF, ["content"]),
+				TableIndex::over("author", &DocMeta::DEF, [FieldPath::parse(
+					"authors.[0]",
+				)]),
+			]
+			.into_iter()
+			.flat_map(|index| index.fields)
+			.collect(),
+		};
+		vec![
+			TableIndex::over(Self::BY_SUBJECT, &Self::DEF, ["subject"]),
+			by_content,
+			TableIndex::over(Self::BY_ORIGIN, &Self::DEF, ["origin"]),
+		]
+	}
+}
+
 impl Post {
+	pub(super) const BY_SUBJECT: &str = "post_by_subject";
+	pub(super) const BY_CONTENT: &str = "post_by_content";
+	pub(super) const BY_ORIGIN: &str = "post_by_origin";
+
 	/// A completed post whose content is `content`.
 	pub fn new(content: DefId) -> Self {
 		Self {

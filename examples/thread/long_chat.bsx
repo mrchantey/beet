@@ -13,7 +13,7 @@ still reads. Edit or delete a post the summary covers and the agent's next answe
 waits on a refresh, which leaves out what was taken back.
 
 The agent holds `<ReadPosts/>`, so it reads a post the summary cites by its id. The
-thread persists as rows of `{JsonTableStore}` under `target/long_chat`, so a re-run
+thread persists in the `<DocFolder/>`, as rows of json under `target/long_chat`, so a re-run
 opens back through the newest summary rather than reading every post.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
@@ -23,18 +23,18 @@ opens back through the newest summary rather than reading every post.
 			<ThreadView {ThreadRef($entity:thread)}/>
 			<CreatePostForm {ThreadRef($entity:thread)}/>
 		</Route>
-		<FsStore path="target/long_chat" {JsonTableStore}>
-			<Repeat {RunThread}>
-				<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"long_chat"})}>
-					<Participant role="System">
-						<PostText text="You are a patient tutor. Ask the user what they want to learn, then teach it in short steps, checking their understanding as you go."/>
-					</Participant>
-					<Actor kind="Agent" {(ModelStreamer{provider:OpenAi, size:Large}, Compact{template:Document("templates/Compactor.bsx"), threshold:2000, keep:500})}>
-						<Router><ReadPosts/></Router>
-					</Actor>
-					<Actor kind="Person" {UserInput}/>
-				</Thread>
-			</Repeat>
-		</FsStore>
+		<FsStore bx:ref="threads" path="target/long_chat" {JsonTableStore}/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<Repeat {RunThread}>
+			<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"threads"})}>
+				<Participant role="System">
+					<PostText text="You are a patient tutor. Ask the user what they want to learn, then teach it in short steps, checking their understanding as you go."/>
+				</Participant>
+				<Actor kind="Agent" {(ModelStreamer{provider:OpenAi, size:Large}, Compact{template:Document("templates/Compactor.bsx"), threshold:2000, keep:500})}>
+					<Router><ReadPosts/></Router>
+				</Actor>
+				<Actor kind="Person" {UserInput}/>
+			</Thread>
+		</Repeat>
 	</Router>
 </CallOnReady>

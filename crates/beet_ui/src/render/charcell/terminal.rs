@@ -492,7 +492,10 @@ impl Terminal {
 			if cursor != Some(pos) {
 				escape::cursor_goto(&mut self.writer, pos)?;
 			}
-			cursor = Some(UVec2::new(pos.x + cell.cell_width() as u32, pos.y));
+			// Terminals differ in the columns they give a glyph of several
+			// characters, ie an emoji and its skin tone, so none is assumed.
+			cursor = (cell.symbol_str().chars().nth(1).is_none())
+				.then(|| pos + UVec2::new(cell.cell_width() as u32, 0));
 
 			// Write only the SGR changes since the last written cell.
 			sgr.clear();

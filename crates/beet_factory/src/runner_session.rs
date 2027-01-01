@@ -34,13 +34,14 @@ use std::path::Path;
 use std::path::PathBuf;
 
 /// The sessions the factory's service holds, each a plan's in a runner of
-/// this machine, a child [`RunnerSession`] each. Declared in a table store,
-/// where each session's thread is kept:
+/// this machine, a child [`RunnerSession`] each, its thread kept in the
+/// package's folder `sessions`:
 ///
 /// ```bsx
-/// <FsStore path=".beet/sessions" {JsonTableStore}>
-///     <RunnerSessions harness="claude-agent-acp" mode="bypassPermissions" order=["r3","r4","r5","r6"] urgent=["r1","r2"]/>
-/// </FsStore>
+/// <SqliteStore bx:ref="sessions" path=".beet/sessions/sessions.db"/>
+/// <FsStore bx:ref="files" path=".beet/sessions"/>
+/// <DocFolder path="sessions" store=$entity:sessions blobs=$entity:files partition="Child"/>
+/// <RunnerSessions harness="claude-agent-acp" mode="bypassPermissions" order=["r3","r4","r5","r6"] urgent=["r1","r2"]/>
 /// ```
 ///
 /// A runner holds a session while its `cache/factory/held` names the plan,
@@ -1124,8 +1125,6 @@ mod test {
 			.world_mut()
 			.spawn((
 				SweepDescendants::<StartRunning<Request>>::default(),
-				store.clone(),
-				JsonTableStore::over(store.clone()).unwrap(),
 				children![RunnerSessions {
 					order: vec!["r3".into()],
 					root: runners.to_string_lossy().into(),
@@ -1134,6 +1133,7 @@ mod test {
 				}],
 			))
 			.id();
+		keep_sessions(app.world_mut(), root, store);
 		app.world_mut()
 			.entity_mut(root)
 			.trigger(|entity| StartRunning::new(entity, Request::default()));
@@ -1338,7 +1338,7 @@ mod test {
 		app.add_plugins(MinimalPlugins)
 			.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>(
 			);
-		// no store above it, so its thread has nowhere to open
+		// no folder keeps its thread, so it has nowhere to open
 		app.world_mut().spawn(RunnerSessions {
 			order: vec!["r3".into()],
 			root: runners.to_string_lossy().into(),

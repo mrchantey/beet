@@ -946,14 +946,10 @@ pub(crate) mod test {
 					.unwrap();
 			}
 			let linked = request_test::link(&mut app, &store).await;
-			let root = app
-				.world_mut()
-				.spawn((
-					store.clone(),
-					linked,
-					JsonTableStore::over(store.clone()).unwrap(),
-				))
-				.id();
+			let root = app.world_mut().spawn((store.clone(), linked)).id();
+			ThreadStore::declare(app.world_mut(), root, &store, [
+				source, ECHO, FIXED, FAILING, HELD, SCRUB,
+			]);
 			let window = BsxParser::spawn(app.world_mut(), source).unwrap();
 			app.world_mut().entity_mut(window).insert(ChildOf(root));
 			request_test::enter(&mut app, window).await;

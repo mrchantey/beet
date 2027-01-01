@@ -79,8 +79,8 @@ pub(crate) fn scroll_into_view(
 			tree.iter_ancestors_inclusive(entity)
 				.skip(1)
 				.find(|ancestor| {
-					scrollable_extent(*ancestor, &nodes, surface)
-						.is_some_and(|max| max != IVec2::ZERO)
+					scrollable_state(*ancestor, &nodes, surface)
+						.is_some_and(|state| state.max_offset() != IVec2::ZERO)
 				});
 		let (Some(container), Ok(focus_node)) =
 			(container, nodes.unresolved_node(entity))
@@ -168,8 +168,8 @@ pub(crate) fn scroll_to_element(
 			.iter_ancestors_inclusive(entity)
 			.skip(1)
 			.filter(|ancestor| {
-				scrollable_extent(*ancestor, &nodes, surface)
-					.is_some_and(|max| max.y > 0)
+				scrollable_state(*ancestor, &nodes, surface)
+					.is_some_and(|state| state.max_offset().y > 0)
 			})
 			.find_map(|container| {
 				let node = nodes.unresolved_node(container).ok()?;

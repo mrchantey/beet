@@ -128,6 +128,22 @@ impl EmulatorPds {
 	#[cfg(feature = "std")]
 	const UNRELEASED: FwdPath = fwd_path!("unreleased");
 
+	/// The collection whose records `path` of the layout is, or is among,
+	/// `None` where it is of no collection, ie a blob or a repo's commit.
+	pub fn collection_at(path: &FwdPath) -> Option<&str> {
+		let mut segments = path.as_str().split('/');
+		let mut folder = segments.next()?;
+		// a space's repo sits beneath its authority, type, key and author,
+		// any of which may be named as a folder of a repo is
+		if folder == Self::SPACES.as_str() {
+			folder = segments.nth(4)?;
+		}
+		match folder == Self::RECORDS.as_str() {
+			true => segments.next(),
+			false => None,
+		}
+	}
+
 	/// The public repo of `did` laid out in `store`, its records in DAG-CBOR.
 	pub fn new(did: Did, store: BlobStore) -> Self {
 		Self {
@@ -2095,6 +2111,34 @@ mod test {
 				.unwrap_err()
 				.to_string()
 				.xpect_contains("never uploaded");
+		}
+	}
+
+	/// A path's collection is read by its place, so a space or an account
+	/// named as a folder of the layout is hides none.
+	#[beet_core::test]
+	fn reads_the_collection_of_a_path() {
+		for (path, collection) in [
+			("records/com.example.card/a.cbor", Some("com.example.card")),
+			("records/com.example.card", Some("com.example.card")),
+			("records", None),
+			("blobs/bafy", None),
+			(
+				"space/self/org.beet.space.package/records/self/records/com.example.card/a.cbor",
+				Some("com.example.card"),
+			),
+			(
+				"space/self/org.beet.space.package/records/self/commit.cbor",
+				None,
+			),
+			(
+				"space/self/org.beet.space.package/records/policy.cbor",
+				None,
+			),
+			("space/self/org.beet.space.package/records", None),
+		] {
+			EmulatorPds::collection_at(&FwdPath::new(path).unwrap())
+				.xpect_eq(collection);
 		}
 	}
 

@@ -170,8 +170,10 @@ impl FrameGuard {
 			FrameDocument::Served(src) => frame.set_src(src),
 			FrameDocument::Inline(html) => frame.set_srcdoc(html),
 		}
-		page.body()
-			.ok_or_else(|| bevyhow!("iframe: document has no body"))?
+		// beside the body, whose children are the world's: a repaint of them
+		// removes whatever else it finds there, and the run with it
+		page.document_element()
+			.ok_or_else(|| bevyhow!("iframe: document has no root"))?
 			.append_child(&frame)
 			.map_err(|err| bevyhow!("iframe: attach: {err:?}"))?;
 		Self { frame }.xok()
@@ -257,6 +259,27 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(42);
+	}
+
+	/// A page repainted while a script runs takes nothing of the run with it.
+	#[beet_core::test(browser)]
+	async fn a_run_outlives_a_repaint_of_the_page() {
+		let run = core::pin::pin!(run_script::<i64, i64>("input + 1", 41));
+		// what a painter does with an element of the body it never painted
+		let repaints = core::pin::pin!(async {
+			loop {
+				while let Some(stray) =
+					document_ext::body().query_selector("iframe").unwrap()
+				{
+					stray.remove();
+				}
+				time_ext::sleep_millis(1).await;
+			}
+		});
+		match async_ext::select(run, repaints).await {
+			Either::Left((answer, _)) => answer.unwrap().xpect_eq(42),
+			Either::Right(_) => unreachable!("a page is repainted for ever"),
+		};
 	}
 
 	#[beet_core::test(browser)]

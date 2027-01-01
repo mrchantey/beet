@@ -472,16 +472,18 @@ mod test {
 
 	/// An http `GET` renders the stored posts, runs nothing, writes nothing
 	/// and posts no join, drawing no composer and no row's `edit`; a thread
-	/// not created yet renders empty, its store not created.
+	/// not created yet renders empty.
 	#[beet_core::test]
 	async fn an_http_get_reads_and_changes_nothing() {
 		let (mut app, router, store) = pages().await;
-		// a thread not created yet renders empty, writing nothing
-		let templates = store.list().await.unwrap();
+		// a thread not created yet renders empty, writing nothing once the
+		// folder keeping it has opened
+		get(&mut app, router, "echo/go").await;
+		let opened = store.list().await.unwrap();
 		let (status, html) = get(&mut app, router, "echo/go").await;
 		status.xpect_eq(StatusCode::OK);
 		html.as_str().xnot().xpect_contains("Send");
-		store.list().await.unwrap().xpect_eq(templates);
+		store.list().await.unwrap().xpect_eq(opened);
 
 		store_thread(&store, "echo/rust", &["hello from before"]).await;
 		let (status, html) = get(&mut app, router, "echo/rust").await;

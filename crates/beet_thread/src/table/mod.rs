@@ -41,33 +41,34 @@
 //! The store path names the thread. `MountThreadStore{path:"threads/coach/{claim}"}`
 //! fills each `{param}` from the request entering the thread, a greedy path
 //! param as the path it captured joined with `/`, so a filled path may nest.
-//! The folder is the key: the newest thread there continues, `--new`
+//! The filled path is the key: the newest thread there continues, `--new`
 //! starts another and `--thread=<id>` names one ([`ThreadEntryParams`]).
 //! Nothing matches on metadata. A param value holding a `..` segment, a
 //! leading `/` or nothing is refused, naming the param, so no request reaches
 //! outside the mount's own prefix. A mount declaring `new:true` persists and
 //! never continues: every entry behaves as `--new`.
 //!
-//! A thread's documents live in the table store declared at or above it
-//! ([`ThreadStore`], over `beet_net`'s
-//! [`DocStore`](beet_net::prelude::DocStore)), which a mount refuses without
-//! atomic batches, naming it and the fix, as it refuses a missing one, never
-//! falling back. `JsonTableStore` is the naive one, for trying things in a
-//! small binary, for a browser tab and for a thread written by hand; a thread
-//! that grows wants a native database. One keeping no indexes, ie a repo's
-//! own records ([`ThreadStore::of_pds`]), is taken with a warning, since it
-//! finds a thread or a reply by reading every document. Which end of a
-//! declared store a launch reaches is `beet_net`'s and `beet_infra`'s to say,
-//! in their READMEs.
+//! A thread's documents are documents of its package, in the folder a mount's
+//! path begins with, which a [`DocFolder`](beet_net::prelude::DocFolder)
+//! gives a store of its own ([`ThreadStore`]). A mount no such folder keeps is
+//! refused, naming the fix. The folder decides what keeps them, how often
+//! they are backed up and that each thread is a partition of its own,
+//! `partition="Child"`. `JsonTableStore` is the naive store, for trying things
+//! in a small binary, for a browser tab and for a thread written by hand; a
+//! thread that grows wants a native database. One keeping no indexes, ie an
+//! account's own records, is taken with a warning, since it finds a thread or
+//! a reply by reading every document. Which end of a declared store a launch
+//! reaches is `beet_net`'s and `beet_infra`'s to say, in their READMEs.
 //!
-//! A thread is a folder named by its id and a partition of that store, its
-//! own isolated database. No query or atomic batch spans two threads.
+//! A thread is a folder directly beneath that one, named by its id, its own
+//! isolated database. No query or atomic batch spans two threads. A folder of
+//! any other name is no thread: a listing warns of it and passes over it.
 //!
 //! | document | holds |
 //! | --- | --- |
-//! | `<thread>/index` | the [`Thread`], its name the title, and its [`Participants`] |
-//! | `<thread>/actors/<actor>` | a [`ThreadActor`], its name the title |
-//! | `<thread>/posts/<post>` | a [`Post`], its content, its author and, where a model wrote it, its [`ResponseMeta`] |
+//! | `threads/<thread>/index` | the [`Thread`], its name the title, and its [`Participants`] |
+//! | `threads/<thread>/actors/<actor>` | a [`ThreadActor`], its name the title |
+//! | `threads/<thread>/posts/<post>` | a [`Post`], its content, its author and, where a model wrote it, its [`ResponseMeta`] |
 //!
 //! Every document names who it is by and what it is called in the
 //! [`DocMeta`](beet_ui::prelude::DocMeta) any document has, a post's author
@@ -75,17 +76,17 @@
 //! runtime cannot read is refused by its path, and nothing is ever removed
 //! for being unreadable.
 //!
-//! The store's own partition keeps a copy of each index, found by the folder
-//! its thread is mounted at, so a folder's newest is one reverse scan of one
-//! row, apart from any nested folder's. Creating a thread writes its actors
+//! The store's own partition keeps a copy of each index, found by the path
+//! its thread is mounted at (`thread_by_mount`), so a mount's newest is one
+//! reverse scan of one row, apart from any mount nested beneath it. Creating a thread writes its actors
 //! and seed and then its index, so a listed thread is whole and a crash
-//! between the two leaves an unlisted orphan. A write is a document, never a
+//! between the two leaves one its folder lists as it next opens. A write is a document, never a
 //! rewrite of the thread, so two writers on one thread never erase each
 //! other.
 //!
-//! A component too long for its row is kept in the blob store at or above
-//! the thread and read back with it, whatever its type. With no blob store
-//! above, it stays in its row.
+//! A component too long for its row, and the bytes of every file a post
+//! holds, is kept in the folder's blobs and read back with it, whatever its
+//! type.
 //!
 //! Who may open a page of a thread is the page's to say. Nothing in the store
 //! asks who a caller is: a thread's participants are who has spoken in it,
@@ -124,9 +125,9 @@
 //!   ([`Post::origin`]), or the call whose tool answers with words from outside
 //!   ([`AnswersFromElsewhere`](crate::prelude::AnswersFromElsewhere)). A post
 //!   said here has none, and stores no field.
-//! - **Index.** Three serve the reads: `by_subject` over its subject,
-//!   `by_content` over its content then its first author, and `by_origin` over
-//!   its origin.
+//! - **Index.** Three serve the reads: `post_by_subject` over its subject,
+//!   `post_by_content` over its content then its first author, and
+//!   `post_by_origin` over its origin.
 //! - **Content.** What the post is, a component of any crate's implementing
 //!   [`PostContent`], whose [`ContentTraits`] say what a reader must know of
 //!   it: whether it is a log, whether a model reads it as a note, which
@@ -490,7 +491,7 @@
 //! made it, never retried over another's. Window sync carries the change to
 //! every window of the runtime that loaded the post, and only the window
 //! making it writes it. Nothing is scrubbed, and a post changed twice has
-//! two logs, so its history reads by `by_subject`.
+//! two logs, so its history reads by `post_by_subject`.
 //!
 //! # Everything and shown
 //!

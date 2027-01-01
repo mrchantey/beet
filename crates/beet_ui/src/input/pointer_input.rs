@@ -736,11 +736,13 @@ mod test {
 		let after_arrow = max_offset(&mut host, |offset| offset.y);
 		(after_arrow > 0).xpect_true();
 
-		// PageDown (CSI 6 ~) scrolls a whole page further.
+		// PageDown (CSI 6 ~) scrolls the height of the window further, but for
+		// the lines it keeps in view.
 		host.send_input(b"\x1b[6~");
 		host.step();
 		let after_page = max_offset(&mut host, |offset| offset.y);
-		(after_page > after_arrow).xpect_true();
+		(after_page - after_arrow)
+			.xpect_eq(TestHost::DEFAULT_SIZE.y as i32 - 2);
 
 		// End jumps to the bottom (the clamp settles the huge offset to the max),
 		// across every escape form a terminal may send it as.

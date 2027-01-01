@@ -240,16 +240,18 @@ async fn shares_a_list() {
 	server
 		.get("/")
 		.await
-		.xpect_contains(r#"<form id="add">"#)
+		.xpect_contains(r#"<form id="add" hidden"#)
 		.xpect_contains(r#"name="title""#)
 		.xpect_contains(r#"src="/scripts/list.js""#);
 	server
 		.get("/scripts/list.js")
 		.await
 		.xpect_contains("setInterval(show, 3000)");
-	Request::post(server.url(
-		"/xrpc/org.beet.records.changeRecord?collection=org.example.bug&rkey=a",
-	))
+	Request::post(
+		server.url(
+			"/xrpc/org.beet.records.changeRecord?collection=org.example.bug",
+		),
+	)
 	.with_json_body(&value!({
 		"ops": [{ "verb": "create", "value": { "title": "login" } }],
 	}))
@@ -260,12 +262,31 @@ async fn shares_a_list() {
 	.into_result()
 	.await
 	.unwrap();
-	server.get("/terminal").await.xpect_contains("login");
+	// what a terminal shows of the same page
+	server.get("/").await.xpect_contains("login");
 	drop(server);
 
 	guide
 		.run(&read)
 		.xpect_contains(r#""title":"login","done":false"#);
+}
+
+/// Writes the files `guide` has its reader make for a board into `dir`:
+/// frontmatter opens each, so the page names them in its text alone.
+fn board_documents(guide: &Guide, dir: &AbsPath) {
+	let documents = [
+		"issues/index.md",
+		"issues/order-paint.md",
+		"issues/paint-shed.md",
+		"actors/robin.md",
+	];
+	let fences = guide.fences();
+	for (path, (_, body)) in documents
+		.into_iter()
+		.zip(fences.iter().filter(|(lang, _)| *lang == "md"))
+	{
+		fs_ext::write(dir.join(path), body).unwrap();
+	}
 }
 
 /// The board as its reader makes it, checked and served: the painting waits on
@@ -277,19 +298,7 @@ async fn keeps_work_on_a_board() {
 	for (_, body) in fences.iter().filter(|(lang, _)| *lang == "jsx") {
 		guide.write(body).xpect_true();
 	}
-	// frontmatter opens a file, so the page names these in its text alone
-	let documents = [
-		"issues/index.md",
-		"issues/order-paint.md",
-		"issues/paint-shed.md",
-		"actors/robin.md",
-	];
-	for (path, (_, body)) in documents
-		.into_iter()
-		.zip(fences.iter().filter(|(lang, _)| *lang == "md"))
-	{
-		fs_ext::write(guide.dir.path().join(path), body).unwrap();
-	}
+	board_documents(&guide, guide.dir.path());
 	guide.run("beet check .");
 	guide.run("beet schema Issue").xpect_contains("waits");
 
@@ -311,9 +320,9 @@ async fn keeps_work_on_a_board() {
 		.xnot()
 		.xpect_contains("Waited on");
 
-	let paint = String::from_utf8(guide.read(documents[1])).unwrap();
+	let paint = String::from_utf8(guide.read("issues/order-paint.md")).unwrap();
 	fs_ext::write(
-		guide.dir.path().join(documents[1]),
+		guide.dir.path().join("issues/order-paint.md"),
 		paint.replace("[Issue]\n", "[Issue]\noutcome = \"completed\"\n"),
 	)
 	.unwrap();
@@ -321,4 +330,44 @@ async fn keeps_work_on_a_board() {
 		time_ext::sleep_millis(50).await;
 	}
 	server.get("/").await.xpect_contains("Done (1)");
+}
+
+/// The board put on the site its reader already has, drawn once in the site's
+/// own chrome.
+#[beet::test(timeout_ms = 120_000)]
+async fn puts_a_board_on_a_site() {
+	let site = Guide::new("site/routes/docs/how-to/markdown-site.md");
+	let board = Guide::new("site/routes/docs/how-to/work-board.md");
+	let write = |path: &str, body: &str| {
+		fs_ext::write(site.dir.path().join(path), body).unwrap()
+	};
+	let find = |guide: &Guide, text: &str| {
+		guide
+			.fences()
+			.into_iter()
+			.map(|(_, body)| body.to_string())
+			.find(|body| body.starts_with(text))
+			.unwrap()
+	};
+	write("templates/Layout.bsx", &find(&site, "<PageShell"));
+	write("routes/index.md", "# Field Notes\n");
+	write("templates/Board.bsx", &find(&board, "<FrontmatterHeader"));
+	board_documents(&board, site.dir.path());
+	let routes = "\t<RoutesFolder src=\"routes\"/>\n";
+	write(
+		"main.bsx",
+		&find(&site, "<RuntimeConfig").replace(
+			routes,
+			&format!("{routes}{}", find(&board, "<Route path=\"work\"")),
+		),
+	);
+	site.run("beet check .");
+
+	let server = site.serve(&["--server=http"]);
+	let page = server.get("/work").await;
+	page.matches("<html").count().xpect_eq(1);
+	page.matches("id=\"page-footer\"").count().xpect_eq(1);
+	page.as_str()
+		.xpect_contains("The shed")
+		.xpect_contains("Paint the shed");
 }

@@ -149,8 +149,8 @@ async fn entry_components_land_on_root() {
 	world
 		.resource::<RuntimeConfig>()
 		.version
-		.as_str()
-		.xpect_eq(env!("CARGO_PKG_VERSION"));
+		.as_deref()
+		.xpect_eq(Some(env!("CARGO_PKG_VERSION")));
 	// discovered routes assembled into the root's route tree
 	let tree = world.entity(root).get::<RouteTree>().unwrap();
 	tree.find(&["docs", "intro"]).is_some().xpect_true();

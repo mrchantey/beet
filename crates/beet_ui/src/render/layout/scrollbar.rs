@@ -67,24 +67,23 @@ pub(crate) fn clamp_scroll_positions(
 	}
 }
 
-/// The scrollable extent of `entity` in units (its
-/// [`max_offset`](ScrollState::max_offset)), or `None` when it is not a scroll
-/// container.
+/// How far `entity` scrolls and what of it shows, in units, or `None` when it
+/// is not a scroll container.
 ///
 /// The shared "can this container scroll, and how far" question: the wheel and
 /// keyboard routing ask it while walking for a target, and scroll-into-view asks
 /// it to clamp a focused element's rect into the scrollport.
 #[cfg(feature = "serde")]
-pub(crate) fn scrollable_extent(
+pub(crate) fn scrollable_state(
 	entity: Entity,
 	query: &LayoutNodeQuery,
 	surface: SurfaceContext,
-) -> Option<IVec2> {
+) -> Option<ScrollState> {
 	query
 		.unresolved_node(entity)
 		.ok()
 		.filter(|node| node.is_scroll_container())
-		.map(|node| scroll_state(&node, query, surface).max_offset())
+		.map(|node| scroll_state(&node, query, surface))
 }
 
 /// Build the [`ScrollState`] for a scroll-container node: its scrollable content

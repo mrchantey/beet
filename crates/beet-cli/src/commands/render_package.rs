@@ -6,8 +6,9 @@ use beet::prelude::*;
 /// package loads as `check` loads it, from its folder or a release
 /// (`--package-store=at://..`).
 ///
-/// `--route` names one page, answered on stdout in the format the request
-/// accepts, a path matching nothing refused with the route it most plausibly
+/// `--route` names one page, by its address as a browser writes it, its
+/// `?query` included, answered on stdout in the format the request accepts, a
+/// path matching nothing refused with the route it most plausibly
 /// misspells. A glob, or no `--route`, sweeps every public page it matches
 /// ([`RouteTree::public_pages`]), writing each to `<out>/<route>.<ext>` (the
 /// home page `index`) and answering the list written. `--document` renders
@@ -26,6 +27,7 @@ use beet::prelude::*;
 ///
 /// ```sh
 /// beet render examples/beetmania --route=/recipes/borscht --accept=text/markdown
+/// beet render . --route="/issues?show=leaves&state=ready" --root=main
 /// beet render examples/beetmania --accept=text/vnd.beet.charcell --cols=80 --island-fallbacks
 /// beet render examples/beetmania --route="recipes/*" --out=/tmp/recipes
 /// beet render examples/beetmania --document=logo.bsx --accept=image/png --time=1.2s > logo.png
@@ -34,7 +36,8 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RenderPackage(
-	/// The page to render, ie `--route=/recipes/borscht`, or a glob of
+	/// The page to render, ie `--route=/recipes/borscht` or
+	/// `--route="/issues?state=ready"`, or a glob of
 	/// public pages to sweep, ie `--route="recipes/*"`; unset, every public
 	/// page.
 	#[param]
@@ -94,7 +97,11 @@ pub async fn RenderPackage(
 
 	// one page answers on stdout
 	if let Some(route) = route.as_ref().filter(|route| !route.contains('*')) {
-		let bytes = render.render(&router, &FwdPath::new(route)?).await?;
+		let (path, query) = route.split_once('?').unwrap_or((route, ""));
+		let bytes = render
+			.with_query(query)
+			.render(&router, &FwdPath::new(path)?)
+			.await?;
 		return Response::ok().with_media(bytes).xok();
 	}
 
@@ -199,6 +206,29 @@ mod test {
 		(render(100).await != first).xpect_true();
 	}
 
+	/// A page is named by its whole address, its query asking what the page
+	/// reads.
+	#[beet::test]
+	async fn renders_an_address_with_its_query() {
+		let render = async |route: &str| {
+			run(
+				&format!(
+					"render {} --route={route} --island-fallbacks",
+					beetmania()
+				),
+				MediaType::Charcell,
+			)
+			.await
+			.unwrap_str()
+			.await
+		};
+		let narrow = render("/recipes/borscht --cols=40").await;
+		render("/recipes/borscht?cols=40")
+			.await
+			.xpect_eq(narrow.clone());
+		(render("/recipes/borscht?cols=90").await != narrow).xpect_true();
+	}
+
 	/// A post's comments island shows its fallback, the link to reply, and
 	/// fetches nothing, so a review renders it offline.
 	#[beet::test]
@@ -259,6 +289,10 @@ mod test {
 			.unwrap();
 		let pages = RouteTree::of(&world, root).unwrap().public_pages(&world);
 		written.lines().count().xpect_eq(pages.len());
+		// a footer names the year it is drawn in, which no golden outlasts
+		let copyright =
+			|year: &dyn core::fmt::Display| format!("© Beetmania {year}");
+		let this_year = copyright(&Date::today().civil().0);
 		for page in pages {
 			let name = match page.as_str() {
 				"" => "index",
@@ -268,6 +302,7 @@ mod test {
 			// request's diff as the page it changes
 			fs_ext::read_to_string(out.path().join(format!("{name}.txt")))
 				.unwrap()
+				.replace(&this_year, &copyright(&"YEAR"))
 				.xpect_snapshot_as(&format!("pages/{name}"));
 		}
 		world

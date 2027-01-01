@@ -66,13 +66,22 @@ The layout gives the page beet's own look:
 </PageShell>
 ```
 
-The page is a form, an empty list and a [script file](/docs/scripts) for the browser, the one kind of script a page runs itself:
+The page is a form, an empty list and a [script file](/docs/scripts) for the browser, the one kind of script a page runs itself. A terminal runs no script file, so `<noscript>` holds the same list written with beet's own scripts, which it does run:
 
 ```html
 <!-- routes/index.bsx -->
 <h1>Broken things</h1>
-<noscript>This page needs a browser that runs its scripts. In a terminal, use <a href="/terminal">the one made for it</a>.</noscript>
-<form id="add">
+<noscript>
+	<p>Tab moves, Space ticks, Enter adds, Page Up and Page Down scroll, Ctrl+C leaves.</p>
+	<Form {ClearOnSubmit} bx:event:submit="target.create_record('org.example.bug', {title: input.values.title})">
+		<label>What is broken <TextField name="title" {FocusOnAdd}/></label>
+		<Button variant=ButtonVariant::Filled>Add</Button>
+	</Form>
+	<ul {RecordRows{collection:"org.example.bug", reversed:true}}>
+		<template><li><input type="checkbox" checked=$record:done/> {$record:title}</li></template>
+	</ul>
+</noscript>
+<form id="add" hidden>
 	<label>What is broken <TextField name="title" required autocomplete="off"/></label>
 	<Button variant=ButtonVariant::Filled>Add</Button>
 </form>
@@ -96,7 +105,7 @@ async function ask(method, params, options) {
 	if (!answer.ok) throw new Error(body.message);
 	return body;
 }
-const change = (rkey, verb, value) => ask('changeRecord', { rkey }, {
+const change = (params, verb, value) => ask('changeRecord', params, {
 	method: 'POST',
 	headers: { 'content-type': 'application/json' },
 	body: JSON.stringify({ ops: [{ verb, value }] }),
@@ -109,7 +118,7 @@ function entry({ key, value }) {
 	box.type = 'checkbox';
 	box.style = 'width: 1.5rem; height: 1.5rem';
 	box.checked = value.done;
-	box.onchange = () => show(() => change(key, 'set', { done: box.checked })
+	box.onchange = () => show(() => change({ rkey: key }, 'set', { done: box.checked })
 		.catch((err) => { box.checked = value.done; throw err; }));
 	label.append(box, value.title);
 	return label;
@@ -125,7 +134,8 @@ let shown, refused;
 async function show(work) {
 	try {
 		await work?.();
-		const records = await entries();
+		// the newest first
+		const records = (await entries()).reverse();
 		// drawn again only once changed, so a box keeps the focus
 		if (shown !== JSON.stringify(records)) {
 			list.replaceChildren(...records.map(entry));
@@ -142,16 +152,17 @@ async function show(work) {
 add.onsubmit = (event) => {
 	event.preventDefault();
 	show(async () => {
-		await change(Date.now().toString(36), 'create', { title: add.title.value });
+		await change({}, 'create', { title: add.title.value });
 		add.reset();
 	});
 };
 
+add.hidden = false;
 show();
 setInterval(show, 3000);
 ```
 
-Each entry has a key, the `rkey` of a call and here the time it was made, and a change names the key and only the fields it changes, so two devices changing two entries never undo each other. The last line asks again every three seconds, which is how a change made on one device comes to show on the other.
+Each entry has a key, the `rkey` of a call, which it is given as it is created and which sorts by when that was. A change names the key and only the fields it changes, so two devices changing two entries never undo each other. The last line asks again every three seconds, which is how a change made on one device comes to show on the other.
 
 ## Start it
 
@@ -187,22 +198,7 @@ There is no shared password to set. To let in only people you know, each needs a
 
 ## Use it from a terminal
 
-A machine with `ssh` and nothing else can use the list too. A terminal runs no script written for a browser, so it gets a page of its own over the same entries, written with beet's own scripts:
-
-```jsx
-<!-- routes/terminal.bsx -->
-<h1>Broken things</h1>
-<p>Tab moves, Space ticks, Enter adds, Ctrl+C leaves.</p>
-<Form {ClearOnSubmit} bx:event:submit="target.create_record('org.example.bug', {title: input.values.title})">
-	<label>What is broken <TextField name="title"/></label>
-	<Button variant=ButtonVariant::Filled>Add</Button>
-</Form>
-<ul bx:for="$collection:org.example.bug">
-	<li><input type="checkbox" checked=$record:done/> {$record:title}</li>
-</ul>
-```
-
-In `main.bsx`, write `SshTuiServer` beside the web server, `<CallOnReady {(CliServer, HttpServer{port:8080}, SshTuiServer)}>`, and start both:
+A machine with `ssh` and nothing else can use the list too, through what `<noscript>` holds. In `main.bsx`, write `SshTuiServer` beside the web server, `<CallOnReady {(CliServer, HttpServer{port:8080}, SshTuiServer)}>`, and start both:
 
 ```sh
 beet --server=http,ssh --host=0.0.0.0
@@ -214,9 +210,7 @@ Then, from the other machine:
 ssh -p 8339 192.168.1.20
 ```
 
-That opens the first page, whose `<noscript>` is what a terminal shows of it: Tab to its link and press Enter. `ssh -t -p 8339 192.168.1.20 /terminal` opens the other at once.
-
-An entry added or ticked there shows in the browser and the other way round, and closing the window loses nothing. Anybody who can reach the port is let in as they are on the web page, with no password and no account asked. What they send is encrypted.
+An entry added or ticked there shows in the browser and the other way round, and closing the window loses nothing but what is typed and not yet added. Anybody who can reach the port is let in as they are on the web page, with no password and no account asked. What they send is encrypted.
 
 ## Where to go from here
 

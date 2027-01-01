@@ -13,6 +13,8 @@ Beet is an operating system built around a person rather than a machine. The sof
 
 > 🚧 Beet is pre-release and under active construction. If it sounds interesting, come and say hi in the [Beet Roomy space](https://roomy.space/did:plc:ldv7dtcgryzerqtffzmleeqm).
 
+New here? The [first tutorial](/docs/tutorials/guestbook-scenes) installs `beet` with one command and has a page of yours running a minute later. If you came to make a site, go on to [making one from a folder of markdown](/docs/how-to/markdown-site).
+
 ## How it works
 
 Beet is built on the [Bevy](https://bevy.org) game engine, and everything in beet, from a ui tree to a router to a cloud deploy, is Entity Component System (ECS) data. A package is a unit of software, its sources and its compiled scenes alike, kept in the account's PDS, and a runtime is a binary that runs one, doing nothing until given a package, whose entry document, `main.bsx`, compiles to the scene it activates, the data driven entry point to the program. Servers, routes, behaviors and deploys are entities declared there or in the documents it pulls in, and behavior is spelled as actions, entities that behave like functions. The [glossary](/docs/glossary) has one meaning for each of these words.

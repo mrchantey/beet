@@ -165,17 +165,48 @@ impl BoardView {
 	/// The `assignee` standing for the issues nobody holds.
 	pub const NOBODY: &'static str = "nobody";
 
+	/// What an address chooses.
+	const CHOICES: [&'static str; 4] = ["state", "assignee", "group", "show"];
+
 	/// The view an address asks for, any param not a board's left alone.
 	///
 	/// ## Errors
 	///
 	/// Errors with a [`ParamError`] naming each value that is none of its
-	/// param's.
-	pub fn read(params: &RequestParams) -> Result<Self> { params.parse() }
+	/// param's, or each param that is none of a board's and close to one, ie
+	/// `sate=ready`, which would otherwise pass for a full board.
+	pub fn read(params: &RequestParams) -> Result<Self> {
+		let misspelled = params
+			.keys()
+			.into_iter()
+			.filter_map(|key| {
+				let near = Self::misspells(key)?;
+				ParamIssue::new(key, ParamProblem::Invalid {
+					reason: format!(
+						"a board has no such choice, did you mean `{near}`?"
+					),
+				})
+				.xsome()
+			})
+			.collect::<Vec<_>>();
+		match ParamError::from_issues(misspelled) {
+			Some(err) => Err(err.into()),
+			None => params.parse(),
+		}
+	}
+
+	/// The choice `key` misspells, `None` for a choice itself and for another
+	/// param, ie the `utm_source` of a link shared elsewhere.
+	fn misspells(key: &str) -> Option<&'static str> {
+		match Self::CHOICES.contains(&key) {
+			true => None,
+			false => str_ext::closest(key, Self::CHOICES),
+		}
+	}
 
 	/// `params` with this view in place of the one they ask for, each choice
 	/// written where it stood and every other param kept, ie for a link to the
-	/// same page. A choice that is what leaving it out means is left out.
+	/// same page, but for one misspelling a choice. A choice that is what leaving it out means is left out.
 	pub fn write(&self, params: &RequestParams) -> RequestParams {
 		let states = self.state.iter().map(|state| state.spelling()).collect();
 		let assignees = self
@@ -191,6 +222,8 @@ impl BoardView {
 			.then(|| self.show().spelling())
 			.into_iter()
 			.collect();
+		let mut params = params.clone();
+		params.retain(|entry| Self::misspells(&entry.key).is_none());
 		[
 			("state", states),
 			("assignee", assignees),
@@ -198,20 +231,15 @@ impl BoardView {
 			("show", show),
 		]
 		.into_iter()
-		.fold(
-			params.clone(),
-			|params, (key, values): (_, Vec<SmolStr>)| {
-				params.replacing(
-					|entry| entry.key == key,
-					values
-						.into_iter()
-						.map(|value| {
-							ParamEntry::new(key, ParamInput::Text(value))
-						})
-						.collect(),
-				)
-			},
-		)
+		.fold(params, |params, (key, values): (_, Vec<SmolStr>)| {
+			params.replacing(
+				|entry| entry.key == key,
+				values
+					.into_iter()
+					.map(|value| ParamEntry::new(key, ParamInput::Text(value)))
+					.collect(),
+			)
+		})
 	}
 
 	/// What a column is.
@@ -704,6 +732,31 @@ mod test {
 			.unwrap_err();
 		error.key().xpect_eq("assignee");
 		error.to_string().xpect_contains("`actors/zed` is no actor");
+	}
+
+	/// One letter out never passes for the whole board, and the way back
+	/// leaves it behind. A param of somebody else's is let through.
+	#[beet_core::test]
+	fn names_a_choice_misspelled() {
+		for (query, near) in [
+			("sate=ready", "`state`"),
+			("asignee=actors/ada", "`assignee`"),
+			("shows=leaves", "`show`"),
+			("groups=state", "`group`"),
+		] {
+			read(query)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("did you mean")
+				.xpect_contains(near);
+		}
+		BoardView::default()
+			.write(&RequestParams::parse_query("sate=ready&lang=en"))
+			.to_query()
+			.xpect_eq("lang=en");
+		read("utm_source=post&lang=en&root=main&cols=80&time=1s")
+			.unwrap()
+			.xpect_eq(BoardView::default());
 	}
 
 	// -- the columns --

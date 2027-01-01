@@ -76,7 +76,7 @@ pub(crate) fn place_inline_spans(
 	let cell = setting.extent(UVec2::ONE).as_ivec2();
 	let align = node.visual_style().text_align;
 	let mut placed = Vec::new();
-	let lines = flow_inline(&runs, columns, is_preformatted(node));
+	let lines = flow_inline(&runs, columns, InlineWrap::of(node));
 	for (row, line) in lines.into_iter().enumerate() {
 		let y = content_rect.min.y + row as i32 * cell.y;
 		let offset = align_offset(line_width(&line), columns, align) as i32;
@@ -185,7 +185,7 @@ pub(crate) fn measure_inline_flow(
 		FontScale::Wide => widen_runs(&mut runs),
 		FontScale::Normal => {}
 	}
-	let lines = flow_inline(&runs, columns, is_preformatted(node));
+	let lines = flow_inline(&runs, columns, InlineWrap::of(node));
 	let max_w = lines.iter().map(line_width).max().unwrap_or(0);
 	setting.extent(UVec2::new(max_w, lines.len() as u32))
 }
@@ -272,6 +272,32 @@ pub(crate) fn widen_runs(runs: &mut [InlineRun]) {
 	}
 }
 
+/// How an inline formatting context's lines break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InlineWrap {
+	/// On each newline alone, whitespace kept (`white-space: pre`).
+	Preformatted,
+	/// On the words that fit, whitespace collapsed.
+	Words {
+		/// Whether the first run is the owner's own [`Marker`], ie a list
+		/// item's bullet, past which every later line is indented so the text
+		/// lines up with itself.
+		hang: bool,
+	},
+}
+
+impl InlineWrap {
+	/// How the lines of `node`'s flow break.
+	pub fn of(node: &LayoutNode) -> Self {
+		match is_preformatted(node) {
+			true => Self::Preformatted,
+			false => Self::Words {
+				hang: node.marker().is_some_and(|marker| !marker.is_empty()),
+			},
+		}
+	}
+}
+
 /// Flow `runs` into lines of styled spans, wrapping at `max_w` columns.
 ///
 /// In preformatted mode whitespace and newlines are preserved verbatim;
@@ -280,7 +306,7 @@ pub(crate) fn widen_runs(runs: &mut [InlineRun]) {
 pub(crate) fn flow_inline(
 	runs: &[InlineRun],
 	max_w: u32,
-	preformatted: bool,
+	wrap: InlineWrap,
 ) -> Vec<Vec<InlineSpan>> {
 	// flatten into a (char, run index) stream so styles are cloned per span,
 	// not per character.
@@ -291,10 +317,22 @@ pub(crate) fn flow_inline(
 		}
 	}
 
-	let line_chars = if preformatted {
-		split_pre_lines(&chars)
-	} else {
-		wrap_lines(&chars, max_w)
+	let line_chars = match wrap {
+		InlineWrap::Preformatted => split_pre_lines(&chars),
+		InlineWrap::Words { hang } => {
+			// a column too narrow to spare the indent keeps its whole width
+			let hang = runs
+				.first()
+				.filter(|_| hang)
+				.map(|marker| text_ext::display_width(&marker.text) as u32)
+				.filter(|hang| hang * 2 <= max_w)
+				.unwrap_or(0);
+			let mut lines = wrap_lines(&chars, max_w, hang);
+			for line in lines.iter_mut().skip(1).filter(|_| hang > 0) {
+				line.splice(0..0, (0..hang).map(|_| (' ', 0)));
+			}
+			lines
+		}
 	};
 
 	line_chars
@@ -331,8 +369,9 @@ pub(crate) fn split_pre_lines(
 				}
 			}
 			_ => {
+				let previous = current.last().map(|(previous, _)| *previous);
+				col += unicode_width_after(previous, ch) as usize;
 				current.push((ch, idx));
-				col += unicode_width(ch) as usize;
 			}
 		}
 	}
@@ -346,11 +385,15 @@ pub(crate) fn split_pre_lines(
 	lines
 }
 
-/// Greedy word-wrap of the styled char stream at `max_w` columns, collapsing
-/// whitespace and breaking on `\n`.
-fn wrap_lines(chars: &[(char, usize)], max_w: u32) -> Vec<Vec<(char, usize)>> {
-	let max_w = max_w as usize;
-	if max_w == 0 {
+/// Greedy word-wrap of the styled char stream at `first_w` columns, each line
+/// after the first `hang` columns narrower, collapsing whitespace and breaking
+/// on `\n`.
+fn wrap_lines(
+	chars: &[(char, usize)],
+	first_w: u32,
+	hang: u32,
+) -> Vec<Vec<(char, usize)>> {
+	if first_w == 0 {
 		return vec![
 			chars.iter().filter(|(c, _)| *c != '\n').copied().collect(),
 		];
@@ -381,7 +424,8 @@ fn wrap_lines(chars: &[(char, usize)], max_w: u32) -> Vec<Vec<(char, usize)>> {
 		let start = i;
 		let mut word_w = 0usize;
 		while i < chars.len() && !collapsible(chars[i].0) {
-			word_w += unicode_width(chars[i].0) as usize;
+			let previous = (i > start).then(|| chars[i - 1].0);
+			word_w += unicode_width_after(previous, chars[i].0) as usize;
 			i += 1;
 		}
 		let word = chars[start..i].iter().map(|&(ch, idx)| match ch {
@@ -391,11 +435,17 @@ fn wrap_lines(chars: &[(char, usize)], max_w: u32) -> Vec<Vec<(char, usize)>> {
 		let space_w =
 			pending_space.map_or(0, |(c, _)| unicode_width(c) as usize);
 
+		let width_of = |lines: &[Vec<(char, usize)>]| match lines.is_empty() {
+			true => first_w as usize,
+			false => (first_w - hang) as usize,
+		};
+		let mut max_w = width_of(&lines);
 		// wrap before the word if it would overflow the current line
 		if !cur.is_empty() && cur_w + space_w + word_w > max_w {
 			lines.push(core::mem::take(&mut cur));
 			cur_w = 0;
 			pending_space = None;
+			max_w = width_of(&lines);
 		}
 		if let Some((space, space_idx)) = pending_space.take() {
 			if !cur.is_empty() {
@@ -406,10 +456,12 @@ fn wrap_lines(chars: &[(char, usize)], max_w: u32) -> Vec<Vec<(char, usize)>> {
 		if word_w > max_w {
 			// hard-break a word longer than the whole column
 			for (c, ci) in word {
-				let cw = unicode_width(c) as usize;
+				let previous = cur.last().map(|(previous, _)| *previous);
+				let cw = unicode_width_after(previous, c) as usize;
 				if !cur.is_empty() && cur_w + cw > max_w {
 					lines.push(core::mem::take(&mut cur));
 					cur_w = 0;
+					max_w = width_of(&lines);
 				}
 				cur.push((c, ci));
 				cur_w += cw;
@@ -464,8 +516,8 @@ pub(crate) fn align_offset(line_w: u32, width: u32, align: TextAlign) -> u32 {
 /// Truncate `text` to at most `max_cols` display columns.
 pub(crate) fn truncate_to_width(text: &str, max_cols: usize) -> &str {
 	let mut width = 0;
-	for (i, ch) in text.char_indices() {
-		let w = unicode_width(ch) as usize;
+	for ((i, _), (_, w)) in text.char_indices().zip(char_widths(text.chars())) {
+		let w = w as usize;
 		if width + w > max_cols {
 			return &text[..i];
 		}
@@ -477,6 +529,8 @@ pub(crate) fn truncate_to_width(text: &str, max_cols: usize) -> &str {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	const WORDS: InlineWrap = InlineWrap::Words { hang: false };
 
 	fn run(text: &str) -> InlineRun {
 		InlineRun {
@@ -502,7 +556,7 @@ mod tests {
 	#[beet_core::test]
 	fn flows_runs_onto_one_line() {
 		let runs = [run("Hello "), run("world"), run("!")];
-		lines_text(&flow_inline(&runs, 40, false))
+		lines_text(&flow_inline(&runs, 40, WORDS))
 			.xpect_eq(vec!["Hello world!".to_string()]);
 	}
 
@@ -510,18 +564,32 @@ mod tests {
 	fn wraps_at_column_width() {
 		let runs = [run("one two three four")];
 		// width 7 wraps after each ~word
-		lines_text(&flow_inline(&runs, 7, false)).xpect_eq(vec![
+		lines_text(&flow_inline(&runs, 7, WORDS)).xpect_eq(vec![
 			"one two".to_string(),
 			"three".to_string(),
 			"four".to_string(),
 		]);
 	}
 
+	/// A list item's later lines start under its text, not its bullet.
+	#[beet_core::test]
+	fn hangs_lines_past_a_marker() {
+		let runs = [run("• "), run("one two three abcdefgh")];
+		lines_text(&flow_inline(&runs, 7, InlineWrap::Words { hang: true }))
+			.xpect_eq(vec![
+				"• one".to_string(),
+				"  two".to_string(),
+				"  three".to_string(),
+				"  abcde".to_string(),
+				"  fgh".to_string(),
+			]);
+	}
+
 	#[beet_core::test]
 	fn collapses_whitespace_across_runs() {
 		// trailing space in one run + leading space in next collapse to one
 		let runs = [run("foo   "), run("   bar")];
-		lines_text(&flow_inline(&runs, 40, false))
+		lines_text(&flow_inline(&runs, 40, WORDS))
 			.xpect_eq(vec!["foo bar".to_string()]);
 	}
 
@@ -531,17 +599,17 @@ mod tests {
 	#[beet_core::test]
 	fn no_break_spaces_neither_collapse_nor_break() {
 		let runs = [run("\u{a0}\u{a0}└\u{a0}leaf")];
-		lines_text(&flow_inline(&runs, 40, false))
+		lines_text(&flow_inline(&runs, 40, WORDS))
 			.xpect_eq(vec!["  └ leaf".to_string()]);
 		let runs = [run("one two\u{a0}three")];
-		lines_text(&flow_inline(&runs, 9, false))
+		lines_text(&flow_inline(&runs, 9, WORDS))
 			.xpect_eq(vec!["one".to_string(), "two three".to_string()]);
 	}
 
 	#[beet_core::test]
 	fn hard_breaks_overlong_word() {
 		let runs = [run("abcdefghij")];
-		lines_text(&flow_inline(&runs, 4, false)).xpect_eq(vec![
+		lines_text(&flow_inline(&runs, 4, WORDS)).xpect_eq(vec![
 			"abcd".to_string(),
 			"efgh".to_string(),
 			"ij".to_string(),
@@ -551,14 +619,14 @@ mod tests {
 	#[beet_core::test]
 	fn newline_collapses_to_space_in_normal_mode() {
 		let runs = [run("a\nb")];
-		lines_text(&flow_inline(&runs, 40, false))
+		lines_text(&flow_inline(&runs, 40, WORDS))
 			.xpect_eq(vec!["a b".to_string()]);
 	}
 
 	#[beet_core::test]
 	fn preformatted_preserves_whitespace_and_newlines() {
 		let runs = [run("fn  main()\n    body")];
-		lines_text(&flow_inline(&runs, 4, true))
+		lines_text(&flow_inline(&runs, 4, InlineWrap::Preformatted))
 			.xpect_eq(vec!["fn  main()".to_string(), "    body".to_string()]);
 	}
 
@@ -567,7 +635,7 @@ mod tests {
 		// tabs advance to the next 4-column stop rather than leaking a raw `\t`
 		// that the terminal would re-expand and overflow the code block.
 		let runs = [run("\tfn\tx")];
-		lines_text(&flow_inline(&runs, 40, true))
+		lines_text(&flow_inline(&runs, 40, InlineWrap::Preformatted))
 			.xpect_eq(vec!["    fn  x".to_string()]);
 	}
 
@@ -581,7 +649,7 @@ mod tests {
 			entity: Entity::PLACEHOLDER,
 			link: None,
 		}];
-		let lines = flow_inline(&runs, 40, false);
+		let lines = flow_inline(&runs, 40, WORDS);
 		// one line, two spans: "plain " (default) and "fancy" (italic)
 		let line = &lines[0];
 		line.len().xpect_eq(2);

@@ -260,6 +260,18 @@ mod test {
 	/// A url space over an in-memory store holding each thread document, its
 	/// routes running each.
 	async fn url_space() -> (App, Entity, BlobStore) {
+		const ROUTES: &str = r#"<Router>
+	<Route path="review/:document" {ThreadRoute{source:Document("ReviewThread.bsx"), message:"review {document}"}}/>
+	<Route path="edit/:document" {ThreadRoute{source:Document("ReviewThread.bsx"), message:"edit {document}", actor:"editor"}}/>
+	<Route path="delegate" {ThreadRoute{source:Document("DelegateThread.bsx")}}/>
+	<Route path="fail" {ThreadRoute{source:Document("FailingThread.bsx")}}/>
+	<Route path="err" {ThreadRoute{source:Document("ErringThread.bsx")}}/>
+	<Route path="hold" {ThreadRoute{source:Document("HoldingThread.bsx")}}/>
+	<Route path="lonely" {ThreadRoute{source:Document("FailingThread.bsx"), message:"anyone?"}}/>
+	<Route path="sit" {ThreadRoute{source:Document("SittingThread.bsx")}}/>
+	<Route path="routed/:document" {(ThreadRoute{source:Document("MountlessThread.bsx"), message:"route {document}"}, MountThreadStore{path:"routed/{document}"})}/>
+	<Route path="twice/:document" {(ThreadRoute{source:Document("ReviewThread.bsx")}, MountThreadStore{path:"twice/{document}"})}/>
+</Router>"#;
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>()
@@ -280,29 +292,21 @@ mod test {
 				.await
 				.unwrap();
 		}
-		let body = BsxParser::body(
-			app.world(),
-			r#"<Router>
-	<Route path="review/:document" {ThreadRoute{source:Document("ReviewThread.bsx"), message:"review {document}"}}/>
-	<Route path="edit/:document" {ThreadRoute{source:Document("ReviewThread.bsx"), message:"edit {document}", actor:"editor"}}/>
-	<Route path="delegate" {ThreadRoute{source:Document("DelegateThread.bsx")}}/>
-	<Route path="fail" {ThreadRoute{source:Document("FailingThread.bsx")}}/>
-	<Route path="err" {ThreadRoute{source:Document("ErringThread.bsx")}}/>
-	<Route path="hold" {ThreadRoute{source:Document("HoldingThread.bsx")}}/>
-	<Route path="lonely" {ThreadRoute{source:Document("FailingThread.bsx"), message:"anyone?"}}/>
-	<Route path="sit" {ThreadRoute{source:Document("SittingThread.bsx")}}/>
-	<Route path="routed/:document" {(ThreadRoute{source:Document("MountlessThread.bsx"), message:"route {document}"}, MountThreadStore{path:"routed/{document}"})}/>
-	<Route path="twice/:document" {(ThreadRoute{source:Document("ReviewThread.bsx")}, MountThreadStore{path:"twice/{document}"})}/>
-</Router>"#,
-		)
-		.unwrap();
+		let body = BsxParser::body(app.world(), ROUTES).unwrap();
 		let linked = request_test::link(&mut app, &store).await;
 		let router = app.world_mut().spawn_template(body).unwrap().id();
-		app.world_mut().entity_mut(router).insert((
-			store.clone(),
-			linked,
-			JsonTableStore::over(store.clone()).unwrap(),
-		));
+		app.world_mut()
+			.entity_mut(router)
+			.insert((store.clone(), linked));
+		ThreadStore::declare(app.world_mut(), router, &store, [
+			ROUTES,
+			REVIEW_THREAD,
+			DELEGATE_THREAD,
+			FAILING_THREAD,
+			ERRING_THREAD,
+			HOLDING_THREAD,
+			SITTING_THREAD,
+		]);
 		(app, router, store)
 	}
 
@@ -319,11 +323,7 @@ mod test {
 
 	/// The records under `path` in `store`.
 	fn thread_store(store: &BlobStore, path: &str) -> ThreadStore {
-		ThreadStore::new(
-			JsonTableStore::over(store.clone()).unwrap(),
-			FwdPath::new(path).unwrap(),
-		)
-		.unwrap()
+		ThreadStore::declared_in(store, FwdPath::new(path).unwrap())
 	}
 
 	/// The text posts of `posts`, the tool calls and joins aside.

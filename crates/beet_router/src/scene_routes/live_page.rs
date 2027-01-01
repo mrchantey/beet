@@ -1047,6 +1047,50 @@ mod test {
 		.xpect_eq("shallow\n");
 	}
 
+	/// A page kept between requests is named as its route is when each is
+	/// asked, nothing one was told of it left for the next.
+	#[beet_core::test]
+	async fn a_kept_page_is_named_anew_for_each_request() {
+		let mut world = syndication_world(None);
+		let router = world
+			.spawn((Router, children![(
+				PathPartial::new("kept"),
+				FixedPage,
+				children![rsx! { <div><main>"kept"</main></div> }],
+			)]))
+			.flush();
+		let route = RouteTree::of(&world, router)
+			.unwrap()
+			.find(&["kept"])
+			.unwrap()
+			.entity;
+		for title in ["One", "Two"] {
+			world.entity_mut(route).insert(post(title, "2025-07-11"));
+			let (root, named) = world
+				.run_async_then(async move |world| {
+					LivePage::scoped(
+						&world.entity(router),
+						rooted("/kept", "main"),
+						async |live| {
+							let root = live.root();
+							world
+								.with(move |world: &mut World| {
+									(root, world.get::<DocMeta>(root).cloned())
+								})
+								.await
+								.xok()
+						},
+					)
+					.await
+				})
+				.await
+				.unwrap();
+			root.xpect_not_eq(route);
+			named.unwrap().title.xpect_eq(Some(title.into()));
+			world.get::<DocMeta>(root).xpect_none();
+		}
+	}
+
 	/// Every built-in target renders each rung of the `main` cascade and the
 	/// `content` root: a layout's `<main>` (rung 1, the shallowest of two), a
 	/// layout's transcluded content where it has no `<main>` (rung 2), a

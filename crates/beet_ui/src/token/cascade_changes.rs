@@ -38,12 +38,7 @@ pub struct CascadeChanges<'w, 's> {
 	// to its surface: the content inherits from there and takes its medium,
 	// whatever it was resolved for before. A root made a surface shows its
 	// content first, whose changes until then were seen by nothing
-	holders: Query<
-		'w,
-		's,
-		Entity,
-		Or<(Changed<Portal>, Changed<Medium>, Added<SurfaceMetrics>)>,
-	>,
+	holders: Query<'w, 's, Entity, ShowsOther>,
 	// a surface whose user laid other defaults or rules over its pages, or
 	// which ships them other rules, re-resolves its whole tree
 	reviewed: Query<
@@ -107,6 +102,13 @@ pub struct CascadeChanges<'w, 's> {
 		Or<(With<Element>, With<Classes>, With<ElementStateMap>)>,
 	>,
 }
+
+/// A node newly showing other content, or content for another medium.
+#[cfg(feature = "style")]
+type ShowsOther = Or<(Changed<Portal>, Changed<Medium>, Added<SurfaceMetrics>)>;
+/// See the styled form: with no styles there is no surface to become.
+#[cfg(not(feature = "style"))]
+type ShowsOther = Or<(Changed<Portal>, Changed<Medium>)>;
 
 /// What [`CascadeChanges::read`] found moved.
 #[derive(Debug, Default, Clone)]

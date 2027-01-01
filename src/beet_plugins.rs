@@ -483,18 +483,30 @@ fn release_error_handler(
 	if let Some(payload) = error.take_payload() {
 		std::panic::resume_unwind(payload);
 	}
-	// a person at a terminal is told what went wrong, where it was raised
-	// being a type name of beet's
+	// whoever reads it, a person or an agent, is told what went wrong first:
+	// the system or command it was raised in is a type name of beet's, said
+	// where the error itself names no place
 	#[cfg(not(target_arch = "wasm32"))]
-	if PrettyTracing::is_interactive() {
-		debug!("raised in {} `{}`", cx.kind(), cx.name());
+	{
+		let raised = format!("raised in {} `{}`", cx.kind(), cx.name());
+		let message = error.to_string();
+		let is_located =
+			BevyhowError::unlocated(&message) != message.trim_end();
+		let told = PrettyTracing::told(&message);
+		let told = match is_located || PrettyTracing::is_interactive() {
+			true => {
+				debug!("{raised}");
+				told
+			}
+			false => format!("{told}\n  {raised}"),
+		};
 		match error.severity() {
-			Severity::Panic | Severity::Error => error!("{error}"),
-			Severity::Warning => warn!("{error}"),
+			Severity::Panic | Severity::Error => error!("{told}"),
+			Severity::Warning => warn!("{told}"),
 			_ => bevy::ecs::error::match_severity(error, cx),
 		}
-		return;
 	}
+	#[cfg(target_arch = "wasm32")]
 	match error.severity() {
 		Severity::Panic => bevy::ecs::error::error(error, cx),
 		_ => bevy::ecs::error::match_severity(error, cx),
