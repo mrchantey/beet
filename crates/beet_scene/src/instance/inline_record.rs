@@ -287,7 +287,8 @@ impl LayeredRecord {
 	/// runtime of this browser made. What one shows changes only where what is
 	/// stored did, so a runtime hearing its own write moves nothing, and an
 	/// edit of its own, yet to land or landed as this read, stays: it is the
-	/// newer, and is what the others read next.
+	/// newer, and is what the others read next. One with an edit on its way is
+	/// read once that has landed.
 	pub(crate) fn follow(world: &mut World) {
 		let shown = Self::shown(world, |_, _| true);
 		Self::read_shown(world, shown);
@@ -303,24 +304,56 @@ impl LayeredRecord {
 
 	/// Read every copy of the record `id` of `records`' user shown in this
 	/// world again, ie one page open in two sessions, now a write of it made
-	/// through one has landed: nothing where it is shown once. A copy whose
-	/// last edit, `unsent`, failed to land keeps it.
+	/// through one has landed: nothing where it is shown once, unless it
+	/// `is_awaited`, a read having been asked while the write was on its way.
+	/// A copy whose last edit, `unsent`, failed to land keeps it.
+	///
+	/// A copy still [being read](Self::reading), which may have begun before
+	/// the write landed, is read again.
 	fn follow_copies(
 		world: &mut World,
 		id: &RecordId,
 		records: &Records,
 		unsent: Option<Option<Value>>,
+		is_awaited: bool,
 	) {
+		for entity in Self::reading(world, id, records) {
+			Self::read_again(world, entity);
+		}
 		let is_copy = |shown_id: &RecordId, layered: &Self| {
 			shown_id == id && layered.records.same_place(id, records)
 		};
-		if Self::shown(world, is_copy).len() < 2 {
+		if !is_awaited && Self::shown(world, is_copy).len() < 2 {
 			return;
 		}
 		let shown = Self::shown(world, |id, layered| {
 			is_copy(id, layered) && unsent.as_ref() != Some(&layered.stored)
 		});
 		Self::read_shown(world, shown);
+	}
+
+	/// Each entity whose read of the record `id` of `records`' user has yet to
+	/// land, showing its default until it does.
+	fn reading(
+		world: &mut World,
+		id: &RecordId,
+		records: &Records,
+	) -> Vec<Entity> {
+		world
+			.query_filtered_once::<(Entity, &Record, Option<&Self>), (
+				With<RecordReads>,
+				With<LoadingHold>,
+				Without<RecordFailure>,
+			)>()
+			.into_iter()
+			.filter(|(_, record, layered)| {
+				record.id.as_ref() == Some(id)
+					&& layered.is_none_or(|layered| {
+						!layered.loaded && layered.records.same_place(id, records)
+					})
+			})
+			.map(|(entity, ..)| entity)
+			.collect()
 	}
 
 	/// Each record shown that has loaded and is in no draft, where `filter`
@@ -349,7 +382,9 @@ impl LayeredRecord {
 	}
 
 	/// Read each of `shown` from its layers and show what it reads
-	/// ([`show_stored`](Self::show_stored)).
+	/// ([`show_stored`](Self::show_stored)), one with a write on its way once
+	/// that has landed: a read beside it may answer what was there before, and
+	/// take the edit back.
 	fn read_shown(world: &mut World, shown: Vec<ShownRecord>) {
 		for ShownRecord {
 			entity,
@@ -359,6 +394,9 @@ impl LayeredRecord {
 			since,
 		} in shown
 		{
+			if world.resource_mut::<RecordWrites>().awaits(&id, &records) {
+				continue;
+			}
 			world.entity_mut(entity).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let stored = records.stored(&id).await?;
@@ -377,14 +415,20 @@ impl LayeredRecord {
 	}
 
 	/// When what the record on `entity` shows last changed, `None` before it
-	/// has loaded.
-	pub(super) fn shown_since(world: &World, entity: Entity) -> Option<Tick> {
-		world
-			.get_entity(entity)
-			.ok()?
-			.get_ref::<Self>()
-			.filter(|layered| layered.loaded)
-			.map(|layered| layered.last_changed())
+	/// has loaded, and while a write of it is on its way, which once landed
+	/// has it read again.
+	pub(super) fn shown_since(
+		world: &mut World,
+		entity: Entity,
+	) -> Option<Tick> {
+		let entity = world.get_entity(entity).ok()?;
+		let layered =
+			entity.get_ref::<Self>().filter(|layered| layered.loaded)?;
+		let since = layered.last_changed();
+		let records = layered.records.clone();
+		let id = entity.get::<Record>()?.id.clone()?;
+		(!world.resource_mut::<RecordWrites>().awaits(&id, &records))
+			.then_some(since)
 	}
 
 	/// Show `listed`, the record `id` as its list read it over its default,
@@ -763,6 +807,9 @@ struct RecordWriting {
 	set: Option<Value>,
 	/// Whether `set` has yet to be sent.
 	waiting: bool,
+	/// Whether the record is to be read again once every edit of it has
+	/// landed ([`RecordWrites::awaits`]).
+	is_awaited: bool,
 	/// Dropped with the write once every edit of the record has landed.
 	landed: Vec<OnceValue<()>>,
 }
@@ -784,6 +831,15 @@ impl RecordWrites {
 		self.writing.iter_mut().find(|write| {
 			write.id == *id && write.records.same_place(id, records)
 		})
+	}
+
+	/// Whether a write of the record `id` is on its way, which then has each
+	/// copy of it read again once it has landed, in place of the read asked
+	/// for now.
+	fn awaits(&mut self, id: &RecordId, records: &Records) -> bool {
+		self.find(id, records)
+			.map(|write| write.is_awaited = true)
+			.is_some()
 	}
 
 	/// What the record `id` will hold once every write has landed, `None`
@@ -828,14 +884,18 @@ impl RecordWrites {
 			read,
 			set,
 			waiting: true,
+			is_awaited: false,
 			landed: default(),
 		});
 		world.run_async_local(async move |world: AsyncWorld| {
 			// whether any write landed, and what the last to fail held
 			let (mut landed, mut unsent) = (false, None);
-			while let Some((read, set)) =
-				Self::next(&world, &id, &records).await
-			{
+			let is_awaited = loop {
+				let (read, set) = match Self::next(&world, &id, &records).await
+				{
+					ControlFlow::Continue(write) => write,
+					ControlFlow::Break(is_awaited) => break is_awaited,
+				};
 				let place = set.is_some().then(|| records.save_place(&id));
 				let stored =
 					records.change_from(&id, read.clone(), set.clone()).await;
@@ -865,15 +925,17 @@ impl RecordWrites {
 							.await;
 					}
 				}
-			}
+			};
 			// no longer on its way, so what each copy reads is what it is,
 			// while an edit that failed stays where it was made
-			if !landed {
+			if !landed && !is_awaited {
 				return;
 			}
 			world
 				.with(move |world: &mut World| {
-					LayeredRecord::follow_copies(world, &id, &records, unsent)
+					LayeredRecord::follow_copies(
+						world, &id, &records, unsent, is_awaited,
+					)
 				})
 				.await;
 		});
@@ -959,24 +1021,30 @@ impl RecordWrites {
 	}
 
 	/// Take the write of `id` waiting to be sent, forgetting the record once
-	/// none is.
+	/// none is, and breaking with whether it is awaited.
 	async fn next(
 		world: &AsyncWorld,
 		id: &RecordId,
 		records: &Records,
-	) -> Option<(RecordRead, Option<Value>)> {
+	) -> ControlFlow<bool, (RecordRead, Option<Value>)> {
 		let (id, records) = (id.clone(), records.clone());
 		world
 			.with(move |world: &mut World| {
 				let mut writes = world.resource_mut::<Self>();
-				let write = writes.find(&id, &records)?;
+				let Some(write) = writes.find(&id, &records) else {
+					return ControlFlow::Break(false);
+				};
 				if core::mem::take(&mut write.waiting) {
-					return Some((write.read.clone(), write.set.clone()));
+					return ControlFlow::Continue((
+						write.read.clone(),
+						write.set.clone(),
+					));
 				}
+				let is_awaited = write.is_awaited;
 				writes.writing.retain(|write| {
 					write.id != id || !write.records.same_place(&id, &records)
 				});
-				None
+				ControlFlow::Break(is_awaited)
 			})
 			.await
 	}
@@ -1938,6 +2006,66 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 4 })));
+	}
+
+	/// A read begun while an edit was on its way to the store, and answered
+	/// after it landed with what was there before, never takes it back, of a
+	/// record shown or of one built again meanwhile.
+	///
+	/// REGRESSION: of many clicks on a counter one was lost, the page hearing
+	/// of its own write reading the count from before the next.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_read_begun_before_an_edit_landed_keeps_it() {
+		for read in [LayeredRecord::follow, |world: &mut World| {
+			let root = layered(world, ROOT);
+			LayeredRecord::read_again(world, root);
+		}] {
+			let tables = FaultyTableStore::new(InMemoryTableStore::new());
+			let mut world = try_boot(
+				&[("main.bsx", COUNTER)],
+				(UserTableStore, TableStore::new(tables.clone())),
+			)
+			.await
+			.unwrap();
+			set_count(&mut world, ROOT, 3).await;
+
+			// the edit waits at the store while the read is answered
+			let held = tables.hold();
+			let root = layered(&mut world, ROOT);
+			world
+				.get_mut::<Record>(root)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("count")], 4)
+				.unwrap();
+			step(&mut world).await;
+			let late = tables.answer_late();
+			read(&mut world);
+			step(&mut world).await;
+			// the edit lands, and then the read does
+			drop(held);
+			step(&mut world).await;
+			drop(late);
+			settle(&mut world).await;
+			counts(&mut world).xpect_eq(vec![(ROOT.into(), 4)]);
+
+			// so the next click counts from it
+			set_count(&mut world, ROOT, 5).await;
+			Records::user(TableStore::new(tables))
+				.stored(&RecordId::parse(ROOT).unwrap())
+				.await
+				.unwrap()
+				.xpect_eq(Some(value!({ "count": 5 })));
+		}
+	}
+
+	/// Run every task as far as it goes, one waiting on a held store left
+	/// where it is.
+	async fn step(world: &mut World) {
+		for _ in 0..16 {
+			world.update_local();
+			async_ext::yield_now().await;
+		}
 	}
 
 	/// What another process of this machine saves is shown, and is what the

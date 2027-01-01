@@ -53,6 +53,9 @@ pub struct FaultyTableStore {
 	/// What comes between the checks and the landing of each coming write,
 	/// see [`race`](FaultyTableStore::race).
 	races: Arc<Mutex<VecDeque<SendBoxedFuture<()>>>>,
+	/// What the next [`TableOp::Get`] waits on with its answer in hand, see
+	/// [`answer_late`](FaultyTableStore::answer_late).
+	late: Arc<Mutex<Option<Arc<async_lock::RwLock<()>>>>>,
 }
 
 /// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
@@ -120,6 +123,7 @@ impl FaultyTableStore {
 			writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
 			yields: default(),
 			races: default(),
+			late: default(),
 		}
 	}
 
@@ -258,6 +262,19 @@ impl FaultyTableStore {
 		self.gate.try_write_arc().expect("the store is in use")
 	}
 
+	/// Serve the next [`TableOp::Get`] at once, past any [`hold`](Self::hold),
+	/// and keep its answer until the guard drops: for a test of a read a write
+	/// landed after.
+	pub fn answer_late(&self) -> async_lock::RwLockWriteGuardArc<()> {
+		let gate = Arc::new(async_lock::RwLock::new(()));
+		let held = gate.try_write_arc().expect("the gate is new");
+		self.late
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.replace(gate);
+		held
+	}
+
 	/// Answer `read` once the [`gate`](Self::hold) is open, giving way on each
 	/// side of it where this is [`yielding`](Self::yielding).
 	async fn serve_read<O>(&self, read: impl Future<Output = O>) -> O {
@@ -345,6 +362,7 @@ impl TableProvider for FaultyTableStore {
 			writes_left: self.writes_left.clone(),
 			yields: self.yields.clone(),
 			races: self.races.clone(),
+			late: self.late.clone(),
 		}))
 	}
 	fn supports(&self, capability: Capability) -> bool {
@@ -373,9 +391,19 @@ impl TableProvider for FaultyTableStore {
 			None => {
 				let (this, table, key) =
 					(self.clone(), table.clone(), key.clone());
+				let late = self
+					.late
+					.lock()
+					.unwrap_or_else(PoisonError::into_inner)
+					.take();
 				Box::pin(async move {
 					let read = this.inner.provider().get_row(&table, &key);
-					this.serve_read(read).await
+					let Some(late) = late else {
+						return this.serve_read(read).await;
+					};
+					let answer = read.await;
+					late.read().await;
+					answer
 				})
 			}
 		}

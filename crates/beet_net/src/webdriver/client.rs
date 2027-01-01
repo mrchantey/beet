@@ -449,13 +449,10 @@ mod test {
 		.xpect_contains("pacman -S firefox geckodriver");
 	}
 
-	/// A driver started by a wrapper, as npm's is, ends with it.
+	/// A driver started by a wrapper, as npm's is, its pid written to `told`.
 	#[cfg(target_os = "linux")]
-	#[beet_core::test]
-	async fn leaves_no_driver_of_a_wrapper() {
-		let dir = TempDir::new().unwrap();
-		let told = dir.path().join("pid");
-		let process = ClientProcess {
+	fn wrapped_driver(told: impl core::fmt::Display) -> ClientProcess {
+		ClientProcess {
 			client: default(),
 			process: ClientProcess::spawn(
 				Driver::Chromedriver,
@@ -465,10 +462,14 @@ mod test {
 				]),
 			)
 			.unwrap(),
-		};
-		let wrapper = process.process().id();
-		let driver = poll_ext::poll_async(async || {
-			match fs_ext::read_to_string(&told)
+		}
+	}
+
+	/// The pid of the driver, once it is written to `told`.
+	#[cfg(target_os = "linux")]
+	async fn driver_started(told: &AbsPath) -> u32 {
+		poll_ext::poll_async(async || {
+			match fs_ext::read_to_string(told)
 				.unwrap_or_default()
 				.trim()
 				.parse::<u32>()
@@ -479,20 +480,79 @@ mod test {
 			.xok()
 		})
 		.await
+		.unwrap()
+	}
+
+	#[cfg(target_os = "linux")]
+	async fn until_ended(pid: u32) {
+		poll_ext::poll_async(async || {
+			match process_ext::is_running(pid) {
+				true => ControlFlow::Continue(()),
+				false => ControlFlow::Break(()),
+			}
+			.xok()
+		})
+		.await
 		.unwrap();
+	}
+
+	#[cfg(target_os = "linux")]
+	#[beet_core::test]
+	async fn leaves_no_driver_of_a_wrapper() {
+		let dir = TempDir::new().unwrap();
+		let told = dir.path().join("pid");
+		let process = wrapped_driver(&told);
+		let wrapper = process.process().id();
+		let driver = driver_started(&told).await;
 		process_ext::is_running(wrapper).xpect_true();
 		process_ext::is_running(driver).xpect_true();
 		drop(process);
 		for ended in [wrapper, driver] {
-			poll_ext::poll_async(async || {
-				match process_ext::is_running(ended) {
-					true => ControlFlow::Continue(()),
-					false => ControlFlow::Break(()),
-				}
-				.xok()
-			})
-			.await
+			until_ended(ended).await;
+		}
+	}
+
+	/// Marks the child run of [`a_driver_ends_with_its_run`], followed by how
+	/// that run ends and where the driver's pid is written.
+	#[cfg(target_os = "linux")]
+	const RUN_FLAG: &str = "--driver-told=";
+
+	/// A driver ends with the run that started it though nothing there is
+	/// dropped: one that failed and exited, and one killed outright.
+	#[cfg(target_os = "linux")]
+	#[beet_core::test]
+	async fn a_driver_ends_with_its_run() {
+		if let Some((end, told)) = env_ext::args()
+			.iter()
+			.find_map(|arg| arg.strip_prefix(RUN_FLAG)?.split_once(':'))
+		{
+			let told = AbsPath::new(told).unwrap();
+			let _held = wrapped_driver(&told);
+			driver_started(&told).await;
+			match end {
+				"fails" => process_ext::exit_child(1),
+				_ => core::future::pending().await,
+			}
+			return;
+		}
+		for end in ["fails", "killed"] {
+			let dir = TempDir::new().unwrap();
+			let told = dir.path().join("pid");
+			let mut run = process_ext::this_test([
+				"a_driver_ends_with_its_run",
+				"--quiet",
+				&format!("{RUN_FLAG}{end}:{told}"),
+			])
+			.unwrap()
+			.spawn()
 			.unwrap();
+			let driver = driver_started(&told).await;
+			if end == "killed" {
+				process_ext::is_running(driver).xpect_true();
+				run.kill().unwrap();
+			}
+			run.wait().unwrap();
+			until_ended(driver).await;
 		}
 	}
 
