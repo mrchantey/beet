@@ -1,0 +1,5 @@
+<!-- the page around each starter, booting its entry in the tab at once, since
+     who its user is only their browser knows -->
+<PageShell>
+	<Wasm package="/package" server="dom" slot="head"/>
+</PageShell>

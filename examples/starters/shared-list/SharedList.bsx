@@ -1,0 +1,25 @@
+<main>
+	<h1>A shared list</h1>
+	<p>Only the people in it see this list, and any of them can change it.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<div {Record{id:"org.beet.beetmania.heading/self"}}>
+				<h2>{$record:title}</h2>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input value=$record:title/></label>
+			</div>
+			<ul bx:for="$collection:org.beet.beetmania.task">
+				<li>
+					<label>What needs doing <input value=$record:title/></label>
+					<label>Who is doing it <input value=$record:who/></label>
+					<label>By which day <input value=$record:day/></label>
+					<label><input type="checkbox" checked=$record:done/> Done</label>
+					<button bx:event:click="target.delete_record()">Remove</button>
+				</li>
+			</ul>
+			<button bx:event:click="target.create_record('org.beet.beetmania.task', {title: 'New task'})">Add a task</button>
+			<h2>Who is in</h2>
+			<GroupMembers manage=true/>
+		</template>
+	</Show>
+</main>
