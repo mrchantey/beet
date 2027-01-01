@@ -3437,11 +3437,7 @@ pub struct RecordsQuery<'w, 's> {
 		'w,
 		's,
 		(Has<UserlessPage>, Option<&'static PageCaller>),
-		Or<(
-			With<UserlessPage>,
-			With<UserSurfaceRef>,
-			With<PageCaller>,
-		)>,
+		Or<(With<UserlessPage>, With<UserSurfaceRef>, With<PageCaller>)>,
 	>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
@@ -3777,8 +3773,9 @@ impl RecordsQuery<'_, '_> {
 				.and_then(|(_, _, _, _, account)| account?.did.clone())
 				.map(Caller::Account)
 				.unwrap_or_default(),
-			false => page_caller
-				.map_or(Caller::Package, |caller| (**caller).clone()),
+			false => {
+				page_caller.map_or(Caller::Package, |caller| (**caller).clone())
+			}
 		};
 		let runtime_tables = match session_user.filter(|_| is_connected) {
 			None => Err(Records::NO_RUNTIME_TABLES.into()),

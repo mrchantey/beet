@@ -327,3 +327,23 @@ async fn a_feed_and_an_index_hold_what_anyone_may_read() {
 		}
 	}
 }
+
+/// What is not its reader's to see is no fault of the page's, so a served
+/// page's refusals are never warned of, naming each reader in the log.
+#[beet_core::test]
+async fn a_refusal_on_a_served_page_is_no_warning() {
+	let mut site = Site::new().await;
+	site.world
+		.insert_resource(bevy::ecs::error::FallbackErrorHandler(|err, _| {
+			assert_eq!(
+				err.severity(),
+				bevy::ecs::error::Severity::Debug,
+				"{err}"
+			);
+		}));
+	for reader in [Reader::Nobody, Reader::Member, Reader::Stranger] {
+		site.words(reader, "scene", MediaType::Html)
+			.await
+			.xpect_eq(may_read(reader));
+	}
+}

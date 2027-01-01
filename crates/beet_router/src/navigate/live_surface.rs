@@ -50,11 +50,9 @@ impl LiveSurface {
 		match Self::of(extensions) {
 			Some(surface) => Self::link(world, surface, root),
 			#[cfg(feature = "json")]
-			None => Self::set_caller(
-				world,
-				root,
-				PageCaller::of(parts, extensions),
-			),
+			None => {
+				Self::set_caller(world, root, PageCaller::of(parts, extensions))
+			}
 			#[cfg(not(feature = "json"))]
 			None => {
 				let _ = parts;
