@@ -323,6 +323,7 @@ impl RecordRows {
 
 	/// List every [`RecordRows`] not yet listed, once it is shown: a list
 	/// landing held, in a prefab, lists as it is unheld.
+	#[cfg(feature = "records")]
 	pub(crate) fn list_added(
 		added: Populated<Entity, (With<RecordRows>, Without<RowsListed>)>,
 		mut commands: Commands,
@@ -335,6 +336,7 @@ impl RecordRows {
 	/// List every [`RecordRows`] again once the layers are read again, ie for
 	/// another tab's write ([`SceneLayers::refresh`]), or a package is linked
 	/// again, ie once a document is added to it.
+	#[cfg(feature = "records")]
 	pub(crate) fn list_on_refresh(
 		layers: Option<Res<SceneLayers>>,
 		relinked: Query<(), Changed<LinkedPackage>>,
@@ -1295,6 +1297,7 @@ impl RecordRows {
 	///
 	/// ## Errors
 	/// Errors where the text holds nothing a key keeps.
+	#[cfg(feature = "records")]
 	fn field_name(
 		world: &mut World,
 		list: Entity,
@@ -1325,6 +1328,7 @@ impl RecordRows {
 	/// The key a verb naming `key` or none makes in `list`: `key`, else the
 	/// name its [`RecordNameField`] holds, with the field to empty once the
 	/// verb lands.
+	#[cfg(feature = "records")]
 	fn key_or_field(
 		world: &mut World,
 		list: Option<Entity>,
@@ -1341,6 +1345,7 @@ impl RecordRows {
 	}
 
 	/// Empty the name `field` held, once a verb took it.
+	#[cfg(feature = "records")]
 	fn empty_field(world: &mut World, field: Option<Entity>) {
 		if let Some(mut field) =
 			field.and_then(|field| world.get_entity_mut(field).ok())
@@ -1352,6 +1357,7 @@ impl RecordRows {
 	/// Observer: list a collection again as a record of it is labeled, which
 	/// takes one its moderators took down out of every list but theirs and
 	/// its author's.
+	#[cfg(feature = "records")]
 	pub(crate) fn list_on_labels(
 		ev: On<LabelsChanged>,
 		mut commands: Commands,
@@ -1365,6 +1371,7 @@ impl RecordRows {
 	}
 
 	/// List again every [`RecordRows`] of `collection`.
+	#[cfg(feature = "records")]
 	pub(super) fn list_all(world: &mut World, collection: &Nsid) {
 		let lists = world
 			.query_once::<(Entity, &RecordRows)>()
@@ -1379,6 +1386,7 @@ impl RecordRows {
 
 	/// List again every [`RecordRows`], ie once a draft's save moved where
 	/// its rows' values live.
+	#[cfg(feature = "records")]
 	pub(super) fn list_every(world: &mut World) {
 		let lists = world
 			.query_once::<(Entity, &RecordRows)>()
@@ -1391,6 +1399,7 @@ impl RecordRows {
 	}
 
 	/// Open, in the list `list`, `entry` once it is listed.
+	#[cfg(feature = "records")]
 	fn open_entry(world: &mut World, list: Entity, entry: RowEntry) {
 		world.entity_mut(list).insert(OpenEntry(entry));
 		Self::bind_open(world, list);
@@ -1412,6 +1421,7 @@ impl RecordRows {
 	}
 
 	/// Open the row an [`OpenRecord`] reaches.
+	#[cfg(feature = "records")]
 	pub(crate) fn open(ev: On<OpenRecord>, mut commands: Commands) {
 		let subject = ev.entity;
 		commands.queue(move |world: &mut World| -> Result {
@@ -1427,6 +1437,7 @@ impl RecordRows {
 	/// Create the record a [`CreateRecord`] asks for, then list its
 	/// collection again, opening the record in a list the subject acts on
 	/// unless that shows [`ContentRows`].
+	#[cfg(feature = "records")]
 	pub(crate) fn create(ev: On<CreateRecord>, mut commands: Commands) {
 		let CreateRecord {
 			entity,
@@ -1482,6 +1493,7 @@ impl RecordRows {
 	/// Create a record of `collection`, `value` over its fields' defaults,
 	/// under `key` or one minted, refused where the key is held: never an
 	/// overwrite. Answers the key it is created under.
+	#[cfg(feature = "records")]
 	async fn create_record(
 		entity: &AsyncEntity,
 		collection: &Nsid,
@@ -1514,6 +1526,7 @@ impl RecordRows {
 
 	/// The named record `subject` is bound to, as a binding beneath it
 	/// reaches it, `verb` naming what refused another.
+	#[cfg(feature = "records")]
 	pub(super) fn named_of(
 		world: &mut World,
 		subject: Entity,
@@ -1538,6 +1551,7 @@ impl RecordRows {
 
 	/// What a verb removing the record of `entity` runs on: its list where it
 	/// is a row of one, since any listing landing meanwhile despawns the row.
+	#[cfg(feature = "records")]
 	fn row_owner(world: &World, entity: Entity) -> Entity {
 		world
 			.get::<ChildOf>(entity)
@@ -1550,6 +1564,7 @@ impl RecordRows {
 	/// [`RecordDeleted`], with what a create undoing it needs, from the list
 	/// it was asked within, as a control in the row despawns with it, unless
 	/// that shows [`ContentRows`].
+	#[cfg(feature = "records")]
 	pub(crate) fn delete(ev: On<DeleteRecord>, mut commands: Commands) {
 		let subject = ev.entity;
 		commands.queue(move |world: &mut World| -> Result {
@@ -1603,6 +1618,7 @@ impl RecordRows {
 
 	/// Rename the named record a [`RenameRecord`] reaches, one apply of its
 	/// layer, its row opened again under its new key where it was open.
+	#[cfg(feature = "records")]
 	pub(crate) fn rename(ev: On<RenameRecord>, mut commands: Commands) {
 		let RenameRecord {
 			entity: subject,
@@ -1684,6 +1700,7 @@ impl RecordRows {
 	/// new record of its list's collection, then drop the source's unsaved
 	/// edit and open the new record: the create lands first, so a failure
 	/// partway leaves the source as it was.
+	#[cfg(feature = "records")]
 	pub(crate) fn save_as(ev: On<SaveRecordAs>, mut commands: Commands) {
 		let SaveRecordAs {
 			entity: subject,
@@ -1745,6 +1762,7 @@ impl RecordRows {
 	/// holds it. The file is written first, so a failure partway leaves the
 	/// patch as it was. With a name the open value is a new file instead
 	/// ([`commit_as`](Self::commit_as)).
+	#[cfg(feature = "records")]
 	pub(crate) fn commit(ev: On<CommitRecord>, mut commands: Commands) {
 		let CommitRecord {
 			entity: subject,
@@ -1835,6 +1853,7 @@ impl RecordRows {
 	/// change for its author to commit. The row keeps its edit, so nothing
 	/// shown is lost before a compile lists the new file. Refused where the
 	/// file is held.
+	#[cfg(feature = "records")]
 	fn commit_as(
 		world: &mut World,
 		commits: FileCommits,
@@ -1902,6 +1921,7 @@ impl RecordRows {
 
 	/// Put the listed row a [`RevertRecord`] reaches back as upstream holds
 	/// it ([`Records::revert`]).
+	#[cfg(feature = "records")]
 	pub(crate) fn revert(ev: On<RevertRecord>, mut commands: Commands) {
 		let subject = ev.entity;
 		commands.queue(move |world: &mut World| -> Result {
@@ -1945,7 +1965,7 @@ enum FileCommits {
 	/// This launch runs the package from its author's source.
 	Here,
 	/// The source launch serving the page writes it.
-	#[cfg(feature = "json")]
+	#[cfg(feature = "records")]
 	Origin(RecordsClient),
 }
 
@@ -1962,7 +1982,7 @@ impl FileCommits {
 			return Some(Self::Here);
 		}
 		cfg_if! {
-			if #[cfg(feature = "json")] {
+			if #[cfg(feature = "records")] {
 				world
 					.get_resource::<OriginRecords>()
 					.and_then(OriginRecords::commits)
@@ -2063,7 +2083,7 @@ impl FileValue {
 	}
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::*;
 	use crate::prelude::*;

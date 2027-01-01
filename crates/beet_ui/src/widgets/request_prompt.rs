@@ -137,7 +137,7 @@ impl<Request: UserRequest> Plugin for RequestPromptPlugin<Request> {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "records"))]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;

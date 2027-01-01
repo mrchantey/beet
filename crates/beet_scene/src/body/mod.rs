@@ -103,9 +103,10 @@ pub use saver::*;
 pub use scene_document::EditRefusal;
 pub use scene_document::SceneDocument;
 pub(crate) use scene_document::ScenePlan;
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "records", feature = "std", not(target_arch = "wasm32")))]
 pub(crate) use scene_document::scene_documents_written;
 pub(crate) use scene_document::sync_scene_documents;
+#[cfg(feature = "records")]
 pub(crate) use scene_document::write_scene_documents;
 pub use scene_meta_hoist::*;
 pub(crate) use scene_reflect::EntityKeys;

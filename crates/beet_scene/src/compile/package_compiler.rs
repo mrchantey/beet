@@ -1925,6 +1925,10 @@ impl PackageCompiler {
 				);
 			}
 		}
+		// a beet script calling more than a field-setter reaches the record verbs
+		if documents.iter().any(|document| document.scripts_need_records) {
+			needs.insert(SmolStr::new_static("records"));
+		}
 		needs.xok()
 	}
 
@@ -3963,6 +3967,57 @@ pub(super) mod test {
 		features(r#"<p data-lamp="on">lit</p>"#)
 			.await
 			.xpect_eq(vec!["web,lamps", "web_ui"]);
+		// an inline handler that only sets a field derives no records; a record
+		// verb or any unknown call does, a made-up method among them
+		features(r#"<button bx:event:click="target.with_field('count', c => c + 1)">+</button>"#)
+			.await[0]
+			.contains("records")
+			.xpect_false();
+		features(r#"<button bx:event:click="target.create_record({})">new</button>"#)
+			.await[0]
+			.contains("records")
+			.xpect_true();
+		features(r#"<button bx:event:click="target.frobnicate()">x</button>"#)
+			.await[0]
+			.contains("records")
+			.xpect_true();
+		// a package that declares a collection in its entry derives records by
+		// the collection's type alone, with no verb, sign in or script, the
+		// same `ReflectCargoFeature` path a record row, draft or sign in takes
+		// (which `SceneStorePlugin` registers with `with_behavior_of`)
+		{
+			let source = source(&[(
+				"todos/main.bsx",
+				&format!(
+					r#"<Package name="todos" version="0.1.0">
+<Runtime name="derived" platform="browser"/>{}
+<Collection name="org.beet.beetmania.todo"><StringField name="title"/></Collection>
+</Package>"#,
+					runtime("written", "web_ui")
+				),
+			)])
+			.await;
+			let mut app = App::new();
+			app.add_plugins(AsyncPlugin).install_types::<SceneStorePlugin>();
+			app.world_mut()
+				.run_async_local_then(async move |world| {
+					PackageCompiler::buildable_runtimes(
+						&world,
+						&source,
+						&fwd_path!("todos/main.bsx"),
+					)
+					.await
+				})
+				.await
+				.unwrap()
+				.1
+				.0
+				.into_iter()
+				.map(|runtime| runtime.features.join(","))
+				.collect::<Vec<_>>()[0]
+				.contains("records")
+				.xpect_true();
+		}
 	}
 
 	/// A world's compiler takes a shape another publishes, its runtimes

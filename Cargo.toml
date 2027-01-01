@@ -593,6 +593,13 @@ native-tls = [
 # formats, the loader and saver, and `<Instance>`. no_std, so firmware loads a
 # pushed scene; every std router links it.
 scene = ["net", "dep:beet_scene", "beet_router?/scene"]
+# Listing, editing, sharing and syncing a package's records: the record-row
+# verbs, drafts, recovery, permissions, and the account, space and
+# device-table sync. A runtime keeping only an inline record leaves it out;
+# a derived runtime takes it from its documents. NOT in `default`, so a
+# consumer depending on `beet` for the verbs names `records` itself; a beet
+# binary gets it from `web_ui` or the cli defaults, never from bare `web`.
+records = ["scene", "beet_scene/records", "beet_ui?/records", "beet_router?/records"]
 # BSX, HTML and XML documents, which the router and `beet_ui` turn on with
 # `scene`.
 bsx = ["scene", "beet_scene?/bsx"]

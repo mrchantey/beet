@@ -24,57 +24,59 @@
 //! ```
 //!
 //! [`BlobCache`]: beet_net::prelude::BlobCache
+#[cfg(feature = "records")]
 mod account_identities;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 mod account_tables;
 mod compiled_entries;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 mod device_tables;
 mod draft_documents;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 mod home_sync;
 mod linked_package;
 mod package_loader;
 #[cfg(feature = "json")]
 mod package_moves;
 mod package_space;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 mod package_space_store;
 mod package_watch;
 mod patched_scenes;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 mod runtime_follower;
 mod scene_edits;
 mod scene_set;
 #[cfg(all(feature = "compile", feature = "std"))]
 mod served_packages;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 mod session_bringer;
 mod user_request;
+#[cfg(feature = "records")]
 pub(crate) use account_identities::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 pub use account_tables::*;
 pub use compiled_entries::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 pub(crate) use device_tables::*;
 pub use draft_documents::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 pub use home_sync::*;
 pub use linked_package::*;
 pub use package_loader::*;
 #[cfg(feature = "json")]
 pub use package_moves::*;
 pub use package_space::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 pub use package_space_store::*;
 pub use package_watch::*;
 pub(crate) use patched_scenes::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 pub use runtime_follower::*;
 pub use scene_edits::*;
 pub(crate) use scene_set::*;
 #[cfg(all(feature = "compile", feature = "std"))]
 pub use served_packages::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "records")]
 pub(crate) use session_bringer::*;
 pub use user_request::*;

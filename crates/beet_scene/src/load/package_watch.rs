@@ -243,6 +243,7 @@ pub(crate) struct PackageReloading {
 
 impl PackageReloading {
 	/// An editor's write is on its way, so no reload already reading lands.
+	#[cfg(feature = "records")]
 	pub(crate) fn overtake(world: &mut World) {
 		world.get_resource_or_init::<Self>().writes += 1;
 	}
@@ -945,7 +946,7 @@ fn outermost(world: &World, site: Entity, sites: &HashSet<Entity>) -> bool {
 	world.get_entity(site).is_ok()
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::PackageChanged;
 	use super::PackageReload;

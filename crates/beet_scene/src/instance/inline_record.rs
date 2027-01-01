@@ -714,6 +714,7 @@ impl LayeredRecord {
 	/// The commands waiting are applied first: a cached system is looked up in
 	/// a resource scope, which applies them itself once the resource is out, so
 	/// one of them storing edits too would register the system under it.
+	#[cfg(feature = "records")]
 	pub(crate) fn store_edits(world: &mut World) {
 		world.flush();
 		// skipped where nothing changed, so there is nothing to send
@@ -811,13 +812,14 @@ struct RecordWriting {
 	/// landed ([`RecordWrites::awaits`]).
 	is_awaited: bool,
 	/// Dropped with the write once every edit of the record has landed.
+	#[cfg(feature = "records")]
 	landed: Vec<OnceValue<()>>,
 }
 
 impl RecordWrites {
 	/// Send every edit made so far, answering whether each write has landed,
 	/// or failed.
-	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[cfg(all(feature = "records", feature = "std", not(target_arch = "wasm32")))]
 	pub(crate) fn have_landed(world: &mut World) -> bool {
 		LayeredRecord::store_edits(world);
 		world.resource::<Self>().writing.is_empty()
@@ -885,6 +887,7 @@ impl RecordWrites {
 			set,
 			waiting: true,
 			is_awaited: false,
+			#[cfg(feature = "records")]
 			landed: default(),
 		});
 		world.run_async_local(async move |world: AsyncWorld| {
@@ -995,6 +998,7 @@ impl RecordWrites {
 
 	/// Send every edit made of a record `records` keeps, then wait for each
 	/// write of one to land, or fail.
+	#[cfg(feature = "records")]
 	pub(super) async fn land(world: &AsyncWorld, records: &Records) {
 		let records = records.clone();
 		let landing = world
@@ -1186,7 +1190,7 @@ impl RecordFailures {
 	}
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 pub(super) mod test {
 	use crate::prelude::*;
 	use beet_action::prelude::*;

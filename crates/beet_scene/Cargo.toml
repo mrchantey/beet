@@ -43,6 +43,12 @@ rust = ["std", "dep:ra_ap_parser", "dep:ra_ap_syntax", "dep:rowan"]
 # feature: every build reads a package record and its scene bodies. A process
 # showing pages claims the package it compiles, so its servers are read.
 compile = ["beet_net/action"]
+# Listing, editing, sharing and syncing a package's records: the record-row
+# verbs, drafts, recovery, permissions, and the account, space and
+# device-table sync (`RecordsPlugin`). A runtime that keeps only an inline
+# record needs none of it; a derived runtime takes this from its documents.
+# Pulls `json` for the space and account tables.
+records = ["json"]
 
 [lib]
 harness = false

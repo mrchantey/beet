@@ -1,8 +1,12 @@
 //! [`Draft`]: a subtree whose edits wait in a session layer of its own until
 //! they are saved or discarded.
+#[cfg(feature = "records")]
 use super::inline_record::LayeredRecord;
+#[cfg(feature = "records")]
 use super::inline_record::RecordWrites;
+#[cfg(feature = "records")]
 use super::named_record::PackageCollections;
+#[cfg(feature = "records")]
 use super::user_saved::UserSaved;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -34,6 +38,7 @@ use beet_net::prelude::*;
 #[require(InMemoryTableStore, SessionTableStore)]
 pub struct Draft;
 
+#[cfg(feature = "records")]
 impl Draft {
 	/// Save the draft a [`SaveDraft`] reaches.
 	pub(crate) fn save(
@@ -195,7 +200,7 @@ impl Draft {
 	}
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::Device;
 	use super::super::inline_record::test::boot;

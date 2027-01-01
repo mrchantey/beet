@@ -442,7 +442,7 @@ impl SpaceVerbs {
 	}
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::*;
 	use crate::prelude::*;

@@ -48,8 +48,9 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// the consent control, drawn wherever a package's ask lands, and what the
 	// runtime itself asks
 	#[cfg(feature = "scene")]
+	app.install_types::<super::permission_prompt::PermissionPromptPlugin>();
+	#[cfg(feature = "records")]
 	app.install_types::<(
-		super::permission_prompt::PermissionPromptPlugin,
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
 		super::RequestPromptPlugin<beet_scene::prelude::DeviceOffer>,
 		super::RequestPromptPlugin<beet_scene::prelude::LateRecords>,
@@ -179,7 +180,7 @@ impl Plugin for ControlsPlugin {
 					.run_if(any_with_component::<super::UserAccountView>),
 			);
 		// where a user's records are, and their move elsewhere
-		#[cfg(feature = "scene")]
+		#[cfg(feature = "records")]
 		app.install_types::<super::UserRecordsControl>()
 			.register_type_data::<super::UserRecordsControl, ReflectNeedsRuntime>(
 			)

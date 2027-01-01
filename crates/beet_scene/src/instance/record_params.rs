@@ -365,7 +365,7 @@ impl RecordParamsBinder {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "records"))]
 mod test {
 	use super::super::inline_record::test::Device;
 	use super::super::inline_record::test::settle;

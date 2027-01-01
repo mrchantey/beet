@@ -19,7 +19,7 @@ path = "src/main.rs"
 # The native tool build: every `just` recipe, a bare `cargo run -p beet-cli`
 # and the wasm runner share it, so none builds the graph again with a set of
 # its own. A deployed runtime names its features with `--no-default-features`.
-default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra", "project"]
+default = ["net", "scene", "records", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra", "project"]
 # The native binary a stranger downloads (`beet-full`, a `<Runtime>` of the site):
 # every native capability that links nothing of the machine's, so it starts wherever
 # the C library does. Left out, each since a library it links is missing on most
@@ -34,6 +34,10 @@ client_io = ["beet/client_io"]
 # Documents instantiated in one another, the entry's `<Instance document=".."/>`.
 # Every runtime carries it, so an entry can say so (`feature:scene`).
 scene = ["beet/scene"]
+# Listing, editing, sharing and syncing a package's records. In the native
+# default and the rich browser sets (`web_page`, `web_sw`), not in bare `web`,
+# so a runtime keeping only an inline record leaves it out.
+records = ["beet/records"]
 # `diff --png`: each changed page captured in a headless browser before and
 # after, and the delta of the two decoded and written as a png.
 webdriver = ["dep:image"]
@@ -254,7 +258,7 @@ site = ["beet/site"]
 automerge = ["beet/automerge"]
 # What beet's own page runtimes share over the `web` base, whatever page they
 # are mounted by.
-web_page = ["web", "widgets", "charts", "site", "automerge"]
+web_page = ["web", "records", "widgets", "charts", "site", "automerge"]
 # The browser-wasm target plus the wasm-safe action/behavior/utility-AI example
 # types (`ActionExamplesPlugin` via `extra`), so the browser binary runs the
 # richer `examples/action/*.bsx` programs (eg malenia.bsx), not just the
@@ -277,7 +281,7 @@ web_min = ["web", "beet/compile"]
 # and rendering a package someone compiled and never compiling or writing, so
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
-web_sw = ["web", "chrome", "controls", "beet/editors", "groups", "unified_diffs", "charts", "site", "automerge"]
+web_sw = ["web", "records", "chrome", "controls", "beet/editors", "groups", "unified_diffs", "charts", "site", "automerge"]
 # A browser extension's background: the `web_page` surface linking a package its build
 # compiled, so no compiler, and the providers over the browser's extension apis.
 # Exports `run_extension`, which its script calls. Built by a package's

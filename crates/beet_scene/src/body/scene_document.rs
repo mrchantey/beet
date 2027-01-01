@@ -263,7 +263,7 @@ impl SceneDocument {
 
 	/// Hold a write in flight that never lands: how a test stands in the
 	/// window between an editor's writes.
-	#[cfg(test)]
+	#[cfg(all(test, feature = "records"))]
 	pub(crate) fn hold_write(world: &mut World, host: Entity) {
 		world.get_mut::<Self>(host).unwrap().writing = true;
 		PackageReloading::overtake(world);
@@ -519,6 +519,7 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 /// so the package relinks and reads the patches, the instances already
 /// showing them sitting the reload out, and a reload already reading lands
 /// nothing and reads again.
+#[cfg(feature = "records")]
 pub(crate) fn write_scene_documents(world: &mut World) {
 	let due = world
 		.query::<(Entity, &SceneDocument)>()
@@ -627,7 +628,7 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 
 /// Write every scene document holding an edit, answering whether each write
 /// has ended.
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "records", feature = "std", not(target_arch = "wasm32")))]
 pub(crate) fn scene_documents_written(world: &mut World) -> bool {
 	write_scene_documents(world);
 	world

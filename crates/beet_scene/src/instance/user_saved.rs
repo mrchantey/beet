@@ -59,6 +59,7 @@ impl UserSaveFailed {
 	}
 
 	/// `save`, its failure raised as one of `entity`'s user's.
+	#[cfg(feature = "records")]
 	pub(crate) async fn raising(
 		entity: &AsyncEntity,
 		save: impl Future<Output = Result>,
@@ -74,7 +75,7 @@ impl UserSaveFailed {
 	}
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::held_verb::test::*;
 	use super::super::inline_record::test::*;

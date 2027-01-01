@@ -1,11 +1,13 @@
 //! [`FollowedCollection`]: a collection of the package's own shown, read again
 //! as somebody changes it.
 use super::inline_record::LayeredRecord;
+#[cfg(feature = "records")]
 use super::named_record::NamedRecords;
 use super::named_record::PackageCollections;
 use super::record_rows::RecordRows;
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "records")]
 use beet_net::prelude::*;
 
 /// On a [`RecordRows`] or a [`Record`] showing a collection its package keeps,
@@ -58,6 +60,7 @@ impl FollowedCollection {
 
 	/// Observer: read each list and record of the collection that changed
 	/// again.
+	#[cfg(feature = "records")]
 	pub(crate) fn changed(ev: On<CollectionChange>, mut commands: Commands) {
 		let collection = ev.event().collection.clone();
 		commands.queue(move |world: &mut World| {
@@ -75,6 +78,7 @@ impl FollowedCollection {
 
 	/// Read a page's records again as who it is for changes, so what was read
 	/// for another is shown to nobody else.
+	#[cfg(feature = "records")]
 	pub(crate) fn given(ev: On<Insert<PageCaller>>, mut commands: Commands) {
 		let root = ev.entity;
 		commands.queue(move |world: &mut World| Self::read_below(world, root));
@@ -83,6 +87,7 @@ impl FollowedCollection {
 	/// Read every list and record at or below `root` again by who it is for
 	/// now ([`PageCaller`]), its surface held until each lands
 	/// ([`Loading`]), a list that fails to be read keeping no row.
+	#[cfg(feature = "records")]
 	fn read_below(world: &mut World, root: Entity) {
 		for (entity, id) in Self::shown_below(world, root) {
 			match id {
@@ -148,7 +153,7 @@ impl FollowedCollection {
 	}
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::*;
 	use crate::prelude::*;

@@ -916,6 +916,7 @@ async fn load_onto(
 		.await
 		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))?;
 	// asked once the entry's own stores are declared, and waited on by nobody
+	#[cfg(feature = "records")]
 	world
 		.with(move |world: &mut World| {
 			world.entity_mut(root).run_async_local(

@@ -179,6 +179,9 @@ testing = ["beet_core/testing"]
 # a mermaid fence), the default `bx:event:<event>` handlers, the scene editor
 # and the scene lexicon.
 scene = ["template", "serde", "dep:beet_scene", "beet_scene/bsx"]
+# The record and space widgets (user records control, the move/offer/late
+# request prompts), whose behavior rides `beet_scene/records`.
+records = ["scene", "beet_scene/records"]
 # The `bx:event:<event>` script runner: an event handler's body is a JavaScript
 # program run through beet_action's world bridge, which is the whole event
 # vocabulary, so adding a behavior is authoring a document, not recompiling. Pulls

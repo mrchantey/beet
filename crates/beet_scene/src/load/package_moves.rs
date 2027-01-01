@@ -1,10 +1,14 @@
 //! [`PackageMoves`]: a package a launch followed to another account, and
 //! [`MoveRequest`], what its user is asked before what they keep for it goes
 //! too.
+#[cfg(feature = "records")]
 use crate::instance::SpaceVerbs;
+#[cfg(feature = "records")]
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "records")]
 use beet_net::prelude::*;
+#[cfg(feature = "records")]
 use bevy::ecs::system::SystemParam;
 
 /// Each address a launch's package was at before the one it runs from, by
@@ -15,6 +19,7 @@ use bevy::ecs::system::SystemParam;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component)]
 pub struct PackageMoves(pub Vec<PackageAddress>);
 
+#[cfg(feature = "records")]
 /// A package that moved asks its user whether what they keep for it goes with
 /// it ([`SpaceMove`]), on the root of its launch: shown by a prompt the
 /// runtime draws, its Allow a [`CarrySpace`], and Not now this removed,
@@ -33,6 +38,7 @@ pub struct MoveRequest {
 	space_move: SpaceMove,
 }
 
+#[cfg(feature = "records")]
 /// Carry what the [`MoveRequest`] on `entity` asks for to the package's new
 /// address: the user's Allow. Triggered by the prompt the runtime draws,
 /// never by a package.
@@ -42,6 +48,7 @@ pub struct CarrySpace {
 	pub entity: Entity,
 }
 
+#[cfg(feature = "records")]
 impl MoveRequest {
 	/// The package at `from` is now at `to`, `space_move` what goes with it.
 	pub fn new(
@@ -80,6 +87,7 @@ impl MoveRequest {
 	}
 }
 
+#[cfg(feature = "records")]
 impl UserRequest for MoveRequest {
 	const CLASS: &'static str = "move-prompt";
 	const AGREE: &'static str = "Take it along";
@@ -98,6 +106,7 @@ impl UserRequest for MoveRequest {
 	fn decline(entity: &mut EntityCommands) { entity.try_remove::<Self>(); }
 }
 
+#[cfg(feature = "records")]
 /// What the user of a runtime keeps for the package an entity is under.
 #[derive(SystemParam)]
 struct KeptQuery<'w, 's> {
@@ -108,6 +117,7 @@ struct KeptQuery<'w, 's> {
 	spaces: Query<'w, 's, (Entity, Has<TableStore>), With<PackageSpaceStore>>,
 }
 
+#[cfg(feature = "records")]
 /// What a [`KeptQuery`] finds.
 struct Kept {
 	linked: LinkedPackage,
@@ -117,6 +127,7 @@ struct Kept {
 	account: Option<Pds>,
 }
 
+#[cfg(feature = "records")]
 impl KeptQuery<'_, '_> {
 	/// What `root`'s user keeps, `None` where the runtime is no one user's
 	/// own, which designates no home, until the launch has linked its
@@ -153,6 +164,7 @@ impl KeptQuery<'_, '_> {
 	}
 }
 
+#[cfg(feature = "records")]
 impl PackageMoves {
 	/// Ask the user of the launch at `root` whether what they keep for its
 	/// package where it was goes with it, where they keep anything: at each
@@ -271,7 +283,7 @@ impl PackageMoves {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "records"))]
 mod test {
 	use super::*;
 

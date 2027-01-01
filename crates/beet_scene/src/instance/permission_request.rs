@@ -1,9 +1,12 @@
 //! [`PermissionRequest`]: the permissions a package requests where a record
 //! of the user's it is not authorized for is bound, and [`AuthorizeRequest`],
 //! the user's Allow.
+#[cfg(feature = "records")]
 use super::named_record::NamedRecords;
+#[cfg(feature = "records")]
 use super::record_rows::RecordRows;
 use beet_core::prelude::*;
+#[cfg(feature = "records")]
 use beet_net::prelude::*;
 
 /// The permissions a package requests, on an entity bound
@@ -85,6 +88,7 @@ impl PermissionRequest {
 	/// names requests, in the user's home, then place every record and list
 	/// every list of the package's requesting the same collection again,
 	/// read through the authorization.
+	#[cfg(feature = "records")]
 	pub(crate) fn authorize(
 		ev: On<AuthorizeRequest>,
 		requests: Query<&PermissionRequest>,
@@ -127,6 +131,7 @@ impl PermissionRequest {
 
 	/// Every entity requesting what this requests, and the record each is
 	/// bound to.
+	#[cfg(feature = "records")]
 	fn bound(&self, world: &mut World) -> Vec<(Entity, RecordId)> {
 		world
 			.query_once::<(Entity, &PermissionRequest, &Record)>()
@@ -153,7 +158,7 @@ pub struct AuthorizeRequest {
 	pub entity: Entity,
 }
 
-#[cfg(all(test, feature = "compile", feature = "bsx"))]
+#[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::*;
 	use crate::prelude::*;

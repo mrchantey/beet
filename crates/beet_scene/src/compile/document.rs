@@ -54,6 +54,10 @@ pub(super) struct CompiledDocument {
 	/// The heads of the Automerge document it compiled from, none for any
 	/// other format.
 	pub heads: Vec<ChangeHash>,
+	/// Whether a beet script the body holds asks for more than setting a field,
+	/// so a runtime it loads into needs the `records` feature
+	/// ([`DocumentScripts::needs_records`]).
+	pub scripts_need_records: bool,
 }
 
 impl CompiledDocument {
@@ -535,6 +539,9 @@ impl CompiledDocument {
 			references: default(),
 			kept: default(),
 			heads: default(),
+			scripts_need_records: DocumentScripts::needs_records(
+				&registry, def_ids, body,
+			)?,
 		}
 		.xok()
 	}
