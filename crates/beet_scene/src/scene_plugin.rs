@@ -149,6 +149,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::instance::activate_on_insert)
 			.add_observer(crate::instance::release_held_reloads)
 			.add_observer(crate::instance::scope_slotted)
+			.add_observer(LinkedPackage::land_documents)
 			.add_observer(crate::load::load_located_scenes)
 			.add_observer(AccountIdentities::declared)
 			.add_observer(AccountIdentities::relinked)
