@@ -113,6 +113,125 @@ mod test {
 		world.entity(root).get::<Record>().unwrap().value.clone()
 	}
 
+	/// What the record of an ordinary page holds.
+	#[derive(Default, Reflect)]
+	struct Visit {
+		count: i64,
+		name: String,
+		seen: i64,
+	}
+
+	/// What became of `typed` in the control bound to `field`, in a form of
+	/// `fields` under a page's record: there beside it from the first or, where
+	/// `late`, opened once the page showed something of the record. Something
+	/// else writes `seen` in the frame after it is typed, then the field is left.
+	fn typed_beside_a_write(
+		fields: impl Template<Output = ()>,
+		late: bool,
+		field: &str,
+		typed: Value,
+	) -> &'static str {
+		let record = |seen: i64| {
+			Record::inline(value!({ "count": 1, "name": "ann", "seen": seen }))
+		};
+		let mut world = test_ext::form_world();
+		let page = match late {
+			true => {
+				let page = world.spawn(record(0)).id();
+				world.spawn((
+					ChildOf(page),
+					Value::default(),
+					FieldRef::new("seen"),
+				));
+				test_ext::settle_world(&mut world);
+				world.spawn(ChildOf(page)).insert_template(fields).unwrap();
+				page
+			}
+			false => {
+				let page = world.spawn_template(fields).unwrap().id();
+				world.entity_mut(page).insert(record(0));
+				page
+			}
+		};
+		test_ext::settle_world(&mut world);
+		let held = |world: &World| {
+			let record = &world.get::<Record>(page).unwrap().value;
+			record.as_map().unwrap().get(field).unwrap().clone()
+		};
+		let input = world
+			.query::<(Entity, &Element, &ResolvedFieldPath)>()
+			.iter(&world)
+			.find(|(_, element, path)| {
+				element.tag() == "input" && path.field_path.to_string() == field
+			})
+			.map(|(entity, ..)| entity)
+			.expect("no input is bound to the field");
+		if world.get::<Value>(input) != Some(&held(&world)) {
+			return "never showed the record";
+		}
+		world.entity_mut(input).insert(Focus);
+		test_ext::settle_world(&mut world);
+		*world.get_mut::<Value>(input).unwrap() = typed.clone();
+		world.get_mut::<Record>(page).unwrap().value = record(1).value;
+		test_ext::settle_world(&mut world);
+		if world.get::<Value>(input) != Some(&typed) {
+			return "lost";
+		}
+		world.entity_mut(input).remove::<Focus>();
+		test_ext::settle_world(&mut world);
+		match held(&world) == typed {
+			true => "kept",
+			false => "never written",
+		}
+	}
+
+	/// What is typed on an ordinary page outlives a write to another field of
+	/// its record, in a form there from the first and in one opened later,
+	/// authored or generated from a schema.
+	#[beet_core::test]
+	fn typing_outlives_a_write_beside_it() {
+		let authored = || {
+			rsx! {
+				<form>
+					<NumberField field={FieldRef::new("count")} write={WritePolicy::Blur}/>
+					<TextField field={FieldRef::new("name")}/>
+				</form>
+			}
+		};
+		let generated = || {
+			rsx! { <div><DynamicForm schema={ValueSchema::of::<Visit>()}/></div> }
+		};
+		let mut ends = Vec::new();
+		for late in [false, true] {
+			for (field, typed) in
+				[("count", Value::Int(12)), ("name", Value::str("anna"))]
+			{
+				ends.push((
+					"authored",
+					late,
+					field,
+					typed_beside_a_write(
+						authored(),
+						late,
+						field,
+						typed.clone(),
+					),
+				));
+				ends.push((
+					"generated",
+					late,
+					field,
+					typed_beside_a_write(generated(), late, field, typed),
+				));
+			}
+		}
+		let kept = ends
+			.iter()
+			.map(|(form, late, field, _)| (*form, *late, *field, "kept"))
+			.collect::<Vec<_>>();
+		ends.xpect_eq(kept);
+	}
+
 	/// A focused `Blur` control's edit stays local, and the blur lands it.
 	#[beet_core::test]
 	fn a_held_edit_lands_on_blur() {
