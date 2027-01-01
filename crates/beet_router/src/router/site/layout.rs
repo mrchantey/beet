@@ -266,7 +266,8 @@ async fn settle_layout(world: &AsyncWorld, layout: Entity) -> Result {
 /// [`Portal`] spawns first, then the layout builds below the same entity, whose
 /// slot-resolution pass routes the content into the layout's default `<slot/>`.
 /// Anchored at `route`, so the layout resolves the route's theme and rules,
-/// and shown on the `surface` it is built for.
+/// and shown on the `surface` it is built for, else to who the content is
+/// ([`PageCaller`](beet_net::prelude::PageCaller)).
 ///
 /// Below it always, since a layout is a DOCUMENT: a passthrough whose whole body
 /// is `<slot/>` would otherwise land its `SlotTarget` on the very entity holding
@@ -286,6 +287,13 @@ fn build_layout(
 		.id();
 	if let Some(surface) = surface {
 		LiveSurface::link(world, surface, layout);
+	}
+	#[cfg(feature = "json")]
+	if let Some(caller) = world
+		.get::<beet_net::prelude::PageCaller>(rendered)
+		.cloned()
+	{
+		world.entity_mut(layout).insert(caller);
 	}
 	source.build(&mut world.entity_mut(layout))?;
 	layout.xok()

@@ -320,8 +320,8 @@ mod test {
 	];
 
 	/// A page of records of each kind: notes the runtime keeps, a task its
-	/// package's members alone create, and a draft held by a session layer
-	/// declared above every page.
+	/// package's members alone create, a plan they alone read too, and a draft
+	/// held by a session layer declared above every page.
 	const KEPT: &[(&str, &str)] = &[
 		(
 			"main.bsx",
@@ -331,6 +331,10 @@ mod test {
 </Collection>
 <Collection name="org.beet.beetmania.task" owner="package" key="tid"
 	read="anyone" create="members">
+	<StringField name="title"/>
+</Collection>
+<Collection name="org.beet.beetmania.plan" owner="package" key="tid"
+	read="members" create="members">
 	<StringField name="title"/>
 </Collection>
 <InMemoryTableStore {(PackageTableStore, RuntimeTableStore)}/>
@@ -350,9 +354,11 @@ mod test {
 			r#"<article bx:scope="beds">
 	<p>Watered</p>
 	<ul bx:for="$collection:org.beet.beetmania.note"><li>note {$record:title}</li></ul>
+	<ul bx:for="$collection:org.beet.beetmania.plan"><li>plan {$record:title}</li></ul>
 	<ul bx:for="$collection:org.beet.beetmania.task"><li>task {$record:title}</li></ul>
 	<button bx:event:click="target.create_record('org.beet.beetmania.note', {title: 'plant'})">Note</button>
 	<button bx:event:click="target.create_record('org.beet.beetmania.task', {title: 'dig'})">Task</button>
+	<button bx:event:click="target.create_record('org.beet.beetmania.plan', {title: 'harvest'})">Plan</button>
 	<UserAccountControl/>
 </article>"#,
 		),
@@ -1314,7 +1320,7 @@ mod test {
 
 	/// A grant to `members` admits somebody connected who is one, as it does in
 	/// a browser, and refuses everybody else, an account its package was never
-	/// said to be of among them.
+	/// said to be of among them, what is theirs to read shown to no other.
 	#[beet_core::test(timeout_ms = 120_000)]
 	async fn a_member_is_let_do_what_members_may() {
 		let mut garden =
@@ -1356,8 +1362,17 @@ mod test {
 		garden.app.world_mut().entity_mut(root).insert(club);
 		let ada = garden.connect(None).await;
 		garden.sign_in(ada, "ada").await;
+		garden.click(ada, "Plan").await;
+		garden.shows(ada, "plan harvest").await;
 		garden.click(ada, "Task").await;
 		garden.shows(ada, "task dig").await;
+		// a page opened since reads it all again, as nobody and as no member
+		let other = garden.connect(None).await;
+		garden.shows(other, "task dig").await;
+		garden.frame(other).xnot().xpect_contains("harvest");
+		garden.sign_in(other, "ben").await;
+		garden.shows(other, "task dig").await;
+		garden.frame(other).xnot().xpect_contains("harvest");
 	}
 
 	/// A server whose package asks nobody for their space fails as it

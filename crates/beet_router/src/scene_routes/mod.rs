@@ -194,6 +194,14 @@ mod runtime_records_test;
 	not(target_arch = "wasm32")
 ))]
 mod others_changes_test;
+// and never on a page to one who may not
+#[cfg(all(
+	test,
+	feature = "json",
+	feature = "compile",
+	not(target_arch = "wasm32")
+))]
+mod page_readers_test;
 // and among servers beet did not write
 #[cfg(all(
 	test,

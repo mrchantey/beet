@@ -63,7 +63,9 @@ impl ThreadFunction {
 		let (root, spawner, given) = world
 			.with(
 				move |world: &mut World| -> Result<(Entity, AsyncSpawner, bool)> {
-					let root = world.spawn_empty().id();
+					// run by the package itself, whoever asked for it, and
+					// never shown to them as a page is
+					let root = world.spawn(PageCaller::PACKAGE).id();
 					let cx =
 						RequestContext::of_route(world, parts, root, anchor)?;
 					RequestContextStack::scoped(world, cx, |world| {

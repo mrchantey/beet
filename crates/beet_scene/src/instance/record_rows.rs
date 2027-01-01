@@ -784,7 +784,8 @@ impl RecordRows {
 	/// Keep the rows still listed, marked as they now stand and showing what
 	/// was listed of each unless it changed `since` it was asked, despawn the
 	/// rest, and clone a row for each entry new to the list. A collection
-	/// that failed to list keeps its rows as they were, and marks the list.
+	/// that failed to list keeps its rows as they were, and marks the list,
+	/// one refused its user keeping none.
 	/// Nothing is left to do for a list its page has let go of, ie one
 	/// replaced as the user signs out.
 	fn reconcile(
@@ -855,8 +856,9 @@ impl RecordRows {
 				(default, Some(listed))
 			}
 			Some(Err(failure)) => {
+				let is_refused = failure.kind == RecordFailureKind::Refused;
 				LayeredRecord::fail(world, entity, failure);
-				(Value::Null, None)
+				(Value::Null, is_refused.then(Vec::new))
 			}
 			None => (Value::Null, Some(Vec::new())),
 		};
