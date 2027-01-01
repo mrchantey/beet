@@ -26,7 +26,7 @@ use bevy::platform::sync::Mutex;
 /// | `GET` [`LIST_RECORDS`](Self::LIST_RECORDS)`?collection=..&cursor=..` | a page, `{ records, cursor }`, of the records after the cursor |
 /// | `POST` [`SYNC_RECORDS`](Self::SYNC_RECORDS), a [`RuntimeSyncRequest`] | a [`RuntimeSyncReply`], the caller's own records where the runtime keeps them |
 /// | `POST` [`MANAGE_RUNTIME`](Self::MANAGE_RUNTIME), a [`RuntimeOp`] | a [`RuntimeOpReply`], what the runtime is to the caller's records |
-/// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted, or the island it names |
+/// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted or where the caller may not read it, or the island it names |
 ///
 /// A refused read or change answers `403`, an xrpc error `GrantRefused`
 /// carrying the [`GrantRefusal`] ([`refusal`](Self::refusal)), which the
@@ -49,6 +49,8 @@ pub struct RecordsClient {
 	package: Option<Rkey>,
 	/// What the server answered beside the records it last answered.
 	known: Arc<RwLock<KnownRecords>>,
+	/// The name its runtime joined the server's changes under.
+	client: Arc<RwLock<Option<SmolStr>>>,
 }
 
 /// What a package's server answered beside its records, which a page asks
@@ -198,6 +200,18 @@ impl OriginRecords {
 		})
 	}
 
+	/// Read every record from here on as the `client` joined to the origin's
+	/// changes, whichever account reads it.
+	pub fn joined(&self, client: SmolStr) { self.client.joined(client); }
+
+	/// Read no more as the client joined, what it was named to hear having
+	/// been read by an account no longer here, answering whether it was
+	/// named.
+	pub fn leave(&self) -> bool { self.client.leave() }
+
+	/// Whether records are read as a client joined to the origin's changes.
+	pub fn is_joined(&self) -> bool { self.client.is_joined() }
+
 	/// The client the package's verbs are sent through anonymously.
 	pub fn client(&self) -> &RecordsClient { &self.client }
 
@@ -234,8 +248,10 @@ impl OriginRecords {
 			.unwrap_or_else(|err| err.into_inner())
 			.entry(account.did().clone())
 			.or_insert_with(|| {
-				let client =
-					RecordsClient::through(account.clone(), service.clone());
+				let client = RecordsClient {
+					client: self.client.client.clone(),
+					..RecordsClient::through(account.clone(), service.clone())
+				};
 				let reads = RecordsClient::LIST_RECORDS;
 				let store = match account.proxies_call(service, reads.as_str())
 				{
@@ -295,6 +311,10 @@ impl RecordsClient {
 	pub const MANAGE_RUNTIME: Nsid = nsid!("org.beet.records.manageRuntime");
 	/// The parameter naming the package whose records those two are about.
 	pub const PACKAGE: &'static str = "package";
+	/// The parameter naming the client a read is for among those joined to
+	/// the server's changes ([`JoinedChanges`]), which then hears of what it
+	/// reads ([`ClientHears`]).
+	pub const CLIENT: &'static str = "client";
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
@@ -333,6 +353,7 @@ impl RecordsClient {
 			account: None,
 			package: None,
 			known: default(),
+			client: default(),
 		}
 		.xok()
 	}
@@ -393,6 +414,7 @@ impl RecordsClient {
 			account: None,
 			package: None,
 			known: default(),
+			client: default(),
 		}
 	}
 
@@ -409,6 +431,7 @@ impl RecordsClient {
 			account: Some(pds.did().clone()),
 			package: None,
 			known: default(),
+			client: default(),
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
 				Box::pin(async move {
@@ -526,6 +549,48 @@ impl RecordsClient {
 			.and_then(|body| body["refusal"].clone().into_serde().ok())
 	}
 
+	/// Name `client` in each read from here on ([`CLIENT`](Self::CLIENT)),
+	/// this client's and every clone's.
+	fn joined(&self, client: SmolStr) {
+		*self
+			.client
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) =
+			Some(client);
+	}
+
+	/// Name no client from here on, answering whether one was named.
+	fn leave(&self) -> bool {
+		self.client
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+			.take()
+			.is_some()
+	}
+
+	/// Whether reads name a client.
+	fn is_joined(&self) -> bool {
+		self.client
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+			.is_some()
+	}
+
+	/// The url reading `collection` by `method`, for the client joined.
+	fn read_url(&self, method: &Nsid, collection: &Nsid) -> Url {
+		let url = self
+			.url(method)
+			.with_param("collection", collection.as_str());
+		let client = self
+			.client
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner);
+		match client.as_ref() {
+			Some(client) => url.with_param(Self::CLIENT, client.as_str()),
+			None => url,
+		}
+	}
+
 	/// The url of `method` below the mount.
 	fn url(&self, method: &Nsid) -> Url {
 		let mut path = self.base.path().clone();
@@ -589,8 +654,7 @@ impl RecordsClient {
 		let reply = self
 			.exchange(
 				Request::get(
-					self.url(&Self::GET_RECORD)
-						.with_param("collection", collection.as_str())
+					self.read_url(&Self::GET_RECORD, collection)
 						.with_param("rkey", key.as_str()),
 				)
 				.with_accept(MediaType::Json),
@@ -698,9 +762,7 @@ impl RecordsClient {
 		collection: &Nsid,
 		cursor: Option<&Rkey>,
 	) -> Result<RecordsPage> {
-		let mut url = self
-			.url(&Self::LIST_RECORDS)
-			.with_param("collection", collection.as_str());
+		let mut url = self.read_url(&Self::LIST_RECORDS, collection);
 		if let Some(cursor) = cursor {
 			url = url.with_param("cursor", cursor.as_str());
 		}
@@ -721,7 +783,7 @@ impl RecordsClient {
 
 	/// Send `ops` to the record at `key` of `collection` as one change,
 	/// named by `token` so a retry changes it once, answering the record
-	/// made, `None` once deleted.
+	/// made, `None` once deleted or where the caller may not read it.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`] of an op the caller holds no grant

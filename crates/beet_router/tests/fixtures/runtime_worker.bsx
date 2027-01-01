@@ -33,6 +33,10 @@ the PDS its callers come through, and runs the tests of `beet_router`'s
 		<StringField name="title"/>
 		<StringField name="who"/>
 	</Collection>
+	<Collection name="org.beet.beetmania.diary" owner="package" key="tid"
+		read="author" create="signed-in" set="author" delete="author">
+		<StringField name="title"/>
+	</Collection>
 	<ServeRecords/>
 	<ClientIoRoute/>
 	<Route path="xrpc/org.beet.beetmania.finish" {PartitionTestFinish}/>

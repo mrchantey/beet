@@ -224,7 +224,7 @@ mod test {
 			world.query_filtered_once::<Entity, With<PackageTableStore>>()[0];
 		world
 			.entity_mut(tables)
-			.trigger_target(CollectionChange { collection: TODO });
+			.trigger_target(CollectionChange::new(TODO));
 	}
 
 	/// What one person writes another shows once told the collection changed:
