@@ -2039,7 +2039,7 @@ pub(super) mod test {
 				.set_path(&[FieldSegment::key("count")], 4)
 				.unwrap();
 			step(&mut world).await;
-			let late = tables.answer_late();
+			let late = tables.answer_late(TableOp::Get);
 			read(&mut world);
 			step(&mut world).await;
 			// the edit lands, and then the read does

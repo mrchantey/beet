@@ -53,9 +53,9 @@ pub struct FaultyTableStore {
 	/// What comes between the checks and the landing of each coming write,
 	/// see [`race`](FaultyTableStore::race).
 	races: Arc<Mutex<VecDeque<SendBoxedFuture<()>>>>,
-	/// What the next [`TableOp::Get`] waits on with its answer in hand, see
-	/// [`answer_late`](FaultyTableStore::answer_late).
-	late: Arc<Mutex<Option<Arc<async_lock::RwLock<()>>>>>,
+	/// What the next [`TableOp::Get`] or [`TableOp::Apply`] waits on with its
+	/// answer in hand, see [`answer_late`](FaultyTableStore::answer_late).
+	late: Arc<Mutex<Option<(TableOp, Arc<async_lock::RwLock<()>>)>>>,
 }
 
 /// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
@@ -262,17 +262,38 @@ impl FaultyTableStore {
 		self.gate.try_write_arc().expect("the store is in use")
 	}
 
-	/// Serve the next [`TableOp::Get`] at once, past any [`hold`](Self::hold),
-	/// and keep its answer until the guard drops: for a test of a read a write
-	/// landed after.
-	pub fn answer_late(&self) -> async_lock::RwLockWriteGuardArc<()> {
+	/// Serve the next `op` at once, a [`TableOp::Get`] or [`TableOp::Apply`],
+	/// past any [`hold`](Self::hold), and keep its answer until the guard
+	/// drops: for a test of a read a write landed after, or of a write read
+	/// before its writer hears it landed.
+	///
+	/// # Panics
+	/// Panics on any other `op`, which is never answered late.
+	pub fn answer_late(
+		&self,
+		op: TableOp,
+	) -> async_lock::RwLockWriteGuardArc<()> {
+		assert!(
+			matches!(op, TableOp::Get | TableOp::Apply),
+			"{op:?} is never answered late"
+		);
 		let gate = Arc::new(async_lock::RwLock::new(()));
 		let held = gate.try_write_arc().expect("the gate is new");
 		self.late
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.replace(gate);
+			.replace((op, gate));
 		held
+	}
+
+	/// What a call of `op` keeps its answer until, where it is the one
+	/// [`answer_late`](Self::answer_late) named.
+	fn take_late(&self, op: TableOp) -> Option<Arc<async_lock::RwLock<()>>> {
+		self.late
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.take_if(|(late, _)| *late == op)
+			.map(|(_, gate)| gate)
 	}
 
 	/// Answer `read` once the [`gate`](Self::hold) is open, giving way on each
@@ -391,11 +412,7 @@ impl TableProvider for FaultyTableStore {
 			None => {
 				let (this, table, key) =
 					(self.clone(), table.clone(), key.clone());
-				let late = self
-					.late
-					.lock()
-					.unwrap_or_else(PoisonError::into_inner)
-					.take();
+				let late = self.take_late(TableOp::Get);
 				Box::pin(async move {
 					let read = this.inner.provider().get_row(&table, &key);
 					let Some(late) = late else {
@@ -482,9 +499,15 @@ impl TableProvider for FaultyTableStore {
 			Some(err) => fail(err),
 			None => {
 				let this = self.clone();
+				let late = self.take_late(TableOp::Apply);
 				Box::pin(async move {
-					this.gate.read().await;
-					this.land(writes).await
+					let Some(late) = late else {
+						this.gate.read().await;
+						return this.land(writes).await;
+					};
+					let answer = this.land(writes).await;
+					late.read().await;
+					answer
 				})
 			}
 		}

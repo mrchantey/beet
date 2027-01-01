@@ -144,6 +144,16 @@ impl RowEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 pub struct OpenEntry(pub RowEntry);
 
+/// On a [`RecordRows`] whose open record is being renamed, until its rename
+/// is answered: a listing that reads the rename first follows it to its new
+/// key ([`RecordRows::bind_open`]).
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+#[component(clone_behavior = Ignore)]
+struct RenamingEntry {
+	from: RowEntry,
+	to: RowEntry,
+}
+
 /// How many times a [`RecordRows`] was listed, so only its latest listing
 /// reconciles its rows, never one a later write overtook, and never cloned,
 /// so a list cloned from a prefab lists its own.
@@ -1113,9 +1123,19 @@ impl RecordRows {
 	}
 
 	/// Bind the row the list `entity` has open into every editor bound to
-	/// the list, the list itself where its open row is listed no longer.
+	/// the list, the list itself where its open row is listed no longer, one
+	/// being renamed followed to its new key ([`RenamingEntry`]).
 	fn bind_open(world: &mut World, entity: Entity) {
 		let rows = Self::rows_of(world, entity);
+		let is_listed =
+			|entry: &RowEntry| rows.iter().any(|(listed, _)| listed == entry);
+		if let Some(RenamingEntry { from, to }) =
+			world.get::<RenamingEntry>(entity).cloned()
+			&& is_listed(&to)
+			&& !is_listed(&from)
+		{
+			Self::follow_rename(world, entity, &from, to);
+		}
 		let open = world.get::<OpenEntry>(entity).map(|open| open.0.clone());
 		let opened = open.as_ref().and_then(|open| {
 			rows.iter()
@@ -1376,6 +1396,21 @@ impl RecordRows {
 		Self::bind_open(world, list);
 	}
 
+	/// Keep the record the list `list` has open as `from` open as `to`,
+	/// nothing where it has another open by now.
+	fn follow_rename(
+		world: &mut World,
+		list: Entity,
+		from: &RowEntry,
+		to: RowEntry,
+	) {
+		if let Ok(mut list) = world.get_entity_mut(list)
+			&& list.get::<OpenEntry>().is_some_and(|open| open.0 == *from)
+		{
+			list.insert(OpenEntry(to));
+		}
+	}
+
 	/// Open the row an [`OpenRecord`] reaches.
 	pub(crate) fn open(ev: On<OpenRecord>, mut commands: Commands) {
 		let subject = ev.entity;
@@ -1584,9 +1619,14 @@ impl RecordRows {
 					 (`<RecordName/>`) holds it"
 				);
 			};
+			let renaming = RenamingEntry {
+				from: RowEntry::Record(from.clone()),
+				to: RowEntry::Record(key.clone()),
+			};
 			let reopen = list.filter(|list| {
-				world.get::<OpenEntry>(*list)
-					== Some(&OpenEntry(RowEntry::Record(from.clone())))
+				world
+					.get::<OpenEntry>(*list)
+					.is_some_and(|open| open.0 == renaming.from)
 			});
 			let owner = Self::row_owner(world, entity);
 			world.entity_mut(owner).run_async_local(
@@ -1594,29 +1634,44 @@ impl RecordRows {
 					UserSaveFailed::raising(&entity, async {
 						let resolved = PackageCollections::of(&entity).await?;
 						resolved.decl(&collection)?.check_key(&key)?;
-						resolved
-							.records
-							.rename(
-								&RecordId::named(collection.clone(), from),
-								&RecordId::named(
-									collection.clone(),
-									key.clone(),
-								),
-							)
-							.await?;
+						let begun = renaming.clone();
 						entity
 							.world()
 							.with(move |world: &mut World| {
-								Self::empty_field(world, field);
-								if let Some(list) = reopen {
-									world.entity_mut(list).insert(OpenEntry(
-										RowEntry::Record(key),
-									));
+								if let Some(Ok(mut list)) = reopen
+									.map(|list| world.get_entity_mut(list))
+								{
+									list.insert(begun);
 								}
-								Self::list_all(world, &collection)
 							})
 							.await;
-						OK
+						let renamed = resolved
+							.records
+							.rename(
+								&RecordId::named(collection.clone(), from),
+								&RecordId::named(collection.clone(), key),
+							)
+							.await;
+						entity
+							.world()
+							.with(move |world: &mut World| -> Result {
+								if let Some(Ok(mut list)) = reopen
+									.map(|list| world.get_entity_mut(list))
+									&& list.get::<RenamingEntry>()
+										== Some(&renaming)
+								{
+									list.remove::<RenamingEntry>();
+								}
+								renamed?;
+								Self::empty_field(world, field);
+								if let Some(list) = reopen {
+									let RenamingEntry { from, to } = renaming;
+									Self::follow_rename(world, list, &from, to);
+								}
+								Self::list_all(world, &collection);
+								OK
+							})
+							.await
 					})
 					.await
 				},
@@ -2609,6 +2664,48 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`my-rose` is legal");
+	}
+
+	/// A listing that reads a rename before its writer hears it landed keeps
+	/// the record open, so a verb of its editor acts on it at once.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_listing_within_a_rename_keeps_it_open() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let tables = FaultyTableStore::new(device.0.clone());
+		let mut world =
+			boot_swatches_over(TableStore::new(tables.clone()), "").await;
+		open(&mut world, "coral").await;
+		let (editor, list) = (editor(&mut world), list(&mut world));
+		let answer = tables.answer_late(TableOp::Apply);
+		world.entity_mut(editor).trigger(|entity| RenameRecord {
+			entity,
+			key: Some(Rkey::parse("rose").unwrap()),
+		});
+		let mut is_listed = false;
+		for _ in 0..100 {
+			world.update_local();
+			async_ext::yield_now().await;
+			if stored(&device, &swatch("rose")).await.is_some() && !is_listed {
+				RecordRows::list(&mut world, list);
+				is_listed = true;
+			}
+		}
+		let renamed = row(&mut world, "rose");
+		world
+			.get::<RecordRef>(editor)
+			.unwrap()
+			.record()
+			.xpect_eq(renamed);
+		world.entity(renamed).contains::<OpenRow>().xpect_true();
+
+		drop(answer);
+		settle(&mut world).await;
+		world
+			.entity_mut(editor)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut world).await;
+		stored(&device, &swatch("rose")).await.xpect_none();
 	}
 
 	/// A delete removes a record and announces what undoes it, a create
