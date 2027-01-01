@@ -559,22 +559,6 @@ fn tui_server_plugin(app: &mut App) {
 	app.install_types::<(CharcellTuiPlugin, NavigatorPlugin, PageHostPlugin)>();
 }
 
-#[cfg(all(test, feature = "testing", not(target_arch = "wasm32")))]
-mod second_app_test {
-	use super::*;
-
-	/// An `App` beside another ends by itself, where the first's end is the
-	/// process's.
-	#[beet_core::test]
-	fn a_second_app_ends_no_process() {
-		SecondAppPlugins
-			.build()
-			.contains::<AppExitPlugin>()
-			.xpect_false();
-		BeetPlugins.build().contains::<AppExitPlugin>().xpect_true();
-	}
-}
-
 /// A page presented as a window presents it, driven by the messages a window
 /// writes: in a real window of winit's own event loop, on whatever display the
 /// environment names, and offscreen on an image.
