@@ -592,7 +592,7 @@ impl CopyHost {
 		)?;
 		let store = StoreUri::parse(&format!("fs:{repos}"))?;
 		let pds = EmulatorPds::new(owner.clone(), BlobStore::from_uri(&store)?)
-			.locked()
+			.shared()
 			.await?
 			.xmap(Pds::new);
 		let compiler = self
