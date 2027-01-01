@@ -312,35 +312,47 @@ impl RecordWriter {
 		record
 	}
 
-	/// The record at `key`, `None` where none is held or it is taken down,
-	/// refused where the caller reads none of the collection.
+	/// Which of the collection's records the caller reads.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] where it reads none.
+	pub fn read_reach(&self) -> Result<ReadReach, GrantRefusal> {
+		self.decl.grants.read_reach(
+			self.collection(),
+			None,
+			&self.context(None),
+		)
+	}
+
+	/// The record at `key`, `None` where none is held, it is taken down or it
+	/// is another's that the caller may not read, which are told apart from
+	/// nobody, and refused where the caller reads none of the collection.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`], or where the store fails.
 	pub async fn read(&self, key: &Rkey) -> Result<Option<StoredRecord>> {
-		self.decl.grants.check_read(
+		let reach = self.decl.grants.read_reach(
 			self.collection(),
 			Some(key),
 			&self.context(None),
 		)?;
 		self.labeled(key)
 			.await?
-			.filter(|record| self.is_shown(record))
+			.filter(|record| {
+				reach.admits(record.author.as_ref()) && self.is_shown(record)
+			})
 			.map(|record| self.answered(record))
 			.xok()
 	}
 
-	/// Every record of the collection but what is taken down, in key order,
-	/// refused where the caller reads none of it.
+	/// Every record of the collection the caller reads but what is taken down,
+	/// in key order, refused where it reads none of them. Nothing says another
+	/// was left out.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`], or where the store fails.
 	pub async fn list(&self) -> Result<Vec<StoredRecord>> {
-		self.decl.grants.check_read(
-			self.collection(),
-			None,
-			&self.context(None),
-		)?;
+		let reach = self.read_reach()?;
 		let mut records = self
 			.store
 			.scan_all(self.collection().as_str(), Scan::default())
@@ -367,6 +379,7 @@ impl RecordWriter {
 				})
 				.collect();
 		}
+		records.retain(|record| reach.admits(record.author.as_ref()));
 		self.takedowns
 			.all_labeled(&self.store, records)
 			.await?
