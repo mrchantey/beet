@@ -36,6 +36,8 @@ use beet_net::prelude::*;
 	LexiconDef,
 )]
 #[reflect(Default, Serialize, Deserialize, Component, LexiconDef, DocIndexes)]
+// a page shows its views of a window, asked of whoever reads it there
+#[require(Unserved)]
 pub struct Thread {
 	/// Its folder's name, never in its document: a thread read without one, ie
 	/// authored as `<Thread name="Chat"/>`, mints its own.

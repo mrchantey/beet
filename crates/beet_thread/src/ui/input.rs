@@ -101,6 +101,45 @@ fn create_post_form_on_add(mut world: DeferredWorld, cx: HookContext) {
 	});
 }
 
+/// System: hide each composer and voice bar on the page of somebody its
+/// thread is closed to ([`ThreadReaders`]), who can ask nothing of it.
+pub(super) fn hide_closed(
+	items: Query<
+		(Entity, &ThreadRef, Has<HiddenControl>),
+		Or<(With<CreatePostForm>, With<VoiceControls>)>,
+	>,
+	readers: ThreadReaders,
+	mut commands: Commands,
+) -> Result {
+	for (item, thread_ref, is_hidden) in items.iter() {
+		let is_closed =
+			readers.may_read(item, thread_ref.thread()) != MayRead::Yes;
+		match (is_closed, is_hidden) {
+			(true, false) => {
+				// above every class, whose own `display` outranks the
+				// `hidden` attribute's
+				let mut hidden = InlineTokens::default();
+				hidden.insert_value(
+					style::properties::DisplayProp,
+					style::Display::None,
+				)?;
+				commands.entity(item).try_insert((HiddenControl, hidden));
+			}
+			(false, true) => {
+				commands
+					.entity(item)
+					.try_remove::<(HiddenControl, InlineTokens)>();
+			}
+			_ => {}
+		}
+	}
+	Ok(())
+}
+
+/// On a composer or a voice bar [`hide_closed`] hides.
+#[derive(Component)]
+pub(super) struct HiddenControl;
+
 /// The post a [`CreatePostForm`] is editing, its text handed to the
 /// composer's input: the next submit edits that post rather than posting,
 /// and Escape leaves the edit.

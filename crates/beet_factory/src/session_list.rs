@@ -1,13 +1,14 @@
 //! [`SessionList`], every session of the factory with its state, and
 //! [`SessionWindow`], the list beside the session chosen.
 use crate::prelude::*;
+use beet_net::prelude::PageReaderQuery;
 use beet_router::prelude::*;
 use beet_ui::prelude::*;
 use std::path::Path;
 
 /// A window over the factory's sessions: the [`SessionList`] beside the
 /// session chosen, whose thread, decisions and composer are its slot. The
-/// one entry serves it to a terminal, over ssh and as a page:
+/// one entry serves it to this machine's terminal and as a page:
 ///
 /// ```bsx
 /// <SqliteStore bx:ref="sessions" path="sessions.db"/>
@@ -34,7 +35,9 @@ use std::path::Path;
 /// is the one the harness is speaking in. A browser's tab takes part in the
 /// thread ([`ThreadTabs`]) and answers its decisions ([`AnswerReview`]) for
 /// the operator alone, signed in by the [`OperatorLogin`] on the router
-/// above, since a session acts as them.
+/// above, since a session acts as them. The list and the decisions are theirs
+/// alone too, and the thread is read by whom its folder says
+/// ([`DocFolder::read`](beet_net::prelude::DocFolder::read)).
 ///
 /// The list, and the decisions as authored above, are each a
 /// [`ServerIsland`], since a tab runs neither: its own entry places an empty
@@ -98,7 +101,8 @@ impl SessionList {
 		Ok(())
 	}
 
-	/// `draw` what `entity` shows of the request its page is built for. A page
+	/// `draw` what `entity` shows of the request its page is built for, where
+	/// whoever it is for runs this process, a line saying so else. A page
 	/// is a clone of a template built once and outside any request, where
 	/// there is nothing to draw. An error fails the page.
 	pub(crate) fn draw_requested(
@@ -115,6 +119,15 @@ impl SessionList {
 		};
 		let id = entity.id();
 		let world = entity.into_world_mut();
+		let caller = world.with_state::<PageReaderQuery, _>(|pages| {
+			pages.caller(cx.content())
+		});
+		if caller != Caller::Package {
+			world
+				.entity_mut(id)
+				.with_child(rsx! { <p>"No session here is open to you."</p> });
+			return;
+		}
 		if let Err(err) = draw(world, id, &cx) {
 			world
 				.entity_mut(cx.content())
@@ -649,7 +662,9 @@ mod test {
 		let mut get = async |path: &str| {
 			app.world_mut()
 				.entity_mut(router)
-				.exchange(Request::get(path).with_accept(MediaType::Html))
+				.exchange(Operator::stamp(
+					Request::get(path).with_accept(MediaType::Html),
+				))
 				.await
 				.unwrap_str()
 				.await
@@ -675,6 +690,35 @@ mod test {
 			.xpect_contains(r#"name="runner" value="r3""#)
 			.xnot()
 			.xpect_contains("?size=");
+		// and nothing of the factory to anybody else
+		for path in [
+			"sessions",
+			"sessions/r3/chat",
+			"_server-islands/sessions/r3/chat/sessions",
+			"_server-islands/sessions/r3/chat/decisions",
+		] {
+			let shown = app
+				.world_mut()
+				.entity_mut(router)
+				.exchange(Request::get(path).with_accept(MediaType::Html))
+				.await
+				.text()
+				.await
+				.unwrap();
+			shown
+				.as_str()
+				.xnot()
+				.xpect_contains("done:")
+				.xnot()
+				.xpect_contains("Which word?")
+				.xnot()
+				.xpect_contains("r4")
+				.xnot()
+				.xpect_contains("waiting");
+			if path.starts_with('_') {
+				shown.xpect_contains("No session here is open to you.");
+			}
+		}
 		// pressed there, it is answered at the window it was pressed in, a
 		// runner that is no folder's name leading nowhere else
 		for (runner, location) in [

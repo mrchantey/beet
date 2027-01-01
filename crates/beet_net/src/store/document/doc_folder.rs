@@ -19,6 +19,16 @@ use bytes::Bytes;
 /// indexes each registered component asks for ([`DocIndexes`]), or a
 /// [`DocStore`] its declaration landed whole.
 ///
+/// `read` says who reads what it keeps, in the words a collection grants a verb
+/// ([`DocReaders`]), and nobody does where it is unwritten: the package's own
+/// process alone, ie the terminal of this machine, the command line and a
+/// browser signed in as its [`Operator`]. Every page, island and live window
+/// asks of its own reader, whatever form it answers in.
+///
+/// ```html
+/// <DocFolder path="threads" store=$entity:threads partition="Child" read="members"/>
+/// ```
+///
 /// Its store is its alone: a second folder kept there is refused, by its name
 /// or by another declaration of the same place, since their documents would be
 /// one another's and so would the blobs each sweeps.
@@ -48,6 +58,10 @@ pub struct DocFolder {
 	/// Whether each folder directly within is a partition of its own.
 	#[reflect(default)]
 	pub partition: DocPartition,
+	/// Who reads what it keeps, ie `members` ([`DocReaders::parse`]), else
+	/// nobody but the package's own process.
+	#[reflect(default)]
+	pub read: Option<SmolStr>,
 	/// How often the folder is backed up to its package's space, `0s` for
 	/// never. Losing its store loses what came after the last.
 	#[reflect(default = "DocFolder::daily")]
@@ -61,6 +75,7 @@ impl Default for DocFolder {
 			store: default(),
 			blobs: default(),
 			partition: default(),
+			read: default(),
 			backup: Self::daily(),
 		}
 	}
@@ -71,6 +86,7 @@ impl SceneMeta for DocFolder {
 		let folder = cx.get::<Self>()?.clone();
 		let asker = folder.asker()?;
 		let store = folder.store()?;
+		folder.readers().map_err(|err| cx.error(err))?;
 		let name = match cx.key_of(store) {
 			Some(key) if key.index().is_none() => key.to_string().into(),
 			_ => {
@@ -144,8 +160,31 @@ impl DocFolder {
 			store: Some(store),
 			blobs: None,
 			partition: DocPartition::Child,
+			read: None,
 			backup: Duration::ZERO,
 		}
+	}
+
+	/// Read by those `read` names ([`DocReaders::parse`]).
+	pub fn with_read(mut self, read: impl Into<SmolStr>) -> Self {
+		self.read = Some(read.into());
+		self
+	}
+
+	/// Who reads what it keeps.
+	///
+	/// ## Errors
+	/// Errors as [`DocReaders::parse`] does, naming the folder.
+	pub fn readers(&self) -> Result<DocReaders> {
+		let Some(read) = &self.read else {
+			return DocReaders::default().xok();
+		};
+		DocReaders::parse(read).map_err(|err| {
+			bevyhow!(
+				"the `read` of the `<DocFolder path=\"{}\"/>`: {err}",
+				self.path
+			)
+		})
 	}
 
 	/// How long after a folder could not be opened it is tried again, at
@@ -458,7 +497,10 @@ impl DocStoreQuery<'_, '_> {
 					"is backed by two stores: declare one `<DocFolder/>` for it"
 						.into(),
 				),
-				Some(FolderState::Open(store)) => Ok(store.clone()),
+				Some(FolderState::Open(store)) => folder
+					.readers()
+					.map(|readers| store.clone().with_readers(readers))
+					.map_err(|err| format!("is shut: {err}")),
 				Some(FolderState::Shut(reason)) => {
 					Err(format!("could not be opened: {reason}"))
 				}
@@ -466,10 +508,12 @@ impl DocStoreQuery<'_, '_> {
 				None => Err("is declared where nothing opens one".into()),
 			}
 			.unwrap_or_else(|reason| {
+				// asked of its readers first, who alone are told why
 				DocStore::new(ShutFolder {
 					path: folder.path.clone(),
 					reason: reason.into(),
 				})
+				.with_readers(folder.readers().unwrap_or_default())
 			});
 			documents = documents.with_folder(folder.path.clone(), store);
 		}

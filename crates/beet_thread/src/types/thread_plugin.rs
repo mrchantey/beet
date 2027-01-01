@@ -39,6 +39,9 @@ impl Plugin for ThreadPlugin {
 			.register_type::<HoldUntil>()
 			// a thread a page opens, joined when a surface holds the page
 			.register_type::<PageWindow>()
+			// who each is shown to, before anything of it is drawn
+			.add_systems(First, judge_readers)
+			.add_systems(Update, follow_begun)
 			.init_resource::<ThreadJoins>()
 			.add_observer(attend_held_thread)
 			.add_observer(leave_held_thread)

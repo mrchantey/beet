@@ -47,6 +47,8 @@ pub struct DocStore {
 	root: Arc<dyn DocProvider>,
 	/// Each folder with a store of its own, by its path from the root.
 	folders: Arc<BTreeMap<FwdPath, Arc<dyn DocProvider>>>,
+	/// Who reads each of them, and the root where that is one.
+	readers: Arc<BTreeMap<FwdPath, DocReaders>>,
 	/// The root's own path in its package, empty for the package's.
 	base: FwdPath,
 	caller: DocCaller,
@@ -80,21 +82,45 @@ impl DocStore {
 		Self {
 			root: Arc::new(provider),
 			folders: default(),
+			readers: default(),
 			base: default(),
 			caller: default(),
 		}
 	}
 
 	/// With `store` backing the folder at `path`, and every folder `store`
-	/// has a store for beneath it.
+	/// has a store for beneath it, each read by whom `store` says
+	/// ([`with_readers`](Self::with_readers)), else by nobody.
 	pub fn with_folder(mut self, path: FwdPath, store: DocStore) -> Self {
 		let folders = Arc::make_mut(&mut self.folders);
+		let readers = Arc::make_mut(&mut self.readers);
 		for (within, provider) in store.folders.iter() {
 			folders.insert(path.join(within), provider.clone());
+		}
+		readers.insert(path.clone(), default());
+		for (within, read_by) in store.readers.iter() {
+			readers.insert(path.join(within), read_by.clone());
 		}
 		folders.insert(path, store.root);
 		self
 	}
+
+	/// The documents of a folder, those of no folder within it that has a
+	/// store of its own read by `readers`.
+	pub fn with_readers(mut self, readers: DocReaders) -> Self {
+		Arc::make_mut(&mut self.readers).insert(default(), readers);
+		self
+	}
+
+	/// Who reads the folder at `path`, `None` where no store of its own keeps
+	/// it.
+	pub fn readers(&self, path: &FwdPath) -> Option<&DocReaders> {
+		self.readers.get(self.backing_folder(path).folder)
+	}
+
+	/// Whether the caller may read what is beneath the folder at `path`, asked
+	/// before anything of it is, so a refusal says nothing of what is there.
+	pub fn may_read(&self, path: &FwdPath) -> bool { self.folder(path).is_ok() }
 
 	/// These documents read and written for `caller`.
 	pub fn with_caller(mut self, caller: DocCaller) -> Self {
@@ -137,9 +163,17 @@ impl DocStore {
 				(other.strip_prefix(folder)?, provider.clone()).xsome()
 			})
 			.collect::<BTreeMap<_, _>>();
+		let readers = self
+			.readers
+			.iter()
+			.filter_map(|(other, readers)| {
+				(other.strip_prefix(folder)?, readers.clone()).xsome()
+			})
+			.collect::<BTreeMap<_, _>>();
 		(folder.clone(), Self {
 			root: provider.clone(),
 			folders: Arc::new(within),
+			readers: Arc::new(readers),
 			base: self.base.join(folder),
 			caller: self.caller.clone(),
 		})
@@ -460,7 +494,7 @@ impl DocStore {
 		rows.retain(|document| {
 			let path = place.folder.join(&document.path);
 			self.backing_document(&path).folder == place.folder
-				&& self.check(DocVerb::Read, &path).is_ok()
+				&& self.document(DocVerb::Read, &path).is_ok()
 		});
 		if !is_whole {
 			let whole = rows
@@ -503,11 +537,14 @@ impl DocStore {
 	/// What backs the root, no folder with a store of its own.
 	pub(super) fn root(&self) -> &Arc<dyn DocProvider> { &self.root }
 
-	fn check(&self, verb: DocVerb, path: &FwdPath) -> Result {
+	/// Ask whether the caller may `verb` what is at `path`, which the store of
+	/// `folder` keeps.
+	fn check(&self, verb: DocVerb, path: &FwdPath, folder: &FwdPath) -> Result {
 		DocRequest {
 			caller: &self.caller,
 			verb,
 			path: &self.base.join(path),
+			readers: self.readers.get(folder),
 		}
 		.check()
 	}
@@ -515,15 +552,17 @@ impl DocStore {
 	/// Where the document at `path` is read or written, had by no other way
 	/// than asking whether the caller may.
 	fn document(&self, verb: DocVerb, path: &FwdPath) -> Result<DocPlace<'_>> {
-		self.check(verb, path)?;
-		self.backing_document(path).xok()
+		let place = self.backing_document(path);
+		self.check(verb, path, place.folder)?;
+		place.xok()
 	}
 
 	/// Where the documents beneath the folder at `path` are listed, asked for
 	/// as [`document`](Self::document) is.
 	fn folder(&self, path: &FwdPath) -> Result<DocPlace<'_>> {
-		self.check(DocVerb::Read, path)?;
-		self.backing_folder(path).xok()
+		let place = self.backing_folder(path);
+		self.check(DocVerb::Read, path, place.folder)?;
+		place.xok()
 	}
 
 	/// What backs the document at `path`, for saying so and nothing more: one
@@ -722,6 +761,75 @@ mod test {
 				"lists/chatter/posts/z".to_string(),
 				"unknown/item".to_string(),
 			]);
+	}
+
+	/// A folder with a store of its own is read by whom it says, and by nobody
+	/// where it says nothing, one within another by its own word; the package
+	/// alone writes one, and what it was compiled from is open.
+	#[beet_core::test]
+	async fn a_folder_says_who_reads_it() {
+		let kept = || DocStore::new(TableDocStore::temp());
+		let beside = |path: &FwdPath, name: &str| {
+			path.parent().unwrap().join(&FwdPath::new(name).unwrap())
+		};
+		let read_by =
+			|read: &str| kept().with_readers(DocReaders::parse(read).unwrap());
+		let store =
+			kept().with_folder(fwd_path!("unsaid"), kept()).with_folder(
+				fwd_path!("open"),
+				read_by("anyone").with_folder(
+					fwd_path!("chat/members"),
+					read_by("members, role:admin"),
+				),
+			);
+		let paths = ["compiled/a", "unsaid/a", "open/a", "open/chat/members/a"]
+			.map(|path| FwdPath::new(path).unwrap());
+		for path in &paths {
+			store.create(path, words("Periwinkle")).await.unwrap();
+		}
+		let account =
+			Caller::Account(Did::parse("did:web:bea.example").unwrap());
+		let member = CallerAccess::Known(MemberAccess {
+			did: account.did().unwrap().clone(),
+			roles: default(),
+			read: true,
+			write: true,
+		});
+		for (index, (caller, reads)) in [
+			(DocCaller::default(), [true; 4]),
+			(DocCaller::new(Caller::Anonymous), [
+				true, false, true, false,
+			]),
+			(DocCaller::new(account.clone()), [true, false, true, false]),
+			(DocCaller::new(account).with_access(member), [
+				true, false, true, true,
+			]),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			let is_package = caller.caller == Caller::Package;
+			let store = store.clone().with_caller(caller);
+			for (path, reads) in paths.iter().zip(reads) {
+				let missing = beside(path, "missing");
+				let read = store.get::<Words>(path).await;
+				let absent = store.get::<Words>(&missing).await;
+				(path, read.is_ok(), absent.is_ok())
+					.xpect_eq((path, reads, reads));
+				if let (Err(read), Err(absent)) = (read, absent) {
+					// the same of what is not there
+					read.to_string().replace(path.as_str(), "").xpect_eq(
+						absent.to_string().replace(missing.as_str(), ""),
+					);
+				}
+				// one by each caller, since a create finds the last one's
+				store
+					.create(&beside(path, &format!("new_{index}")), words("w"))
+					.await
+					.is_ok()
+					.xpect_eq(is_package || path.as_str() == "compiled/a");
+			}
+		}
 	}
 
 	/// The deepest folder answers, one within another's included, and no

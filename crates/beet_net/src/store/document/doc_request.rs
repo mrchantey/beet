@@ -1,25 +1,41 @@
 //! [`DocRequest`]: the one question every read and write of a document asks.
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Who reads or writes through a [`DocStore`](crate::prelude::DocStore): the account they proved, and
 /// the actor they do it as, whose document this names. An agent has no
 /// account of its own, the runtime running it vouching for it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocCaller {
 	/// Who the server knows them as.
 	pub caller: Caller,
 	/// The actor's document, by its path in the package.
 	pub actor: Option<FwdPath>,
+	/// What that account is in the package's space, which a folder read by
+	/// members or a role asks ([`DocReaders::needs_access`]).
+	pub access: CallerAccess,
+}
+
+impl DocCaller {
+	/// Whoever the server knows as `caller`, as no actor.
+	pub fn new(caller: Caller) -> Self {
+		Self {
+			caller,
+			actor: None,
+			access: default(),
+		}
+	}
+
+	/// Of an account that is `access` in the package's space.
+	pub fn with_access(mut self, access: CallerAccess) -> Self {
+		self.access = access;
+		self
+	}
 }
 
 impl Default for DocCaller {
 	/// The package's own process, as no actor.
-	fn default() -> Self {
-		Self {
-			caller: Caller::Package,
-			actor: None,
-		}
-	}
+	fn default() -> Self { Self::new(Caller::Package) }
 }
 
 /// What a caller does to a document.
@@ -42,6 +58,9 @@ pub struct DocRequest<'a> {
 	pub verb: DocVerb,
 	/// Of which document or folder, by its path from the package's root.
 	pub path: &'a FwdPath,
+	/// Who reads the folder with a store of its own that `path` is in, `None`
+	/// for a document its package was compiled from.
+	pub readers: Option<&'a DocReaders>,
 }
 
 impl DocRequest<'_> {
@@ -51,10 +70,26 @@ impl DocRequest<'_> {
 	/// A listing asks of its folder, then of each document in it, and leaves
 	/// out one refused.
 	///
-	/// What is served beneath a store asks for itself: a page by the grants
-	/// and the space of its package, and a table store's wire of the
-	/// package's own runtimes alone.
+	/// What a [`DocFolder`] keeps is read by whom it says
+	/// ([`DocFolder::read`]) and written by the package's own process, which
+	/// does both as it is asked by others: an agent's turn, a route's function.
+	/// A document the package was compiled from is as open as whatever serves
+	/// it.
 	///
-	/// There is none yet: a document is as open as whatever serves it.
-	pub fn check(&self) -> Result { OK }
+	/// ## Errors
+	/// Errors naming the path and nothing of what is there, if anything is.
+	pub fn check(&self) -> Result {
+		let caller = self.caller;
+		match (self.readers, self.verb) {
+			_ if caller.caller == Caller::Package => OK,
+			(None, _) => OK,
+			(Some(readers), DocVerb::Read) if readers.admits(caller) => OK,
+			(Some(_), DocVerb::Read) => {
+				bevybail!("{} may not read `{}`", caller.caller, self.path)
+			}
+			(Some(_), _) => {
+				bevybail!("{} may not write `{}`", caller.caller, self.path)
+			}
+		}
+	}
 }

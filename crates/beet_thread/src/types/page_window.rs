@@ -27,10 +27,15 @@ use bevy::ecs::world::DeferredWorld;
 /// ([`TemplatePending::park_on`] the build root) on:
 ///
 /// 1. the mount, its own [`MountThreadStore`] else its route's;
-/// 2. opening ([`Thread::resolve`] with the route as anchor, then
+/// 2. whether whoever the page is for may read it, by the `read` of the
+///    folder keeping its thread ([`ThreadReaders`]), before anything of it is
+///    looked for. Where they may not, the page is answered without it, its
+///    view saying so and nothing more ([`ThreadReaders::CLOSED`]), and is
+///    opened if the page is later theirs who may;
+/// 3. opening ([`Thread::resolve`] with the route as anchor, then
 ///    [`Thread::open`]), so an http `GET` reads the stored posts and changes
 ///    nothing;
-/// 3. when the page is built for a surface ([`RequestContext::surface`]),
+/// 4. when the page is built for a surface ([`RequestContext::surface`]),
 ///    joining ([`ThreadJoins::join`]), through the route's [`HoldThread`]
 ///    when the mount was the route's: a held thread's behavior starts with
 ///    its first window and stops a linger after its last leaves, which is
@@ -38,7 +43,7 @@ use bevy::ecs::world::DeferredWorld;
 ///    page is bound to its surface only once rendered, after this, so a
 ///    window joining is on none yet: its surface is the request's, and
 ///    `PageHost::bound_page` waits for the binding;
-/// 4. when the request asks, by a `voice` param ([`VoiceParams`]), turning
+/// 5. when the request asks, by a `voice` param ([`VoiceParams`]), turning
 ///    voice on in the thread, its canonical window's state flipped through
 ///    the page's thread ([`VoiceState::set`]).
 ///
@@ -65,6 +70,7 @@ pub struct PageWindow;
 
 /// What a page's window opens and joins with, read off its page and route
 /// as the page builds.
+#[derive(Clone)]
 struct PageMount {
 	/// The route the page is built by, the anchor its stores resolve from.
 	route: Entity,
@@ -74,9 +80,30 @@ struct PageMount {
 	hold: Option<(HoldThread, Entity)>,
 	/// The page's request.
 	entry: ThreadEntry,
-	/// Whether a surface holds the page, so the window joins.
-	live: bool,
+	/// How long the window takes part.
+	attendance: Attendance,
 }
+
+/// How a page's window takes part in its thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Attendance {
+	/// Not at all, its page rendered once.
+	Once,
+	/// Shown it as it goes on, on a [`FollowsThreads`] surface.
+	Follows,
+	/// A window of it, its page held by a surface.
+	Joins,
+}
+
+/// On a surface whose pages show a thread as it goes on and take no part in it
+/// ([`FollowedThread`]), ie a browser tab's that may not post.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct FollowsThreads;
+
+/// On a [`PageWindow`] whoever its page is for may not read, with what it
+/// would open.
+#[derive(Component)]
+pub(crate) struct ClosedWindow(PageMount);
 
 impl PageWindow {
 	/// Read the request and build root while the build holds them, then
@@ -223,29 +250,43 @@ impl PageWindow {
 			mount,
 			hold,
 			entry: ThreadEntry::parse(request.parts().clone())?,
-			live: request.surface().is_some(),
+			attendance: match request.surface() {
+				None => Attendance::Once,
+				Some(surface)
+					if world.get::<FollowsThreads>(surface).is_some() =>
+				{
+					Attendance::Follows
+				}
+				Some(_) => Attendance::Joins,
+			},
 		}
 		.xok()
 	}
 
-	/// Open the window at `window` onto the thread `mount` selects, then
-	/// join it when a surface holds the page.
+	/// Open the window at `window` onto the thread `mount` selects and take
+	/// part in it, where whoever its page is for may read it.
 	async fn open(
 		world: &AsyncWorld,
 		window: Entity,
 		mount: PageMount,
 	) -> Result {
+		if !Self::may_open(world, window, &mount).await? {
+			return Ok(());
+		}
 		let PageMount {
 			route,
 			mount,
 			hold,
 			entry,
-			live,
+			attendance,
 		} = mount;
 		let resolved =
 			Thread::resolve(world, route, Some(&mount), &entry).await?;
+		if attendance == Attendance::Follows {
+			return Thread::follow(world, window, &resolved).await;
+		}
 		Thread::open(world, window, &resolved).await?;
-		if live {
+		if attendance == Attendance::Joins {
 			let parts = entry.parts().clone();
 			ThreadJoins::join(world, window, resolved, hold).await?;
 			world
@@ -255,6 +296,59 @@ impl PageWindow {
 				.await?;
 		}
 		Ok(())
+	}
+
+	/// Whether whoever the page of `window` is for may read what `mount` names,
+	/// asked by its path alone. Where they may not it is left closed
+	/// ([`ClosedWindow`]).
+	async fn may_open(
+		world: &AsyncWorld,
+		window: Entity,
+		mount: &PageMount,
+	) -> Result<bool> {
+		let documents =
+			DocStoreQuery::resolve(&world.entity(mount.route)).await?;
+		let store = mount.mount.build(&documents, &mount.entry)?;
+		let caller = world
+			.with(move |world: &mut World| {
+				world.with_state::<PageReaderQuery, _>(|pages| {
+					pages.caller(window)
+				})
+			})
+			.await;
+		let may_read =
+			ThreadReaders::judge(world, mount.route, &store, caller.clone())
+				.await;
+		let closed = (!may_read).then(|| ClosedWindow(mount.clone()));
+		world
+			.with(move |world: &mut World| {
+				JudgedReaders::write(world, window, caller, Some(may_read));
+				let Ok(mut window) = world.get_entity_mut(window) else {
+					return;
+				};
+				match closed {
+					Some(closed) => window.insert(closed),
+					None => window.remove::<ClosedWindow>(),
+				};
+			})
+			.await;
+		may_read.xok()
+	}
+
+	/// Open the closed window at `window` if whoever its page is for now may
+	/// read it.
+	pub(crate) async fn reopen(world: &AsyncWorld, window: Entity) -> Result {
+		let closed = world
+			.with(move |world: &mut World| {
+				world
+					.get::<ClosedWindow>(window)
+					.map(|closed| closed.0.clone())
+			})
+			.await;
+		match closed {
+			Some(mount) => Self::open(world, window, mount).await,
+			None => Ok(()),
+		}
 	}
 }
 
@@ -469,6 +563,7 @@ mod test {
 	use beet_ui::prelude::SurfaceRefs;
 	use bevy::ecs::lifecycle::HookContext;
 	use bevy::ecs::world::DeferredWorld;
+	use bevy::math::UVec2;
 
 	/// An http `GET` renders the stored posts, runs nothing, writes nothing
 	/// and posts no join, drawing no composer and no row's `edit`; a thread
@@ -854,6 +949,46 @@ mod test {
 			.xpect_eq(vec!["from the document".to_string()]);
 		// the window's own person joined the stored thread
 		joins(&stored(&store, "document").await[0].1, "ann").xpect_eq(1);
+	}
+
+	/// Somebody connected from elsewhere is shown a thread while the account
+	/// they signed in as may read it, and until then is told so, takes no part
+	/// in it and has no composer.
+	#[beet_core::test]
+	async fn a_person_connected_reads_as_their_account() {
+		let (mut app, router, store) = pages().await;
+		set_read(&mut app, "people", "signed-in");
+		store_thread(&store, "people", &["Periwinkle"]).await;
+		let surface = open_surface(&mut app, router, "ann", UVec2::new(48, 16));
+		app.world_mut().entity_mut(surface).insert(ConnectedUser);
+		bound_page(&mut app, surface).await;
+		drive_until(&mut app, surface, ThreadReaders::CLOSED)
+			.xpect_contains("No thread")
+			.xnot()
+			.xpect_contains("Periwinkle")
+			.xnot()
+			.xpect_contains("Send");
+		stored(&store, "people").await[0].1.len().xpect_eq(1);
+
+		app.world_mut().entity_mut(surface).insert(UserAccount {
+			did: Some(Did::parse("did:web:bea.example").unwrap()),
+			..default()
+		});
+		pump_until_yielding(&mut app, "opened", |world| {
+			page_windows(world)
+				.iter()
+				.any(|window| world.get::<ThreadRecords>(*window).is_some())
+		})
+		.await;
+		drive_until(&mut app, surface, "Periwinkle").xpect_contains("Send");
+		app.world_mut()
+			.entity_mut(surface)
+			.insert(UserAccount::default());
+		drive_until(&mut app, surface, ThreadReaders::CLOSED)
+			.xnot()
+			.xpect_contains("Periwinkle")
+			.xnot()
+			.xpect_contains("Send");
 	}
 
 	/// The group chat's shape, two routes on one folder with no behavior:

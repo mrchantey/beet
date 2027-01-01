@@ -53,9 +53,10 @@
 //! A thread's documents are documents of its package, in the folder a mount's
 //! path begins with, which a [`DocFolder`](beet_net::prelude::DocFolder)
 //! gives a store of its own ([`ThreadStore`]). A mount no such folder keeps is
-//! refused, naming the fix. The folder decides what keeps them, how often
-//! they are backed up and that each thread is a partition of its own,
-//! `partition="Child"`. `JsonTableStore` is the naive store, for trying things
+//! refused, naming the fix. The folder decides what keeps them, who reads
+//! them (`read="members"`, asked by every page showing one,
+//! [`ThreadReaders`]), how often they are backed up and that each thread is a
+//! partition of its own, `partition="Child"`. `JsonTableStore` is the naive store, for trying things
 //! in a small binary, for a browser tab and for a thread written by hand; a
 //! thread that grows wants a native database. One keeping no indexes, ie an
 //! account's own records, is taken with a warning, since it finds a thread or

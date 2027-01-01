@@ -75,6 +75,10 @@ use std::collections::BTreeSet;
 /// A message is drawn as the markdown it is ([`Prose`]), and a tool call and
 /// its output each fold to a line naming the tool, opened by a click.
 ///
+/// Whose page it is on decides whether the thread is drawn at all
+/// ([`ThreadReaders`]): where they may not read it one line says so, the same
+/// where there is no thread, and the rest of the page is as it was.
+///
 /// Log posts render as dividers, a join naming its actor. The view reads
 /// what is shown ([`ThreadRecords::shown`]): an edited post shows its new
 /// body and that it was edited, a deleted one that it was, with no body, and
@@ -135,6 +139,9 @@ pub struct ThreadRows {
 	unsettled: bool,
 	/// Whether the rows were laid out elsewhere than they were chosen by.
 	is_stale: bool,
+	/// The line standing where the thread would be, for somebody it is closed
+	/// to.
+	closed: Option<Entity>,
 }
 
 /// An element standing for the rows between two drawn ones.
@@ -547,6 +554,7 @@ impl ThreadView {
 pub(crate) struct ThreadRowsDraw<'w, 's> {
 	commands: Commands<'w, 's>,
 	windows: Query<'w, 's, (&'static Thread, &'static ThreadRecords)>,
+	readers: ThreadReaders<'w, 's>,
 	composers: ViewComposer<'w, 's>,
 	views: Query<
 		'w,
@@ -569,14 +577,26 @@ impl ThreadRowsDraw<'_, '_> {
 	/// row where `whole`: a changed post's row has its [`Record`] written
 	/// from the post as shown, a post now near the screen gets a row in
 	/// [`PostId`] order, one long off it gives its up, and nothing else is
-	/// touched. A view bound to another window draws it afresh.
+	/// touched. A view bound to another window draws it afresh, and one on the
+	/// page of somebody who may not read the thread draws none of it.
 	fn draw(&mut self, view: Entity, whole: bool) {
-		let Ok((thread_view, thread_ref, rows, thread_scroll)) =
-			self.views.get(view)
-		else {
+		let Ok((_, thread_ref, rows, _)) = self.views.get(view) else {
 			return;
 		};
 		let window = thread_ref.thread();
+		let may_read = self.readers.may_read(view, window);
+		if may_read != MayRead::Yes || rows.closed.is_some() {
+			if let Ok((_, _, mut rows, _)) = self.views.get_mut(view) {
+				rows.close(view, may_read, &mut self.commands);
+			}
+			if may_read != MayRead::Yes {
+				return;
+			}
+		}
+		let Ok((thread_view, _, rows, thread_scroll)) = self.views.get(view)
+		else {
+			return;
+		};
 		let Ok((thread, records)) = self.windows.get(window) else {
 			return;
 		};
@@ -734,12 +754,39 @@ impl ThreadRowsDraw<'_, '_> {
 impl ThreadRows {
 	/// Despawn every row, drawing nothing of the window they were of.
 	fn clear(&mut self, commands: &mut Commands) {
-		let Self { rows, spaces, .. } = core::mem::take(self);
+		let Self {
+			rows,
+			spaces,
+			closed,
+			..
+		} = core::mem::take(self);
 		for entity in rows
 			.into_values()
 			.chain(spaces.into_iter().map(|space| space.entity))
+			.chain(closed)
 		{
 			commands.entity(entity).despawn();
+		}
+	}
+
+	/// Draw nothing of the window, and where somebody is known not to read it
+	/// the line saying so.
+	fn close(
+		&mut self,
+		view: Entity,
+		may_read: MayRead,
+		commands: &mut Commands,
+	) {
+		let is_closed = may_read == MayRead::No;
+		if self.window.is_none() && self.closed.is_some() == is_closed {
+			return;
+		}
+		self.clear(commands);
+		if is_closed {
+			self.closed = commands
+				.spawn((ChildOf(view), rsx! { <p>{ThreadReaders::CLOSED}</p> }))
+				.id()
+				.xsome();
 		}
 	}
 
