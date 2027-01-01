@@ -109,4 +109,21 @@ impl BrowserHost {
 		self.click_link("Approve").await;
 		self.wait_for(&format!("Signed in as {handle}")).await;
 	}
+
+	/// Close the tab, the origin itself having failed nothing it was asked
+	/// for. Each server of `beyond`, a url past it, refuses a request on its way
+	/// to answering it, ie to hand out a nonce, and Firefox asks any site for a
+	/// favicon.
+	pub async fn close_signed_in(mut self, beyond: &[String]) {
+		self.failed_responses()
+			.into_iter()
+			.filter(|response| {
+				!response.contains("/favicon.ico")
+					&& !beyond.iter().any(|url| response.contains(url.as_str()))
+			})
+			.collect::<Vec<_>>()
+			.xpect_empty();
+		self.allow_faults("Failed to load resource");
+		self.close().await;
+	}
 }
