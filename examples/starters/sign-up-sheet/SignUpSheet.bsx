@@ -1,0 +1,27 @@
+<main>
+	<h1>A sign up sheet</h1>
+	<p>Put your name beside a slot. Clear it if you can no longer come.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<div {Record{id:"org.beet.beetmania.heading/self"}}>
+				<h2>{$record:title}</h2>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input value=$record:title/></label>
+			</div>
+			<ul {RecordRows{collection:"org.beet.beetmania.slot"}}>
+				<template><li>
+					<strong>{$record:what}</strong>
+					<label>Who <input value=$record:who/></label>
+					<details {HeldVerb{verb:RecordVerb::Set, field:"what"}}>
+						<summary>Edit</summary>
+						<label>Slot <input value=$record:what/></label>
+					</details>
+					<button bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+				</li></template>
+				<li><button bx:event:click="target.create_record('org.beet.beetmania.slot', {what: 'New slot'})" {HeldVerb{verb:RecordVerb::Create}}>Add a slot</button></li>
+			</ul>
+			<h2>Who is in</h2>
+			<GroupMembers manage=true/>
+		</template>
+	</Show>
+</main>
