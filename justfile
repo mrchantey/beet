@@ -736,28 +736,40 @@ check-wasm-render *args:
 	just build-wasm-render
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*browser_render_boot*'
 
-# The root crate's acceptance suites: every `[[test]]` but the `webdriver` ones,
-# which are `test-browser`'s. Read from the manifest, so a suite joins by being
-# declared. Each is checked at exactly its `required-features`, proving it
-# compiles with no more than it declares, then they run in as few builds as
-# pass: the suites linking `extra` together, apart from the rest (bevy's
-# registry collisions, see `test-all`), each group at its features' union.
+# The facade's acceptance suites, a line each as `<group> <runner> <name>
+# <features>`, read from the manifest so a suite joins by being declared. The
+# group is `extra` where a suite links it, since bevy's registry collides with
+# the rest's (see `test-all`), and `base` otherwise. The runner is `browser` for
+# those `test-browser` runs, and `acceptance` otherwise.
+_facade-suites:
+	@cargo metadata --no-deps --format-version 1 | jq -r '.packages[] \
+		| select(.name == "beet") | .targets[] | select(.kind == ["test"]) \
+		| (.["required-features"] // []) as $features \
+		| "\(if ($features | index("extra")) then "extra" else "base" end) \(if ($features | index("webdriver")) then "browser" else "acceptance" end) \(.name) \($features | join(","))"'
+
+# The features every suite of a group is built with, all that any of them needs,
+# so the facade is built once however many of them run.
+_facade-features group="base":
+	@just _facade-suites | awk -v G={{ group }} '$1 == G { print $4 }' | tr , '\n' | sort -u | paste -sd, -
+
+# One of the facade's suites, in the build they share.
+_test-suite name *args:
+	cargo test --test {{ name }} --features "$(just _facade-features)" {{ args }}
+
+# The facade's acceptance suites. Each is checked at exactly its
+# `required-features`, those `test-browser` runs among them, proving it compiles
+# with no more than it declares. Then the ones needing no browser run.
 test-acceptance *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
-	suites=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[]
-		| select(.name == "beet") | .targets[]
-		| select(.kind == ["test"] and ((.["required-features"] // []) | index("webdriver") | not))
-		| (.["required-features"] // []) as $features
-		| "\(if ($features | index("extra")) then "extra" else "base" end) \(.name) \($features | join(","))"')
-	while read -r group name features; do
+	suites=$(just _facade-suites)
+	while read -r group runner name features; do
 		cargo check --test "$name" --features "$features" || exit 1
 	done <<<"$suites"
 	for group in base extra; do
-		names=$(awk -v G=$group '$1 == G { printf "--test %s ", $2 }' <<<"$suites")
-		features=$(awk -v G=$group '$1 == G { print $3 }' <<<"$suites" | tr , '\n' | sort -u | paste -sd, -)
+		names=$(awk -v G=$group '$1 == G && $2 == "acceptance" { printf "--test %s ", $3 }' <<<"$suites")
 		[ -n "$names" ] || continue
-		cargo test $names --features "$features" {{ args }} || exit 1
+		cargo test $names --features "$(just _facade-features $group)" {{ args }} || exit 1
 	done
 
 # Browser extensions driven in Chromium and in Firefox, those given the debugger in
@@ -891,7 +903,7 @@ test-island-browser *args:
 	just _test-island-browser {{ args }}
 
 _test-island-browser *args:
-	cargo test --test island_browser --features "router style json fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
+	just _test-suite island_browser {{ args }} -- --include-ignored
 
 # The beetmania example in a real browser: build `beet-ui.wasm` (what its page
 # boots), borrow and derive the example's assets (its pages link them, and a
@@ -904,16 +916,12 @@ test-beetmania-browser *args:
 
 _test-beetmania-browser *args:
 	just beetmania assets
-	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver project" {{ args }} -- --include-ignored
-
-# The acceptance suites' feature set: every surface, a terminal, pixels and a
-# tab.
-_surface-features := "router style json fs http_server tui pixel tui_server scene compile testing webdriver"
+	just _test-suite beetmania_browser {{ args }} -- --include-ignored
 
 # The scene editor example's suite, its shared cases and the terminal's own,
 # in an in-process terminal and on pixels.
 test-scene-editor *args:
-	cargo test --test scene_editor --features "{{ _surface-features }}" {{ args }}
+	just _test-suite scene_editor {{ args }}
 
 # The scene editor example on every surface: build `beet-ui.wasm` and
 # `beet-sw.wasm`, then every
@@ -931,7 +939,7 @@ test-scene-editor-browser *args:
 	just _test-scene-editor-browser {{ args }}
 
 _test-scene-editor-browser *args:
-	cargo test --test scene_editor --features "{{ _surface-features }}" {{ args }} -- --include-ignored
+	just _test-suite scene_editor {{ args }} -- --include-ignored
 
 # Live reload in a real browser: a watched site edited on disk, its pages
 # reloading themselves, and a runtime booted in the tab (`beet-ui.wasm`)
@@ -941,7 +949,7 @@ test-live-reload-browser *args:
 	just _test-live-reload-browser {{ args }}
 
 _test-live-reload-browser *args:
-	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+	just _test-suite live_reload_browser {{ args }} -- --include-ignored
 
 # A thread posted to from real tabs: `examples/thread/group_chat.bsx`, its tabs
 # running `beet-thread.wasm`.
@@ -950,14 +958,14 @@ test-thread-browser *args:
 	just _test-thread-browser {{ args }}
 
 _test-thread-browser *args:
-	cargo test --test thread_browser --features "thread factory router json fs http_server tui_server ssh_tui client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+	just _test-suite thread_browser {{ args }} -- --include-ignored
 
 # beet.org's suite in an in-process terminal and on pixels: the counter counting through
 # its scripts, and each kind of page rendering. One case at a time, since
 # every case compiles the one `site/` directory, and a compile retires the
 # blobs its own record no longer names.
 test-site *args:
-	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --test-threads=1
+	just _test-suite site {{ args }} -- --test-threads=1
 
 # beet.org on every surface: build the site's runtime, then every shared case
 # in a terminal, on pixels and in a tab booting it, beside the tab's own: the counter's
@@ -971,11 +979,11 @@ test-site-browser *args:
 
 _test-site-browser *args:
 	just beet-site site/assets
-	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --include-ignored --test-threads=1
+	just _test-suite site {{ args }} -- --include-ignored --test-threads=1
 
 # The todo list's cases in an in-process terminal and on pixels.
 test-dynamic-view *args:
-	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
+	just _test-suite dynamic_view {{ args }}
 
 # The todo list's cases on every surface: build `beet-ui.wasm`, then each in
 # a terminal, on pixels and in a real tab, the tab's adopting the served page untouched.
@@ -984,18 +992,18 @@ test-dynamic-view-browser *args:
 	just _test-dynamic-view-browser {{ args }}
 
 _test-dynamic-view-browser *args:
-	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }} -- --include-ignored
+	just _test-suite dynamic_view {{ args }} -- --include-ignored
 
 # The records fixture's cases in an in-process terminal and on pixels: one counter document
 # placed twice, each instance's count an inline record kept by its place.
 test-records *args:
-	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }}
+	just _test-suite records {{ args }}
 
 # A runtime built from the documents it runs, booted in a real tab and held to
 # its size budget. Needs the test-browser PATH deps.
 test-counter-browser *args:
 	just build-wasm-counter
-	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
+	just _test-suite counter_browser {{ args }} -- --include-ignored
 
 # A shell of this machine worked from two browsers, and an account's: build the
 # fixture's runtime, then each case.
@@ -1004,17 +1012,17 @@ test-shell-browser *args:
 	just _test-shell-browser {{ args }}
 
 _test-shell-browser *args:
-	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored --exclude="*a_remote_*"
+	just _test-suite shell {{ args }} -- --include-ignored --exclude=a_remote_
 
 # The account's case served on a private network's address, so nobody is the
 # machine's own person: a network of its own, which nothing outside reaches.
 # Its user is whoever runs it, since Chromium refuses to start as root. Needs
 # `iproute2` and the fixture's runtime.
 test-shell-remote:
-	cargo test --test shell --no-run --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite
+	just _test-suite shell --no-run
 	unshare --net --map-current-user --keep-caps sh -c 'ip link set lo up \
 		&& ip addr add 10.77.0.1/24 dev lo \
-		&& cargo test --offline --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite -- --include-ignored --include "*a_remote_*"'
+		&& just _test-suite shell --offline -- --include-ignored a_remote_'
 
 # The records fixture on every surface: build its `beet-ui.wasm`, then each case
 # in a terminal, on pixels and in a tab keeping its records in the browser's storage.
@@ -1023,12 +1031,12 @@ test-records-browser *args:
 	just _test-records-browser {{ args }}
 
 _test-records-browser *args:
-	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+	just _test-suite records {{ args }} -- --include-ignored
 
 # The workspace package's cases in an in-process terminal and on pixels: test subjects and a
 # page opened from their routes, arranged by keys alone, found again on a reload.
 test-workspace *args:
-	cargo test --test workspace --features "{{ _surface-features }} quickjs workspace" {{ args }}
+	just _test-suite workspace {{ args }}
 
 # The same on every surface, building the fixture's runtime first.
 test-workspace-browser *args:
@@ -1036,7 +1044,7 @@ test-workspace-browser *args:
 	just _test-workspace-browser {{ args }}
 
 _test-workspace-browser *args:
-	cargo test --test workspace --features "{{ _surface-features }} quickjs workspace" {{ args }} -- --include-ignored
+	just _test-suite workspace {{ args }} -- --include-ignored
 
 # The thin runtime's fixture: build both its runtimes, then each case in a tab
 # that asks for no wasm.
@@ -1045,7 +1053,7 @@ test-thin-browser *args:
 	just _test-thin-browser {{ args }}
 
 _test-thin-browser *args:
-	cargo test --test thin --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+	just _test-suite thin {{ args }} -- --include-ignored
 
 # A site's user signed in from its pages: build the fixture's runtime, then each
 # case in Chromium and in Firefox (`firefox` and `geckodriver` on the PATH).
@@ -1054,7 +1062,7 @@ test-sign-in-browser *args:
 	just _test-sign-in-browser {{ args }}
 
 _test-sign-in-browser *args:
-	cargo test --test sign_in --features "{{ _surface-features }} quickjs pds_host sqlite" {{ args }} -- --include-ignored
+	just _test-suite sign_in {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate

@@ -20,7 +20,7 @@
 //! its own store in front of it.
 //!
 //! ```sh
-//! cargo test --test scene_editor --features "router style json fs http_server tui pixel tui_server scene testing webdriver compile"
+//! just test-scene-editor           # in a terminal and on pixels
 //! just test-scene-editor-browser   # the browser half too, building beet-ui.wasm and beet-sw.wasm first
 //! ```
 beet::test_main!();
