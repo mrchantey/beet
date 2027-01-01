@@ -5,16 +5,17 @@
 </Package>
 <RuntimeConfig title="Start something" homepage="http://127.0.0.1:8080"/>
 <!-- a copy belongs to whoever made it, and anybody signed in may make one. Write
-     `members` here, and a list of them, to let in who you choose alone -->
+     `members` here, and a list of them, to let in who you choose alone. Each
+     sees the copies they made and nobody else's -->
 <Collection name="org.beet.core.packageCopy" owner="package" key="tid"
-	read="signed-in" create="signed-in" delete="author"/>
+	read="author" create="signed-in" delete="author"/>
 <CallOnReady {(
 	HttpServer{port:8080},
 	CopyServer{port:8400, starters:["shared-list", "sign-up-sheet", "notice-board", "roster", "poll"]},
 	DomServer,
 	SweepDescendants
 )}>
-	<IndexedDbStore db_name="starters" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<IndexedDbStore bx:cfg="feature:web" db_name="starters" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<DurableObjectStore binding="starters" {PackageTableStore}/>
 	<Router {Layout(Document("Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>

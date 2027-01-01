@@ -298,6 +298,8 @@ A list for a few people needs no group. A package declaring the collection below
 	read="members" create="role:admin" delete="role:admin"/>
 ```
 
+Five such packages are ready made in `examples/starters`: a shared list, a sign up sheet, a notice board, a roster and a poll. Its page has somebody signed in start one of their own with a button, served from then on at a port of its own on the same machine, and they let people in from there.
+
 What a group's members write is moderated from the same pages. `<ReportControl/>` inside a record reports it to the group's moderators, for one of the reasons they take and the rule it breaks, who alone learn who reported it. `<ModerationQueue/>` shows what waits to a user signed in as the group, each member of it by the roles they hold there, and takes it down, puts it back or puts its author out, and a site holding one asks for that with `<AtprotoSignInRoutes moderation=true/>`. Something taken down is gone from every list but its author's and the moderators' own, where `<ModerationLabels/>` says so and lets its author ask for another look, and `<ModerationNotices/>` shows someone what was done about them and theirs, after they were put out too.
 
 A record in a group's space is labeled by the group's own record beside it. A row the package keeps in its tables is labeled by another collection of the package's, which says whose rows it labels and which roles may:

@@ -567,9 +567,10 @@ if (answer) {
 ///   keeps them, whose copy and whereabouts are there, that copy's files
 ///   ([`RuntimeCopy::SCOPE`]) with it;
 /// - each method of the package's records service ([`RecordsClient`]), where
-///   the package serves collections of its own at its homepage, or where a
-///   page on this machine was opened, so a change there is made as the user, the one its runtime keeps their own records
-///   by, where it keeps any, and each action run as the user
+///   the package serves collections of its own, at its homepage or where a
+///   page on this machine was opened from, so a change there is made as the
+///   user, the one its runtime keeps their own records by, where it keeps any,
+///   and each action run as the user
 ///   ([`PartitionAction::Account`]), and a shell of its machine's where one is
 ///   opened to accounts ([`ShellAttach`]).
 ///
@@ -803,9 +804,7 @@ impl SignInScope<'_, '_> {
 			.origin
 			.as_ref()
 			.filter(|records| {
-				records
-					.origin_url()
-					.is_some_and(|url| *url.scheme() == Scheme::Http)
+				records.origin_url().is_some_and(|url| url.is_loopback())
 			})
 			.and_then(|records| records.service().cloned());
 		local.or_else(|| {

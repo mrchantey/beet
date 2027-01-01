@@ -17,7 +17,7 @@
 	<StringField name="who"/>
 </Collection>
 <CallOnReady {(HttpServer{port:8080}, DomServer, SweepDescendants)}>
-	<IndexedDbStore db_name="roster" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<IndexedDbStore bx:cfg="feature:web" db_name="roster" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<DurableObjectStore binding="roster" {PackageTableStore}/>
 	<Router {Layout(Document("Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>

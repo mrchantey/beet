@@ -6,15 +6,17 @@ use crate::prelude::*;
 ///
 /// ```html
 /// <Collection name="org.beet.core.packageCopy" owner="package" key="tid"
-/// 	read="signed-in" create="signed-in" delete="author"/>
+/// 	read="author" create="signed-in" delete="author"/>
 /// ```
 ///
 /// - Whoever creates the record owns the copy: it is run as a package of
 ///   their account, so they are its admin and what it keeps is apart from
 ///   every other's.
+/// - Nobody else is told of it, `read` being the author's.
 /// - Who may have one is what the collection's `create` grants, ie `members`
 ///   for those let in alone.
-/// - Its runtime serves it (`CopyServer`) and writes where. A copy whose
+/// - Its runtime serves it (`CopyServer`) and writes where, whatever was
+///   written there by whoever made it. A copy whose
 ///   record is removed stops, and what was kept in it stays where it was.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -23,6 +25,11 @@ pub struct PackageCopy {
 	pub starter: SmolStr,
 	/// Where it is served, once its runtime says.
 	pub address: Option<SmolStr>,
+	/// Whether it couldn't be served when it was last tried, which its runtime
+	/// says why of in its log and tries again.
+	#[reflect(@OnMissing::Zero)]
+	#[reflect(default)]
+	pub failed: bool,
 }
 
 impl PackageCopy {

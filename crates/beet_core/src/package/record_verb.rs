@@ -864,6 +864,14 @@ impl GrantRefusal {
 	/// The refusal `err` is, where it is one.
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 
+	/// Whether `err` says its caller may not, and not that who may is unread
+	/// for now ([`GrantRefusalKind::Unread`]).
+	pub fn is_settled(err: &BevyError) -> bool {
+		Self::of(err).is_some_and(|refusal| {
+			!matches!(refusal.kind, GrantRefusalKind::Unread { .. })
+		})
+	}
+
 	fn message(&self) -> String {
 		let target = match &self.field {
 			Some(field) => {

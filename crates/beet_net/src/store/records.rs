@@ -1073,11 +1073,9 @@ impl Records {
 	/// caller does not hold, else not answered, who holds it going unread
 	/// ([`GrantRefusalKind::Unread`]) being no answer either.
 	fn unanswered(&self, id: &RecordId, err: BevyError) -> RecordFailure {
-		let kind = match GrantRefusal::of(&err).map(|refusal| &refusal.kind) {
-			None | Some(GrantRefusalKind::Unread { .. }) => {
-				RecordFailureKind::Unreachable
-			}
-			Some(_) => RecordFailureKind::Refused,
+		let kind = match GrantRefusal::is_settled(&err) {
+			true => RecordFailureKind::Refused,
+			false => RecordFailureKind::Unreachable,
 		};
 		self.failure(id, kind, err)
 	}
@@ -2576,11 +2574,12 @@ impl Records {
 	/// visitor's runtime asks by what the server last answered, the record's
 	/// creator and its user's roles ([`RecordsClient::known`]), the
 	/// package's own process for whoever is connected to it, and for no user
-	/// it knows as anyone.
+	/// it knows as anyone. One refused the record holds what somebody nothing
+	/// is known of does.
 	///
 	/// ## Errors
 	/// Errors where the collection is not declared here, or the package's
-	/// server answers no record.
+	/// server does not answer.
 	pub async fn user_holds(
 		&self,
 		collection: &Nsid,
@@ -2598,7 +2597,10 @@ impl Records {
 		};
 		let (user, known, access) = match &self.package_client {
 			Some(client) => {
-				let known = client.known(collection, key).await?;
+				let known = match client.known(collection, key).await {
+					Err(err) if GrantRefusal::is_settled(&err) => default(),
+					known => known?,
+				};
 				let access = known.member.clone().map(CallerAccess::from);
 				(client.caller(collection), known, access.unwrap_or_default())
 			}
