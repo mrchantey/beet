@@ -1,6 +1,7 @@
 //! [`PageCaller`]: who a page is for.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::system::SystemParam;
 
 /// On the root of every page, whoever renders it: who it is for, by whose
 /// grants the package's own records are read beneath it ([`Records`]), so a
@@ -17,6 +18,10 @@ pub struct PageCaller(Caller);
 
 impl Default for PageCaller {
 	fn default() -> Self { Self::ANYONE }
+}
+
+impl From<Caller> for PageCaller {
+	fn from(caller: Caller) -> Self { Self(caller) }
 }
 
 impl PageCaller {
@@ -65,4 +70,60 @@ impl PageCaller {
 	/// Whether the page is for somebody in particular, so what it shows may
 	/// be theirs alone and no cache may keep it.
 	pub fn is_proven(&self) -> bool { *self != Self::ANYONE }
+}
+
+/// Who what an entity shows is shown to, the one answer everything reading on
+/// a page's behalf is judged by: the package's records beneath it
+/// ([`RecordsQuery`]) and the documents of its folders
+/// ([`DocCaller`](crate::prelude::DocCaller)).
+#[derive(SystemParam)]
+pub struct PageReaderQuery<'w, 's> {
+	/// The nearest page built whole: a layout around one is a surface's own,
+	/// though its scope is the page's.
+	page: AncestorQuery<
+		'w,
+		's,
+		(Has<UserlessPage>, Option<&'static PageCaller>),
+		Or<(With<UserlessPage>, With<UserSurfaceRef>, With<PageCaller>)>,
+	>,
+	surface: AncestorQuery<
+		'w,
+		's,
+		(Has<ConnectedUser>, Option<&'static UserAccount>),
+		With<SurfaceUserTables>,
+	>,
+}
+
+impl PageReaderQuery<'_, '_> {
+	/// Who sees `entity`: the account somebody connected signed in as, nobody
+	/// in particular on a page many share, whoever a page is for
+	/// ([`PageCaller`]), and on no page this process itself.
+	pub fn caller(&self, entity: Entity) -> Caller {
+		let (is_shared, page) = self.page.get(entity).unwrap_or((false, None));
+		let (is_connected, account) =
+			self.surface.get(entity).unwrap_or((false, None));
+		PageCaller::reader(is_connected, is_shared, account, page)
+	}
+}
+
+impl PageCaller {
+	/// Who reads a page of `page`, on a surface somebody of `account` is
+	/// connected to where `is_connected`, or shared by many.
+	pub(crate) fn reader(
+		is_connected: bool,
+		is_shared: bool,
+		account: Option<&UserAccount>,
+		page: Option<&PageCaller>,
+	) -> Caller {
+		match (is_shared, is_connected) {
+			(true, _) => Caller::Anonymous,
+			(false, true) => account
+				.and_then(|account| account.did.clone())
+				.map(Caller::Account)
+				.unwrap_or_default(),
+			(false, false) => {
+				page.map_or(Caller::Package, |caller| (**caller).clone())
+			}
+		}
+	}
 }

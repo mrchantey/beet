@@ -14,7 +14,9 @@ use beet_core::prelude::*;
 /// remaps its `$entity:thread` reference (deriving it from a still-placeholder field at
 /// `on_add` would capture the placeholder):
 /// `<ThreadView {ThreadRef($entity:thread)}/>`. `allow_self_referential` so an item
-/// co-located with its `Thread` on one entity still links.
+/// co-located with its `Thread` on one entity still links. In a page the view is
+/// an element beside its thread, since a page answered as data leaves the thread's
+/// own entity out.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
 #[relationship(relationship_target = ThreadRefs, allow_self_referential)]

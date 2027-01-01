@@ -3,6 +3,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(all(feature = "std", feature = "json"))]
+use beet_ui::prelude::SurfaceCaller;
 
 /// The surface a request's page is being built for: the [`PageHost`] a
 /// navigator will bind the page to, hold and repaint.
@@ -98,10 +100,11 @@ impl LiveSurface {
 	}
 
 	/// Link `root`, a tree built for `surface`, to it ([`UserSurfaceRef`]), so
-	/// what it reads and saves is its user's. A page every surface shares
-	/// ([`PersistentPage`]) is no one surface's, so where `surface` is one of
-	/// many people's ([`ConnectedUser`]) it is marked nobody's
-	/// ([`UserlessPage`]).
+	/// what it reads and saves is its user's, and say who it is for: who is
+	/// at it ([`SurfaceCaller`]), else whoever runs this process. A page every
+	/// surface shares ([`PersistentPage`]) is no one surface's, so where
+	/// `surface` is one of many people's ([`ConnectedUser`]) it is marked
+	/// nobody's ([`UserlessPage`]).
 	#[cfg(feature = "std")]
 	pub(crate) fn link(world: &mut World, surface: Entity, root: Entity) {
 		// a surface may close while its page builds, which is then nobody's
@@ -116,6 +119,12 @@ impl LiveSurface {
 		};
 		#[cfg(feature = "json")]
 		let is_connected = surface_ref.contains::<ConnectedUser>();
+		// a surface of this machine's is whoever runs the process's, and one
+		// held for somebody elsewhere theirs
+		#[cfg(feature = "json")]
+		let caller = surface_ref
+			.get::<SurfaceCaller>()
+			.map_or(PageCaller::PACKAGE, |caller| caller.0.clone().into());
 		#[cfg(not(feature = "json"))]
 		let is_connected = {
 			let _ = surface_ref;
@@ -127,11 +136,10 @@ impl LiveSurface {
 		match (root.contains::<PersistentPage>(), is_connected) {
 			(false, _) => {
 				root.insert(UserSurfaceRef(surface));
-				// a window of this machine's is whoever runs the process's
 				#[cfg(feature = "json")]
 				if !is_connected {
 					let root = root.id();
-					Self::set_caller(world, root, PageCaller::PACKAGE);
+					Self::set_caller(world, root, caller);
 				}
 			}
 			#[cfg(feature = "json")]
@@ -141,7 +149,7 @@ impl LiveSurface {
 			#[cfg(feature = "json")]
 			(true, false) => {
 				let root = root.id();
-				Self::set_caller(world, root, PageCaller::PACKAGE);
+				Self::set_caller(world, root, caller);
 			}
 			#[cfg(not(feature = "json"))]
 			_ => {}

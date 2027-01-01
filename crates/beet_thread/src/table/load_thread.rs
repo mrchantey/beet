@@ -512,6 +512,24 @@ impl ResolvedThread {
 		Ok(())
 	}
 
+	/// This onto `thread`, begun in `store`, where it found none and `store` is
+	/// the one it would have continued a thread of, which an entry or a mount
+	/// asking for a thread of its own would not.
+	fn as_begun(&self, store: &ThreadStore, thread: &Thread) -> Option<Self> {
+		let params = &self.entry.params;
+		let continues = params.branch_of.is_none()
+			&& !params.new
+			&& self.mount.as_ref().is_some_and(|mount| !mount.new);
+		(continues
+			&& self.thread.is_none()
+			&& self.join_key()
+				== Some((store.describe(), store.mount().clone())))
+		.then(|| Self {
+			thread: Some(thread.clone()),
+			..self.clone()
+		})
+	}
+
 	/// The key every window resolving the same path of the same store shares,
 	/// `None` for a thread mounting none.
 	pub(crate) fn join_key(&self) -> Option<(String, FwdPath)> {
@@ -526,6 +544,21 @@ impl ResolvedThread {
 /// writes none and is seen by no other window until it joins.
 #[derive(Clone, Component, Deref)]
 pub struct OpenedThread(ResolvedThread);
+
+#[cfg(feature = "action")]
+impl OpenedThread {
+	/// Take the one of `begun` this would have continued, if any, as this
+	/// one's, so it is followed once however often it is looked for.
+	fn claim<'a>(
+		&mut self,
+		mut begun: impl Iterator<Item = (&'a ThreadStore, &'a Thread)>,
+	) -> Option<ResolvedThread> {
+		let begun =
+			begun.find_map(|(store, thread)| self.0.as_begun(store, thread))?;
+		self.0 = begun.clone();
+		begun.xsome()
+	}
+}
 
 impl Thread {
 	/// Resolve which stored thread `entry` selects through `mount`, reading
@@ -617,6 +650,56 @@ impl Thread {
 				Ok(())
 			})
 			.await
+	}
+
+	/// Open the thread entity `entity` onto `resolved` as [`open`](Self::open)
+	/// does, and go on showing it as it changes ([`FollowedThread`]): what its
+	/// windows have yet to store too, and the thread once somebody begins it
+	/// where there is none yet.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::open`].
+	#[cfg(feature = "action")]
+	pub async fn follow(
+		world: &AsyncWorld,
+		entity: Entity,
+		resolved: &ResolvedThread,
+	) -> Result {
+		Self::open(world, entity, resolved).await?;
+		let begun = world
+			.with(move |world: &mut World| {
+				let live = world.with_state::<(
+					ThreadWindows,
+					Query<(&Thread, &ThreadRecords, Option<&SyncedRecords>)>,
+				), _>(|(windows, records)| {
+					let (thread, opened, _) = records.get(entity).ok()?;
+					let newest = opened.last_post().map(LoadedPost::id);
+					let (_, live, synced) = windows
+						.of(thread.id(), entity)
+						.find_map(|window| records.get(window).ok())?;
+					live.joining_changes(newest, synced).xsome()
+				});
+				let mut opened = world.get_entity_mut(entity).ok()?;
+				opened.insert(FollowedThread);
+				if let Some(live) = live
+					&& let Some(mut records) = opened.get_mut::<ThreadRecords>()
+				{
+					records.apply_changes(&live);
+				}
+				// one begun since it was looked for, before this followed it
+				world.with_state::<(
+					Query<(&ThreadStore, &Thread)>,
+					Query<&mut OpenedThread>,
+				), _>(|(begun, mut opened)| {
+					opened.get_mut(entity).ok()?.claim(begun.iter())
+				})
+			})
+			.await;
+		match begun {
+			Some(begun) => Box::pin(Self::follow(world, entity, &begun)).await,
+			None => Ok(()),
+		}
 	}
 
 	/// Join the thread entity `entity` onto `resolved` before its behavior
@@ -885,6 +968,28 @@ impl Thread {
 		let resolved =
 			Self::resolve(&world, entity, mount.as_ref(), &entry).await?;
 		Self::join(&world, entity, resolved).await
+	}
+}
+
+/// System: open each [`FollowedThread`] that found no thread, as somebody
+/// begins the one it would have.
+#[cfg(feature = "action")]
+pub(crate) fn follow_begun(
+	begun: Populated<(&ThreadStore, &Thread), Added<ThreadStore>>,
+	mut followed: Query<(Entity, &mut OpenedThread), With<FollowedThread>>,
+	commands: AsyncCommands,
+) {
+	for (entity, mut opened) in followed.iter_mut() {
+		let Some(begun) = opened.claim(begun.iter()) else {
+			continue;
+		};
+		commands.run_local(async move |world: AsyncWorld| -> Result {
+			match Thread::follow(&world, entity, &begun).await {
+				// whoever followed it left
+				Err(_) if !world.entity(entity).is_alive().await => OK,
+				followed => followed,
+			}
+		});
 	}
 }
 

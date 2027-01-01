@@ -108,11 +108,27 @@ impl SpaceMembers {
 	/// Errors where the package's tables fail; the space's host failing is
 	/// [`CallerAccess::Unread`].
 	pub async fn access(&self, did: &Did) -> Result<CallerAccess> {
-		if self.is_listed {
-			return self.listed(did).await;
-		}
+		self.confirmed_access(did, Self::BOUND)
+			.await
+			.map(|(access, _)| access)
+	}
+
+	/// [`access`](Self::access), by a reading no older than `within`, with when
+	/// it was confirmed, for what holds on to the answer: it stands until
+	/// [`BOUND`](Self::BOUND) after that.
+	///
+	/// ## Errors
+	/// Errors as [`access`](Self::access).
+	pub async fn confirmed_access(
+		&self,
+		did: &Did,
+		within: Duration,
+	) -> Result<(CallerAccess, Timestamp)> {
 		// dated before it is read, so a change meanwhile is after it
 		let confirmed = (self.clock)();
+		if self.is_listed {
+			return (self.listed(did).await?, confirmed).xok();
+		}
 		let readings = self
 			.tables
 			.as_ref()
@@ -120,9 +136,13 @@ impl SpaceMembers {
 		if let Some(readings) = &readings
 			&& let Some(reading) =
 				readings.get(MemberReading::key_of(did)).await?
-			&& self.is_current(reading.confirmed, confirmed)
-		{
-			return CallerAccess::Known(reading.access).xok();
+			&& self.is_within(
+				within.min(Self::BOUND),
+				reading.confirmed,
+				confirmed,
+			) {
+			return (CallerAccess::Known(reading.access), reading.confirmed)
+				.xok();
 		}
 		let authority =
 			self.space.scope().space_ref().map(|space| &space.authority);
@@ -130,10 +150,11 @@ impl SpaceMembers {
 			Ok(read) => read,
 			// an account is its own authority, whether or not it is asked
 			Err(_) if authority == Some(did) => {
-				return CallerAccess::Known(MemberAccess::authority(
-					did.clone(),
-				))
-				.xok();
+				return (
+					CallerAccess::Known(MemberAccess::authority(did.clone())),
+					confirmed,
+				)
+					.xok();
 			}
 			Err(err) => {
 				// every member is refused by it, and none of them can mend it
@@ -141,13 +162,13 @@ impl SpaceMembers {
 					"who is in the package's space did not read, so what its \
 					 members and roles hold is refused: {err}"
 				);
-				return CallerAccess::Unread {
+				let unread = CallerAccess::Unread {
 					// told to whoever called, so never where in the code
 					why: BevyhowError::unlocated(&err.to_string())
 						.trim()
 						.into(),
-				}
-				.xok();
+				};
+				return (unread, confirmed).xok();
 			}
 		};
 		if let Some(readings) = &readings
@@ -160,7 +181,7 @@ impl SpaceMembers {
 				})
 				.await?;
 		}
-		CallerAccess::Known(access).xok()
+		(CallerAccess::Known(access), confirmed).xok()
 	}
 
 	/// The accounts taken down in the space, whose rows of the package's own
@@ -245,11 +266,6 @@ impl SpaceMembers {
 		};
 		let access = self.space.member_access_under(&policy, did).await?;
 		(policy.group()?.is_some(), access).xok()
-	}
-
-	/// Whether a reading `asked` then still answers at `now`.
-	fn is_current(&self, asked: Timestamp, now: Timestamp) -> bool {
-		self.is_within(Self::BOUND, asked, now)
 	}
 
 	fn is_within(
@@ -389,8 +405,21 @@ mod test {
 		hold(&space, vec![]).await;
 		NOW.store(bound - 1, Ordering::SeqCst);
 		reads(&members).await.xpect_true();
-		NOW.store(bound, Ordering::SeqCst);
+		// what holds on to the answer is told when it was so, and may ask for
+		// a newer one
+		let confirmed = async |within: i64| {
+			let within = Duration::from_millis(within as u64);
+			let (access, confirmed) =
+				members.confirmed_access(&ada(), within).await.unwrap();
+			(access.known().unwrap().read, confirmed.millis())
+		};
+		confirmed(bound).await.xpect_eq((true, 0));
+		confirmed(bound - 1).await.xpect_eq((false, bound - 1));
+		hold(&space, vec![RoleId::MEMBER]).await;
+		NOW.store(2 * bound - 2, Ordering::SeqCst);
 		reads(&members).await.xpect_false();
+		NOW.store(2 * bound - 1, Ordering::SeqCst);
+		reads(&members).await.xpect_true();
 	}
 
 	/// A role taken away is refused at the next call once the runtime is

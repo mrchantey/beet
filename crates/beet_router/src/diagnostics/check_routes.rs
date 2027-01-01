@@ -100,6 +100,44 @@ impl CheckReport {
 #[derive(Debug, Clone, Copy)]
 pub struct PackageCheck(pub fn(&LoadedPackage) -> Vec<String>);
 
+/// A check of each page as it was built that a plugin adds to
+/// [`CheckReport::check_routes`], for what only a built page shows. It is given
+/// the page's root, and answers each thing its author should know in plain
+/// words, which the report names the page beside. Installed by value,
+/// `app.install(PageCheck(func))`.
+///
+/// ## Example
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_router::prelude::*;
+/// fn is_empty(world: &mut World, page: Entity) -> Vec<String> {
+/// 	world
+/// 		.get::<Children>(page)
+/// 		.is_none()
+/// 		.then(|| "the page is empty".to_string())
+/// 		.into_iter()
+/// 		.collect()
+/// }
+/// # let mut app = App::new();
+/// app.install(PageCheck(is_empty));
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct PageCheck(pub fn(&mut World, Entity) -> Vec<String>);
+
+/// Every [`PageCheck`] installed, in order.
+#[derive(Debug, Default, Clone, Resource)]
+struct PageChecks(Vec<PageCheck>);
+
+impl Installer for PageCheck {
+	fn install(self, app: &mut App) {
+		app.world_mut()
+			.get_resource_or_init::<PageChecks>()
+			.0
+			.push(self);
+	}
+}
+
 /// Every [`PackageCheck`] installed, in order.
 #[derive(Debug, Default, Resource)]
 struct PackageChecks(Vec<PackageCheck>);
@@ -952,6 +990,7 @@ async fn build_and_scan(
 					)
 					.into_iter()
 					.chain(doc_meta_diagnostics(world, content, &config))
+					.chain(page_diagnostics(world, content, &config))
 					.map(|diagnostic| diagnostic.with_route(path.clone()))
 					.collect::<Vec<_>>();
 					despawn_ephemerals(world, content);
@@ -1052,6 +1091,29 @@ fn doc_meta_diagnostics(
 		.with_position(position.clone())
 	})
 	.collect()
+}
+
+/// What each [`PageCheck`] says of the page `content`.
+fn page_diagnostics(
+	world: &mut World,
+	content: Entity,
+	config: &RenderDiagnostics,
+) -> Vec<Diagnostic> {
+	let severity = config.severity(DiagnosticKind::PageCheck);
+	if severity == DiagnosticSeverity::Off {
+		return Vec::new();
+	}
+	world
+		.get_resource::<PageChecks>()
+		.cloned()
+		.unwrap_or_default()
+		.0
+		.into_iter()
+		.flat_map(|PageCheck(check)| check(world, content))
+		.map(|message| {
+			Diagnostic::new(DiagnosticKind::PageCheck, severity, message)
+		})
+		.collect()
 }
 
 /// The standard.site publications' diagnostics: a
