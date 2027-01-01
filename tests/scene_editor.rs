@@ -290,8 +290,7 @@ on_every_surface!(
 // ── Beside another process ──────────────────────────────────────────────────
 
 /// The example on disk in `dir`, its form compiled and its package claimed by
-/// another process until the answer drops. Another process is another open
-/// file here, which is what the kernel tells apart.
+/// another process until the answer drops.
 async fn served_elsewhere(dir: &TempDir) -> (BlobStore, std::fs::File) {
 	let store = BlobStore::new(FsStore::new(dir.path().clone()));
 	let example = BlobStore::new(ExampleStore::disk(ENTRY_DIR));
@@ -304,10 +303,7 @@ async fn served_elsewhere(dir: &TempDir) -> (BlobStore, std::fs::File) {
 		TuiHost::boot(store.clone(), ENTRY, UVec2::new(220, 60)).await;
 	first.wait_for("carrots").await;
 	first.close().await;
-	let path = dir.path().join(".beet/pds.serving");
-	fs_ext::write(&path, "7").unwrap();
-	let server = std::fs::File::open(&path).unwrap();
-	server.try_lock().unwrap();
+	let server = held_elsewhere(dir.path().join(".beet/pds.serving"));
 	(store, server)
 }
 

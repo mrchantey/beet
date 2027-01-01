@@ -237,17 +237,12 @@ mod test {
 	use super::*;
 
 	/// Another process's write is waited for, and a server refuses at once.
-	/// Another process is another open file here, which is what the kernel
-	/// tells apart.
 	#[beet_core::test]
 	async fn a_write_waits_for_a_write_and_never_for_a_server() {
 		let dir = TempDir::new().unwrap();
 		let root = BlobStore::new(FsStore::new(dir.path().join("pds")));
 		let lock = PdsLock::read(&root).await.unwrap().unwrap();
-		let path = dir.path().join("pds.lock");
-		std::fs::write(&path, "7").unwrap();
-		let other = std::fs::File::open(&path).unwrap();
-		other.try_lock().unwrap();
+		let other = held_elsewhere(dir.path().join("pds.lock"));
 
 		let mut write = Box::pin(lock.write());
 		for _ in 0..4 {
@@ -260,10 +255,7 @@ mod test {
 		other.unlock().unwrap();
 		drop(write.await.unwrap());
 
-		let path = dir.path().join("pds.serving");
-		std::fs::write(&path, "7").unwrap();
-		let server = std::fs::File::open(&path).unwrap();
-		server.try_lock().unwrap();
+		let server = held_elsewhere(dir.path().join("pds.serving"));
 		let refusal = lock.write().await.unwrap_err();
 		PdsHeld::of(&refusal).unwrap().holder.xpect_eq(" (pid 7)");
 		lock.serve().await.unwrap().xpect_none();

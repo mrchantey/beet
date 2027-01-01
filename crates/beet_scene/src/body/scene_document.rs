@@ -1842,11 +1842,7 @@ mod test {
 		set(&mut world, 5).await.xpect_eq(vec![5, 5]);
 		let kept = world.get::<SceneDocument>(host).unwrap().cid().clone();
 
-		// another process is another open file, which the kernel tells apart
-		let path = dir.path().join(".beet/pds.serving");
-		fs_ext::write(&path, "7").unwrap();
-		let server = std::fs::File::open(&path).unwrap();
-		server.try_lock().unwrap();
+		let server = held_elsewhere(dir.path().join(".beet/pds.serving"));
 		set(&mut world, 9).await.xpect_eq(vec![5, 5]);
 		let scene = world.get::<SceneDocument>(host).unwrap();
 		scene

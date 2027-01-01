@@ -1495,8 +1495,7 @@ mod test {
 	}
 
 	/// A directory holding `main.bsx`, and another process's hold on one of
-	/// the lock files of its compiled form: another open file, which is what
-	/// the kernel tells apart.
+	/// the lock files of its compiled form.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	struct SharedPackage {
 		dir: TempDir,
@@ -1530,11 +1529,7 @@ mod test {
 		/// Another process's hold on the package's `file`, `pds.lock` as it
 		/// writes it and `pds.serving` as it serves it.
 		fn held(&self, file: &str) -> std::fs::File {
-			let path = self.dir.join(".beet").join(file);
-			fs_ext::write(&path, "7").unwrap();
-			let file = std::fs::File::open(&path).unwrap();
-			file.try_lock().unwrap();
-			file
+			held_elsewhere(self.dir.join(".beet").join(file))
 		}
 
 		/// A launch of the entry: its world and its root.

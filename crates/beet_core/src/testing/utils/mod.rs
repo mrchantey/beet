@@ -13,6 +13,10 @@ pub use test_desc_ext::*;
 pub use test_fut::*;
 #[cfg(feature = "std")]
 pub use test_shell::*;
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+mod held_elsewhere;
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+pub use held_elsewhere::*;
 /// Errors a test expects raised through a world's error handler.
 #[cfg(all(feature = "std", feature = "testing"))]
 mod raised_errors;
