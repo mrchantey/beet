@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 /// A page it serves is edited and its sources followed for as long as it
 /// runs, so another process is refused as a second writer rather than taking
 /// turns with it. One starting to serve a package already served follows it,
-/// taking no edit, and claims it once the first ends. A process that serves
+/// showing what it saves and taking no edit, and claims it once the first ends. A process that serves
 /// nothing, ie a verb, holds a package for each write alone
 /// ([`SourceCompile::compile`]).
 #[derive(Debug, Default, Resource)]
@@ -20,7 +20,8 @@ pub struct ServedPackages {
 }
 
 impl ServedPackages {
-	/// How often a package another process serves is asked for again.
+	/// How often a package another process serves is asked for again, and read
+	/// for what that one saved.
 	const FOLLOW: Duration = Duration::from_secs(1);
 
 	/// Whether this process claims no package.
@@ -72,13 +73,18 @@ impl ServedPackages {
 					}
 					served.claims.extend(claim);
 					if claimed && follows {
-						SceneDocument::clear_refusals(world);
+						SceneDocument::release_refusals(world);
 						// what changed as nobody served it
 						PackageWatchPlugin::sources_changed(world);
 					}
 					claimed
 				})
 				.await;
+			// what another saved since this one linked it: no watch hears a
+			// write to a compiled form
+			if !(claimed && follows) {
+				PackageWatchPlugin::follow_records(world).await;
+			}
 			if done {
 				return OK;
 			}

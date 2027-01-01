@@ -92,6 +92,44 @@ impl PackageWatchPlugin {
 		}
 	}
 
+	/// Latch a change to each package compiled here whose compiled form another
+	/// process wrote since it was linked, and to each still being linked, which
+	/// may have read it before.
+	#[cfg(all(feature = "compile", feature = "std"))]
+	pub(super) async fn follow_records(world: &AsyncWorld) {
+		let compiles = world
+			.with(|world: &mut World| {
+				world
+					.query::<(Entity, &SourceCompile, Option<&LinkedPackage>)>()
+					.iter(world)
+					.map(|(root, compile, linked)| {
+						(root, compile.clone(), linked.cloned())
+					})
+					.collect::<Vec<_>>()
+			})
+			.await;
+		for (root, compile, linked) in compiles {
+			let moved = match &linked {
+				Some(linked) => compile.has_moved(linked).await,
+				None => true.xok(),
+			};
+			match moved {
+				Ok(false) => {}
+				Ok(true) => {
+					world
+						.with(move |world: &mut World| {
+							PackageChanged::latch(world, root, false)
+						})
+						.await
+				}
+				// read as it was being written, so read again next time
+				Err(err) => {
+					debug!("`{}` was not followed: {err}", compile.entry)
+				}
+			}
+		}
+	}
+
 	/// Latch a change on the root of the package linked above `entity`, as a
 	/// change to its store does: how a writer is followed where its store
 	/// has no watch of its own (a browser's, a test's), its write relinked
@@ -378,6 +416,25 @@ impl LinkedPackage {
 
 #[cfg(feature = "compile")]
 impl SourceCompile {
+	/// Whether the compiled form is another than `linked` was read from, its
+	/// record or patches moved or its sources naming the package otherwise.
+	///
+	/// ## Errors
+	/// Errors where the compiled form does not read.
+	#[cfg(feature = "std")]
+	async fn has_moved(&self, linked: &LinkedPackage) -> Result<bool> {
+		if self.lock.is_none() {
+			return false.xok();
+		}
+		let (root, entry) =
+			PackageCompiler::package_root(&self.source, &self.entry);
+		let named = CompiledEntries::read(&root, &entry).await?;
+		if named.is_some_and(|name| name != linked.package().package().name) {
+			return true.xok();
+		}
+		linked.reread().await?.is_some().xok()
+	}
+
 	/// [`compile`](Self::compile) sources known to have changed, which is
 	/// almost always something to write: compiled once, under the hold, rather
 	/// than dry first to learn whether to take it. Beside a process serving
@@ -459,7 +516,14 @@ async fn reload_package(
 					// the process serving the package compiles it, and the
 					// record it writes is followed as it moves
 					Err(err) if PdsHeld::of(&err).is_some() => {
-						debug!("left to another process: {err}");
+						if !CompileLeft::is_marked(world, root).await {
+							warn!(
+								"a source of `{}` changed, which this process \
+								 shows once the one serving the package \
+								 compiles it, or ends: {err}",
+								source.entry
+							);
+						}
 						CompileLeft::mark(world, root, true).await;
 					}
 					compiled => {

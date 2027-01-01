@@ -64,6 +64,8 @@ use core::time::Duration;
 pub enum EditRefusal {
 	/// Another process holds the package.
 	Held(PdsHeld),
+	/// Another process held the package as the edit was made, and has ended.
+	Released,
 	/// The document moved under the edit, and these of its changes no longer
 	/// apply ([`WrittenEdit::dropped`]).
 	Moved(Vec<SmolStr>),
@@ -83,6 +85,11 @@ impl core::fmt::Display for EditRefusal {
 				"another process{} serves this package, so edit it there or \
 				 stop it",
 				held.holder
+			),
+			Self::Released => write!(
+				f,
+				"another process served this package when it was made and has \
+				 ended since, so make it again"
 			),
 			Self::Moved(dropped) => write!(
 				f,
@@ -213,12 +220,13 @@ impl SceneDocument {
 		OK
 	}
 
-	/// This process claimed the package, so what refused an edit has ended.
+	/// This process claimed the package, so what refused an edit has ended: each
+	/// still says it was not kept, the one trace of it, until another is.
 	#[cfg(all(feature = "compile", feature = "std"))]
-	pub(crate) fn clear_refusals(world: &mut World) {
+	pub(crate) fn release_refusals(world: &mut World) {
 		for mut scene in world.query::<&mut Self>().iter_mut(world) {
 			if matches!(scene.refusal, Some(EditRefusal::Held(_))) {
-				scene.refusal = None;
+				scene.refusal = Some(EditRefusal::Released);
 			}
 		}
 	}

@@ -1740,8 +1740,8 @@ mod test {
 	}
 
 	/// A process starting to serve a package another serves takes no edit
-	/// until that one ends, then claims it, and no longer says an edit was
-	/// refused for it.
+	/// until that one ends, then claims it, still saying of an edit refused
+	/// meanwhile that it was not kept.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn a_second_server_takes_over() {
@@ -1762,18 +1762,19 @@ mod test {
 		let err = lock.write().await.unwrap_err();
 		let refusal = PdsHeld::of(&err).unwrap().clone();
 		SceneDocument::refuse(&mut world, host, refusal).unwrap();
-		let is_refused = |world: &World| {
+		let refusal = |world: &World| {
 			world
 				.get::<SceneDocument>(host)
 				.unwrap()
 				.refusal()
-				.is_some()
+				.unwrap()
+				.to_string()
 		};
-		is_refused(&world).xpect_true();
+		refusal(&world).xpect_contains("(pid 7) serves this package");
 
 		first.unlock().unwrap();
 		until_claimed(&mut world, true).await;
-		is_refused(&world).xpect_false();
+		refusal(&world).xpect_contains("has ended since, so make it again");
 		lock.write().await.xpect_ok();
 	}
 
@@ -1935,6 +1936,86 @@ mod test {
 		name(&mut world).xpect_eq("todos".to_string());
 	}
 
+	/// What another process saves is shown by one that linked the package
+	/// before it, as that one claims the package and while it only follows.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn what_another_process_saves_is_followed() {
+		for serves_beside in [false, true] {
+			let package = SharedPackage::new();
+			let entry = "<Router><i>one</i></Router>";
+			fs_ext::write(package.dir.join("main.bsx"), entry).unwrap();
+			let (mut world, root) = package.launch().await.unwrap();
+			let path = fwd_path!("main.bsx");
+			let name = CompiledEntries::read(&package.store(), &path)
+				.await
+				.unwrap()
+				.unwrap();
+			// the other process's own handle on the folder, saving as its edit
+			// does
+			let other = LinkedPackage::open(
+				PackageLoader::new(
+					PackageLoader::local_pds(&package.store())
+						.package_space(name.as_str())
+						.unwrap(),
+				),
+				&name,
+				&PackageVariant::Branch(BranchName::MAIN),
+			)
+			.await
+			.unwrap();
+			let parsers = DocParsers::of(&world);
+			let edited = parsers
+				.body(&MediaBytes::new_bsx(entry.replace("one", "saved")))
+				.unwrap();
+			let save = async |world: &mut World| {
+				let (other, parsers, path, edited) = (
+					other.clone(),
+					parsers.clone(),
+					path.clone(),
+					edited.clone(),
+				);
+				world
+					.run_async_local_then(async move |_| {
+						other.write_patches(&parsers, &path, &edited).await
+					})
+					.await
+					.unwrap();
+			};
+			let server = match serves_beside {
+				true => {
+					let server = package.held("pds.serving");
+					test_server::serve_pages(&mut world, "http").await;
+					run_for(&mut world, Duration::from_millis(200)).await;
+					save(&mut world).await;
+					Some(server)
+				}
+				false => {
+					save(&mut world).await;
+					test_server::serve_pages(&mut world, "http").await;
+					until_claimed(&mut world, true).await;
+					None
+				}
+			};
+			run_for(&mut world, Duration::from_millis(1500)).await;
+			world
+				.resource::<ServedPackages>()
+				.is_empty()
+				.xpect_eq(server.is_some());
+			let root = world
+				.query_filtered::<Entity, With<SourceCompile>>()
+				.single(&world)
+				.unwrap_or(root);
+			let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+			let shown = linked
+				.held(&mut world, &DocPath::from(path))
+				.unwrap()
+				.unwrap();
+			format!("{:?}", shown.body().to_value().unwrap())
+				.xpect_contains("saved");
+		}
+	}
+
 	/// An edit made as a process takes over, from a page it has yet to reload,
 	/// is laid over what the first process saved.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
@@ -1984,13 +2065,13 @@ mod test {
 			})
 			.await
 			.unwrap();
+		// what it saved waits to be shown, so the page is edited before it
+		world.entity_mut(root).insert(PackageLoading);
 		let first = package.held("pds.serving");
 		test_server::serve_pages(&mut world, "http").await;
 		run_for(&mut world, Duration::from_millis(200)).await;
 		world.resource::<ServedPackages>().is_empty().xpect_true();
 
-		// the takeover's reload waits, so the page is edited before it
-		world.entity_mut(root).insert(PackageLoading);
 		first.unlock().unwrap();
 		until_claimed(&mut world, true).await;
 		let scene = world.get::<SceneDocument>(host).unwrap();
