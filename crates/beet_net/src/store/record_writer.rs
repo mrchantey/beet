@@ -116,7 +116,7 @@ impl RecordChange {
 /// an xrpc call answers an object.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct RecordReply {
-	/// The record.
+	/// The record, none where its caller may not read it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub record: Option<StoredRecord>,
 	/// What the caller is in the package's space, where the collection
@@ -151,6 +151,14 @@ impl StoredRecord {
 	/// written by its single writer alone: `$`-prefixed, so no field of a
 	/// record names it.
 	pub const AUTHOR: &'static str = "$author";
+
+	/// The account that created the record `row` holds, `None` where it names
+	/// none.
+	pub(crate) fn author_of(row: &Row) -> Option<Did> {
+		row.field(Self::AUTHOR)
+			.and_then(|author| author.as_str().ok())
+			.and_then(|author| Did::parse(author).ok())
+	}
 
 	/// The record `row` of `collection` holds at `key`, its wire form.
 	///
@@ -312,35 +320,59 @@ impl RecordWriter {
 		record
 	}
 
-	/// The record at `key`, `None` where none is held or it is taken down,
-	/// refused where the caller reads none of the collection.
+	/// Which of the collection's records the caller reads.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] where it reads none.
+	pub fn read_reach(&self) -> Result<ReadReach, GrantRefusal> {
+		self.decl.grants.read_reach(
+			self.collection(),
+			None,
+			&self.context(None),
+		)
+	}
+
+	/// Whether the caller reads `record`, taken down or not.
+	pub fn reads(&self, record: &StoredRecord) -> bool {
+		self.decl
+			.grants
+			.read_reach(
+				self.collection(),
+				Some(&record.key),
+				&self.context(None),
+			)
+			.is_ok_and(|reach| reach.admits(record.author.as_ref()))
+	}
+
+	/// The record at `key`, `None` where none is held, it is taken down or it
+	/// is another's that the caller may not read, which are told apart from
+	/// nobody, and refused where the caller reads none of the collection.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`], or where the store fails.
 	pub async fn read(&self, key: &Rkey) -> Result<Option<StoredRecord>> {
-		self.decl.grants.check_read(
+		let reach = self.decl.grants.read_reach(
 			self.collection(),
 			Some(key),
 			&self.context(None),
 		)?;
 		self.labeled(key)
 			.await?
-			.filter(|record| self.is_shown(record))
+			.filter(|record| {
+				reach.admits(record.author.as_ref()) && self.is_shown(record)
+			})
 			.map(|record| self.answered(record))
 			.xok()
 	}
 
-	/// Every record of the collection but what is taken down, in key order,
-	/// refused where the caller reads none of it.
+	/// Every record of the collection the caller reads but what is taken down,
+	/// in key order, refused where it reads none of them. Nothing says another
+	/// was left out.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`], or where the store fails.
 	pub async fn list(&self) -> Result<Vec<StoredRecord>> {
-		self.decl.grants.check_read(
-			self.collection(),
-			None,
-			&self.context(None),
-		)?;
+		let reach = self.read_reach()?;
 		let mut records = self
 			.store
 			.scan_all(self.collection().as_str(), Scan::default())
@@ -367,6 +399,7 @@ impl RecordWriter {
 				})
 				.collect();
 		}
+		records.retain(|record| reach.admits(record.author.as_ref()));
 		self.takedowns
 			.all_labeled(&self.store, records)
 			.await?

@@ -49,6 +49,8 @@ pub struct RecordsClient {
 	package: Option<Rkey>,
 	/// What the server answered beside the records it last answered.
 	known: Arc<RwLock<KnownRecords>>,
+	/// The name its runtime joined the server's changes under.
+	client: Arc<RwLock<Option<SmolStr>>>,
 }
 
 /// What a package's server answered beside its records, which a page asks
@@ -198,6 +200,10 @@ impl OriginRecords {
 		})
 	}
 
+	/// Read every record from here on as the `client` joined to the origin's
+	/// changes, whichever account reads it.
+	pub fn joined(&self, client: SmolStr) { self.client.joined(client); }
+
 	/// The client the package's verbs are sent through anonymously.
 	pub fn client(&self) -> &RecordsClient { &self.client }
 
@@ -234,8 +240,10 @@ impl OriginRecords {
 			.unwrap_or_else(|err| err.into_inner())
 			.entry(account.did().clone())
 			.or_insert_with(|| {
-				let client =
-					RecordsClient::through(account.clone(), service.clone());
+				let client = RecordsClient {
+					client: self.client.client.clone(),
+					..RecordsClient::through(account.clone(), service.clone())
+				};
 				let reads = RecordsClient::LIST_RECORDS;
 				let store = match account.proxies_call(service, reads.as_str())
 				{
@@ -295,6 +303,10 @@ impl RecordsClient {
 	pub const MANAGE_RUNTIME: Nsid = nsid!("org.beet.records.manageRuntime");
 	/// The parameter naming the package whose records those two are about.
 	pub const PACKAGE: &'static str = "package";
+	/// The parameter naming the client a read is for among those joined to
+	/// the server's changes ([`JoinedChanges`]), which then hears of what it
+	/// reads ([`ClientHears`]).
+	pub const CLIENT: &'static str = "client";
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
@@ -333,6 +345,7 @@ impl RecordsClient {
 			account: None,
 			package: None,
 			known: default(),
+			client: default(),
 		}
 		.xok()
 	}
@@ -393,6 +406,7 @@ impl RecordsClient {
 			account: None,
 			package: None,
 			known: default(),
+			client: default(),
 		}
 	}
 
@@ -409,6 +423,7 @@ impl RecordsClient {
 			account: Some(pds.did().clone()),
 			package: None,
 			known: default(),
+			client: default(),
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
 				Box::pin(async move {
@@ -526,6 +541,31 @@ impl RecordsClient {
 			.and_then(|body| body["refusal"].clone().into_serde().ok())
 	}
 
+	/// Name `client` in each read from here on ([`CLIENT`](Self::CLIENT)),
+	/// this client's and every clone's.
+	fn joined(&self, client: SmolStr) {
+		*self
+			.client
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) =
+			Some(client);
+	}
+
+	/// The url reading `collection` by `method`, for the client joined.
+	fn read_url(&self, method: &Nsid, collection: &Nsid) -> Url {
+		let url = self
+			.url(method)
+			.with_param("collection", collection.as_str());
+		let client = self
+			.client
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner);
+		match client.as_ref() {
+			Some(client) => url.with_param(Self::CLIENT, client.as_str()),
+			None => url,
+		}
+	}
+
 	/// The url of `method` below the mount.
 	fn url(&self, method: &Nsid) -> Url {
 		let mut path = self.base.path().clone();
@@ -589,8 +629,7 @@ impl RecordsClient {
 		let reply = self
 			.exchange(
 				Request::get(
-					self.url(&Self::GET_RECORD)
-						.with_param("collection", collection.as_str())
+					self.read_url(&Self::GET_RECORD, collection)
 						.with_param("rkey", key.as_str()),
 				)
 				.with_accept(MediaType::Json),
@@ -698,9 +737,7 @@ impl RecordsClient {
 		collection: &Nsid,
 		cursor: Option<&Rkey>,
 	) -> Result<RecordsPage> {
-		let mut url = self
-			.url(&Self::LIST_RECORDS)
-			.with_param("collection", collection.as_str());
+		let mut url = self.read_url(&Self::LIST_RECORDS, collection);
 		if let Some(cursor) = cursor {
 			url = url.with_param("cursor", cursor.as_str());
 		}

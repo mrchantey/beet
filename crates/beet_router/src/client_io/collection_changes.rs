@@ -14,21 +14,119 @@ pub(crate) struct CollectionChanges;
 
 impl CollectionChanges {
 	/// Observer: send a change of the package's own tables, triggered on their
-	/// declaration, to every client of every [`ClientIo`].
+	/// declaration, to every client of every [`ClientIo`] that hears of it
+	/// ([`ClientHears`]).
 	pub(crate) fn send(
 		ev: On<CollectionChange>,
 		tables: Query<(), With<PackageTableStore>>,
-		channels: Query<Entity, With<ClientIo>>,
+		packages: LinkedPackageQuery,
+		clients: Query<(Entity, &ClientHears)>,
 		mut commands: Commands,
 	) -> Result {
-		if !tables.contains(ev.target()) || channels.is_empty() {
+		if !tables.contains(ev.target()) || clients.is_empty() {
 			return OK;
 		}
-		let message = ClientIoSend::new(ev.event())?;
-		for channel in &channels {
-			commands.entity(channel).trigger_target(message.clone());
+		let change = ev.event();
+		let is_partly_read = Self::declared(&packages, ev.target())?
+			.get(&change.collection)
+			.is_some_and(|decl| decl.grants.is_partly_read());
+		let message = ClientIoSend::new(change)?;
+		for (client, _) in clients
+			.iter()
+			.filter(|(_, heard)| heard.hears(change, is_partly_read))
+		{
+			commands.entity(client).trigger_target(message.clone());
 		}
 		OK
+	}
+
+	/// The collections the package of `entity` declares, none where no package
+	/// is linked above it.
+	fn declared(
+		packages: &LinkedPackageQuery,
+		entity: Entity,
+	) -> Result<Collections> {
+		match packages.get(entity) {
+			Ok(linked) => linked
+				.package()
+				.body()
+				.try_get::<Collections>()?
+				.unwrap_or_default()
+				.xok(),
+			Err(_) => Collections::default().xok(),
+		}
+	}
+
+	/// The collections of the package of `route` some read only in part, which
+	/// the object keeping its tables is told as a client joins it.
+	#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+	pub(crate) async fn partly_read(
+		route: &AsyncEntity,
+	) -> Result<alloc::collections::BTreeSet<Nsid>> {
+		route
+			.with_state::<LinkedPackageQuery, _>(|route, packages| {
+				Self::declared(&packages, route)
+			})
+			.await??
+			.0
+			.into_iter()
+			.filter(|decl| decl.grants.is_partly_read())
+			.map(|decl| decl.name)
+			.collect::<alloc::collections::BTreeSet<_>>()
+			.xok()
+	}
+
+	/// Let the joined `client` hear of `reach` of `collection`, what the read
+	/// it sent to the package of `route` was proved to reach, `None` where it
+	/// was refused.
+	pub(crate) async fn hear(
+		route: &AsyncEntity,
+		client: SmolStr,
+		collection: Nsid,
+		reach: Option<ReadReach>,
+	) -> Result {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
+				let store = route
+					.with_state::<(
+						PackageTableStoreQuery,
+						Query<&DurableObjectStore>,
+					), _>(|route, (tables, stores)| {
+						tables
+							.declaration(route)
+							.ok()
+							.and_then(|tables| stores.get(tables).ok())
+							.cloned()
+					})
+					.await?;
+				match store {
+					Some(store) => {
+						store.hear_changes(client, collection, reach).await
+					}
+					None => OK,
+				}
+			} else {
+				route
+					.world()
+					.with(move |world: &mut World| {
+						world.with_state::<Query<&mut ClientHears>, _>(
+							|mut clients| {
+								for mut heard in clients
+									.iter_mut()
+									.filter(|heard| *heard.client() == client)
+								{
+									heard.read(
+										collection.clone(),
+										reach.clone(),
+									);
+								}
+							},
+						);
+					})
+					.await;
+				OK
+			}
+		}
 	}
 
 	/// Observer: join the channel of the origin that served this runtime's
@@ -71,15 +169,21 @@ impl CollectionChanges {
 		}
 	}
 
-	/// Observer: read every collection shown again as the channel opens, for
-	/// what changed since each was read, the first time and after each break.
+	/// Observer: read every collection shown again as the client this runtime
+	/// joined its origin as, the first time and after each break: for what
+	/// changed since each was read, and so the server learns what it reads.
 	pub(crate) fn read_as_joined(
-		ev: On<SocketReady>,
+		ev: On<JoinedChanges>,
 		connections: Query<(), With<ClientIoConnection>>,
+		origin: Option<Res<OriginRecords>>,
 		mut commands: Commands,
 	) {
-		if connections.contains(ev.target()) {
-			commands.queue(FollowedCollection::read_all_again);
+		if !connections.contains(ev.target()) {
+			return;
 		}
+		if let Some(origin) = origin {
+			origin.joined(ev.event().client.clone());
+		}
+		commands.queue(FollowedCollection::read_all_again);
 	}
 }
