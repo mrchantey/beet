@@ -241,10 +241,16 @@ pub(super) mod test {
 		entry: &str,
 		member: Option<MemberAccess>,
 	) -> World {
+		visit_origin(entry, origin(member)).await
+	}
+
+	/// The page `entry` is as a runtime reading its package's records from
+	/// `origin` shows it.
+	async fn visit_origin(entry: &str, origin: OriginRecords) -> World {
 		let mut world =
 			unsettled_with(&[("main.bsx", entry)], (), move |world| {
 				world.spawn(RecordsRoute);
-				world.insert_resource(origin(member));
+				world.insert_resource(origin);
 			})
 			.await
 			.unwrap();
@@ -302,6 +308,37 @@ pub(super) mod test {
 		] {
 			shown(&mut visit(ENTRY, member).await).xpect_eq(verbs);
 		}
+	}
+
+	/// Someone the records are refused to is shown no control, and nothing is
+	/// raised but each record's own refusal.
+	#[beet_core::test]
+	async fn shows_none_to_who_may_not_read() {
+		let entry = ENTRY.replace("read=\"anyone\"", "read=\"members\"").replace(
+			"</template>\n\t</ul>",
+			"</template>\n\t\t<li><button {HeldVerb{verb:RecordVerb::Create}}>New</button></li>\n\t</ul>\n\t<p {Record{id:\"org.beet.beetmania.message/3lf2a7kq3xc2a\"}}><button {HeldVerb{verb:RecordVerb::Delete}}>Delete</button></p>",
+		).replace("create=\"signed-in\"", "create=\"members\"");
+		let refuses =
+			OriginRecords::new(RecordsClient::new("records:test", |request| {
+				let key = request.get_param("rkey").unwrap_or("self");
+				let refusal = RecordsClient::refusal(&GrantRefusal {
+					collection: nsid!("org.beet.beetmania.message"),
+					key: Rkey::parse(key).unwrap(),
+					verb: RecordVerb::Read,
+					field: None,
+					caller: Caller::Account(bob()),
+					kind: GrantRefusalKind::NotHeld {
+						holders: vec![Grantee::Members],
+					},
+				});
+				Box::pin(async move { refusal })
+			}));
+		let mut world = visit_origin(&entry, refuses).await;
+		world.query_once::<&HeldVerb>().len().xpect_eq(2);
+		for fault in RaisedErrors::take() {
+			fault.xfmt_debug().xpect_contains("RecordFailures");
+		}
+		shown(&mut world).xpect_eq(vec![]);
 	}
 
 	/// Signing in shows at once what the account holds, a list's own control

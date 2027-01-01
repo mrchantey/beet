@@ -1,6 +1,6 @@
 <main>
 	<h1>A poll</h1>
-	<p>Everyone in it sees who answered what. Only you can change your answer.</p>
+	<p>Everyone in it sees every answer and the name written on it, and only you can change yours. One person can add several, so go by the names and not by how many there are.</p>
 	<UserAccountControl/>
 	<Show when=$entity:UserAccount/UserAccount.did>
 		<template>

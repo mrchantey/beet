@@ -16,7 +16,7 @@
 	<StringField name="choice"/>
 </Collection>
 <CallOnReady {(HttpServer{port:8080}, DomServer, SweepDescendants)}>
-	<IndexedDbStore db_name="poll" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<IndexedDbStore bx:cfg="feature:web" db_name="poll" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<DurableObjectStore binding="poll" {PackageTableStore}/>
 	<Router {Layout(Document("Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>

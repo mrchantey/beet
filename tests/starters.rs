@@ -2,7 +2,8 @@
 //! picks one from a page and has a list of their own running, at an address of
 //! its own, belonging to the account they signed in with. They let somebody in,
 //! who sees it and changes it with them, while nobody else is shown a word of
-//! it, and it is there still, where it was, once its host starts again.
+//! it, and it is there still, where it was, once its host starts again. They
+//! stop it from the page they picked it from.
 //!
 //! ```sh
 //! just test-starters-browser   # building the runtimes they boot first
@@ -64,11 +65,8 @@ impl Starters {
 				app.insert_resource(resolver.clone()).insert_resource(
 					LaunchApp::new(move || {
 						let mut app = App::new();
-						app.add_plugins((
-							WakeRunnerPlugin::minimal(),
-							RouterPlugin,
-						))
-						.insert_resource(copies.clone());
+						app.add_plugins(SecondAppPlugins)
+							.insert_resource(copies.clone());
 						app.world_mut().spawn(BrowserHost::registration());
 						app
 					}),
@@ -172,7 +170,17 @@ async fn a_person_starts_a_list_of_their_own(driver: Driver) {
 	host.sign_in_as(&ada).await;
 	host.open_theirs(&ada).await;
 	host.wait_for_count(TASK, 2).await;
-	host.origin().await.xpect_eq(origin);
+	host.origin().await.xpect_eq(origin.clone());
+
+	// stopped, it is at that address no more
+	host.goto("/").await;
+	host.wait_for("Open your shared-list").await;
+	host.click_text("Stop it").await;
+	host.wait_for_count("Open your shared-list", 0).await;
+	let origin = origin.as_str().unwrap().to_string();
+	while Request::get(&origin).send().await.is_ok() {
+		time_ext::sleep(Duration::from_millis(50)).await;
+	}
 	host.close().await;
 }
 
