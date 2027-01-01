@@ -229,14 +229,19 @@ pub(crate) fn sync_record_to_local<Host: BoundHost>(
 /// **without** dirtying any record, so [`sync_record_to_local`]'s `Fields`
 /// fan-out never fires for it. This re-syncs those fields, reading each field's
 /// record via [`FieldOf`].
+///
+/// What the record holds is noted as [`SyncedValue`] as it is there, so the
+/// next write to a neighbour is not taken for news of this field, discarding
+/// an edit it is holding.
 pub(super) fn sync_rebound_fields(
+	mut commands: Commands,
 	changed: Populated<
-		(&FieldRef, &FieldOf, &ResolvedFieldPath, &mut Value),
+		(Entity, &FieldRef, &FieldOf, &ResolvedFieldPath, &mut Value),
 		Or<(Changed<ResolvedFieldPath>, Changed<FieldOf>)>,
 	>,
 	hosts: Query<HostRef>,
 ) -> Result {
-	for (field, field_of, resolved, mut value) in changed {
+	for (entity, field, field_of, resolved, mut value) in changed {
 		let Some(host) = hosts
 			.get(field_of.record)
 			.ok()
@@ -244,9 +249,13 @@ pub(super) fn sync_rebound_fields(
 		else {
 			continue;
 		};
-		if let Ok(field_val) = host.field_ref(&resolved.field_path)
-			&& *value != *field_val
-		{
+		let Ok(field_val) = host.field_ref(&resolved.field_path) else {
+			continue;
+		};
+		commands
+			.entity(entity)
+			.insert(SyncedValue(field_val.clone()));
+		if *value != *field_val {
 			*value = field_val.clone();
 		}
 	}
@@ -922,6 +931,43 @@ mod test {
 			.xpect_eq(Value::Str("a1".into()));
 		read_field(&mut world, field_b, &FieldRef::new("b"))
 			.xpect_eq(Value::Str("b1".into()));
+	}
+
+	/// A field bound once its record had settled holds its edit over the first
+	/// write to a neighbour, as one bound beside the record does.
+	#[crate::test]
+	fn a_neighbours_write_leaves_a_late_fields_edit() {
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "a": "a0", "b": "b0" })))
+			.id();
+		let field_a = world
+			.spawn((ChildOf(doc), Value::default(), FieldRef::new("a")))
+			.id();
+		world.update_local();
+		world.update_local();
+		let field_b = world
+			.spawn((
+				ChildOf(doc),
+				Value::default(),
+				FieldRef::new("b"),
+				WritePolicy::Blur,
+				WriteHeld,
+			))
+			.id();
+		world.update_local();
+		let value = |world: &World| {
+			world.entity(field_b).get::<Value>().unwrap().clone()
+		};
+		value(&world).xpect_eq(Value::str("b0"));
+
+		*world.entity_mut(field_b).get_mut::<Value>().unwrap() =
+			Value::str("b1");
+		*world.entity_mut(field_a).get_mut::<Value>().unwrap() =
+			Value::str("a1");
+		world.update_local();
+		world.update_local();
+		value(&world).xpect_eq(Value::str("b1"));
 	}
 
 	/// Two appends to one list, one pass apart, both land. A guestbook signed
