@@ -7,7 +7,6 @@ use eventsource_stream::Event;
 use eventsource_stream::EventStream;
 use eventsource_stream::Eventsource;
 use futures_lite::Stream;
-use send_wrapper::SendWrapper;
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
@@ -88,13 +87,13 @@ impl Response {
 /// This stream wraps an underlying `EventStream` and applies a mapping function
 /// to each event, allowing for custom deserialization or transformation.
 pub struct SseStream<S> {
-	inner: SendWrapper<Pin<Box<S>>>,
+	inner: Pin<Box<S>>,
 }
 
 impl<S> SseStream<S> {
 	fn new(stream: S) -> Self {
 		Self {
-			inner: SendWrapper::new(Box::pin(stream)),
+			inner: Box::pin(stream),
 		}
 	}
 }
@@ -109,9 +108,7 @@ where
 		self: Pin<&mut Self>,
 		cx: &mut Context<'_>,
 	) -> Poll<Option<Self::Item>> {
-		// SAFETY: We're not moving the inner stream, just polling it
-		let this = self.get_mut();
-		this.inner.as_mut().poll_next(cx)
+		self.get_mut().inner.as_mut().poll_next(cx)
 	}
 }
 
@@ -210,6 +207,28 @@ pub impl Response {
 			SseBody::new(event.event, data).xok()
 		})
 		.await
+	}
+}
+
+#[cfg(test)]
+#[cfg(all(feature = "json", not(target_arch = "wasm32")))]
+mod sse_stream_test {
+	use super::*;
+
+	/// A stream goes where its reader does, one it was not made on included.
+	#[beet_core::test]
+	async fn crosses_threads() {
+		let mut events = Response::ok()
+			.with_body("data: 1\n\n")
+			.event_source_typed::<u32>()
+			.await
+			.unwrap();
+		std::thread::spawn(move || {
+			async_ext::block_on(events.next()).unwrap().unwrap().data
+		})
+		.join()
+		.unwrap()
+		.xpect_eq(1);
 	}
 }
 

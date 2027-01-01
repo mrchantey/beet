@@ -9,43 +9,12 @@ use bytes::Bytes;
 use core::pin::Pin;
 use futures_core::Stream;
 
-cfg_if! {
-	if #[cfg(feature = "std")] {
-		// On std the real `SendWrapper` enforces thread-affinity at runtime, so the
-		// thread-bound reader/writer are only ever touched on their creating thread.
-		use send_wrapper::SendWrapper as SocketCell;
-	} else {
-		// no_std single-threaded stand-in for `send_wrapper::SendWrapper` (which
-		// uses `std::thread`): beet runs bevy single-threaded on no_std (no
-		// `bevy_multithreaded`), so nothing is ever sent across threads and
-		// asserting `Send`/`Sync` for the boxed reader/writer — required for
-		// `Socket` to be a valid Component — is sound.
-		pub(crate) struct SocketCell<T>(T);
-		unsafe impl<T> Send for SocketCell<T> {}
-		unsafe impl<T> Sync for SocketCell<T> {}
-		impl<T> SocketCell<T> {
-			fn new(value: T) -> Self { Self(value) }
-		}
-		impl<T> core::ops::Deref for SocketCell<T> {
-			type Target = T;
-			fn deref(&self) -> &T { &self.0 }
-		}
-		impl<T> core::ops::DerefMut for SocketCell<T> {
-			fn deref_mut(&mut self) -> &mut T { &mut self.0 }
-		}
-	}
-}
-
 /// A cross-platform WebSocket that implements Stream of inbound [`Message`]
 /// and provides methods to send messages and close the connection.
-///
 #[derive(BundleEffect)]
 pub struct Socket {
-	// `SocketCell` (a `SendWrapper` on std, an unsafe no_std stand-in otherwise)
-	// so `Socket` is `Send + Sync` for use as a bevy Component despite the
-	// thread-bound reader/writer.
-	pub(crate) reader: SocketCell<Pin<Box<dyn SocketReader>>>,
-	pub(crate) writer: SocketCell<Box<dyn SocketWriter>>,
+	pub(crate) reader: MaybeSendCell<Pin<Box<dyn SocketReader>>>,
+	pub(crate) writer: MaybeSendCell<Box<dyn SocketWriter>>,
 }
 
 impl core::fmt::Debug for Socket {
@@ -101,8 +70,7 @@ pub struct OnWebSocketUpgrade {
 /// [`OnWebSocketUpgrade`], so each send waits for the last and a slow reader
 /// holds up nobody else and fills no queue.
 ///
-/// Its future runs on the thread the socket was made on, and the connection
-/// ends with it.
+/// Its future runs on one thread, and the connection ends with it.
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
 #[derive(Clone)]
 pub struct SocketAdopter {
@@ -168,12 +136,9 @@ impl Socket {
 impl Socket {
 	fn effect(self, entity: &mut EntityWorldMut) {
 		let (mut send, mut recv) = self.split();
-		// Feed the writer task over a channel. Both halves are `SocketCell`s
-		// bound to the thread they were created on,
-		// so they must only be touched from a `_local` task. The observer runs on
-		// an arbitrary pool thread, so it only pushes `Send` messages into the
-		// channel rather than touching the writer directly (the channel is
-		// `writer_channel`, the agnostic no_std + alloc mpsc).
+		// Feed the writer task over a channel, `writer_channel` being the agnostic
+		// no_std + alloc mpsc: an observer cannot await a send, so it pushes the
+		// message and the one task holding the writer sends each in turn.
 		let (message_send, message_recv) =
 			super::writer_channel::Sender::<Message>::unbounded();
 		// The `MessageSend` observer lives as long as the entity and pushes into
@@ -212,7 +177,9 @@ impl Socket {
 			}
 		}
 		entity
-			// writer task: owns `send` and drains the channel on its creation thread.
+			// writer task: owns `send` and drains the channel. This task and the
+			// reader's run on whichever thread inserted the socket, which need not be
+			// the one that made it: the driver inserts for a worker too busy to.
 			.run_async_local(async move |_| {
 				// waiting on something to say, and below on the peer, is idle, so
 				// a settle never waits on a connection left open
@@ -234,8 +201,7 @@ impl Socket {
 					})
 				}
 			})
-			// `_local`: the reader is a `SendWrapper` (under `bevy_multithreaded`)
-			// bound to the thread it was created on, so it must be polled there.
+			// reader task: owns `recv`
 			.run_async_local(async move |entity| {
 				while let Some(message) = AsyncSpawner::idle(recv.next()).await
 				{
@@ -316,21 +282,21 @@ impl Socket {
 	/// does exactly this); the built-in tungstenite/web-sys backends use it too.
 	pub fn new(reader: impl SocketReader, writer: impl SocketWriter) -> Self {
 		Self {
-			reader: SocketCell::new(Box::pin(reader)),
-			writer: SocketCell::new(Box::new(writer)),
+			reader: MaybeSendCell::new(Box::pin(reader)),
+			writer: MaybeSendCell::new(Box::new(writer)),
 		}
 	}
 
 	/// Send a message to the peer.
 	pub async fn send(&mut self, msg: Message) -> Result<()> {
-		self.writer.send_boxed(msg).await
+		self.writer.get().send_boxed(msg).await
 	}
 
 	/// Gracefully close the connection with an optional close frame.
 	/// For convenience this does not take the socket, but it should
 	/// not be used afterward.
 	pub async fn close(&mut self, close: Option<CloseFrame>) -> Result<()> {
-		self.writer.close_boxed(close).await
+		self.writer.get().close_boxed(close).await
 	}
 
 	/// Split this socket into read and write halves.
@@ -424,7 +390,7 @@ impl Stream for Socket {
 		mut self: Pin<&mut Self>,
 		cx: &mut core::task::Context<'_>,
 	) -> core::task::Poll<Option<Self::Item>> {
-		Pin::new(&mut self.reader).poll_next(cx)
+		self.reader.get().as_mut().poll_next(cx)
 	}
 }
 
@@ -443,7 +409,7 @@ impl<T> SocketReader for T where
 
 /// Read half returned by `Socket::split()`.
 pub struct SocketRead {
-	pub(crate) reader: SocketCell<Pin<Box<dyn SocketReader>>>,
+	pub(crate) reader: MaybeSendCell<Pin<Box<dyn SocketReader>>>,
 }
 
 impl Stream for SocketRead {
@@ -453,7 +419,7 @@ impl Stream for SocketRead {
 		mut self: Pin<&mut Self>,
 		cx: &mut core::task::Context<'_>,
 	) -> core::task::Poll<Option<Self::Item>> {
-		Pin::new(&mut self.reader).poll_next(cx)
+		self.reader.get().as_mut().poll_next(cx)
 	}
 }
 
@@ -472,20 +438,19 @@ pub trait SocketWriter: 'static + MaybeSend {
 }
 
 /// Write half returned by `Socket::split()`.
-
 pub struct SocketWrite {
-	pub(crate) writer: SocketCell<Box<dyn SocketWriter>>,
+	pub(crate) writer: MaybeSendCell<Box<dyn SocketWriter>>,
 }
 
 impl SocketWrite {
 	/// Send a message to the peer.
 	pub async fn send(&mut self, msg: Message) -> Result<()> {
-		self.writer.send_boxed(msg).await
+		self.writer.get().send_boxed(msg).await
 	}
 
 	/// Gracefully close the connection with an optional close frame.
 	pub async fn close(&mut self, close: Option<CloseFrame>) -> Result<()> {
-		self.writer.close_boxed(close).await
+		self.writer.get().close_boxed(close).await
 	}
 }
 /// A WebSocket message.
@@ -723,6 +688,50 @@ mod tests {
 				query.iter().count()
 			})
 			.xpect_eq(0);
+	}
+
+	/// A worker makes the socket and asks for it to be inserted, and is then
+	/// too busy to poll the ask, so the world's own thread inserts it and runs
+	/// its tasks: the socket sends and hears there.
+	#[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn outlives_a_worker_too_busy_to_insert_it() {
+		let mut world = (MinimalPlugins, AsyncPlugin).into_world();
+		let heard = Store::<Vec<Message>>::default();
+		let entity = world
+			.spawn_empty()
+			.observe_any(move |ev: On<MessageRecv>| {
+				heard.push(ev.event().clone().take());
+			})
+			.id();
+		let writer = DummyWriter::default();
+		let asker = world.resource::<AsyncWorld>().entity(entity);
+		// asked on a thread of its own, which never polls the ask again
+		let _ask = std::thread::spawn(move || {
+			let reader = stream::iter(vec![Ok(Message::text("from the peer"))]);
+			let socket = Socket::new(reader, writer);
+			let mut ask = Box::pin(async move { asker.insert(socket).await });
+			async_ext::block_on(futures_lite::future::poll_once(&mut ask))
+				.xpect_none();
+			ask
+		})
+		.join()
+		.unwrap();
+		world.update_local();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.entity_mut(entity)
+			.trigger_target(MessageSend(Message::text("to the peer")));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+
+		heard.get().xpect_eq(vec![
+			Message::text("from the peer"),
+			Message::Close(None),
+		]);
+		writer
+			.sent
+			.get()
+			.xpect_eq(vec![Message::text("to the peer")]);
 	}
 
 	#[beet_core::test]

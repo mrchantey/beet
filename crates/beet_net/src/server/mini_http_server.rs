@@ -394,9 +394,9 @@ async fn write_response(
 /// bytes, wrap the stream as a [`Socket`] (`Role::Server`, no re-handshake), and
 /// hand it on ([`Socket::land_upgraded`]).
 ///
-/// The whole hand-off runs `_local` on the world-owning thread, where the
-/// `Socket`'s thread-bound `SendWrapper` reader is created and polled, mirroring
-/// the side-port [`SocketServer::start_tungstenite`](crate::sockets) accept loop.
+/// The whole hand-off runs `_local`, an adopter's future staying on one thread,
+/// mirroring the side-port
+/// [`SocketServer::start_tungstenite`](crate::sockets) accept loop.
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
 async fn upgrade_connection<S>(
 	entity: AsyncEntity,

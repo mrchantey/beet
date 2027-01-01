@@ -8,6 +8,7 @@
 //! - [`AsyncCommands`] - Execute commands from async contexts
 //! - [`AsyncTask`] - A spawned task, cancelled on drop
 //! - [`AsyncRunner`] - Run an [`App`] asynchronously to completion
+//! - [`MaybeSendCell`] - A value a component holds and its tasks poll, on whichever thread runs them
 //! - [`WakeRunnerPlugin`] - The headless runner, polling woken tasks between frames
 //!
 //! # Entity Utilities
@@ -93,6 +94,8 @@ mod group;
 pub mod hierarchy_ext;
 pub mod hook_ext;
 mod install;
+#[cfg(feature = "bevy_async")]
+mod maybe_send_cell;
 mod required_field;
 mod subtree_trigger;
 // the headless runner parks a thread on the executors' wakers, so it is native
@@ -142,6 +145,8 @@ pub use group::*;
 #[cfg(feature = "bevy_async")]
 pub(crate) use in_flight::*;
 pub use install::*;
+#[cfg(feature = "bevy_async")]
+pub use maybe_send_cell::*;
 pub use on_spawn::*;
 #[cfg(feature = "std")]
 pub use perf_log::*;

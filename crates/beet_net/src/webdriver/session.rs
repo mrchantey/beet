@@ -93,10 +93,8 @@ impl BiDiError {
 ///      - If it lacks an `id` but contains `method`, it is an unsolicited
 ///        event, delivered to every subscriber (see [`Session::events`])
 ///        whose method prefix matches.
-///    The socket's reader/writer halves are thread-bound (`SendWrapper`),
-///    so the pump is a single `spawn_local` task: the socket is created and
-///    polled on one thread, never sent across the pool (a plain `spawn`
-///    migrates between pool threads and panics the `SendWrapper`).
+///    The pump is a single `spawn_local` task, the socket `Send` only in a
+///    multi-threaded build (see [`MaybeSendCell`]).
 ///
 /// Error Handling & Backpressure
 /// -----------------------------
@@ -152,8 +150,7 @@ impl Session {
 		Request::delete(&url).send().await?.into_result().await?;
 
 		// Closing the command channel ends the pump's writer loop, which closes
-		// the socket on the pump's own thread (the writer half is thread-bound,
-		// so it must not be touched from this caller thread).
+		// the socket it alone holds.
 		self.inner.cmd_tx.close();
 		Ok(())
 	}
@@ -325,10 +322,7 @@ impl Session {
 	/// `cmd_rx` into outbound text frames, and routes inbound frames to the
 	/// pending map (responses) or the events channel.
 	///
-	/// The socket's halves are thread-bound (`SendWrapper`), so the whole
-	/// lifecycle lives in one `spawn_local` task: created and polled on the same
-	/// thread, never migrated across the pool. The returned channel yields the
-	/// connect result once the socket is up.
+	/// The returned channel yields the connect result once the socket is up.
 	fn spawn_pump(
 		inner: Arc<SessionInner>,
 		cmd_rx: async_channel::Receiver<String>,
@@ -350,7 +344,7 @@ impl Session {
 				let ended = inner.clone();
 
 				// outbound: drain the command channel; when it closes (`kill`) or a
-				// send fails, close the socket gracefully on this thread.
+				// send fails, close the socket gracefully.
 				let writer = async move {
 					while let Ok(raw) = cmd_rx.recv().await {
 						if send.send(Message::text(raw)).await.is_err() {
@@ -401,8 +395,7 @@ impl Session {
 					}
 				};
 
-				// either half ending (channel closed, socket dropped) ends the pump;
-				// both halves drop here, on the thread that created them.
+				// either half ending (channel closed, socket dropped) ends the pump
 				beet_core::exports::futures_lite::future::or(writer, reader)
 					.await;
 				// nothing more arrives, so whoever still awaits a response or

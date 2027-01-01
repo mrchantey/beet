@@ -244,7 +244,8 @@ where
 
 /// Drive a hyper connection upgrade to a [`Socket`]: await the upgraded IO,
 /// adapt it to futures IO ([`HyperIo`]), wrap it (`Role::Server`, no
-/// re-handshake), and hand it on ([`Socket::land_upgraded`]). Runs `_local` for the thread-bound reader.
+/// re-handshake), and hand it on ([`Socket::land_upgraded`]). Runs `_local`, an
+/// adopter's future staying on one thread.
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
 async fn spawn_hyper_upgrade(
 	entity: AsyncEntity,
