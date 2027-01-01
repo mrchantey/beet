@@ -850,6 +850,7 @@ test-browser *args:
 		&& step just _test-workspace-browser {{ args }}
 	step just test-thin-browser {{ args }}
 	step just test-sign-in-browser {{ args }}
+	step just test-starters-browser {{ args }}
 	step just build-wasm-site \
 		&& step just _test-site-browser {{ args }}
 	end_steps
@@ -1048,6 +1049,26 @@ test-sign-in-browser *args:
 
 _test-sign-in-browser *args:
 	cargo test --test sign_in --features "{{ _surface-features }} quickjs pds_host sqlite" {{ args }} -- --include-ignored
+
+# The runtime of the page offering the starters and of each starter
+# (`examples/starters/`), which a copy of one boots.
+build-starters:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	for entry in examples/starters/main.bsx examples/starters/*/main.bsx; do
+		just build-runtimes "$entry"
+	done
+
+# A person picks a starter from a page and has a list of their own running, lets
+# somebody in and finds it there once its host starts again, in Chromium and
+# Firefox against a PDS of beet's own. Needs chromedriver, geckodriver, chromium
+# and firefox on PATH; builds the runtimes first.
+test-starters-browser *args:
+	just build-starters
+	just _test-starters-browser {{ args }}
+
+_test-starters-browser *args:
+	cargo test --test starters --features "{{ _surface-features }} quickjs pds_host sqlite client_io" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate

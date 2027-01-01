@@ -1,0 +1,27 @@
+<main>
+	<h1>A roster</h1>
+	<p>One row a day. Whoever runs it writes it, and everyone in it sees it.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<div {Record{id:"org.beet.beetmania.heading/self"}}>
+				<h2>{$record:title}</h2>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input value=$record:title/></label>
+			</div>
+			<ul {RecordRows{collection:"org.beet.beetmania.shift"}}>
+				<template><li>
+					<strong>{$record:day}</strong> {$record:who}
+					<details {HeldVerb{verb:RecordVerb::Set, field:"day"}}>
+						<summary>Edit</summary>
+						<label>Day <input value=$record:day/></label>
+						<label>Who <input value=$record:who/></label>
+					</details>
+					<button bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+				</li></template>
+				<li><button bx:event:click="target.create_record('org.beet.beetmania.shift', {day: 'New day'})" {HeldVerb{verb:RecordVerb::Create}}>Add a day</button></li>
+			</ul>
+			<h2>Who is in</h2>
+			<GroupMembers manage=true/>
+		</template>
+	</Show>
+</main>

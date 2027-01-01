@@ -42,6 +42,8 @@ impl CliApp {
 		let registration =
 			registration.with_names(SmolStr::new_static(Self::FEATURE_NAMES));
 		app.world_mut().spawn(registration);
+		// what a runtime serving copies of a package launches each by
+		app.insert_resource(LaunchApp::new(|| Self::new(())));
 		// what the binary adds to the windows an entry opens: escape to leave a
 		// scene and the `BEET_SCREENSHOT` capture. The facade's `BeetPlugins`
 		// links the event loop, opens no window, and ends with the last.

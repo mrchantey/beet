@@ -1,0 +1,27 @@
+<main>
+	<h1>A poll</h1>
+	<p>Everyone in it sees who answered what. Only you can change your answer.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<div {Record{id:"org.beet.beetmania.question/self"}}>
+				<h2>{$record:text}</h2>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"text"}}>Question <input value=$record:text/></label>
+			</div>
+			<ul {RecordRows{collection:"org.beet.beetmania.answer"}}>
+				<template><li>
+					<strong>{$record:who}</strong> {$record:choice}
+					<details {HeldVerb{verb:RecordVerb::Set, field:"choice"}}>
+						<summary>Edit</summary>
+						<label>Who <input value=$record:who/></label>
+						<label>Answer <input value=$record:choice/></label>
+					</details>
+					<button bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+				</li></template>
+				<li><button bx:event:click="target.create_record('org.beet.beetmania.answer', {who: 'Me', choice: 'My answer'})" {HeldVerb{verb:RecordVerb::Create}}>Add your answer</button></li>
+			</ul>
+			<h2>Who is in</h2>
+			<GroupMembers manage=true/>
+		</template>
+	</Show>
+</main>
