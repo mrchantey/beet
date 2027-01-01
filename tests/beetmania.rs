@@ -172,14 +172,20 @@ async fn counter_page_renders_its_bindings() {
 async fn a_page_holds_its_loader() {
 	let (mut world, _root, router) = site_world().await;
 	let is_table = r#"<script type="application/vnd.beet.page+json">"#;
+	// a build sending its store's changes has the page's runtime watch them
+	let watch = if cfg!(feature = "client_io") {
+		" --watch"
+	} else {
+		""
+	};
 	render(&mut world, router, "counter")
 		.await
 		.xpect_contains(is_table)
 		.xpect_contains(PreBoot::GLOBAL)
 		.xpect_contains("import(\\\"/runtime/beet-ui/browser/main.js")
-		.xpect_contains(
-			">serve --entry=main.bsx --package=http:package --page-sources= --server=dom<",
-		)
+		.xpect_contains(format!(
+			">serve --entry=main.bsx --package=http:package --page-sources= --server=dom{watch}<",
+		))
 		.xnot()
 		.xpect_contains("await import(\"/runtime/beet-ui");
 	render(&mut world, router, "")
