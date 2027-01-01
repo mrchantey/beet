@@ -498,6 +498,14 @@ impl Grants {
 			.any(|grantees| Grantee::any_needs_access(grantees))
 	}
 
+	/// Whether anyone reads the collection's records, signed in or not, so
+	/// what is written in them is already public: a seed of the collection,
+	/// a file of the package anyone reads, gives away nothing the records do
+	/// not.
+	pub fn reads_publicly(&self) -> bool {
+		self.read.contains(&Grantee::Anyone)
+	}
+
 	/// Every role a verb is granted to, each once, in order.
 	pub fn roles(&self) -> BTreeSet<RoleId> {
 		self.all()

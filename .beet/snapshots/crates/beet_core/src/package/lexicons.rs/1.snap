@@ -469,6 +469,13 @@
               }
             },
             {
+              "name": "PublicSeed",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemPublicSeed",
+                "type": "ref"
+              }
+            },
+            {
               "name": "SignedInWrites",
               "payload": {
                 "ref": "org.beet.core#compileWarningsItemSignedInWrites",
@@ -675,6 +682,26 @@
         "step",
         "made_against",
         "compiled"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemPublicSeed": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "collection": {
+          "description": "The collection, by name.",
+          "type": "string"
+        },
+        "seed": {
+          "description": "The seed file, public as the package is.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection",
+        "seed"
       ],
       "type": "object"
     },

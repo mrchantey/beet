@@ -239,10 +239,21 @@ impl PackageCompiler {
 					verbs,
 				});
 			}
-			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
+			let Some(seed) = &decl.seed else {
 				continue;
 			};
 			let path = seed.resolve(entry)?;
+			// a seed is a file of the package, as public as the package, so
+			// one of a collection only some may read gives its records away
+			if decl.owner == Owner::Package && !decl.grants.reads_publicly() {
+				warnings.push(CompileWarning::PublicSeed {
+					collection: decl.name.to_string().into(),
+					seed: path.clone(),
+				});
+			}
+			let Some(fields) = &decl.fields else {
+				continue;
+			};
 			let bytes = seeds.get(&path).cloned().ok_or_else(|| {
 				bevyhow!(
 					"the collection `{}` is seeded from `{path}`, no file of \
@@ -438,6 +449,58 @@ mod test {
 				 make an account: grant `members` to keep it to who you let in"
 					.to_string(),
 			]);
+	}
+
+	/// A package collection only some may read, seeded from a file of the
+	/// package, is warned of, naming the collection and the seed, since the
+	/// file is as public as the package; one anyone reads is not.
+	#[beet_core::test]
+	async fn warns_of_a_seed_public_beside_its_private_collection() {
+		let warnings = async |read: &str| {
+			let source = source(&[
+				(
+					"todos/main.bsx",
+					&format!(
+						r#"<Collection name="org.beet.beetmania.ledger" owner="package"
+	key="tid" read="{read}" create="members" seed="seeds/ledger.json">
+	<StringField name="text"/>
+</Collection>"#
+					),
+				),
+				(
+					"todos/seeds/ledger.json",
+					r#"{"3lf2a7kq3xc2a": {"text": "opening balance"}}"#,
+				),
+			])
+			.await;
+			compile(&source).await.unwrap();
+			package_record(&source, "todos:main")
+				.await
+				.body()
+				.try_get::<CompileWarnings>()
+				.unwrap()
+				.unwrap_or_default()
+				.0
+				.into_iter()
+				.map(|warning| warning.to_string())
+				.collect::<Vec<_>>()
+		};
+		// kept to its members, yet its first records sit in a public file
+		let private = warnings("members").await;
+		private
+			.iter()
+			.any(|warning| {
+				warning.contains("org.beet.beetmania.ledger")
+					&& warning.contains("seeds/ledger.json")
+					&& warning.contains("public")
+			})
+			.xpect_true();
+		// read by anyone, so the file gives nothing away
+		warnings("anyone")
+			.await
+			.iter()
+			.any(|warning| warning.contains("seeds/ledger.json"))
+			.xpect_false();
 	}
 
 	/// A collection of a component type's values grants each of its fields.

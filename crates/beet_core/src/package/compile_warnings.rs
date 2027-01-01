@@ -100,6 +100,16 @@ pub enum CompileWarning {
 		/// The key's path in the record.
 		key: SmolStr,
 	},
+	/// A collection of the package's whose records only some may read, seeded
+	/// from a file of the package: anyone reads that file as they read any of
+	/// the package's, so its first records are public though the collection
+	/// is not.
+	PublicSeed {
+		/// The collection, by name.
+		collection: SmolStr,
+		/// The seed file, public as the package is.
+		seed: FwdPath,
+	},
 	/// A collection of the package's anyone with an account changes, which
 	/// reads as the author's own people and is anybody at all.
 	SignedInWrites {
@@ -262,6 +272,14 @@ impl core::fmt::Display for CompileWarning {
 				"the seed `{seed}` holds `{key}` in `{record}`, which its \
 				 fields do not declare, so nothing reads it: remove it, or \
 				 declare the field again"
+			),
+			Self::PublicSeed { collection, seed } => write!(
+				f,
+				"the collection `{collection}` is seeded from `{seed}`, a file \
+				 of the package anyone reads whether or not they may read the \
+				 collection, so its first records are public: for records only \
+				 some may read, leave the seed out and give the collection its \
+				 first records once it runs, as the package's operator"
 			),
 			Self::SignedInWrites { collection, verbs } => write!(
 				f,
