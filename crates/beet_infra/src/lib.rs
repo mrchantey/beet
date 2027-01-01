@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+// the bindings generator names this crate `beet_infra`, here as anywhere
+extern crate self as beet_infra;
+
 beet_core::test_main!();
 
 // the deploy verbs: most shell out (tofu, cargo, docker, ssh, wrangler), so

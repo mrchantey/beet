@@ -12,8 +12,6 @@ use beet_ui::prelude::Snippet;
 /// `Accept` at all renders the scene.
 ///
 /// ```no_run
-/// # // the action macro reaches its own crate through `crate::prelude`
-/// # use beet_router::prelude;
 /// # use beet_router::prelude::*;
 /// # use beet_action::prelude::*;
 /// # use beet_core::prelude::*;
