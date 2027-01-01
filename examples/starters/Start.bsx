@@ -22,14 +22,22 @@
 					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'roster'})">Start a roster</button>
 				</li>
 				<li>
-					<strong>A poll</strong> One question, and everybody's answer.
+					<strong>A poll</strong> One question, and what each of you says to it.
 					<button bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'poll'})">Start a poll</button>
 				</li>
 			</ul>
 			<h2>Yours</h2>
 			<ul {RecordRows{collection:"org.beet.core.packageCopy"}}>
 				<template><li {HeldVerb{verb:RecordVerb::Delete}}>
-					<a href=$record:address>Open your {$record:starter}</a> {$record:address}
+					<Show when=$record:address>
+						<template><a href=$record:address>Open your {$record:starter}</a> {$record:address}</template>
+						<template slot="fallback">
+							<Show when=$record:failed>
+								<template>Your {$record:starter} didn't start. It is tried again every so often, and whoever runs this page can see why.</template>
+								<template slot="fallback">Starting your {$record:starter}</template>
+							</Show>
+						</template>
+					</Show>
 					<button bx:event:click="target.delete_record()">Stop it</button>
 				</li></template>
 			</ul>

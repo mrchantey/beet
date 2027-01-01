@@ -2,9 +2,11 @@
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 
-/// Builds another `App` of this binary, all it links and nothing that drives
-/// it, for a runtime launching a second beside itself (`CopyServer`). The
-/// binary alone knows its plugins, so it inserts this as it builds its own.
+/// Builds another `App` of this binary, for a runtime launching a second beside
+/// itself on a thread of its own (`CopyServer`): all it links, and neither the
+/// window an event loop takes the main thread for nor what ends the process
+/// with it (`SecondAppPlugins` in place of `BeetPlugins`). The binary alone
+/// knows its plugins, so it inserts this as it builds its own.
 #[derive(Clone, Resource)]
 pub struct LaunchApp(Arc<dyn 'static + Send + Sync + Fn() -> App>);
 

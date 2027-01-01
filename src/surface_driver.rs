@@ -18,8 +18,8 @@ pub struct SurfaceDriver {
 impl SurfaceDriver {
 	/// Runs `app` until `drive` is done, answering what it did.
 	///
-	/// The app is without `beet_runtime_plugin`, whose `AppExitPlugin` would end
-	/// the process before anything is asserted.
+	/// The app is without [`BeetPlugins`], whose `AppExitPlugin` would end the
+	/// process before anything is asserted.
 	pub fn run<Out, Fut>(
 		mut app: App,
 		drive: impl 'static + Send + Sync + FnOnce(AsyncWorld) -> Fut,

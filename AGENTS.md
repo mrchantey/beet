@@ -24,6 +24,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Deploy credentials, `<stack>/deploy`, `all/deploy` and `--elevated` (no mint verb; relay a refusal to the operator as is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; the AWS account (`<AwsAccount/>`, `<IdentityCenter/>`): "The AWS account"
 - AWS calls (`AwsClient`, signed, every target, no SDK or cli): `crates/beet_net/src/client/aws/mod.rs`; asking the operator: `OperatorPrompt`
 - The beet CLI, entries, wasm binaries, making any binary a beet runtime, a runtime running from records: `crates/beet-cli/README.md` + `crates/beet_router/src/launch/mod.rs`
+- Starters, a package a runtime offers and serves each person their own copy of (`<CopyServer/>`, `PackageCopy`, `LaunchApp`): `crates/beet_router/src/launch/copy_server.rs` + `examples/starters/README.md`
 - Request params, `--help`, strict and lenient url spaces: `crates/beet_router/README.md`, "Params"
 - Styling: `crates/beet_ui/src/style/mod.rs`
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`

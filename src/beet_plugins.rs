@@ -33,8 +33,30 @@ pub struct BeetPlugins;
 
 impl PluginGroup for BeetPlugins {
 	fn build(self) -> PluginGroupBuilder {
+		Self::build_on::<Self>(env_ext::has_display())
+			.add_after::<BootstrapPlugin>(AppExitPlugin)
+	}
+}
+
+/// [`BeetPlugins`] for an `App` run beside another of its process, on a thread
+/// of its own (`LaunchApp`): it opens no window, whatever display the machine
+/// has, since an event loop takes the main thread, and it ending ends its thread
+/// and not the process.
+pub struct SecondAppPlugins;
+
+impl PluginGroup for SecondAppPlugins {
+	fn build(self) -> PluginGroupBuilder {
+		BeetPlugins::build_on::<Self>(false)
+	}
+}
+
+impl BeetPlugins {
+	/// The plugins both groups share, `has_display` where one may open a
+	/// window.
+	#[allow(unused_variables, reason = "a build with no window asks nothing")]
+	fn build_on<Group: PluginGroup>(has_display: bool) -> PluginGroupBuilder {
 		#[allow(unused_mut)]
-		let mut builder = PluginGroupBuilder::start::<Self>();
+		let mut builder = PluginGroupBuilder::start::<Group>();
 
 		// first, so a developer's `.env` is loaded before any plugin reads the
 		// environment (the log level, the display probe, the process config).
@@ -53,7 +75,7 @@ impl PluginGroup for BeetPlugins {
 			if #[cfg(all(target_arch = "wasm32", feature = "winit"))] {
 				builder = builder.add_group(wasm_render_runner());
 			} else if #[cfg(feature = "winit")] {
-				if env_ext::has_display() {
+				if has_display {
 					builder = builder
 						.add_group(winit_default_plugins())
 						.add(WinitPacingPlugin::new(FRAME))
@@ -62,7 +84,7 @@ impl PluginGroup for BeetPlugins {
 					builder = builder.add_group(headless_render_runner());
 				}
 			} else if #[cfg(all(feature = "window", not(target_arch = "wasm32")))] {
-				builder = match opens_page_window() {
+				builder = match has_display && opens_page_window() {
 					true => builder.add_group(page_window_runner()),
 					false => builder.add_group(headless_runner()),
 				};
@@ -120,7 +142,7 @@ impl PluginGroup for BeetPlugins {
 		// an event loop: a headless one opens no window.
 		cfg_if! {
 			if #[cfg(all(not(target_arch = "wasm32"), feature = "window"))] {
-				if env_ext::has_display()
+				if has_display
 					&& (cfg!(feature = "winit") || opens_page_window())
 				{
 					builder = builder.add(page_window_plugin);
@@ -233,16 +255,15 @@ fn headless_runner() -> PluginGroupBuilder {
 	}
 }
 
-/// Whether this launch opens a page in a window: it names the server that does,
-/// and there is a display to open it on. Without one the headless runner runs
-/// and the server says what it lacks.
+/// Whether this launch opens a page in a window: it names the server that does.
+/// Without a display to open it on the headless runner runs and the server says
+/// what it lacks.
 #[cfg(all(not(target_arch = "wasm32"), feature = "window"))]
 fn opens_page_window() -> bool {
-	env_ext::has_display()
-		&& BootstrapConfig::get()
-			.server
-			.as_ref()
-			.is_some_and(|server| server.passes(WindowServer::LABEL))
+	BootstrapConfig::get()
+		.server
+		.as_ref()
+		.is_some_and(|server| server.passes(WindowServer::LABEL))
 }
 
 /// The runner of a launch whose pages are in windows: winit's event loop, paced
@@ -405,8 +426,8 @@ fn winit_default_plugins() -> PluginGroupBuilder {
 		.disable::<bevy::log::LogPlugin>()
 }
 
-/// The async command runtime, app-exit handling, the process config assignment,
-/// the crate feature check, and the fallback error handler. Adds each by type so
+/// The async command runtime, the process config assignment, the crate feature
+/// check, and the fallback error handler. Adds each by type so
 /// it composes with plugins that pull these in themselves.
 ///
 /// ## The fallback handler splits by build and runtime
@@ -432,12 +453,7 @@ fn winit_default_plugins() -> PluginGroupBuilder {
 /// and hands it to this handler as an error carrying its payload, which every
 /// handler resumes, see [`release_error_handler`].
 fn beet_runtime_plugin(app: &mut App) {
-	app.install_types::<(
-		AsyncPlugin,
-		AppExitPlugin,
-		BootstrapPlugin,
-		CrateCheckPlugin,
-	)>();
+	app.install_types::<(AsyncPlugin, BootstrapPlugin, CrateCheckPlugin)>();
 	if app.get_error_handler().is_none() {
 		app.set_error_handler(match cfg!(debug_assertions) && !browser() {
 			true => debug_error_handler,
@@ -541,6 +557,22 @@ fn router_plugin(app: &mut App) {
 #[cfg(all(not(target_arch = "wasm32"), feature = "tui_server"))]
 fn tui_server_plugin(app: &mut App) {
 	app.install_types::<(CharcellTuiPlugin, NavigatorPlugin, PageHostPlugin)>();
+}
+
+#[cfg(all(test, feature = "testing", not(target_arch = "wasm32")))]
+mod second_app_test {
+	use super::*;
+
+	/// An `App` beside another ends by itself, where the first's end is the
+	/// process's.
+	#[beet_core::test]
+	fn a_second_app_ends_no_process() {
+		SecondAppPlugins
+			.build()
+			.contains::<AppExitPlugin>()
+			.xpect_false();
+		BeetPlugins.build().contains::<AppExitPlugin>().xpect_true();
+	}
 }
 
 /// A page presented as a window presents it, driven by the messages a window
