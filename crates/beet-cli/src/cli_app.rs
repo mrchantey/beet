@@ -22,17 +22,25 @@ impl CliApp {
 
 	/// The `App` every launch of this binary builds, driven by `driver`.
 	pub fn new<M>(driver: impl beet::exports::bevy::app::Plugins<M>) -> App {
-		let mut app = App::new();
-		Self::build(&mut app, driver);
+		let mut app = Self::over(BeetPlugins);
+		app.add_plugins(driver);
+		// what a runtime serving copies of a package launches each by
+		app.insert_resource(LaunchApp::new(|| Self::over(SecondAppPlugins)));
+		// what the binary adds to the windows an entry opens: escape to leave a
+		// scene and the `BEET_SCREENSHOT` capture. The facade's `BeetPlugins`
+		// links the event loop, opens no window, and ends with the last.
+		#[cfg(all(
+			not(target_arch = "wasm32"),
+			any(feature = "winit", feature = "window")
+		))]
+		app.add_plugins(crate::prelude::render_window_plugin);
 		app
 	}
 
-	/// Add to `app` all a launch of this binary holds, driven by `driver`.
-	fn build<M>(
-		app: &mut App,
-		driver: impl beet::exports::bevy::app::Plugins<M>,
-	) {
-		app.add_plugins((BeetPlugins, cli_plugins, driver));
+	/// All every `App` of this binary holds, over the facade's `plugins`.
+	fn over(plugins: impl PluginGroup) -> App {
+		let mut app = App::new();
+		app.add_plugins(plugins.build().add(cli_plugins));
 		// this binary's cargo features, spawned before the entry loads so its
 		// `<RequireCfg/>` verifies against them, and its feature graph, which a
 		// compile expands a declared runtime's features through. The primary
@@ -42,16 +50,7 @@ impl CliApp {
 		let registration =
 			registration.with_names(SmolStr::new_static(Self::FEATURE_NAMES));
 		app.world_mut().spawn(registration);
-		// what a runtime serving copies of a package launches each by
-		app.insert_resource(LaunchApp::new(|| Self::new(())));
-		// what the binary adds to the windows an entry opens: escape to leave a
-		// scene and the `BEET_SCREENSHOT` capture. The facade's `BeetPlugins`
-		// links the event loop, opens no window, and ends with the last.
-		#[cfg(all(
-			not(target_arch = "wasm32"),
-			any(feature = "winit", feature = "window")
-		))]
-		app.add_plugins(crate::prelude::render_window_plugin);
+		app
 	}
 }
 

@@ -97,6 +97,8 @@ fn main() -> AppExit {
 }
 ```
 
+A binary whose entry offers starters (`<CopyServer/>`, `examples/starters`) also says how to build a second `App` beside itself, which each copy of one runs in: `app.insert_resource(LaunchApp::new(..))`, its own plugins over `SecondAppPlugins` in place of `BeetPlugins`, which opens no window and ends no process, and with no `LaunchPlugin`.
+
 Its features include `beet/compile`: without the compiler a source entry, ie `main.bsx`, loads only from a compiled form beside it.
 
 It then has the same entry resolution, load and process lifecycle this binary has. What it does NOT get is the dev commands below (`run-wasm`, `build-wasm`, `check`, `export-pdf`, …), which are `CliCommandsPlugin` and live here; this binary adds it alongside its other plugins, exactly as a downstream binary adds its own plugin.

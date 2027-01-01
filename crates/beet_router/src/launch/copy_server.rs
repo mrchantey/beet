@@ -13,7 +13,7 @@ use beet_scene::prelude::*;
 ///
 /// ```bsx
 /// <Collection name="org.beet.core.packageCopy" owner="package" key="tid"
-/// 	read="signed-in" create="signed-in" delete="author"/>
+/// 	read="author" create="signed-in" delete="author"/>
 /// <CallOnReady {(HttpServer, CopyServer{starters:["shared-list"]})}>..</CallOnReady>
 /// ```
 ///
@@ -25,21 +25,27 @@ use beet_scene::prelude::*;
 /// ## What a copy is
 /// The starter as it stands compiled into its owner's own space, launched a
 /// second time in this process: a world, a thread and a port of its own, the
-/// same binary's `App` ([`LaunchApp`]). So nothing of the runtime offering it,
-/// nor of another copy, is in it:
+/// same binary's `App` ([`LaunchApp`]). So what a copy keeps is in no other,
+/// nor in the runtime offering it:
 /// - its `admin` is whoever made it, and its members are who they let in;
 /// - its rows are in databases of its own, `.records/copies/<owner>/<key>`
 ///   beside the entry offering it;
-/// - its origin is its own, and with it who is signed in there.
+/// - its origin is its own, and with it who is signed in there. Its port is
+///   its for good ([`CopyPort`]), given to no other once it is removed, so a
+///   link to one never opens another's.
 ///
 /// A copy runs the starter alone, never a program its owner wrote: worlds of
 /// one process are no wall between programs that don't trust each other.
 ///
 /// ## What it takes
-/// A runtime launched from its source directory, which the starters are
-/// compiled from, and a starter whose package tables are a
-/// `<DurableObjectStore {PackageTableStore}/>`. Its server starts with
-/// [`HttpServer`], listening where it does.
+/// - a runtime launched from its source directory, which the starters are
+///   compiled from;
+/// - a homepage on this machine, a copy being reached by its port there and
+///   signed in to at no other address in the clear;
+/// - a starter whose package tables are a
+///   `<DurableObjectStore {PackageTableStore}/>`.
+///
+/// Its server starts with [`HttpServer`], listening where it does.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::component_hook(CopyServer::add_facet))]
@@ -47,8 +53,12 @@ pub struct CopyServer {
 	/// The folder of each package offered, by which a copy names it,
 	/// ie `shared-list`, beneath the entry's own.
 	pub starters: Vec<FwdPath>,
-	/// The first port a copy is served at, each taking the next free.
+	/// The first port a copy is served at, each after it taking a higher one.
 	pub port: u16,
+	/// The most copies served of one person's, those they made first.
+	pub max_each: usize,
+	/// The most copies served, each a world held in memory.
+	pub max_copies: usize,
 }
 
 impl Default for CopyServer {
@@ -56,6 +66,8 @@ impl Default for CopyServer {
 		Self {
 			starters: Vec::new(),
 			port: Self::PORT,
+			max_each: 10,
+			max_copies: 100,
 		}
 	}
 }
@@ -80,14 +92,14 @@ impl CopyServer {
 				move |entity, _request, shutdown| {
 					let copies = copies.clone();
 					Box::pin(async move {
-						let serving = async {
-							CopyHost::new(entity, copies).await?.serve().await
-						};
-						futures_lite::future::or(serving, async {
+						let mut host = CopyHost::new(entity, copies).await?;
+						futures_lite::future::or(host.serve(), async {
 							shutdown.wait().await;
 							OK
 						})
-						.await
+						.await?;
+						host.stop().await;
+						OK
 					})
 				},
 			);
@@ -112,41 +124,112 @@ impl CopyServer {
 	}
 }
 
+/// The port one copy is served at, kept in the offering package's tables for
+/// good: the runtime's own bookkeeping beneath the records, whose addresses are
+/// written from it.
+#[derive(Debug, Clone, Serialize, Deserialize, TypePath)]
+struct CopyPort {
+	/// The copy, by its owner and its record's key.
+	copy: SmolStr,
+	port: u16,
+}
+
+impl CopyPort {
+	/// `owner`'s copy at `key`, parted by what no did holds.
+	fn name_of(owner: &Did, key: &Rkey) -> SmolStr {
+		format!("{owner}~{key}").into()
+	}
+}
+
+impl TableStoreRow for CopyPort {
+	fn table_name() -> SmolStr { "org.beet.router.copyPort".into() }
+	fn key(&self) -> TableKey { self.copy.clone().into() }
+}
+
 /// The copies being served, for as long as it is held.
 struct CopyHost {
 	entity: AsyncEntity,
 	copies: CopyServer,
 	/// Reads each copy's record and writes its address.
 	writer: RecordWriter,
-	/// Told as a copy is made or removed.
-	changed: async_channel::Receiver<()>,
+	/// The port of every copy there ever was.
+	ports: Table<CopyPort>,
+	/// Told as a copy is made, is removed or ends.
+	tell: async_channel::Sender<()>,
+	told: async_channel::Receiver<()>,
 	/// The source directory, and the entry in it.
 	source: BlobStore,
 	entry: FwdPath,
 	app: LaunchApp,
-	/// Each served by its record's key, stopped as it drops.
+	/// Each served by its record's key.
 	serving: HashMap<Rkey, RunningCopy>,
+	/// Each that couldn't be.
+	failed: HashMap<Rkey, FailedCopy>,
 }
 
-/// A copy being served, its thread ending as this drops.
+/// A copy that couldn't be served.
+struct FailedCopy {
+	/// Why, as it was last logged.
+	why: String,
+	/// When it was last tried.
+	tried: Instant,
+}
+
+/// A copy being served, its thread ending once this drops.
 struct RunningCopy {
-	port: u16,
 	_stop: async_channel::Sender<()>,
+	/// Closed once its thread has ended, whatever ended it.
+	ended: async_channel::Receiver<()>,
+}
+
+impl RunningCopy {
+	/// How long a copy may take to end.
+	const ENDS_WITHIN: Duration = Duration::from_secs(10);
+
+	/// End it, its port free again once this resolves.
+	async fn stop(self) {
+		let Self { _stop, ended } = self;
+		drop(_stop);
+		async_ext::timeout(Self::ENDS_WITHIN, ended.recv())
+			.await
+			.ok();
+	}
+}
+
+/// Held by a copy's thread, saying it ended as it does, a panic's unwinding
+/// included.
+struct TellEnd {
+	ended: async_channel::Sender<()>,
+	tell: async_channel::Sender<()>,
+}
+
+impl Drop for TellEnd {
+	fn drop(&mut self) {
+		self.ended.close();
+		self.tell.try_send(()).ok();
+	}
 }
 
 impl CopyHost {
+	/// How long until a copy that couldn't be served is tried again.
+	const RETRY: Duration = Duration::from_secs(30);
+	/// How long a copy may take to listen.
+	const LISTENS_WITHIN: Duration = Duration::from_secs(60);
+
 	/// ## Errors
 	/// Errors where the package declares no collection of copies or no tables
-	/// to keep it in, or was launched from no source directory, and in a
-	/// binary that builds no second `App`.
+	/// to keep it in, was launched from no source directory or is reached by a
+	/// homepage that isn't this machine's, and in a binary that builds no
+	/// second `App`.
 	async fn new(entity: AsyncEntity, copies: CopyServer) -> Result<Self> {
-		let (told, changed) = async_channel::bounded(1);
-		let (tables, compile, app) = entity
+		let (tell, told) = async_channel::bounded(1);
+		let (tables, compile, app, homepage) = entity
 			.with_state::<(
 				PackageTableStoreQuery,
 				AncestorQuery<&SourceCompile>,
 				Option<Res<LaunchApp>>,
-			), _>(|entity, (tables, compiles, app)| -> Result<_> {
+				Option<Res<RuntimeConfig>>,
+			), _>(|entity, (tables, compiles, app, config)| -> Result<_> {
 				(
 					tables.declaration(entity)?,
 					compiles.get(entity).cloned().map_err(|_| {
@@ -162,17 +245,28 @@ impl CopyHost {
 							 by: insert `LaunchApp` where it builds its own"
 						)
 					})?,
+					config.and_then(|config| config.homepage.clone()),
 				)
 					.xok()
 			})
 			.await??;
+		if let Some(homepage) = homepage
+			&& !homepage.is_loopback()
+		{
+			bevybail!(
+				"a `<CopyServer/>` gives each copy a port of its own, which \
+				 nobody can sign in to at `{homepage}`: serve it where its \
+				 homepage is this machine's, ie `http://127.0.0.1:8080`"
+			);
+		}
 		let tables = entity.world().entity(tables);
+		let changed = tell.clone();
 		tables
 			.with(move |mut tables| {
 				tables.observe_any(move |ev: On<CollectionChange>| {
 					if ev.event().collection == PackageCopy::COLLECTION {
 						// one waiting is told of this too
-						told.try_send(()).ok();
+						changed.try_send(()).ok();
 					}
 				});
 			})
@@ -192,13 +286,16 @@ impl CopyHost {
 			})?;
 		let store = tables.get(|store: &TableStore| store.clone()).await?;
 		Self {
-			writer: RecordWriter::new(store, decl, Caller::Package),
+			ports: store.table::<CopyPort>(),
+			writer: RecordWriter::new(store, decl, Caller::Package).held_only(),
 			source: compile.source,
 			entry: compile.entry,
 			serving: default(),
+			failed: default(),
 			entity,
 			copies,
-			changed,
+			tell,
+			told,
 			app,
 		}
 		.xok()
@@ -206,66 +303,151 @@ impl CopyHost {
 
 	/// Serve every copy there is and each made since, for as long as it is
 	/// awaited.
-	async fn serve(mut self) -> Result {
-		// what was recorded before this launch was written by an earlier one,
-		// and by nobody but whoever made the record since
-		let mut is_first = true;
+	async fn serve(&mut self) -> Result {
 		loop {
-			let records = self.writer.list().await?;
-			self.serving
-				.retain(|key, _| records.iter().any(|copy| copy.key == *key));
-			for copy in records {
-				if self.serving.contains_key(&copy.key) {
-					continue;
+			let is_whole = match self.update().await {
+				Ok(()) => self.failed.is_empty(),
+				// the records did not read: what is served still is
+				Err(err) => {
+					self.warn(err).await;
+					false
 				}
-				let key = copy.key.clone();
-				// one that fails leaves the others served
-				if let Err(err) = self.launch(copy, is_first).await {
-					self.entity
-						.world()
-						.handle_command_error::<Self>(bevyhow!(
-							"the copy `{key}` is not served: {err}"
-						))
-						.await;
+			};
+			let told = async { self.told.recv().await.is_ok() };
+			match is_whole {
+				true => told.await,
+				false => {
+					futures_lite::future::or(told, async {
+						time_ext::sleep(Self::RETRY).await;
+						true
+					})
+					.await
 				}
-			}
-			is_first = false;
-			self.changed.recv().await?;
+			};
 		}
 	}
 
-	/// Serve the copy `copy` is the record of, and say there where: at the
-	/// address it holds already where that `is_kept`.
-	async fn launch(&mut self, copy: StoredRecord, is_kept: bool) -> Result {
-		let Some(owner) = copy.author.clone() else {
+	/// End every copy.
+	async fn stop(mut self) {
+		for (_, copy) in self.serving.drain() {
+			copy.stop().await;
+		}
+	}
+
+	async fn warn(&self, err: BevyError) {
+		self.entity
+			.world()
+			.handle_command_error::<Self>(
+				err.with_severity(bevy::ecs::error::Severity::Warning),
+			)
+			.await;
+	}
+
+	/// Serve each copy there is a record of and no other, one that fails
+	/// leaving the rest served.
+	async fn update(&mut self) -> Result {
+		let records = self.writer.list().await?;
+		let is_held =
+			|key: &Rkey| records.iter().any(|record| record.key == *key);
+		// those removed, and those whose thread ended by itself
+		let over = self
+			.serving
+			.extract_if(|key, copy| !is_held(key) || copy.ended.is_closed())
+			.collect::<Vec<_>>();
+		for (_, copy) in over {
+			copy.stop().await;
+		}
+		self.failed.retain(|key, _| is_held(key));
+
+		let mut each = HashMap::<Option<Did>, usize>::default();
+		for record in records {
+			let nth = each.entry(record.author.clone()).or_default();
+			*nth += 1;
+			if self.serving.contains_key(&record.key)
+				|| self
+					.failed
+					.get(&record.key)
+					.is_some_and(|failed| failed.tried.elapsed() < Self::RETRY)
+			{
+				continue;
+			}
+			let served = match *nth > self.copies.max_each
+				|| self.serving.len() >= self.copies.max_copies
+			{
+				true => Err(bevyhow!(
+					"no more than {} copies are served, {} of one person's",
+					self.copies.max_copies,
+					self.copies.max_each
+				)),
+				false => self.launch(&record).await,
+			};
+			let key = record.key.clone();
+			match served {
+				Ok(copy) => {
+					self.failed.remove(&key);
+					self.serving.insert(key, copy);
+				}
+				Err(err) => self.fail(record, err).await?,
+			}
+		}
+		OK
+	}
+
+	/// Say that the copy `record` names couldn't be served, logging why where
+	/// it isn't what was last logged. One removed meanwhile is no failure.
+	async fn fail(&mut self, record: StoredRecord, err: BevyError) -> Result {
+		let key = record.key;
+		if self.writer.read(&key).await?.is_none() {
+			return OK;
+		}
+		let why = err.to_string();
+		if self.failed.get(&key).is_none_or(|failed| failed.why != why) {
+			self.warn(bevyhow!("the copy `{key}` is not served: {why}"))
+				.await;
+		}
+		self.failed.insert(key.clone(), FailedCopy {
+			why,
+			tried: Instant::now(),
+		});
+		if record.value.get("failed") != Some(&Value::Bool(true)) {
+			self.write(&key, value!({ "failed": true })).await?;
+		}
+		OK
+	}
+
+	/// Write `value` into the record at `key`, refused where it was removed.
+	async fn write(&self, key: &Rkey, value: Value) -> Result {
+		self.writer
+			.apply(key, vec![RecordOp::Set { value }], None)
+			.await?;
+		OK
+	}
+
+	/// Serve the copy `record` names, and say there where.
+	async fn launch(&self, record: &StoredRecord) -> Result<RunningCopy> {
+		let key = &record.key;
+		let Some(owner) = record.author.clone() else {
 			bevybail!("nobody made it, so it would belong to nobody");
 		};
-		let recorded = copy
-			.value
-			.get("address")
-			.and_then(|address| address.as_str().ok())
-			.and_then(|address| Url::parse(address).ok());
-		let host = self
-			.entity
-			.get(|server: &HttpServer| server.host)
-			.await
-			.unwrap_or([127, 0, 0, 1]);
-		let port = self.port(host, recorded.as_ref().filter(|_| is_kept))?;
+		let starter = self.copies.starter(record.value["starter"].as_str()?)?;
+		let host = self.host().await?;
 		let folder = EmulatorPds::name_of(&owner);
-		let package =
-			self.compile(owner, copy.value["starter"].as_str()?).await?;
+		let port = self.port(&owner, key, host).await?;
 		let homepage = self.homepage(port).await?;
 		let tables = Self::local(
 			&self.source,
 			&self.entry,
 			&CopyServer::TABLES
 				.join_segment(&folder)
-				.join_segment(&EmulatorPds::name_of(&copy.key)),
+				.join_segment(&EmulatorPds::name_of(key)),
 		)?;
+		let resolved = self.compile(owner, starter).await?;
+
 		let (stop, stopped) = async_channel::bounded(1);
+		let (ends, ended) = async_channel::bounded(1);
 		let (listens, listening) = async_channel::bounded(1);
 		let launch = CopyLaunch {
-			resolved: ResolvedEntry::package(&package)?,
+			resolved,
 			homepage: homepage.clone(),
 			tables,
 			port,
@@ -274,53 +456,135 @@ impl CopyHost {
 			stopped,
 		};
 		let app = self.app.clone();
+		let tell_end = TellEnd {
+			ended: ends,
+			tell: self.tell.clone(),
+		};
 		std::thread::Builder::new()
-			.name(format!("copy {}", copy.key))
+			.name(format!("copy {key}"))
 			.spawn(move || {
+				let _tell_end = tell_end;
 				app.build().add_plugins(launch).run();
 			})?;
+		let copy = RunningCopy { _stop: stop, ended };
 		// its thread ending is the other way this resolves
-		listening
-			.recv()
-			.await
-			.map_err(|_| bevyhow!("its launch ended, saying why in the log"))?;
-		if recorded.as_ref() != Some(&homepage) {
-			let address = value!({ "address": (homepage.to_string()) });
-			self.writer
-				.apply(&copy.key, vec![RecordOp::Set { value: address }], None)
-				.await?;
+		let launched =
+			async_ext::timeout(Self::LISTENS_WITHIN, listening.recv()).await;
+		let answered = match launched {
+			Ok(Ok(launched)) => launched,
+			Ok(Err(_)) => Err(bevyhow!("its launch ended before it listened")),
+			Err(err) => Err(err.into()),
+		};
+		let is_told = |field: &str, value: Value| {
+			record.value.get(field).unwrap_or(&Value::Null) == &value
+		};
+		let address = Value::str(homepage.to_string());
+		let told = match answered {
+			Ok(())
+				if is_told("address", address.clone())
+					&& !is_told("failed", true.into()) =>
+			{
+				OK
+			}
+			Ok(()) => {
+				self.write(
+					key,
+					value!({ "address": (address), "failed": false }),
+				)
+				.await
+			}
+			Err(err) => Err(err),
+		};
+		if let Err(err) = told {
+			copy.stop().await;
+			return Err(err);
 		}
-		info!("a copy of `{}` is served at {homepage}", package.name);
-		self.serving
-			.insert(copy.key, RunningCopy { port, _stop: stop });
-		OK
+		info!("a copy of `{starter}` is served at {homepage}");
+		copy.xok()
 	}
 
-	/// The port of the address `recorded`, else the first at `host` nothing
-	/// listens at.
-	fn port(&self, host: [u8; 4], recorded: Option<&Url>) -> Result<u16> {
-		let first = self.copies.port;
-		let is_free =
-			|port: &u16| self.serving.values().all(|copy| copy.port != *port);
-		recorded
-			.and_then(|url| url.port())
-			.filter(|port| *port >= first && is_free(port))
-			.or_else(|| {
-				(first..).filter(is_free).find(|port| {
-					std::net::TcpListener::bind((
-						std::net::Ipv4Addr::from(host),
-						*port,
-					))
-					.is_ok()
+	/// The address this runtime listens at, once it does.
+	async fn host(&self) -> Result<[u8; 4]> {
+		loop {
+			let listening = self
+				.entity
+				.with_state::<Query<&Listening>, _>(|entity, listening| {
+					listening
+						.get(entity)
+						.ok()
+						.map(|listening| listening.0.socket_addr())
 				})
-			})
-			.ok_or_else(|| bevyhow!("no port from {first} up is free"))
+				.await?;
+			match listening {
+				Some(Some(addr)) => {
+					return match addr.ip() {
+						std::net::IpAddr::V4(ip) => ip.octets().xok(),
+						std::net::IpAddr::V6(_) => [127, 0, 0, 1].xok(),
+					};
+				}
+				Some(None) => bevybail!(
+					"its host listens at no port of this machine's to serve \
+					 a copy beside"
+				),
+				None => time_ext::sleep(Duration::from_millis(20)).await,
+			}
+		}
 	}
 
-	/// The starter `name` compiled as a package of `owner`'s, unchanged where
-	/// it already is.
-	async fn compile(&self, owner: Did, name: &str) -> Result<PackageUri> {
-		let folder = Self::beside(&self.entry, self.copies.starter(name)?);
+	/// The port of `owner`'s copy at `key`: the one it has had, else the
+	/// first above every other's that nothing listens at, its from now on.
+	async fn port(
+		&self,
+		owner: &Did,
+		key: &Rkey,
+		host: [u8; 4],
+	) -> Result<u16> {
+		let copy = CopyPort::name_of(owner, key);
+		if let Some(held) = self.ports.get(copy.clone()).await? {
+			return held.port.xok();
+		}
+		let mut scan = Scan::default();
+		let mut highest = None;
+		loop {
+			let page = self.ports.scan(scan.clone()).await?;
+			highest = highest.max(page.rows.iter().map(|held| held.port).max());
+			match page.cursor {
+				Some(cursor) => scan.cursor = Some(cursor),
+				None => break,
+			}
+		}
+		let first = match highest {
+			Some(highest) => highest
+				.checked_add(1)
+				.map(|above| above.max(self.copies.port)),
+			None => Some(self.copies.port),
+		};
+		let port = first
+			.into_iter()
+			.flat_map(|first| first..=u16::MAX)
+			.find(|port| {
+				std::net::TcpListener::bind((
+					std::net::Ipv4Addr::from(host),
+					*port,
+				))
+				.is_ok()
+			})
+			.ok_or_else(|| {
+				bevyhow!("no port from {} up is free", self.copies.port)
+			})?;
+		self.ports.push(CopyPort { copy, port }).await?;
+		port.xok()
+	}
+
+	/// `starter` compiled as a package of `owner`'s, unchanged where it
+	/// already is, and pinned to that: a later copy of theirs compiled from a
+	/// starter changed since leaves this one's pages as its server is.
+	async fn compile(
+		&self,
+		owner: Did,
+		starter: &FwdPath,
+	) -> Result<ResolvedEntry> {
+		let folder = Self::beside(&self.entry, starter);
 		let repos = Self::local(
 			&self.source,
 			&self.entry,
@@ -340,14 +604,14 @@ impl CopyHost {
 			.await;
 		let entry = compiler.entry_of(&self.source, &folder).await?;
 		let report = compiler.compile(&self.source, &entry).await?;
-		PackageUri {
+		ResolvedEntry::package(&PackageUri {
 			did: owner,
 			space: Some(SpaceRef::PACKAGE),
 			name: report.package.name,
 			variant: PackageVariant::Branch(BranchName::MAIN),
 			pds: Some(Box::new(store)),
-		}
-		.xok()
+		})?
+		.pinned(Some(&report.package_record.cid))
 	}
 
 	/// The origin of the copy at `port`, on the host this runtime is reached
@@ -404,8 +668,8 @@ struct CopyLaunch {
 	tables: AbsPath,
 	port: u16,
 	host: [u8; 4],
-	/// Told once it listens.
-	listens: async_channel::Sender<()>,
+	/// Told once it listens, or why it never will.
+	listens: async_channel::Sender<Result>,
 	/// Closed once it is to end.
 	stopped: async_channel::Receiver<()>,
 }
@@ -415,7 +679,7 @@ impl Plugin for CopyLaunch {
 		let launch = self.clone();
 		let listens = self.listens.clone();
 		app.add_observer(move |_: On<Insert<Listening>>| {
-			listens.try_send(()).ok();
+			listens.try_send(OK).ok();
 		})
 		.add_systems(Startup, move |world: &mut World| {
 			let launch = launch.clone();
@@ -425,8 +689,14 @@ impl Plugin for CopyLaunch {
 				world.write_message(AppExit::Success).await;
 			});
 			world.run_async_local(async move |world: AsyncWorld| {
+				let listens = launch.listens.clone();
 				if let Err(err) = launch.run(&world).await {
-					error!("{err}");
+					// one that listened says why it ended in the log
+					if let Err(unheard) = listens.try_send(Err(err))
+						&& let Err(err) = unheard.into_inner()
+					{
+						error!("a copy ended: {err}");
+					}
 					world.write_message(AppExit::error()).await;
 				}
 			});
@@ -505,8 +775,8 @@ mod test {
 
 	const HOST: &str = r#"<RuntimeConfig homepage="http://127.0.0.1:8080"/>
 <Collection name="org.beet.core.packageCopy" owner="package" key="any"
-	read="signed-in" create="signed-in" delete="author"/>
-<CallOnReady {(HttpServer{port:0, canonical:false}, CopyServer{starters:["notes"]})}>
+	read="author" create="signed-in" delete="author"/>
+<CallOnReady {(HttpServer{port:0, canonical:false}, CopyServer{starters:["notes"], port:PORT, max_each:2})}>
 	<DurableObjectStore binding="HOST" {PackageTableStore}/>
 	<Router><ServeRecords/></Router>
 </CallOnReady>"#;
@@ -536,11 +806,14 @@ mod test {
 		app
 	}
 
-	/// The packages offered from `dir`, loaded held, and the entity serving
-	/// them.
-	async fn host(dir: &TempDir) -> (World, Entity) {
+	/// The packages offered from `dir`, loaded held, each copy at `port` or
+	/// above, a case's own, and the entity serving them.
+	async fn host(dir: &TempDir, port: u16) -> (World, Entity) {
 		let store = BlobStore::new(FsStore::new(dir.path().clone()));
-		for (path, text) in [("main.bsx", HOST), ("notes/main.bsx", STARTER)] {
+		let host = HOST.replace("PORT", &port.to_string());
+		for (path, text) in
+			[("main.bsx", host), ("notes/main.bsx", STARTER.to_string())]
+		{
 			store
 				.insert(&FwdPath::new(path).unwrap(), text)
 				.await
@@ -602,50 +875,81 @@ mod test {
 		.ok()
 	}
 
+	/// Starts `server`, and a handle on its copies as `caller` changes them.
+	async fn start(server: &AsyncEntity, caller: Caller) -> RecordWriter {
+		let start = server.clone();
+		server
+			.world()
+			.run_async_local(async move |_| {
+				let request = Request::get("")
+					.with_param("server", "http")
+					.with_param("port", "0");
+				CallOnReady::call(start, request).await
+			})
+			.await;
+		copies(server, caller).await
+	}
+
+	fn key(key: &str) -> Rkey { Rkey::parse(key).unwrap() }
+
+	/// Start a copy of `starter` at `key`.
+	async fn create(copies: &RecordWriter, key: &str, starter: &str) {
+		let value = value!({ "starter": starter });
+		copies
+			.apply(&self::key(key), vec![RecordOp::Create { value }], None)
+			.await
+			.unwrap();
+	}
+
+	async fn remove(copies: &RecordWriter, key: &str) {
+		copies
+			.apply(&self::key(key), vec![RecordOp::Delete], None)
+			.await
+			.unwrap();
+	}
+
+	/// What the record at `key` says in `field`, once it says so.
+	async fn said(copies: &RecordWriter, key: &str, field: &str) -> Value {
+		loop {
+			let copy = copies.read(&self::key(key)).await.unwrap().unwrap();
+			match copy.value.get(field) {
+				Some(Value::Null | Value::Bool(false)) | None => {
+					time_ext::sleep(Duration::from_millis(20)).await
+				}
+				Some(said) => break said.clone(),
+			}
+		}
+	}
+
+	async fn address(copies: &RecordWriter, key: &str) -> String {
+		said(copies, key, "address")
+			.await
+			.as_str()
+			.unwrap()
+			.to_string()
+	}
+
+	async fn ends(address: &str) {
+		while notes(address).await.is_some() {
+			time_ext::sleep(Duration::from_millis(20)).await;
+		}
+	}
+
 	/// A copy is served as its record is made, a package of whoever made it
 	/// with rows of its own, and stops as the record is removed.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn serves_a_copy_for_as_long_as_its_record() {
 		let dir = TempDir::new().unwrap();
-		let (mut world, server) = host(&dir).await;
+		let (mut world, server) = host(&dir, 8500).await;
 		let folder = dir.path().clone();
 		world
 			.run_async_local_then(async move |world| {
 				let server = world.entity(server);
-				let start = server.clone();
-				world.run_async_local(async move |_| {
-					let request = Request::get("")
-						.with_param("server", "http")
-						.with_param("port", "0");
-					CallOnReady::call(start, request).await
-				})
-				.await;
-				let copies = copies(&server, Caller::Account(ada())).await;
-				let address = async |key: &str| {
-					let key = Rkey::parse(key).unwrap();
-					let starter = value!({ "starter": "notes" });
-					copies
-						.apply(
-							&key,
-							vec![RecordOp::Create { value: starter }],
-							None,
-						)
-						.await
-						.unwrap();
-					loop {
-						let copy = copies.read(&key).await.unwrap().unwrap();
-						match copy.value.get("address") {
-							Some(Value::Str(address)) => {
-								break address.to_string();
-							}
-							_ => {
-								time_ext::sleep(Duration::from_millis(20)).await
-							}
-						}
-					}
-				};
-				let first = address("first").await;
-				let second = address("second").await;
+				let copies = start(&server, Caller::Account(ada())).await;
+				create(&copies, "first", "notes").await;
+				create(&copies, "second", "notes").await;
+				let first = address(&copies, "first").await;
+				let second = address(&copies, "second").await;
 				first.clone().xpect_not_eq(second.clone());
 
 				// what is written in one is in it alone
@@ -668,30 +972,95 @@ mod test {
 				.unwrap();
 				notes(&first).await.unwrap().xpect_contains("milk");
 				notes(&second).await.unwrap().xnot().xpect_contains("milk");
-				fs_ext::exists(folder.join(".records/copies/did@web@ada.example/first")).unwrap().xpect_true();
-				// whose it is
-				fs_ext::exists(folder.join(".beet/copies")).unwrap().xpect_true();
+				let rows =
+					folder.join(".records/copies/did@web@ada.example/first");
+				fs_ext::exists(&rows).unwrap().xpect_true();
 
-				copies
-					.apply(
-						&Rkey::parse("first").unwrap(),
-						vec![RecordOp::Delete],
-						None,
-					)
-					.await
-					.unwrap();
-				while notes(&first).await.is_some() {
-					time_ext::sleep(Duration::from_millis(20)).await;
-				}
+				remove(&copies, "first").await;
+				ends(&first).await;
 				notes(&second).await.xpect_some();
-				fs_ext::exists(folder.join(".records/copies/did@web@ada.example/first")).unwrap().xpect_true();
+				// what was in it stays, and its address is nobody else's
+				fs_ext::exists(&rows).unwrap().xpect_true();
+				create(&copies, "third", "notes").await;
+				let third = address(&copies, "third").await;
+				[first, second.clone()].contains(&third).xpect_false();
+
+				// stopped, its host stops each copy with it
 				server
 					.with(|mut server| {
 						server.remove::<Running<Response>>();
 					})
-					.await
+					.await?;
+				ends(&second).await;
+				OK
 			})
 			.await
 			.unwrap();
+	}
+
+	/// A copy removed as it starts is not served, and no address brings its
+	/// record back.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_copy_removed_as_it_starts_stays_removed() {
+		let dir = TempDir::new().unwrap();
+		let (mut world, server) = host(&dir, 8600).await;
+		world
+			.run_async_local_then(async move |world| {
+				let server = world.entity(server);
+				let copies = start(&server, Caller::Account(ada())).await;
+				create(&copies, "first", "notes").await;
+				// its port is taken before it compiles
+				let ports = server
+					.with_state::<PackageTableStoreQuery, _>(
+						|server, tables| tables.get(server),
+					)
+					.await??
+					.table::<CopyPort>();
+				while ports.scan(default()).await?.rows.is_empty() {
+					time_ext::sleep(Duration::from_millis(1)).await;
+				}
+				remove(&copies, "first").await;
+				// each is launched in turn, so the first is over by now
+				create(&copies, "second", "notes").await;
+				address(&copies, "second").await;
+				copies.read(&key("first")).await?.xpect_none();
+				let first = ports
+					.get(CopyPort::name_of(&ada(), &key("first")))
+					.await?
+					.unwrap()
+					.port;
+				notes(&format!("http://127.0.0.1:{first}/"))
+					.await
+					.xpect_none();
+				OK
+			})
+			.await
+			.unwrap();
+	}
+
+	/// A copy of what is not offered says it failed, and another is served
+	/// beside it, up to as many as one person may have.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_copy_that_fails_says_so() {
+		let dir = TempDir::new().unwrap();
+		let (mut world, server) = host(&dir, 8700).await;
+		RaisedErrors::record(&mut world);
+		world
+			.run_async_local_then(async move |world| {
+				let server = world.entity(server);
+				let copies = start(&server, Caller::Account(ada())).await;
+				create(&copies, "first", "lists").await;
+				said(&copies, "first", "failed").await;
+				create(&copies, "second", "notes").await;
+				address(&copies, "second").await;
+				create(&copies, "third", "notes").await;
+				said(&copies, "third", "failed").await;
+				OK
+			})
+			.await
+			.unwrap();
+		let raised = RaisedErrors::take().xfmt_debug();
+		raised.as_str().xpect_contains("`lists` is no starter");
+		raised.as_str().xpect_contains("2 of one person's");
 	}
 }

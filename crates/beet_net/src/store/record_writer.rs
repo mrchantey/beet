@@ -66,6 +66,9 @@ pub struct RecordWriter {
 	/// The records a layer holding none of the collection reads through,
 	/// a record's first change made from its seed's.
 	seed: Vec<(Rkey, Value)>,
+	/// Whether an edit of a record not there is refused whoever makes it
+	/// ([`held_only`](Self::held_only)).
+	held_only: bool,
 	/// How a change retries a conflicting write.
 	retry: ConflictRetry,
 }
@@ -222,6 +225,7 @@ impl RecordWriter {
 			access: default(),
 			takedowns: default(),
 			seed: default(),
+			held_only: false,
 			retry: default(),
 		}
 	}
@@ -231,6 +235,14 @@ impl RecordWriter {
 	/// with the change ([`apply_with`](Self::apply_with)).
 	pub fn with_seed(mut self, seed: Vec<(Rkey, Value)>) -> Self {
 		self.seed = seed;
+		self
+	}
+
+	/// These verbs editing none but a record that is there, the package's own
+	/// edits too: what a runtime adds to somebody's record, which they may have
+	/// removed since it was read and which no edit of it brings back.
+	pub fn held_only(mut self) -> Self {
+		self.held_only = true;
 		self
 	}
 
@@ -718,8 +730,9 @@ impl RecordWriter {
 				// was removed, and no edit brings it back but the package's
 				// own, which merges what a person's devices did apart
 				(_, None)
-					if self.decl.key == RecordKeyKind::Tid
-						&& self.caller != Caller::Package =>
+					if self.held_only
+						|| (self.decl.key == RecordKeyKind::Tid
+							&& self.caller != Caller::Package) =>
 				{
 					return Err(HttpError::new(
 						StatusCode::GONE,
