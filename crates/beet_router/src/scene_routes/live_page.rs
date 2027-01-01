@@ -104,14 +104,18 @@ impl LivePage {
 		};
 		let request = parts.clone();
 		let mount = UrlMount::of(&parts);
-		// a page no route built, ie a miss's notice, is its surface's too
-		if let Some(surface) = LiveSurface::of(&extensions) {
-			route
-				.world()
-				.with(move |world: &mut World| {
-					LiveSurface::link(world, surface, page)
-				})
-				.await;
+		// a page no route built, ie a miss's notice, is its surface's too, and
+		// one built before anybody asked is now whoever asked's
+		let linked = (parts.clone(), extensions.clone());
+		let is_reading = route
+			.world()
+			.with(move |world: &mut World| {
+				LiveSurface::link_user(world, &linked.0, &linked.1, page)
+					&& Self::is_reading(world, page)
+			})
+			.await;
+		if is_reading {
+			TemplatePending::settle_root(&route.world().entity(page)).await;
 		}
 		// apply ancestor render middleware (layout wrapping, etc.)
 		let render_request = RenderRequest {
@@ -349,7 +353,8 @@ impl LivePage {
 	/// Html leaves each [`ServerIsland`] a placeholder, since the edge may
 	/// hold it; any other type resolves them inline. A page owning
 	/// ephemerals [settles](Self::settle) first, as every page a route answers
-	/// does.
+	/// does. One for somebody in particular ([`PageCaller::is_proven`]) is
+	/// stored by no cache, whatever its route declares.
 	pub async fn respond(
 		page: Entity,
 		route: &AsyncEntity,
@@ -377,7 +382,7 @@ impl LivePage {
 			})
 			.await;
 		let route_id = route.id();
-		let (bytes, scripts) =
+		let (bytes, scripts, is_proven) =
 			Self::prepare_with(page, route, parts, default(), islands)
 				.await?
 				.release_after(async |live| {
@@ -394,14 +399,18 @@ impl LivePage {
 					}
 					let bytes = live.render(&media_type).await?;
 					let scripts = live.root_component::<PageScripts>().await;
-					(bytes, scripts).xok()
+					(bytes, scripts, live.is_proven().await).xok()
 				})
 				.await?;
 		let mut response = Response::ok().with_media(bytes).with_status(status);
 		if let Some(scripts) = scripts {
 			response.parts.extensions.insert(scripts);
 		}
-		response.xok()
+		match is_proven {
+			true => CacheHeaders::never(response),
+			false => response,
+		}
+		.xok()
 	}
 
 	/// The media type `parts` negotiates from the registered render targets,
@@ -728,6 +737,41 @@ impl LivePage {
 				Err(error.into())
 			}
 			None => Ok(()),
+		}
+	}
+
+	/// Whether `page` is still reading its records, which one given to who
+	/// asked only after its build reads again and waits on, never answering
+	/// with what was read before.
+	fn is_reading(world: &mut World, page: Entity) -> bool {
+		cfg_if! {
+			if #[cfg(all(feature = "json", feature = "scene"))] {
+				beet_scene::prelude::FollowedCollection::is_reading_below(
+					world, page,
+				)
+			} else {
+				let _ = (world, page);
+				false
+			}
+		}
+	}
+
+	/// Whether this page is for somebody in particular
+	/// ([`PageCaller::is_proven`]).
+	pub(crate) async fn is_proven(&self) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "json")] {
+				let page = self.page;
+				self.world
+					.with(move |world: &mut World| {
+						world
+							.get::<PageCaller>(page)
+							.is_some_and(PageCaller::is_proven)
+					})
+					.await
+			} else {
+				false
+			}
 		}
 	}
 

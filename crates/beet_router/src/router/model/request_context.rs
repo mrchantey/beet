@@ -54,19 +54,16 @@ impl RequestContextStack {
 	/// The one push site: a request renders its CONTENT and then its LAYOUT, and
 	/// widgets in either read these facts (`<FolderIndex/>` in a page,
 	/// `<RouteSidebar/>` in a layout), so both go through here rather than each
-	/// hand-rolling the pair. Content built for a surface is
-	/// shown on it first ([`LiveSurface::link`]), so its records are its
-	/// user's from the first one read.
+	/// hand-rolling the pair. Content is said to be whoever asks for it first
+	/// ([`LiveSurface::link_user`]), so its records are theirs to read from the
+	/// first one.
 	pub fn scoped<O>(
 		world: &mut World,
 		cx: RequestContext,
 		build: impl FnOnce(&mut World) -> O,
 	) -> O {
-		// only the navigator binds a surface, which a bare target has none of
 		#[cfg(feature = "std")]
-		if let Some(surface) = cx.surface() {
-			LiveSurface::link(world, surface, cx.content());
-		}
+		LiveSurface::link_user(world, &cx.parts, &cx.extensions, cx.content());
 		world.resource_mut::<Self>().push(cx);
 		let out = build(world);
 		world.resource_mut::<Self>().pop();

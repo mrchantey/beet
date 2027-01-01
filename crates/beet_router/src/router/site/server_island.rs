@@ -208,7 +208,7 @@ impl ServerIsland {
 	/// in the route tree `router` sits in, and answer its island `name`
 	/// alone: led by its fragment styles, named in [`Self::HEADER`] and
 	/// carrying the island's own [`CacheHeaders`], `no-store` when it has
-	/// none. The island route's one renderer, shared by an action answering
+	/// none or is for somebody in particular ([`PageCaller::is_proven`]). The island route's one renderer, shared by an action answering
 	/// with an island it changed (`ServeRecords`), whose `request` carries
 	/// what it committed in its extensions.
 	///
@@ -266,7 +266,11 @@ impl ServerIsland {
 				.await?
 				.release_after(async |live| {
 					let bytes = live.render(&media_type).await?;
-					let policy = live.root_component::<CacheHeaders>().await;
+					let is_proven = live.is_proven().await;
+					let policy = live
+						.root_component::<CacheHeaders>()
+						.await
+						.filter(|_| !is_proven);
 					(bytes, policy).xok()
 				})
 				.await?;

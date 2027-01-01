@@ -1,6 +1,7 @@
 //! [`FollowedCollection`]: a collection of the package's own shown, read again
 //! as somebody changes it.
 use super::inline_record::LayeredRecord;
+use super::named_record::NamedRecords;
 use super::named_record::PackageCollections;
 use super::record_rows::RecordRows;
 use crate::prelude::*;
@@ -70,6 +71,59 @@ impl FollowedCollection {
 	/// while nobody could say so.
 	pub fn read_all_again(world: &mut World) {
 		Self::read_again(world, |_| true);
+	}
+
+	/// Read a page's records again as who it is for changes, so what was read
+	/// for another is shown to nobody else.
+	pub(crate) fn given(ev: On<Insert<PageCaller>>, mut commands: Commands) {
+		let root = ev.entity;
+		commands.queue(move |world: &mut World| Self::read_below(world, root));
+	}
+
+	/// Read every list and record at or below `root` again by who it is for
+	/// now ([`PageCaller`]), its surface held until each lands
+	/// ([`Loading`]).
+	fn read_below(world: &mut World, root: Entity) {
+		for (entity, id) in Self::shown_below(world, root) {
+			match id {
+				None => {
+					world.entity_mut(entity).insert(Loading::Pending);
+					RecordRows::list(world, entity);
+				}
+				Some(id) => NamedRecords::place_again(world, entity, id),
+			}
+		}
+	}
+
+	/// Whether any list or record at or below `root` is still being read.
+	pub fn is_reading_below(world: &mut World, root: Entity) -> bool {
+		Self::shown_below(world, root)
+			.into_iter()
+			.any(|(entity, _)| world.entity(entity).contains::<Loading>())
+	}
+
+	/// Each list at or below `root`, and each record shown there by itself,
+	/// with its id.
+	fn shown_below(
+		world: &mut World,
+		root: Entity,
+	) -> Vec<(Entity, Option<RecordId>)> {
+		world.with_state::<(
+			Query<&Children>,
+			Query<(Option<&Record>, Has<RecordRows>, Has<RecordRow>)>,
+		), _>(|(children, shown)| {
+			children
+				.iter_descendants_inclusive(root)
+				.filter_map(|entity| {
+					let (record, is_list, is_row) = shown.get(entity).ok()?;
+					let id = record
+						.filter(|_| !is_row)
+						.and_then(|record| record.id.clone())
+						.filter(|id| matches!(id, RecordId::Named { .. }));
+					(is_list || id.is_some()).then_some((entity, id))
+				})
+				.collect()
+		})
 	}
 
 	fn read_again(world: &mut World, filter: impl Fn(&Self) -> bool) {
