@@ -11,7 +11,7 @@ use beet_scene::prelude::*;
 /// read, where the server has a homepage and serves `<SpaceSyncRoutes/>`, so
 /// a role given or taken holds at the next call; elsewhere, a Worker among
 /// them, within [`SpaceMembers::BOUND`].
-pub(crate) struct CallerAccessResolver;
+pub struct CallerAccessResolver;
 
 impl CallerAccessResolver {
 	/// What `caller` is in `space`, an anonymous one and the package's own

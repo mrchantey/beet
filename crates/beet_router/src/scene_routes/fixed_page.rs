@@ -30,6 +30,11 @@ use beet_net::prelude::*;
 /// included, so two terminals on it share one `<input>`, scroll offset and
 /// focus. A page each surface has its own of is a [`PrefabPage`].
 ///
+/// It is shown to them all alike too: once anybody but whoever runs this process
+/// has asked for it, it shows what anyone may read, in the operator's own
+/// terminal as well, so a page of something not everybody reads is a
+/// [`PrefabPage`].
+///
 /// The route action hands back the route entity itself as the render root,
 /// whatever the request.
 #[action(exchange)]

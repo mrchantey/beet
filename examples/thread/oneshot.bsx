@@ -10,8 +10,10 @@ holds it until Ctrl+C; process lifetime belongs to the servers, not the thread.
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:thread)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:thread)}/>
+			</template>
 		</Route>
 		<Thread bx:ref="thread" {(Sequence, RunThread)}>
 			<Participant role="System">

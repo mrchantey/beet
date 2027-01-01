@@ -2,8 +2,10 @@
 use super::thread_wire::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::PageCaller;
 use beet_net::sockets::*;
 use beet_router::prelude::*;
+use beet_ui::prelude::SurfaceCaller;
 use beet_ui::prelude::SurfaceQuery;
 // explicit: `sockets::Message` must win over bevy's `Message` trait
 use beet_net::sockets::Message;
@@ -11,6 +13,13 @@ use beet_net::sockets::Message;
 /// Lets browser tabs take part in the thread of a page: declared on a route
 /// building a page with a [`PageWindow`], whose tab runs a [`TabWindow`] for
 /// it, over the entry's [`ClientIoRoute`].
+///
+/// Who reads it there is who reads it on the page, by the `read` of the folder
+/// keeping the thread ([`ThreadReaders`]), asked of whoever a middleware proved
+/// the channel's request to be as it opened ([`PageCaller::of`]), ie the
+/// operator by an [`OperatorLogin`]. Who posts is [`admits`](Self::admits): anyone else who reads is
+/// shown the thread as it goes on and takes no part in it
+/// ([`FollowsThreads`]), no behavior started for them.
 ///
 /// A tab names the page it shows and nothing else. The server opens that page
 /// for it as it does for an ssh session, painting nothing
@@ -25,12 +34,12 @@ use beet_net::sockets::Message;
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct ThreadTabs {
-	/// Whose tabs take part. Anyone else's shows the page as it was served.
+	/// Whose tabs take part, of those who may read it.
 	#[reflect(default)]
 	pub admits: TabAdmits,
 }
 
-/// Whose tabs a [`ThreadTabs`] admits.
+/// Whose tabs a [`ThreadTabs`] admits to post.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 #[reflect(Default)]
 pub enum TabAdmits {
@@ -76,12 +85,17 @@ impl TabAdmits {
 #[derive(Debug, Component)]
 pub(super) struct ServedTab {
 	admits: TabAdmits,
+	/// Whether it was admitted to post as it joined.
+	posts: bool,
+	/// Who its page was opened for.
+	caller: PageCaller,
 	/// The window of the page held for it.
 	window: Entity,
 	/// The composer beside that window, where the page has one.
 	composer: Option<Entity>,
-	/// The revision of the window's records it was last sent.
-	sent: Option<Revision>,
+	/// The thread it was last sent some of and the revision of the window's
+	/// records then, which start again on another thread.
+	sent: Option<(ThreadId, Revision)>,
 	/// Whether it has yet to draw what it was last sent.
 	drawing: bool,
 }
@@ -115,7 +129,9 @@ pub(super) fn join_tab(
 			Ok(tab) => entity.insert(tab).await,
 			Err(err) => {
 				let refused = JoinRefused {
-					reason: err.to_string(),
+					reason: BevyhowError::unlocated(&err.to_string())
+						.trim()
+						.into(),
 				};
 				entity.trigger_target(ClientIoSend::new(&refused)?).await
 			}
@@ -124,6 +140,22 @@ pub(super) fn join_tab(
 }
 
 impl ServedTab {
+	/// Who `client` is now: who they proved to be as they joined, one signed in
+	/// as the operator for as long as `logins` know them.
+	fn caller(
+		logins: &AncestorQuery<&OperatorLogin>,
+		client: &ClientIoClient,
+	) -> PageCaller {
+		let is_signed_out = client.caller == PageCaller::PACKAGE
+			&& logins.get(client.route).is_ok_and(|login| {
+				!login.knows(&client.request).unwrap_or_default()
+			});
+		match is_signed_out {
+			true => PageCaller::ANYONE,
+			false => client.caller.clone(),
+		}
+	}
+
 	/// Open the page at `path` for the client at `socket`, a surface under it.
 	async fn open(
 		socket: &AsyncEntity,
@@ -145,13 +177,17 @@ impl ServedTab {
 			.map_err(|_| bevyhow!("the page at `{path}` takes no tabs"))?
 			.admits;
 		let (parent, route) = (socket.id(), client.route);
-		world
+		let (caller, posts) = world
 			.with(move |world: &mut World| {
 				world.with_state::<AncestorQuery<&OperatorLogin>, _>(|logins| {
-					admits.check(&logins, &client)
+					(
+						Self::caller(&logins, &client),
+						admits.check(&logins, &client).is_ok(),
+					)
 				})
 			})
-			.await?;
+			.await;
+		let reads_as = SurfaceCaller((*caller).clone());
 		let surface = world
 			.with(move |world: &mut World| -> Result<Entity> {
 				let router = world
@@ -166,30 +202,65 @@ impl ServedTab {
 						bevyhow!("the channel's route is under no router")
 					})?;
 				world.get_entity(parent)?;
-				world
+				let surface = world
 					.spawn((
 						ChildOf(parent),
 						PageHost::open_unpainted(router, url),
+						reads_as,
 					))
-					.id()
-					.xok()
+					.id();
+				if !posts && let Ok(mut surface) = world.get_entity_mut(surface)
+				{
+					surface.insert(FollowsThreads);
+				}
+				surface.xok()
 			})
 			.await?;
-		PageHost::bound_page(&world.entity(surface)).await?;
-		world
-			.with(move |world: &mut World| {
-				Self::on_page(world, surface, admits, &path)
-			})
-			.await
+		let shown = async {
+			PageHost::bound_page(&world.entity(surface)).await?;
+			world
+				.with(move |world: &mut World| {
+					Self::on_page(world, surface, &path)
+				})
+				.await
+		}
+		.await;
+		let (window, composer) = match shown {
+			Ok(shown) => shown,
+			Err(err) => {
+				// a page whose tab is refused is nobody's
+				world
+					.with(move |world: &mut World| {
+						world.try_despawn(surface).ok();
+					})
+					.await;
+				return Err(err);
+			}
+		};
+		Self {
+			admits,
+			posts,
+			caller,
+			window,
+			composer,
+			sent: None,
+			drawing: false,
+		}
+		.xok()
 	}
 
-	/// The tab of the page `surface` shows.
+	/// The window of the page `surface` shows, and the composer beside it.
+	///
+	/// ## Errors
+	///
+	/// Errors where the page has other than one window, and where whoever it
+	/// was opened for may not read its thread, saying no more than the page
+	/// does.
 	fn on_page(
 		world: &mut World,
 		surface: Entity,
-		admits: TabAdmits,
 		path: &str,
-	) -> Result<Self> {
+	) -> Result<(Entity, Option<Entity>)> {
 		let windows = world
 			.with_state::<(Query<Entity, With<PageWindow>>, SurfaceQuery), _>(
 				|(windows, surfaces)| {
@@ -207,30 +278,29 @@ impl ServedTab {
 				windows.len()
 			);
 		};
+		world.with_state::<ThreadReaders, _>(|readers| {
+			readers.assert_may_read(window, window)
+		})?;
 		let composer = world
 			.query_filtered::<(Entity, &ThreadRef), With<CreatePostForm>>()
 			.iter(world)
 			.find(|(_, thread)| thread.thread() == window)
 			.map(|(entity, _)| entity);
-		Self {
-			admits,
-			window,
-			composer,
-			sent: None,
-			drawing: false,
-		}
-		.xok()
+		(window, composer).xok()
 	}
 }
 
 /// System: send each tab what changed in its window since it was last sent
 /// some, once it has drawn that, so a slow one is owed one message however
-/// long the reply. Whoever the tab is is judged again first, so one signed
-/// out is sent nothing and closed.
+/// long the reply. Whoever the tab is is judged again first, so an operator
+/// signed out, or an account that may no longer read the thread, is sent
+/// nothing and closed. An account signed out elsewhere keeps its tab until the
+/// tab closes, since nothing of its request says so.
 pub(super) fn send_tab_posts(
 	mut tabs: Query<(Entity, &mut ServedTab, &ClientIoClient)>,
 	windows: Query<(&Thread, &ThreadRecords)>,
 	logins: AncestorQuery<&OperatorLogin>,
+	readers: ThreadReaders,
 	mut commands: Commands,
 ) -> Result {
 	for (socket, mut tab, client) in tabs.iter_mut() {
@@ -245,16 +315,33 @@ pub(super) fn send_tab_posts(
 			close();
 			continue;
 		};
-		let revision = records.revision();
+		let revision = (thread.id(), records.revision());
 		if tab.drawing || tab.sent == Some(revision) {
 			continue;
 		}
-		if let Err(err) = tab.admits.check(&logins, client) {
+		// closed, it joins afresh as whoever it now is
+		if tab.posts
+			&& let Err(err) = tab.admits.check(&logins, client)
+		{
 			debug!("a tab is closed: {err}");
 			close();
 			continue;
 		}
-		let posts = ThreadPosts::since(thread.id(), records, tab.sent);
+		match readers.may_read(tab.window, tab.window) {
+			MayRead::Yes
+				if ServedTab::caller(&logins, client) == tab.caller => {}
+			MayRead::Asking => continue,
+			_ => {
+				debug!("a tab is closed: who it is may not read its thread");
+				close();
+				continue;
+			}
+		}
+		let since = tab
+			.sent
+			.filter(|(sent, _)| *sent == thread.id())
+			.map(|(_, revision)| revision);
+		let posts = ThreadPosts::since(thread.id(), records, since);
 		tab.sent = Some(revision);
 		tab.drawing = true;
 		commands
@@ -272,12 +359,14 @@ pub(super) fn tab_drew(ev: On<GotPosts>, mut tabs: Query<&mut ServedTab>) {
 }
 
 /// Observer: ask what a tab asks of the window held for it, as its composer's
-/// actor, whoever the tab is judged again first.
+/// actor, whoever the tab is judged again first: to read older posts as one who
+/// reads, and for anything else as one who posts.
 pub(super) fn tab_asked(
 	ev: On<TabAsk>,
 	tabs: Query<(&ServedTab, &ClientIoClient)>,
 	composers: Query<&CreatePostForm>,
 	logins: AncestorQuery<&OperatorLogin>,
+	readers: ThreadReaders,
 	mut commands: Commands,
 ) -> Result {
 	let socket = ev.target();
@@ -291,15 +380,35 @@ pub(super) fn tab_asked(
 		)?);
 		return Ok(());
 	};
-	if let Err(err) = tab.admits.check(&logins, client) {
-		commands
-			.entity(socket)
-			.trigger_target(ClientIoSend::new(&TabAnswer {
+	let is_same = ServedTab::caller(&logins, client) == tab.caller;
+	// one still being asked of tries again, its tab left open
+	let is_refused =
+		!is_same || readers.may_read(tab.window, tab.window) == MayRead::No;
+	let may_read = match is_same {
+		true => readers.assert_may_read(tab.window, tab.window),
+		false => Err(bevyhow!("{}", ThreadReaders::CLOSED)),
+	};
+	let admitted = match request {
+		ThreadRequest::ReadOlder => Ok(()),
+		_ => tab.admits.check(&logins, client),
+	};
+	// whoever could and no longer can is somebody else now, so joins afresh
+	let is_closed = is_refused || (admitted.is_err() && tab.posts);
+	if let Err(err) = admitted.and(may_read) {
+		commands.entity(socket).trigger_target(ClientIoSend::new(
+			&TabAnswer {
 				number,
-				refused: Some(err.to_string()),
-			})?)
-			.remove::<ServedTab>()
-			.trigger_target(MessageSend(Message::Close(None)));
+				refused: Some(
+					BevyhowError::unlocated(&err.to_string()).trim().into(),
+				),
+			},
+		)?);
+		if is_closed {
+			commands
+				.entity(socket)
+				.remove::<ServedTab>()
+				.trigger_target(MessageSend(Message::Close(None)));
+		}
 		return Ok(());
 	}
 	let window = tab.window;
@@ -365,6 +474,8 @@ mod test {
 		app: App,
 		server: Entity,
 		browser: Entity,
+		/// Who a client is known as where no login is declared.
+		caller: PageCaller,
 	}
 
 	/// One tab: its window and connection in the browser and its client in
@@ -428,6 +539,19 @@ mod test {
 				app,
 				server,
 				browser,
+				caller: PageCaller::PACKAGE,
+			}
+		}
+
+		/// Say whose tabs every page takes posts from.
+		fn admit(&mut self, admits: TabAdmits) {
+			for mut tabs in self
+				.app
+				.world_mut()
+				.query::<&mut ThreadTabs>()
+				.iter_mut(self.app.world_mut())
+			{
+				tabs.admits = admits;
 			}
 		}
 
@@ -486,11 +610,21 @@ mod test {
 		) -> Tab {
 			let route = self.server;
 			let world = self.app.world_mut();
+			// as the login's middleware proves one
+			let caller = match world
+				.get::<OperatorLogin>(route)
+				.map(|login| login.knows(&request).unwrap())
+			{
+				Some(true) => PageCaller::PACKAGE,
+				Some(false) => PageCaller::ANYONE,
+				None => self.caller.clone(),
+			};
 			let channel = world.spawn(ClientIo).id();
 			let client = world
 				.spawn((ChildOf(channel), ClientIoClient {
 					request,
 					is_from_this_machine: true,
+					caller,
 					route,
 				}))
 				.id();
@@ -820,7 +954,9 @@ mod test {
 			!frames.get().is_empty()
 		})
 		.await;
-		refused(&stranger).as_str().xpect_contains("not signed in");
+		refused(&stranger)
+			.as_str()
+			.xpect_contains(ThreadReaders::CLOSED);
 
 		let signed_in = tabs
 			.app
@@ -850,6 +986,103 @@ mod test {
 		.await
 		.unwrap()
 		.xpect_contains("not signed in");
+	}
+
+	/// A tab that may read and not post is sent the thread as it goes on and
+	/// its older posts, and takes no part in it: no join is posted for it, and
+	/// nothing it asks is done.
+	#[beet_core::test]
+	async fn a_reader_who_may_not_post_follows() {
+		let mut tabs = Tabs::new().await;
+		let bob = tabs.open("bob").await;
+		set_read(&mut tabs.app, "people", "anyone");
+		tabs.admit(TabAdmits::Operator);
+		tabs.caller = PageCaller::ANYONE;
+		let reader = tabs.open("ann").await;
+		tabs.submit(bob.window, "said since");
+		tabs.shows(&reader, "said since").await;
+		tabs.asked(&reader, ThreadRequest::ReadOlder)
+			.await
+			.xpect_none();
+		tabs.asked(&reader, ThreadRequest::Post {
+			text: "from a reader".into(),
+		})
+		.await
+		.xpect_some();
+		tabs.submit(bob.window, "and after");
+		tabs.shows(&reader, "and after").await;
+		let client = reader.client;
+		let held = tabs.app.world().get::<ServedTab>(client).unwrap().window;
+		let records =
+			tabs.app.world().get::<ThreadRecords>(held).unwrap().clone();
+		records
+			.posts()
+			.iter()
+			.any(|post| post.author() == &actor_id!("ann"))
+			.xpect_false();
+	}
+
+	/// A tab following a thread nobody has begun begins none, and shows it
+	/// once somebody does.
+	#[beet_core::test]
+	async fn a_reader_follows_a_thread_as_it_begins() {
+		let mut tabs = Tabs::new().await;
+		set_read(&mut tabs.app, "people", "anyone");
+		tabs.admit(TabAdmits::Operator);
+		tabs.caller = PageCaller::ANYONE;
+		let reader = tabs.open("ann").await;
+		let held = |tabs: &Tabs| {
+			tabs.app
+				.world()
+				.get::<ServedTab>(reader.client)
+				.unwrap()
+				.window
+		};
+		tabs.app
+			.world()
+			.get::<ThreadStore>(held(&tabs))
+			.xpect_none();
+		let server = tabs.server;
+		let bob = open_page(&mut tabs.app, server, "bob").await;
+		let form = composer_of(&mut tabs.app, bob);
+		submit_on(&mut tabs.app, form, "first");
+		tabs.shows(&reader, "first").await;
+	}
+
+	/// A tab whose page is for somebody its thread is closed to is told so in
+	/// the words the page says, sent nothing of it, and told the same where
+	/// there is none.
+	#[beet_core::test]
+	async fn a_closed_thread_is_not_told_of() {
+		let mut tabs = Tabs::new().await;
+		tabs.caller = PageCaller::ANYONE;
+		let mut answers = Vec::new();
+		for _ in 0..2 {
+			let tab = tabs.connect("ann").await;
+			let frames = tab.frames.clone();
+			pump_until_yielding(&mut tabs.app, "refused", move |_| {
+				!frames.get().is_empty()
+			})
+			.await;
+			answers.push(tab.frames.get());
+			// and the page opened for it is gone
+			tabs.app
+				.world_mut()
+				.query::<(&ChildOf, &Navigator)>()
+				.iter(tabs.app.world())
+				.filter(|(child_of, _)| child_of.parent() == tab.client)
+				.count()
+				.xpect_eq(0);
+			// a thread there is, for the second
+			tabs.caller = PageCaller::PACKAGE;
+			let bob = tabs.open("bob").await;
+			tabs.submit(bob.window, "Periwinkle");
+			tabs.shows(&bob, "Periwinkle").await;
+			tabs.caller = PageCaller::ANYONE;
+		}
+		answers[0].xpect_eq(answers[1].clone());
+		answers[0].len().xpect_eq(1);
+		answers[0][0].as_str().xpect_contains(ThreadReaders::CLOSED);
 	}
 
 	/// REGRESSION: a tab signed out went on receiving its thread until it next

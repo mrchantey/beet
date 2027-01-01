@@ -14,17 +14,20 @@ waits on a refresh, which leaves out what was taken back.
 
 The agent holds `<ReadPosts/>`, so it reads a post the summary cites by its id. The
 thread persists in the `<DocFolder/>`, as rows of json under `target/long_chat`, so a re-run
-opens back through the newest summary rather than reading every post.
+opens back through the newest summary rather than reading every post. It is its person's
+alone, `read="nobody"`, so this machine's terminal shows it.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:thread)}/>
-			<CreatePostForm {ThreadRef($entity:thread)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:thread)}/>
+				<CreatePostForm {ThreadRef($entity:thread)}/>
+			</template>
 		</Route>
 		<FsStore bx:ref="threads" path="target/long_chat" {JsonTableStore}/>
-		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" read="nobody" backup="0s"/>
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"threads"})}>
 				<Participant role="System">

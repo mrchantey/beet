@@ -24,9 +24,11 @@ answers it.
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:thread)}/>
-			<CreatePostForm {ThreadRef($entity:thread)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:thread)}/>
+				<CreatePostForm {ThreadRef($entity:thread)}/>
+			</template>
 		</Route>
 		<Route path="survey" {(ExchangeSequence, RouteDescription("Survey the beet field. Takes ten seconds, and an empty answer means every beet is healthy."))}>
 			<EndInDuration duration="10s" {OutcomeOverload}/>

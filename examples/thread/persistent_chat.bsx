@@ -21,16 +21,24 @@ the `sqlite` feature, swap the line declaring it for the one below, and the fold
 `backup="0s"` for how often it is backed up to the package's space, a day without it:
 
     <SqliteStore bx:ref="threads" path="target/persistent_chat.db"/>
+
+The folder's `read="nobody"`, which is what it means to leave `read` out, keeps the chat
+to whoever runs this: the page shows it in this machine's terminal, and says it is closed
+to anybody reaching it over `--server=ssh` or `--server=http`. They read it in a browser
+once signed in as the operator, which `factory_sessions.bsx` shows, and `members` or
+`anyone` in its place shows it to others.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:thread)}/>
-			<CreatePostForm {ThreadRef($entity:thread)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:thread)}/>
+				<CreatePostForm {ThreadRef($entity:thread)}/>
+			</template>
 		</Route>
 		<FsStore bx:ref="threads" path="target/persistent_chat" {JsonTableStore}/>
-		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" read="nobody" backup="0s"/>
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, MountThreadStore{path:"threads"})}>
 				<Participant role="System">
