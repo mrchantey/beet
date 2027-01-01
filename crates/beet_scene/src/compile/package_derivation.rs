@@ -129,6 +129,9 @@ impl PackageDerivation<'_> {
 			for document in documents.iter() {
 				if let Err(err) = self.check_authors(documents, document) {
 					refused.push((
+						DraftDocuments::declared(
+							&document.metadata(self.last.parsers),
+						),
 						document.path.clone(),
 						format!(
 							"{}: {err}",
@@ -141,11 +144,11 @@ impl PackageDerivation<'_> {
 				return OK;
 			}
 			// one that fails may be an author itself
-			for (path, reason) in refused {
+			for (is_draft, path, reason) in refused {
 				if &path == self.entry {
 					bevybail!("{reason}");
 				}
-				documents.fail(&self.last, &path, &reason).await?;
+				documents.fail(&self.last, &path, &reason, is_draft).await?;
 			}
 		}
 	}

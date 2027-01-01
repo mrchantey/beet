@@ -260,11 +260,12 @@ pub async fn Verify(
 	)
 	.await?
 	.differences(
-		&PackageContent::read(
-			&run.pds.package_space(name.as_str())?,
-			&EntityBodyRecord::try_from(fresh.value)?,
-		)
-		.await?,
+		&run.releaser()
+			.content(
+				&run.pds.package_space(name.as_str())?,
+				&EntityBodyRecord::try_from(fresh.value)?,
+			)
+			.await?,
 	);
 
 	// the verdict, each difference, then what a checkout lacks

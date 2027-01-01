@@ -3,20 +3,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Whether a production process shows [`draft`](DocMeta::draft) documents,
-/// which it hides by default. A package whose readers are its writers, ie a
-/// board of what is being worked on, asks for them in its entry:
-///
-/// ```bsx
-/// <DraftPolicy in_production=true/>
-/// ```
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Resource, Reflect)]
-#[reflect(Resource, Default)]
-pub struct DraftPolicy {
-	/// Whether drafts are served, and listed where a reader browses.
-	pub in_production: bool,
-}
-
 /// Which pages this process shows: every one outside production, so whoever
 /// works on a site finds what they are working on. A production process hides
 /// drafts, unless its [`DraftPolicy`] asks for them, and lists no

@@ -528,7 +528,6 @@ pub(crate) async fn hides_draft(
 	entity: Entity,
 	is_prod: bool,
 ) -> bool {
-	use beet_ui::prelude::DraftPolicy;
 	use beet_ui::prelude::PageFilter;
 	is_prod
 		&& world

@@ -22,6 +22,8 @@
 use crate::prelude::*;
 #[cfg(feature = "serde")]
 use alloc::collections::BTreeMap;
+#[cfg(feature = "serde")]
+use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 
 /// What a document reads of the request: one param per input and each pinned
@@ -462,6 +464,17 @@ impl PackageMeta for RequestInputs {
 			cx.meta_mut::<Self>().0 = inputs;
 		}
 		Ok(())
+	}
+
+	fn leave_out(
+		record: &mut EntityBodyRecord,
+		documents: &BTreeSet<FwdPath>,
+	) -> Result {
+		if let Some(mut kept) = record.try_get::<Self>()? {
+			kept.0.retain(|path, _| !documents.contains(path));
+			record.insert(&kept)?;
+		}
+		OK
 	}
 }
 

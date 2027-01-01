@@ -49,6 +49,7 @@ impl Plugin for DocMetaPlugin {
 			.register_type::<Actor>()
 			.register_type::<AtprotoIdentity>()
 			.register_type::<DocMetaRules>()
+			.register_type::<DraftPolicy>()
 			.register_type::<TextLimit>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 	}
@@ -136,9 +137,11 @@ pub struct DocMeta {
 	)]
 	pub labels: Vec<SmolStr>,
 	/// Whether the document is unfinished. A production process hides it
-	/// wherever a router serves or lists pages, unless its package asks for
-	/// drafts, and no syndicated listing names it anywhere. A `DocStore`
-	/// answers it as any other.
+	/// wherever a router serves or lists pages, its package's mount withholds
+	/// it and a release leaves it out, unless its package asks for drafts
+	/// ([`DraftPolicy`]), and no syndicated listing names it anywhere. A
+	/// `DocStore` answers it as any other, and whatever else shows its file,
+	/// ie a public repository, still does.
 	#[cfg_attr(
 		feature = "serde",
 		serde(default, skip_serializing_if = "core::ops::Not::not")
@@ -164,6 +167,22 @@ pub struct DocMeta {
 		serde(default, skip_serializing_if = "Option::is_none")
 	)]
 	pub link_url: Option<Url>,
+}
+
+/// Whether a production process shows [`draft`](DocMeta::draft) documents,
+/// which it hides and a release leaves out by default. A package whose readers
+/// are its writers, ie a board of what is being worked on, asks for them in
+/// its entry:
+///
+/// ```bsx
+/// <DraftPolicy in_production=true/>
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Resource, Reflect)]
+#[reflect(Resource, Default)]
+#[cfg_attr(feature = "serde", reflect(SceneMeta))]
+pub struct DraftPolicy {
+	/// Whether drafts are served, and listed where a reader browses.
+	pub in_production: bool,
 }
 
 /// The limits and the tag vocabulary every [`DocMeta`] is checked against,

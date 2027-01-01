@@ -893,17 +893,80 @@ impl LinkedPackage {
 
 	/// Whether `path` of the store the package runs from is the package's to
 	/// publish: a file its record holds, or a part of its compiled form, never
-	/// a record kept beside it ([`PackageSpaceStore`]).
+	/// a record kept beside it ([`PackageSpaceStore`]), and in production
+	/// nothing only its drafts are made of ([`DraftDocuments`]), though the
+	/// folders listing them keep their names.
 	pub fn publishes(&self, path: &FwdPath) -> bool {
+		self.publishes_in(path, BootstrapConfig::get().is_prod())
+	}
+
+	/// [`publishes`](Self::publishes), of a launch in production or not.
+	fn publishes_in(&self, path: &FwdPath, is_prod: bool) -> bool {
 		let folder = self.directory.as_ref().map(|(_, folder)| folder);
 		path.strip_prefix(&PackageLoader::PDS_FOLDER)
-			.is_some_and(|path| Self::is_compiled(&path))
-			|| path.strip_prefix(&CompiledEntries::FOLDER).is_some()
+			.is_some_and(|path| {
+				Self::is_compiled(&path) && !(is_prod && self.withholds(&path))
+			}) || path.strip_prefix(&CompiledEntries::FOLDER).is_some()
 			|| match folder {
 				Some(folder) => path.strip_prefix(folder),
 				None => Some(path.clone()),
 			}
-			.is_some_and(|path| self.package.files().get(&path).is_some())
+			.is_some_and(|path| {
+				self.package.files().get(&path).is_some()
+					&& !(is_prod && self.package.drafts().contains(&path))
+			})
+	}
+
+	/// Whether `path` of a compiled form is a draft's, where the package or a
+	/// dependency has one: a scene or blob no finished document holds too, or
+	/// a patch of none of them.
+	fn withholds(&self, path: &FwdPath) -> bool {
+		let packages = self.packages();
+		if packages.iter().all(|package| package.drafts().is_empty()) {
+			return false;
+		}
+		let name = path.as_str().rsplit('/').next().unwrap_or_default();
+		if EmulatorPds::collection_at(path)
+			== Some(PatchRecord::COLLECTION.as_str())
+		{
+			// told by its key, which names no document
+			return !packages.iter().any(|package| {
+				let space = package.package().name.as_str();
+				path.as_str().split('/').any(|folder| folder == space)
+					&& package
+						.patches()
+						.documents()
+						.filter(|(path, _)| !package.drafts().contains(path))
+						.flat_map(|(_, patches)| patches)
+						.any(|patch| {
+							name.strip_prefix(
+								patch.record().uri.rkey().as_str(),
+							)
+							.is_some_and(|rest| rest.starts_with('.'))
+						})
+			});
+		}
+		// a record's file name has its format's extension, a blob's none, and
+		// no content id has a dot
+		Cid::parse(name.split_once('.').map_or(name, |(cid, _)| cid)).is_ok_and(
+			|cid| {
+				packages.iter().any(|package| package.drafts().holds(&cid))
+					&& !packages.iter().any(|package| {
+						package.holds(&cid) && !package.drafts().holds(&cid)
+					})
+			},
+		)
+	}
+
+	/// This package's record and each it depends on, however far.
+	fn packages(&self) -> Vec<&LoadedPackage> {
+		core::iter::once(self.package.as_ref())
+			.chain(
+				self.dependencies
+					.values()
+					.flat_map(|dependency| dependency.linked.packages()),
+			)
+			.collect()
 	}
 
 	/// Whether `path` of a compiled form is of the package: any but a record
@@ -1703,6 +1766,86 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("no store of its own");
+	}
+
+	/// A production launch's mount answers nothing only a draft is made of,
+	/// by its path or its content id, and everything else any other launch
+	/// does.
+	#[beet_core::test]
+	async fn a_production_mount_withholds_drafts() {
+		const DRAFT: &str =
+			r#"<article {DocMeta{draft:true}}><p>nine plans</p></article>"#;
+		let (store, pds) = compiled(&[
+			(
+				"main.bsx",
+				r#"<Package name="todos" version="0.1.0"/><main/>"#,
+			),
+			("Plans.bsx", DRAFT),
+			("Hours.bsx", "<p>until nine</p>"),
+		])
+		.await;
+		for document in ["Plans", "Hours"] {
+			let patch = PatchRecord::parse(
+				&format!("{document}.bsx#0/org.beet.core#docMeta.title"),
+				PatchOp::Set(Value::str(format!("{document}, renamed"))),
+			)
+			.unwrap()
+			.with_branch(BranchName::MAIN);
+			space(&pds)
+				.put_record(
+					&PatchRecord::COLLECTION,
+					Rkeyed::new(
+						patch.rkey(),
+						AtprotoValue::from_serde(&patch).unwrap(),
+					),
+				)
+				.await
+				.unwrap();
+		}
+		let package = LinkedPackage::open(
+			PackageLoader::new(space(&pds)),
+			&name(),
+			&MAIN,
+		)
+		.await
+		.unwrap();
+		let mut mounted = Vec::new();
+		for path in store.list().await.unwrap() {
+			let bytes = store.get(&path).await.unwrap();
+			mounted.push((PackageLoader::PDS_FOLDER.join(&path), bytes));
+		}
+		for (path, text) in
+			[("Plans.bsx", DRAFT), ("Hours.bsx", "<p>until nine</p>")]
+		{
+			mounted.push((FwdPath::new(path).unwrap(), text.into()));
+		}
+		let answered = |text: &str, is_prod: bool| {
+			mounted
+				.iter()
+				.filter(|(path, bytes)| {
+					package.publishes_in(path, is_prod)
+						&& bytes
+							.windows(text.len())
+							.any(|window| window == text.as_bytes())
+				})
+				.count()
+		};
+		// its source, that file's blob and its scene's
+		answered("nine plans", false).xpect_eq(3);
+		answered("nine plans", true).xpect_eq(0);
+		answered("until nine", false).xpect_eq(3);
+		answered("until nine", true).xpect_eq(3);
+		answered("Plans, renamed", false).xpect_eq(1);
+		answered("Plans, renamed", true).xpect_eq(0);
+		answered("Hours, renamed", true).xpect_eq(1);
+		// its source, its two blobs, its scene's record and its patch
+		let count = |is_prod: bool| {
+			mounted
+				.iter()
+				.filter(|(path, _)| package.publishes_in(path, is_prod))
+				.count()
+		};
+		(count(false) - count(true)).xpect_eq(5);
 	}
 
 	/// One loader boots a branch's package record from the space and its

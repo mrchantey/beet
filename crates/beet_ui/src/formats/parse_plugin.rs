@@ -58,7 +58,6 @@ impl Plugin for PageMetaPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<DocMetaPlugin>()
 			.register_type::<RouteMeta>()
-			.register_type::<DraftPolicy>()
 			.init_resource::<DraftPolicy>()
 			.register_type::<FolderMeta>()
 			.register_type::<FrontmatterBody>()

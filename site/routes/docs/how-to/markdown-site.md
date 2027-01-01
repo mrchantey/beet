@@ -50,7 +50,7 @@ order = 1
 - **Magpie**, by the gate
 ```
 
-The part between the `+++` lines is optional. `title` is what the sidebar and the browser tab call the page, and `order` places it in the sidebar. To keep an unfinished page out of the published site, write `draft = true` beneath its title.
+The part between the `+++` lines is optional. `title` is what the sidebar and the browser tab call the page, and `order` places it in the sidebar. To keep an unfinished page out of the published site, write `draft = true` beneath its title. The page and its file are then left out of what you publish, and a repository which is itself public still shows the file.
 
 ## Write the layout
 

@@ -97,6 +97,17 @@ impl PackageMeta for MountedRoutes {
 		}
 		Ok(())
 	}
+
+	fn leave_out(
+		record: &mut EntityBodyRecord,
+		documents: &BTreeSet<FwdPath>,
+	) -> Result {
+		if let Some(mut kept) = record.try_get::<Self>()? {
+			kept.0.retain(|path, _| !documents.contains(path));
+			record.insert(&kept)?;
+		}
+		OK
+	}
 }
 
 /// Each document's routes, folded once through what it renders.

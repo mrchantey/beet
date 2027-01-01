@@ -23,6 +23,9 @@ pub(super) struct DocumentSet {
 struct FailedDocument {
 	reason: SmolStr,
 	stand_in: StandIn,
+	/// Whether what stands in for it is a [`draft`](DocMeta::draft), as the
+	/// document written says it is, or its last good version was.
+	is_draft: bool,
 }
 
 impl DocumentSet {
@@ -69,8 +72,8 @@ impl DocumentSet {
 
 	/// The document at `path` failed for `reason`: its last good version
 	/// stands in for it, or a page saying why where there is none, or where it
-	/// is what failed. The author is told what they wrote, never where beet
-	/// refused it.
+	/// is what failed or was finished where this, `is_draft`, is not. The
+	/// author is told what they wrote, never where beet refused it.
 	///
 	/// ## Errors
 	/// Errors where the package's space does not answer.
@@ -79,25 +82,40 @@ impl DocumentSet {
 		last: &LastCompiled<'_>,
 		path: &FwdPath,
 		reason: &str,
+		is_draft: bool,
 	) -> Result {
 		if self.is_failed(path) {
 			return self.set_aside(last, path);
 		}
 		debug!("`{path}` was refused with: {reason}");
 		let reason = SmolStr::new(BevyhowError::unlocated(reason));
-		let (document, stand_in) =
-			match (last.document(path).await?, last.scene(path)) {
-				(Some(document), _) => (document, StandIn::LastGood),
-				(None, scene) => (last.refusal(path, &reason)?, match scene {
+		let was_draft = last
+			.scene(path)
+			.is_some_and(|scene| DraftDocuments::declared(&scene.meta));
+		// a last good version that was finished would show a page whose
+		// author has since taken it back
+		let good = match is_draft && !was_draft {
+			true => None,
+			false => last.document(path).await?,
+		};
+		let is_draft = is_draft || was_draft;
+		let (document, stand_in) = match (good, last.scene(path)) {
+			(Some(document), _) => (document, StandIn::LastGood),
+			(None, scene) => {
+				(last.refusal(path, &reason, is_draft)?, match scene {
 					Some(scene) => StandIn::SetAside {
 						scene: scene.clone(),
 					},
 					None => StandIn::Refusal,
-				}),
-			};
+				})
+			}
+		};
 		self.insert(document.into());
-		self.failed
-			.insert(path.clone(), FailedDocument { reason, stand_in });
+		self.failed.insert(path.clone(), FailedDocument {
+			reason,
+			stand_in,
+			is_draft,
+		});
 		OK
 	}
 
@@ -119,7 +137,8 @@ impl DocumentSet {
 			failed.stand_in = StandIn::SetAside {
 				scene: scene.clone(),
 			};
-			let refusal = last.refusal(path, &failed.reason)?;
+			let refusal =
+				last.refusal(path, &failed.reason, failed.is_draft)?;
 			self.insert(refusal.into());
 		}
 		OK
@@ -194,15 +213,21 @@ impl LastCompiled<'_> {
 
 	/// The page standing in for the document at `path`, which failed for
 	/// `reason`: the refusal where its content would be, so a reader of the
-	/// page sees why. It declares no metadata, since what the document says of
-	/// itself is not known, takes any props and holds a slot, so whatever makes
+	/// page sees why. It declares no metadata but that it is a draft, since
+	/// what else the document says of itself is not known, takes any props and
+	/// holds a slot, so whatever makes
 	/// an instance of it, or is drawn inside it as a layout, shows the refusal
 	/// there rather than failing with it.
 	fn refusal(
 		&self,
 		path: &FwdPath,
 		reason: &str,
+		is_draft: bool,
 	) -> Result<CompiledDocument> {
+		let meta = match is_draft {
+			true => "+++\n[DocMeta]\ndraft = true\n+++\n\n",
+			false => "",
+		};
 		CompiledDocument::compile(
 			self.parsers,
 			self.namespace,
@@ -210,7 +235,7 @@ impl LastCompiled<'_> {
 			&MediaBytes::new_string(
 				MediaType::Mdx,
 				format!(
-					"<AnyField/>\n\n# `{path}` does not compile\n\n\
+					"{meta}<AnyField/>\n\n# `{path}` does not compile\n\n\
 					 ~~~~text\n{reason}\n~~~~\n\n<slot/>\n"
 				),
 			),
@@ -340,6 +365,49 @@ pub(super) mod test {
 		let returned = recompile(&source, &[("Card.bsx", Some(CARD))]).await;
 		returned.stand_in("Page.bsx").xpect_eq(StandIn::LastGood);
 		returned.scene("Page.bsx").xpect_eq(good);
+	}
+
+	/// A draft that fails is a draft still, whether or not it can be read and
+	/// whatever it was before, so its production answers neither its source
+	/// nor the page saying why it failed.
+	#[beet_core::test]
+	async fn a_failed_draft_is_one_still() {
+		const FINISHED: &str = "<article><p>nine</p></article>";
+		const DRAFT: &str =
+			"<article {DocMeta{draft:true}}><p>nine</p></article>";
+		const UNRESOLVED: &str = r#"<article {DocMeta{draft:true}}><Instance document="Gone.bsx"/></article>"#;
+		const UNREAD: &str =
+			"<article {DocMeta{draft: true}}><p>nine</article>";
+		let is_draft = async |versions: &[&str]| {
+			let source = source(&[
+				("todos/main.bsx", "<Entity/>"),
+				("todos/Plans.bsx", versions[0]),
+			])
+			.await;
+			for version in &versions[1..] {
+				recompile(&source, &[]).await;
+				let edit = [("Plans.bsx", Some(*version))];
+				recompile(&source, &edit).await;
+			}
+			let compiled = recompile(&source, &[]).await;
+			compiled.failed("Plans.bsx").xpect_some();
+			let plans = fwd_path!("Plans.bsx");
+			DraftDocuments::declared(
+				&compiled.files.scene(&plans).unwrap().meta,
+			)
+		};
+		for versions in [
+			&[UNRESOLVED][..],
+			&[UNREAD],
+			&[DRAFT, UNREAD],
+			&[FINISHED, UNRESOLVED],
+			&[DRAFT, "<article><p>nine</article>"],
+		] {
+			(versions, is_draft(versions).await).xpect_eq((versions, true));
+		}
+		for versions in [&[BROKEN][..], &[FINISHED, BROKEN]] {
+			(versions, is_draft(versions).await).xpect_eq((versions, false));
+		}
 	}
 
 	/// The page saying why a document failed takes whatever its instances

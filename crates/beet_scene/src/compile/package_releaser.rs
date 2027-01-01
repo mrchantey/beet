@@ -8,7 +8,8 @@ use beet_net::prelude::*;
 /// package's space under the version its changes require: its body copied
 /// whole into a [`ReleaseRecord`], created and never put, so a version cannot
 /// be rewritten, each document its branch patches resolved
-/// ([`SceneRef::resolved`]), the patches staying on the branch. *Publish*
+/// ([`SceneRef::resolved`]), the patches staying on the branch, and each
+/// draft left out ([`DraftDocuments`]). *Publish*
 /// copies a release from the space to the account's public repo byte for byte, with every scene it names and every blob, so
 /// the copy's cid is the space's and the two are known to agree by comparing
 /// cids. A release never published stays private.
@@ -167,7 +168,8 @@ impl PackageReleaser {
 	///
 	/// ## Errors
 	/// Errors when the package record moved past `package_record`, when a
-	/// path dependency is unresolved or of another account, when a
+	/// finished document is made with a draft, which a release leaves out,
+	/// when a path dependency is unresolved or of another account, when a
 	/// collection's fields strand the records stored under the newest
 	/// release's, when a repo cannot be read, and when the version is
 	/// already released with other content, which only a declared prerelease
@@ -354,13 +356,23 @@ impl PackageReleaser {
 		space.create_package_space().await?;
 
 		// each document as its branch's patches resolve it, the patches
-		// staying on the branch, as does what its edits left behind, and a
-		// folder with a store of its own left out but for its seed
+		// staying on the branch, as does what its edits left behind and each
+		// draft, and a folder with a store of its own left out but for its seed
 		let folders = FolderStore::new(space.clone());
 		let compiled = folders
 			.tree(body.try_get::<RootFolder>()?.map(|root| root.0).as_ref())
 			.await?;
-		let files = compiled.files.clone().resolved();
+		let mut files = compiled.files.clone().resolved();
+		let drafts = DraftDocuments::of(&body, &files)?;
+		drafts
+			.refuse_named(
+				&space,
+				&package.name,
+				&body.get::<EntryDocument>()?.0,
+				&files,
+			)
+			.await?;
+		drafts.leave_out(&self.parsers, &mut body, &mut files)?;
 		let mut edit = folders
 			.edit_backed(
 				compiled.root.as_ref(),
@@ -1134,6 +1146,26 @@ impl PackageReleaser {
 		}
 	}
 
+	/// What a release of `body`, a package record in `repo`, holds: its
+	/// content with its drafts left out.
+	///
+	/// ## Errors
+	/// Errors as [`PackageContent::read`] does.
+	pub async fn content(
+		&self,
+		repo: &Pds,
+		body: &EntityBodyRecord,
+	) -> Result<PackageContent> {
+		let mut body = body.clone();
+		let mut files = FolderStore::new(repo.clone()).files_of(&body).await?;
+		DraftDocuments::of(&body, &files)?.leave_out(
+			&self.parsers,
+			&mut body,
+			&mut files,
+		)?;
+		PackageContent::of(&body, &files)
+	}
+
 	/// Refuse the release `pin` where its scenes and files are not those of
 	/// the package record `path` compiled from the path beside it.
 	async fn same_content(
@@ -1150,7 +1182,14 @@ impl PackageReleaser {
 		};
 		let (_, compiled) = loader.dependency(key, &pinned(path)).await?;
 		let (_, released) = loader.dependency(key, &pinned(pin)).await?;
-		if compiled.files() != released.files() {
+		// as the release of the path would hold them
+		let mut files = compiled.files().clone().resolved();
+		compiled.drafts().leave_out(
+			&self.parsers,
+			&mut compiled.body().clone(),
+			&mut files,
+		)?;
+		if &files != released.files() {
 			bevybail!(
 				"the dependency `{key}` compiled from its path differs from \
 				 {}, the release its address resolves to and a release pins: \
@@ -1495,6 +1534,172 @@ mod test {
 		second.is_noop().xpect_true();
 		second.record.xpect_eq(first.record);
 		snapshot(&source).await.xpect_eq(before);
+	}
+
+	const PLANS: &str = r#"<article {DocMeta{title:"Unannounced", draft:true}}><p>nine plans</p><Instance document="./Budget.bsx"/></article>"#;
+	const BUDGET: &str =
+		r#"<article {DocMeta{draft:true}}><p>one dollar</p></article>"#;
+
+	/// The todos package with two drafts, one made with the other and edited,
+	/// its entry ending in `more`.
+	async fn with_drafts(more: &str) -> BlobStore {
+		let source = todos("1.2.0").await;
+		write(&source, &[
+			(
+				ENTRY.into(),
+				format!(
+					r#"<Package name="todos" version="1.2.0"/>
+<Instance document="pages/About.bsx"/>
+<a href="/plans">soon</a>{more}"#
+				),
+			),
+			("todos/pages/Plans.bsx".into(), PLANS.into()),
+			("todos/pages/Budget.bsx".into(), BUDGET.into()),
+		])
+		.await;
+		source
+	}
+
+	/// The files the newest release of `source` in `repo` holds.
+	async fn released(repo: &Pds, release: &ReleaseReport) -> FileIndex {
+		let release = repo
+			.get::<ReleaseRecord>(release.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap();
+		FolderStore::new(repo.clone())
+			.files_of(release.value.body())
+			.await
+			.unwrap()
+	}
+
+	/// What is published of a package holds no word of its drafts, neither
+	/// their files, their scenes, their names nor the patches laid over
+	/// them, which its branch keeps.
+	#[beet_core::test]
+	async fn leaves_its_drafts_out() {
+		let source = with_drafts("").await;
+		compiler(&source)
+			.compile(&source, &fwd_path!(ENTRY))
+			.await
+			.unwrap();
+		let patch = PatchRecord::parse(
+			"pages/Plans.bsx#0/org.beet.core#docMeta.title",
+			PatchOp::Set(Value::str("Renamed in secret")),
+		)
+		.unwrap();
+		space(&source, "todos")
+			.put_record(
+				&PatchRecord::COLLECTION,
+				Rkeyed::new(
+					patch.rkey(),
+					AtprotoValue::from_serde(&patch).unwrap(),
+				),
+			)
+			.await
+			.unwrap();
+		let release = release(&source).await.unwrap();
+		releaser(&source)
+			.publish(&release.record, true)
+			.await
+			.unwrap();
+
+		let files = released(&public(&source), &release).await;
+		files
+			.paths()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["logo.png", "main.bsx", "pages/About.bsx"]);
+		let secrets = [
+			"nine plans",
+			"one dollar",
+			"Unannounced",
+			"Renamed in secret",
+			"Plans.bsx",
+			"Budget.bsx",
+		];
+		let holds = |bytes: &[u8], text: &str| {
+			bytes
+				.windows(text.len())
+				.any(|window| window == text.as_bytes())
+		};
+		let snapshot = snapshot(&source).await;
+		for secret in secrets {
+			let named = |is_space: bool| {
+				snapshot.iter().any(|(path, bytes)| {
+					path.as_str().strip_prefix(".beet/pds/").is_some_and(
+						|path| path.starts_with("space/") == is_space,
+					) && holds(bytes, secret)
+				})
+			};
+			(secret, named(true), named(false)).xpect_eq((secret, true, false));
+		}
+
+		// what a checkout compiles to is compared as it would release
+		let compiled = compiler(&source)
+			.compile(&source, &fwd_path!(ENTRY))
+			.await
+			.unwrap();
+		let repo = space(&source, "todos");
+		let record = repo
+			.get::<PackageRecord>(compiled.package_record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap();
+		let frozen = repo
+			.get::<ReleaseRecord>(release.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap();
+		PackageContent::read(&repo, frozen.value.body())
+			.await
+			.unwrap()
+			.differences(
+				&releaser(&source)
+					.content(&repo, record.value.body())
+					.await
+					.unwrap(),
+			)
+			.xpect_empty();
+	}
+
+	/// A package showing its drafts in production releases them.
+	#[beet_core::test]
+	async fn keeps_drafts_a_package_shows() {
+		let source = with_drafts("<DraftPolicy in_production=true/>").await;
+		let release = release(&source).await.unwrap();
+		released(&space(&source, "todos"), &release)
+			.await
+			.scene(&fwd_path!("pages/Plans.bsx"))
+			.xpect_some();
+	}
+
+	/// A finished document made with a draft stops its release, which would
+	/// hold the page without the part, and so does an entry that is one.
+	#[beet_core::test]
+	async fn refuses_to_release_what_is_made_with_a_draft() {
+		release(
+			&with_drafts(r#"<Instance document="pages/Plans.bsx"/>"#).await,
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("- `main.bsx` names `pages/Plans.bsx`")
+		.xpect_contains("Remove `draft = true`")
+		.xnot()
+		.xpect_contains("names `pages/Budget.bsx`");
+		let source = todos("1.2.0").await;
+		write(&source, &[(
+			ENTRY.into(),
+			r#"<Package name="todos" version="1.2.0" {DocMeta{draft:true}}/>"#
+				.into(),
+		)])
+		.await;
+		release(&source)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`main.bsx` is the entry of `todos` and a draft");
 	}
 
 	/// The todos package at `version` declaring its todo collection with

@@ -96,6 +96,7 @@ impl Plugin for PackageTypesPlugin {
 			.register_type::<EntrySecrets>()
 			.register_type::<PackageIgnore>()
 			.register_type::<AutomergeFiles>()
+			.register_type::<PackageDrafts>()
 			.register_type::<DerivedFolder>()
 			.register_type::<DerivedFolders>()
 			.register_type::<BackedFolders>()

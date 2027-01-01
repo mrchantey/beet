@@ -50,6 +50,8 @@
 //!   workspace's `.gitignore` leaves them out,
 //!   and the [`MissingDerivedFiles`] a compile found named but not made yet,
 //!   and the [`CompileWarnings`] it compiled anyway
+//! - [`PackageDrafts`], whether a release holds the documents its author is
+//!   still writing
 //! - [`AutomergeFiles`], the structured files its branch holds as Automerge
 //!   documents, which merge
 //! - [`Collection`], named state the entry declares, hoisted as
@@ -118,6 +120,8 @@ mod names;
 mod package;
 mod package_copy;
 #[cfg(feature = "serde")]
+mod package_drafts;
+#[cfg(feature = "serde")]
 mod package_ignore;
 mod package_member;
 mod paint_fields;
@@ -181,6 +185,8 @@ pub use names::*;
 #[cfg(feature = "serde")]
 pub use package::*;
 pub use package_copy::*;
+#[cfg(feature = "serde")]
+pub use package_drafts::*;
 #[cfg(feature = "serde")]
 pub use package_ignore::*;
 pub use package_member::*;
