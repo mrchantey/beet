@@ -1103,7 +1103,7 @@ mod test {
 	/// holding both, so a reload opens the listing as it was left.
 	///
 	/// ```sh
-	/// just test-narrow-browser
+	/// just test-crate beet_router --lib -- --include-ignored narrows_and_keeps_the_address
 	/// ```
 	#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]

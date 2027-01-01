@@ -58,7 +58,7 @@ async fn every_router_answers_the_document() {
 /// and a server counting what arrives.
 ///
 /// ```sh
-/// just test-sandbox-browser
+/// just test-crate beet_router --lib -- --include-ignored script_sandbox
 /// ```
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_test {

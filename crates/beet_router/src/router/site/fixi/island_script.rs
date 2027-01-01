@@ -188,7 +188,7 @@ mod test {
 /// wrong.
 ///
 /// ```sh
-/// cargo test -p beet_router --lib --all-features -- --include-ignored --include '*island_script*'
+/// just test-crate beet_router --lib -- --include-ignored island_script
 /// ```
 #[cfg(all(test, feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_test {

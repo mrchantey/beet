@@ -195,7 +195,7 @@ mod test {
 /// The rule as a real browser holds a page to it.
 ///
 /// ```sh
-/// just test-sandbox-browser
+/// just test-crate beet_router --lib -- --include-ignored page_policy
 /// ```
 #[cfg(all(test, feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_test {
