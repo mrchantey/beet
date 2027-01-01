@@ -1330,7 +1330,6 @@ name = "beet_action"
 version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
- "beet_action",
  "beet_core",
  "beet_fork_rquickjs-core",
  "bevy",

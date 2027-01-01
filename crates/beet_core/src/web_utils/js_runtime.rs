@@ -629,7 +629,9 @@ fn js_strings(array: &js_sys::Array) -> Vec<SmolStr> {
 ///
 /// A trap runs no destructor between the panic and here, so what a guard
 /// there was to restore stays as it was. Those of the test runner are ended
-/// here (`OpenGuards`), any other is its caller's to restore.
+/// here (`OpenGuards`), any other is its caller's to restore. Whatever `func`
+/// was changing stays half changed, so a future polled here is never dropped
+/// after a trap: it would drop again what that poll already had.
 ///
 /// Returns `Ok(Ok(()))` on success, `Ok(Err(msg))` if the function returned
 /// an error string, or `Err(())` if a panic occurred.

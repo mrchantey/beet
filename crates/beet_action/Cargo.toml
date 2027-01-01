@@ -79,14 +79,11 @@ web-sys = { workspace = true, optional = true, features = [
 	"WorkerType",
 ] }
 
+# never this crate itself for its features, which a test run names: its test
+# binary would hold two copies of it, and `quickjs`'s one symbol twice on wasm
 [dev-dependencies]
-beet_action = { path = ".", features = ["scripting"] }
 futures-lite.workspace = true
 beet_core = { workspace = true, features = ["testing", "json"] }
-
-# a native script runs on the embedded engine, the only native backend
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-beet_action = { path = ".", features = ["quickjs"] }
 
 [lib]
 harness = false

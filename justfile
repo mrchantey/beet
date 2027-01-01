@@ -1056,7 +1056,7 @@ _test-sign-in-browser *args:
 # iframe's protocol twin, a permissionless deno Worker; the iframe itself runs
 # under `test-sandbox-browser`.
 test-scripting-fallback *args:
-	{{ _wasm-test }} -p beet_action --lib {{ args }} -- {{ test-threads }}
+	{{ _wasm-test }} -p beet_action --lib --features beet_action/scripting {{ args }} -- {{ test-threads }}
 
 
 # The runtimes a package declares (`<Runtime name platform features/>` under its

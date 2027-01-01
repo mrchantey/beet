@@ -188,7 +188,7 @@ impl PanicContext {
 	pub fn catch_future<F: Future>(
 		fut: F,
 	) -> impl Future<Output = Result<F::Output, PanicBody>> {
-		PanicContextFuture { inner: fut }
+		PanicContextFuture::new(fut)
 	}
 
 	/// Runs `func`, catching a panic as the [`PanicBody`] the hook captured.
@@ -444,7 +444,11 @@ impl From<Result<Result<(), String>, PanicBody>> for PanicResult {
 	}
 }
 /// A future that wraps each poll in [`PanicContext::catch_poll`], to ensure
-/// panics are properly handled in a cross-plaform way.
+/// panics are properly handled in a cross-platform way.
+///
+/// On wasm a panic is a trap, which leaves `inner` as it was before the poll,
+/// still holding what that poll has dropped. So it is never dropped after one,
+/// but leaked, in a box of its own since it is pinned.
 #[cfg(all(
 	feature = "std",
 	any(
@@ -454,7 +458,31 @@ impl From<Result<Result<(), String>, PanicBody>> for PanicResult {
 	)
 ))]
 struct PanicContextFuture<F> {
+	#[cfg(not(target_arch = "wasm32"))]
 	inner: F,
+	/// `None` once a poll panicked.
+	#[cfg(target_arch = "wasm32")]
+	inner: Option<Pin<Box<F>>>,
+}
+
+#[cfg(all(
+	feature = "std",
+	any(
+		feature = "testing",
+		feature = "testing_embedded",
+		not(target_arch = "wasm32")
+	)
+))]
+impl<F> PanicContextFuture<F> {
+	fn new(inner: F) -> Self {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				Self { inner: Some(Box::pin(inner)) }
+			} else {
+				Self { inner }
+			}
+		}
+	}
 }
 
 #[cfg(all(
@@ -467,6 +495,8 @@ struct PanicContextFuture<F> {
 ))]
 impl<F: Future> Future for PanicContextFuture<F> {
 	type Output = Result<F::Output, PanicBody>;
+
+	#[cfg(not(target_arch = "wasm32"))]
 	fn poll(
 		self: Pin<&mut Self>,
 		cx: &mut task::Context,
@@ -475,6 +505,20 @@ impl<F: Future> Future for PanicContextFuture<F> {
 		let inner = unsafe { self.map_unchecked_mut(|s| &mut s.inner) };
 
 		PanicContext::catch_poll(|| inner.poll(cx))
+	}
+
+	#[cfg(target_arch = "wasm32")]
+	fn poll(
+		mut self: Pin<&mut Self>,
+		cx: &mut task::Context,
+	) -> Poll<Self::Output> {
+		let mut inner = self.inner.take().expect("polled after a panic");
+		let result = PanicContext::catch_poll(|| inner.as_mut().poll(cx));
+		match &result {
+			Poll::Ready(Err(_)) => core::mem::forget(inner),
+			_ => self.inner = Some(inner),
+		}
+		result
 	}
 }
 
@@ -602,5 +646,35 @@ mod tests {
 			"foobar",
 			Some(FileSpan::new_with_start(file!(), line!() - 5, 12)),
 		)));
+	}
+}
+
+#[cfg(test)]
+mod every_target_test {
+	use crate::prelude::*;
+	use core::sync::atomic::AtomicUsize;
+	use core::sync::atomic::Ordering;
+
+	/// REGRESSION: a wasm trap leaves a future as it was before the poll it
+	/// ended, so dropping it dropped again what that poll already had, and the
+	/// allocator failed in whatever ran next.
+	#[crate::test]
+	async fn drops_once_what_a_panicked_poll_dropped() {
+		static DROPPED: AtomicUsize = AtomicUsize::new(0);
+		struct Held;
+		impl Drop for Held {
+			fn drop(&mut self) { DROPPED.fetch_add(1, Ordering::SeqCst); }
+		}
+		let held = Held;
+		let PanicResult::Panic(panic) = PanicContext::catch_async(async move {
+			drop(held);
+			panic!("dropped pizza")
+		})
+		.await
+		else {
+			panic!("expected a panic");
+		};
+		panic.to_string().xpect_contains("dropped pizza");
+		DROPPED.load(Ordering::SeqCst).xpect_eq(1);
 	}
 }
