@@ -18,7 +18,7 @@
 //! reload proves an edit through it.
 //!
 //! ```sh
-//! cargo test --test dynamic_view --features "router style json fs http_server tui pixel tui_server scene testing webdriver compile"
+//! just test-dynamic-view           # in a terminal and on pixels
 //! just test-dynamic-view-browser   # the browser half too, building beet-ui.wasm and beet-sw.wasm first
 //! ```
 beet::test_main!();
