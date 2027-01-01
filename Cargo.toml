@@ -1164,6 +1164,14 @@ path = "tests/sign_in.rs"
 harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile", "quickjs", "pds_host", "sqlite"]
 
+# A starter picked from a page and the copy of it served to its owner, in
+# Chromium and Firefox against a PDS of beet's own.
+[[test]]
+name = "starters"
+path = "tests/starters.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile", "quickjs", "pds_host", "sqlite", "client_io"]
+
 [[test]]
 name = "site"
 path = "tests/site.rs"

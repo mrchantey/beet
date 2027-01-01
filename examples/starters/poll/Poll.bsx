@@ -1,0 +1,27 @@
+<main>
+	<h1>A poll</h1>
+	<p>Everyone in it sees every answer and the name written on it, and only you can change yours. One person can add several, so go by the names and not by how many there are.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<div {Record{id:"org.beet.beetmania.question/self"}}>
+				<h2>{$record:text}</h2>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"text"}}>Question <input class="input input-outlined" value=$record:text/></label>
+			</div>
+			<ul {RecordRows{collection:"org.beet.beetmania.answer"}}>
+				<template><li class="card-outlined">
+					<strong>{$record:who}</strong> {$record:choice}
+					<details {HeldVerb{verb:RecordVerb::Set, field:"choice"}}>
+						<summary>Edit</summary>
+						<label>Who <input class="input input-outlined" value=$record:who/></label>
+						<label>Answer <input class="input input-outlined" value=$record:choice/></label>
+					</details>
+					<button class="btn btn-outlined" bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+				</li></template>
+				<li><button class="btn btn-filled" bx:event:click="target.create_record('org.beet.beetmania.answer', {who: 'Me', choice: 'My answer'})" {HeldVerb{verb:RecordVerb::Create}}>Add your answer</button></li>
+			</ul>
+			<h2>Who is in</h2>
+			<GroupMembers manage=true/>
+		</template>
+	</Show>
+</main>

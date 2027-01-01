@@ -1,0 +1,31 @@
+<!-- Slots whoever runs it writes, each filled by a name. -->
+<Package name="sign-up-sheet" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser"/>
+</Package>
+<RuntimeConfig title="A sign up sheet" homepage="http://127.0.0.1:8080"/>
+<!-- who is in, let in by whoever the package belongs to -->
+<Collection name="org.beet.core.packageMember" owner="package"
+	read="members" create="role:admin" delete="role:admin"/>
+<!-- what whoever it belongs to calls it -->
+<Collection name="org.beet.beetmania.heading" owner="package" key="literal:self"
+	read="members" create="role:admin" set="role:admin">
+	<StringField name="title" default="Our sheet"/>
+</Collection>
+<!-- a slot is whoever runs the sheet's to write, and the name in it anybody's -->
+<Collection name="org.beet.beetmania.slot" owner="package" key="tid"
+	read="members" create="role:admin" set="role:admin" delete="role:admin">
+	<StringField name="what"/>
+	<StringField name="who" set="members"/>
+</Collection>
+<CallOnReady {(HttpServer{port:8080}, DomServer, SweepDescendants)}>
+	<IndexedDbStore bx:cfg="feature:web" db_name="sign-up-sheet" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<DurableObjectStore binding="sign-up-sheet" {PackageTableStore}/>
+	<Router {Layout(Document("Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<ServeRecords/>
+		<ClientIoRoute/>
+		<AtprotoSignInRoutes/>
+		<Route path="/" {ScenePage{document:"SignUpSheet.bsx"}}/>
+	</Router>
+</CallOnReady>

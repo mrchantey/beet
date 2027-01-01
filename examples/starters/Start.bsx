@@ -1,0 +1,46 @@
+<main>
+	<h1>Start something</h1>
+	<p>Pick one and it is yours: you say who is in it. Nobody else sees it but whoever runs this page, who keeps it for you.</p>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<ul>
+				<li>
+					<strong>A shared list</strong> Who does what by when.
+					<button class="btn btn-filled" bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'shared-list'})">Start a shared list</button>
+				</li>
+				<li>
+					<strong>A sign up sheet</strong> Slots you write, each filled by a name.
+					<button class="btn btn-filled" bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'sign-up-sheet'})">Start a sign up sheet</button>
+				</li>
+				<li>
+					<strong>A notice board</strong> Short posts by whoever you let in.
+					<button class="btn btn-filled" bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'notice-board'})">Start a notice board</button>
+				</li>
+				<li>
+					<strong>A roster</strong> Who is on each day, written by you.
+					<button class="btn btn-filled" bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'roster'})">Start a roster</button>
+				</li>
+				<li>
+					<strong>A poll</strong> One question, and what each of you says to it.
+					<button class="btn btn-filled" bx:event:click="target.create_record('org.beet.core.packageCopy', {starter: 'poll'})">Start a poll</button>
+				</li>
+			</ul>
+			<h2>Yours</h2>
+			<ul {RecordRows{collection:"org.beet.core.packageCopy"}}>
+				<template><li class="card-outlined" {HeldVerb{verb:RecordVerb::Delete}}>
+					<Show when=$record:address>
+						<template><a href=$record:address>Open your {$record:starter}</a> {$record:address}</template>
+						<template slot="fallback">
+							<Show when=$record:failed>
+								<template>Your {$record:starter} didn't start. It is tried again every so often, and whoever runs this page can see why.</template>
+								<template slot="fallback">Starting your {$record:starter}</template>
+							</Show>
+						</template>
+					</Show>
+					<button class="btn btn-outlined" bx:event:click="target.delete_record()">Stop it</button>
+				</li></template>
+			</ul>
+		</template>
+	</Show>
+</main>
