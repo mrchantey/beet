@@ -1,0 +1,27 @@
+<!-- Somewhere to start: a handful of ready made packages, each somebody's own
+     with one button. -->
+<Package name="starters" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser"/>
+</Package>
+<RuntimeConfig title="Start something" homepage="http://127.0.0.1:8080"/>
+<!-- a copy belongs to whoever made it, and anybody signed in may make one. Write
+     `members` here, and a list of them, to let in who you choose alone -->
+<Collection name="org.beet.core.packageCopy" owner="package" key="tid"
+	read="signed-in" create="signed-in" delete="author"/>
+<CallOnReady {(
+	HttpServer{port:8080},
+	CopyServer{port:8400, starters:["shared-list", "sign-up-sheet", "notice-board", "roster", "poll"]},
+	DomServer,
+	SweepDescendants
+)}>
+	<IndexedDbStore db_name="starters" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<DurableObjectStore binding="starters" {PackageTableStore}/>
+	<Router {Layout(Document("Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<ServeRecords/>
+		<ClientIoRoute/>
+		<AtprotoSignInRoutes/>
+		<Route path="/" {ScenePage{document:"Start.bsx"}}/>
+	</Router>
+</CallOnReady>

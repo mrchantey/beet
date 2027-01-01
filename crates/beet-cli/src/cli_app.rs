@@ -23,6 +23,8 @@ impl CliApp {
 		// registration, ie the one an unprefixed requirement resolves to.
 		app.world_mut()
 			.spawn(crate_registration!().with_skip_prefix());
+		// what a runtime serving copies of a package launches each by
+		app.insert_resource(LaunchApp::new(|| Self::new(())));
 		// what the binary adds to the windows an entry opens: escape to leave a
 		// scene and the `BEET_SCREENSHOT` capture. The facade's `BeetPlugins`
 		// links the event loop, opens no window, and ends with the last.

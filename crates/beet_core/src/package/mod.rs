@@ -116,6 +116,7 @@ mod names;
 #[cfg(feature = "serde")]
 #[allow(clippy::module_inception)]
 mod package;
+mod package_copy;
 #[cfg(feature = "serde")]
 mod package_ignore;
 mod package_member;
@@ -179,6 +180,7 @@ pub use moved::*;
 pub use names::*;
 #[cfg(feature = "serde")]
 pub use package::*;
+pub use package_copy::*;
 #[cfg(feature = "serde")]
 pub use package_ignore::*;
 pub use package_member::*;
