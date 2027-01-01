@@ -819,6 +819,23 @@ test-window *args:
 	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features plane,spatial,testing --lib {{ args }} -- --include-ignored plane_test
 	end_steps
 
+# What the browser suites build a tab's runtime with beside the features its
+# `<Runtime>` declares: every one of theirs, so they boot one build between them.
+# Apart from it stay beet.org's, whose engine would take the place of the iframe
+# the others' scripts run in, and the two derived from their documents, which hold
+# those documents' needs and, for the counter, a size. To boot what a package
+# ships, build that and run the suite without its build:
+# `just build-wasm-ui build-wasm-sw _test-scene-editor-browser`.
+_tab-features := "web_ui,web_thread,web_workspace_test,project,shell,atproto"
+
+# The same for a service worker's, where beet.org's renders a player.
+_worker-features := "web_sw,static_player"
+
+# `beet-ui` and `beet-sw` as the browser suites boot them.
+_suite-wasm-ui:
+	just _extra-features={{ _tab-features }} build-wasm-ui
+	just _extra-features={{ _worker-features }} build-wasm-sw
+
 # The browser-driving smoketests: the beet_net webdriver suite against local
 # fixtures, in Firefox too where it and geckodriver are installed, the same page
 # suite from inside a tab, and the example pages booting the wasm binary in the tab (which
@@ -832,7 +849,7 @@ test-browser *args:
 	step just _test-animated-svg-browser {{ args }}
 	step just _test-player-browser {{ args }}
 	step just test-narrow-browser {{ args }}
-	if step just build-wasm-ui build-wasm-sw; then
+	if step just _suite-wasm-ui; then
 		step just _test-beetmania-browser {{ args }}
 		step just _test-scene-editor-browser {{ args }}
 		step just _test-dynamic-view-browser {{ args }}
@@ -844,9 +861,9 @@ test-browser *args:
 	step just test-shell-browser {{ args }}
 	step just test-shell-remote
 	step just test-thread-browser {{ args }}
-	step just build-wasm-records \
+	step just _extra-features={{ _tab-features }} build-wasm-records \
 		&& step just _test-records-browser {{ args }}
-	step just build-wasm-workspace \
+	step just _extra-features={{ _tab-features }} build-wasm-workspace \
 		&& step just _test-workspace-browser {{ args }}
 	step just test-thin-browser {{ args }}
 	step just test-sign-in-browser {{ args }}
@@ -880,7 +897,7 @@ test-narrow-browser *args:
 # hand written fixtures, then a seeded entry whose tab boots a runtime under
 # the origin's service worker, fixi owning every island request.
 test-island-browser *args:
-	just build-wasm-ui build-wasm-sw
+	just _suite-wasm-ui
 	just _test-island-browser {{ args }}
 
 _test-island-browser *args:
@@ -893,7 +910,7 @@ _test-island-browser *args:
 # route's served page is adopted untouched and the counter counts in the tab.
 # Needs chromedriver + a chromium on PATH, and `./assets` hydrated.
 test-beetmania-browser *args:
-	just build-wasm-ui build-wasm-sw
+	just _suite-wasm-ui
 	just _test-beetmania-browser {{ args }}
 
 _test-beetmania-browser *args:
@@ -921,7 +938,7 @@ test-scene-editor *args:
 # build's, an offline one).
 # Needs chromedriver + a chromium on PATH.
 test-scene-editor-browser *args:
-	just build-wasm-ui build-wasm-sw
+	just _suite-wasm-ui
 	just _test-scene-editor-browser {{ args }}
 
 _test-scene-editor-browser *args:
@@ -931,7 +948,7 @@ _test-scene-editor-browser *args:
 # reloading themselves, and a runtime booted in the tab (`beet-ui.wasm`)
 # following the edit in place.
 test-live-reload-browser *args:
-	just build-wasm-ui build-wasm-sw
+	just _suite-wasm-ui
 	just _test-live-reload-browser {{ args }}
 
 _test-live-reload-browser *args:
@@ -940,7 +957,10 @@ _test-live-reload-browser *args:
 # A thread posted to from real tabs: `examples/thread/group_chat.bsx`, its tabs
 # running `beet-thread.wasm`.
 test-thread-browser *args:
-	just build-wasm-thread
+	just _extra-features={{ _tab-features }} build-wasm-thread
+	just _test-thread-browser {{ args }}
+
+_test-thread-browser *args:
 	cargo test --test thread_browser --features "thread factory router json fs http_server tui_server ssh_tui client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # beet.org's suite in an in-process terminal and on pixels: the counter counting through
@@ -971,7 +991,7 @@ test-dynamic-view *args:
 # The todo list's cases on every surface: build `beet-ui.wasm`, then each in
 # a terminal, on pixels and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
-	just build-wasm-ui build-wasm-sw
+	just _suite-wasm-ui
 	just _test-dynamic-view-browser {{ args }}
 
 _test-dynamic-view-browser *args:
@@ -996,7 +1016,10 @@ test-dom-browser *args:
 # A shell of this machine worked from two browsers, and an account's: build the
 # fixture's runtime, then each case.
 test-shell-browser *args:
-	just build-wasm-shell
+	just _extra-features={{ _tab-features }} build-wasm-shell
+	just _test-shell-browser {{ args }}
+
+_test-shell-browser *args:
 	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored --exclude="*a_remote_*"
 
 # The account's case served on a private network's address, so nobody is the
@@ -1012,7 +1035,7 @@ test-shell-remote:
 # The records fixture on every surface: build its `beet-ui.wasm`, then each case
 # in a terminal, on pixels and in a tab keeping its records in the browser's storage.
 test-records-browser *args:
-	just build-wasm-records
+	just _extra-features={{ _tab-features }} build-wasm-records
 	just _test-records-browser {{ args }}
 
 _test-records-browser *args:
@@ -1025,7 +1048,7 @@ test-workspace *args:
 
 # The same on every surface, building the fixture's runtime first.
 test-workspace-browser *args:
-	just build-wasm-workspace
+	just _extra-features={{ _tab-features }} build-wasm-workspace
 	just _test-workspace-browser {{ args }}
 
 _test-workspace-browser *args:
@@ -1034,7 +1057,7 @@ _test-workspace-browser *args:
 # The thin runtime's fixture: build both its runtimes, then each case in a tab
 # that asks for no wasm.
 test-thin-browser *args:
-	just build-wasm-thin
+	just _extra-features={{ _tab-features }} build-wasm-thin
 	just _test-thin-browser {{ args }}
 
 _test-thin-browser *args:
@@ -1068,10 +1091,14 @@ test-scripting-fallback *args:
 # builds under the `wasm-release` size profile; a second package taking the same
 # build reuses the first's optimized module.
 
+# Features a runtime is built with beside its own, none but where a browser
+# suite sets them (`_tab-features`).
+_extra-features := ""
+
 # Build the runtimes the package at `entry` declares (an entry document, or the
 # directory holding one), `--name=<runtime>` for one of them.
 build-runtimes entry *args:
-	cargo run -p beet-cli -- build-runtimes {{ entry }} {{ args }}
+	cargo run -p beet-cli -- build-runtimes {{ entry }} {{ args }} {{ if _extra-features == "" { "" } else { "--extra-features=" + _extra-features } }}
 
 # The floor (`beet-min`): the smallest binary that is still a beet runtime in the
 # browser, the `web` base and the compiler. A page whose program uses only the
