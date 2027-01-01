@@ -1,4 +1,3 @@
-use base64::Engine;
 use beet_core::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
@@ -148,48 +147,20 @@ impl Row {
 		Self::from_json_form(Value::parse_json(text)?)
 	}
 
-	/// Write every byte string as a `$bytes` object, in place: few rows hold
-	/// one, and a map rebuilt hashes every key again.
+	/// Write every byte string as a `$bytes` object, in place.
 	fn encode_bytes(value: &mut Value) {
-		match value {
-			Value::Bytes(bytes) => {
-				*value = value!({
-					"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
-						.encode(bytes))
-				});
-			}
-			Value::List(items) => {
-				for item in items {
-					Self::encode_bytes(item);
-				}
-			}
-			Value::Map(map) => {
-				for value in map.0.values_mut() {
-					Self::encode_bytes(value);
-				}
-			}
-			_ => {}
-		}
+		value.replace_with(&|value| match value {
+			Value::Bytes(bytes) => AtprotoValue::of_bytes(bytes).xsome(),
+			_ => None,
+		});
 	}
 
 	/// Read every `$bytes` object back as a byte string, in place.
 	fn decode_bytes(value: &mut Value) {
-		match value {
-			Value::List(items) => {
-				for item in items {
-					Self::decode_bytes(item);
-				}
-			}
-			Value::Map(map) => match AtprotoValue::as_bytes(map) {
-				Some(bytes) => *value = Value::Bytes(bytes),
-				None => {
-					for value in map.0.values_mut() {
-						Self::decode_bytes(value);
-					}
-				}
-			},
-			_ => {}
-		}
+		value.replace_with(&|value| match value {
+			Value::Map(map) => AtprotoValue::as_bytes(map).map(Value::Bytes),
+			_ => None,
+		});
 	}
 }
 

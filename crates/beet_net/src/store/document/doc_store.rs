@@ -126,11 +126,9 @@ impl DocStore {
 	/// store.backed_folder(&fwd_path!("notes")).xpect_none();
 	/// ```
 	pub fn backed_folder(&self, path: &FwdPath) -> Option<(FwdPath, Self)> {
-		let (folder, provider) = self
-			.folders
-			.iter()
-			.rev()
-			.find(|(folder, _)| path.strip_prefix(folder).is_some())?;
+		let DocPlace {
+			folder, provider, ..
+		} = self.nearest_folder(path, |_| true)?;
 		let within = self
 			.folders
 			.iter()
@@ -153,6 +151,36 @@ impl DocStore {
 		self.backing_folder(folder)
 			.provider
 			.supports_documents(capability)
+	}
+
+	/// How the folders directly beneath `folder` are divided among partitions,
+	/// `None` where its store has none.
+	pub fn partition(&self, folder: &FwdPath) -> Option<DocPartition> {
+		self.backing_folder(folder).provider.doc_partition()
+	}
+
+	/// The first `pick` answers with, of the documents an index holds, read a
+	/// page at a time.
+	///
+	/// ## Errors
+	/// Errors as [`find`](Self::find) and `pick` do.
+	pub async fn find_first<T: DocComponents, U>(
+		&self,
+		mut find: DocFind,
+		pick: impl Fn(LoadedDocument<T>) -> Result<Option<U>>,
+	) -> Result<Option<U>> {
+		loop {
+			let page = self.find::<T>(find.clone()).await?;
+			for document in page.rows {
+				if let Some(picked) = pick(document)? {
+					return picked.xsome().xok();
+				}
+			}
+			if page.cursor.is_none() {
+				return Ok(None);
+			}
+			find.scan.cursor = page.cursor;
+		}
 	}
 
 	/// Where the document or folder at `path` is kept, for any error naming
@@ -517,23 +545,30 @@ impl DocStore {
 		is_within: impl Fn(&FwdPath) -> bool,
 	) -> DocPlace<'_> {
 		static ROOT: FwdPath = fwd_path!("");
-		// the deepest folder comes last of those a path is beneath
-		self.folders
-			.iter()
-			.rev()
-			.find_map(|(folder, provider)| {
-				let path = path.strip_prefix(folder).filter(&is_within)?;
-				Some(DocPlace {
-					folder,
-					provider,
-					path,
-				})
-			})
+		self.nearest_folder(path, is_within)
 			.unwrap_or_else(|| DocPlace {
 				folder: &ROOT,
 				provider: &self.root,
 				path: path.clone(),
 			})
+	}
+
+	/// The deepest folder with a store of its own that `path` is beneath, its
+	/// path from there one `is_within` answers for.
+	fn nearest_folder(
+		&self,
+		path: &FwdPath,
+		is_within: impl Fn(&FwdPath) -> bool,
+	) -> Option<DocPlace<'_>> {
+		// the deepest folder comes last of those a path is beneath
+		self.folders.iter().rev().find_map(|(folder, provider)| {
+			let path = path.strip_prefix(folder).filter(&is_within)?;
+			Some(DocPlace {
+				folder,
+				provider,
+				path,
+			})
+		})
 	}
 }
 

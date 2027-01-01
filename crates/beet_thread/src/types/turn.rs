@@ -337,41 +337,12 @@ impl ThreadRecords {
 			post.set_status(PostStatus::Interrupted);
 			self.upsert_post(post);
 		}
-		// a call is answered by the output whose subject it is, which follows
-		// it, so the turn's calls and their outputs are all after `since`
-		let turn = self.posts_since(since);
-		let answered = turn
-			.iter()
-			.filter(|post| post.is::<ToolOutput>())
-			.filter_map(|post| post.subject())
-			.collect::<HashSet<_>>();
-		let unanswered = turn
-			.iter()
-			.filter(|post| {
-				post.author() == actor
-					&& unrun(post) && !answered.contains(&post.id())
-			})
-			.filter_map(|post| match AgentPost::new(post)? {
-				AgentPost::FunctionCall(call) => (
-					post.id(),
-					call.call_id().to_string(),
-					call.name().to_string(),
-				)
-					.xsome(),
-				_ => None,
-			})
-			.collect::<Vec<_>>();
-		for (call, call_id, name) in unanswered {
-			self.refuse_unanswered(actor, thread, call);
-			self.upsert_post(AgentPost::new_function_call_output(
-				actor.clone(),
-				thread,
-				call,
-				call_id,
-				FunctionCallView::interrupted_output(&name),
-				PostStatus::Interrupted,
-			));
-		}
+		self.answer_calls(thread, PostStatus::Interrupted, |post| {
+			(post.author() == actor
+				&& since.is_none_or(|since| post.id() > since)
+				&& unrun(post))
+			.then_some(Unanswered::CutShort)
+		});
 	}
 
 	/// The newest words of a person no agent has read, `None` where every

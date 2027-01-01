@@ -49,10 +49,10 @@ pub struct Thread {
 	/// id's alone.
 	#[serde(default, skip_serializing_if = "Thread::is_unmounted")]
 	mount: FwdPath,
-	/// The folder of its package that keeps it, its own directly beneath, empty
-	/// until it is stored: where its store is, never in its document.
+	/// The folder of its package its store keeps it in, its own directly
+	/// beneath, empty until it is stored and never in its document.
 	#[serde(skip)]
-	folder: FwdPath,
+	kept_in: FwdPath,
 	/// The post whose action started this thread.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	spawned_by: Option<DocPath>,
@@ -86,7 +86,7 @@ impl Thread {
 			id: ThreadId::now(),
 			name: name.into(),
 			mount: default(),
-			folder: default(),
+			kept_in: default(),
 			spawned_by: None,
 			branch_of: None,
 			seed: None,
@@ -100,15 +100,15 @@ impl Thread {
 	fn is_unmounted(mount: &FwdPath) -> bool { mount.as_str().is_empty() }
 
 	/// This record as read from the document of the thread `id`, `title` its
-	/// title and `folder` where it is kept.
+	/// title and `kept_in` the folder keeping it.
 	pub(crate) fn stored(
 		mut self,
 		id: ThreadId,
 		title: Option<String>,
-		folder: FwdPath,
+		kept_in: FwdPath,
 	) -> Self {
 		self.id = id;
-		self.folder = folder;
+		self.kept_in = kept_in;
 		if let Some(title) = title {
 			self.name = title;
 		}
@@ -128,7 +128,7 @@ impl Thread {
 	/// What names its post `post` from anywhere in its package, ie another
 	/// thread it spawns: the path of the post's document.
 	pub fn post_path(&self, post: PostId) -> Result<DocPath> {
-		ThreadPaths::post_reference(&self.folder, self.id, post)
+		ThreadPaths::post_reference(&self.kept_in, self.id, post)
 	}
 
 	/// The filled path of the mount that lists it, empty until it is created.
@@ -137,8 +137,8 @@ impl Thread {
 	pub(crate) fn set_mount(&mut self, mount: FwdPath) { self.mount = mount; }
 	/// Name the folder of its package its store keeps it in.
 	#[cfg(feature = "action")]
-	pub(crate) fn set_folder(&mut self, folder: FwdPath) {
-		self.folder = folder;
+	pub(crate) fn set_kept_in(&mut self, kept_in: FwdPath) {
+		self.kept_in = kept_in;
 	}
 
 	/// The post whose action started this thread.

@@ -18,10 +18,10 @@ use beet_net::prelude::*;
 /// Entering with no such folder is an error. The folder decides what keeps its
 /// threads, each a partition of its own, and how often they are backed up.
 ///
-/// The path names the thread. Each `{param}` is filled from the request
-/// entering it ([`ThreadEntry::fill_path`]), and the newest thread in the
-/// filled folder continues, so `threads/coach/{claim}` continues a thread
-/// per claim. That path lists the thread and is not where its documents are,
+/// The path lists the thread. Each `{param}` is filled from the request
+/// entering it ([`ThreadEntry::fill_path`]), and the newest thread the
+/// filled path lists continues, so `threads/coach/{claim}` continues a thread
+/// per claim. That is not where its documents are,
 /// which is `threads/<thread id>`, so filing it elsewhere breaks no reference
 /// to it ([`ThreadStore`]).
 ///
@@ -43,7 +43,7 @@ use beet_net::prelude::*;
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct MountThreadStore {
-	/// The folder the thread's records persist under, each `{param}` the
+	/// The path listing the thread, beneath the folder keeping it, each `{param}` the
 	/// entering request's value for it.
 	pub path: FwdPath,
 	/// Persist and never continue: every entry creates a thread, as if it
@@ -115,8 +115,7 @@ impl MountThreadStore {
 /// [`RunThread`], so `--help` lists them and a strict server validates them.
 #[derive(Debug, Default, Clone, Reflect)]
 pub struct ThreadEntryParams {
-	/// Create a thread rather than continuing the newest in the mount's
-	/// folder.
+	/// Create a thread rather than continuing the newest the mount lists.
 	pub new: bool,
 	/// Continue this stored thread rather than the newest.
 	pub thread: Option<ThreadId>,
@@ -323,8 +322,9 @@ impl ThreadEntry {
 	}
 
 	/// The stored thread this entry continues, `None` when it creates one.
-	/// Reads only, a store not created yet listing no thread, once each
-	/// thread a process died before listing is listed.
+	/// Reads only: the folder created its store and listed each thread a
+	/// process died before listing as it opened
+	/// ([`DocFolder`](beet_net::prelude::DocFolder)).
 	///
 	/// ## Errors
 	///
@@ -514,7 +514,7 @@ impl ResolvedThread {
 
 	/// The key every window resolving the same path of the same store shares,
 	/// `None` for a thread mounting none.
-	pub(crate) fn folder(&self) -> Option<(String, FwdPath)> {
+	pub(crate) fn join_key(&self) -> Option<(String, FwdPath)> {
 		self.store
 			.as_ref()
 			.map(|store| (store.describe(), store.mount().clone()))
@@ -534,7 +534,7 @@ impl Thread {
 	/// 1. fill the mount's path from the request, refusing an escaping
 	///    value;
 	/// 2. find the stored thread it selects ([`ThreadEntryParams`],
-	///    [`MountThreadStore::new`], else the newest in the folder), none
+	///    [`MountThreadStore::new`], else the newest the mount lists), none
 	///    when joining creates one.
 	///
 	/// The stores are the nearest `anchor`'s: the thread entity itself, or
@@ -1101,13 +1101,8 @@ mod test {
 			.world_mut()
 			.spawn((JsonTableStore::over(store.clone()).unwrap(), store))
 			.id();
-		app.world_mut().spawn(DocFolder {
-			path: fwd_path!("threads"),
-			store: Some(kept),
-			partition: DocPartition::Child,
-			backup: Duration::ZERO,
-			..default()
-		});
+		app.world_mut()
+			.spawn(DocFolder::of_children(fwd_path!("threads"), kept));
 		opened(&mut app, thread, request(&[]))
 			.await
 			.unwrap()

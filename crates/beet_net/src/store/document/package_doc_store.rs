@@ -1,5 +1,7 @@
 //! [`PackageDocStore`]: the documents a package compiled to.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bytes::Bytes;
 
@@ -18,6 +20,8 @@ use bytes::Bytes;
 /// - A document is at the version of its scene record, so an edit to its text
 ///   changing nothing it compiles to is no new version. One a branch patches
 ///   is answered patched.
+/// - A document of a package it depends on is read by the name its own give it
+///   ([`with_dependency`](Self::with_dependency)), and no listing holds one.
 /// - Every write is refused. The truth is the text its author keeps, which
 ///   beet never writes: they change it and compile, or a patch is laid over
 ///   it. A folder of documents beet does write has a store of its own
@@ -31,6 +35,9 @@ pub struct PackageDocStore {
 	scenes: SceneRecordStore,
 	/// The root of the version's tree, `None` for a package holding no file.
 	root: Option<RootFolder>,
+	/// What each dependency exports, by the prefix its documents are named by.
+	dependencies:
+		Arc<BTreeMap<PackageName, (Arc<ExportedNames>, PackageDocStore)>>,
 }
 
 impl PackageDocStore {
@@ -46,7 +53,59 @@ impl PackageDocStore {
 			package,
 			scenes,
 			root,
+			dependencies: default(),
 		}
+	}
+
+	/// With each document `names` exports of `documents`, a package this one
+	/// depends on, read at its name beneath `prefix`, one of this package's
+	/// own at the same path winning.
+	pub fn with_dependency(
+		mut self,
+		prefix: PackageName,
+		names: Arc<ExportedNames>,
+		documents: PackageDocStore,
+	) -> Self {
+		Arc::make_mut(&mut self.dependencies)
+			.insert(prefix, (names, documents));
+		self
+	}
+
+	/// The scene at `path` and the package holding it: this one, else the dependency whose prefix the path begins with.
+	async fn locate(
+		&self,
+		path: &FwdPath,
+	) -> Result<Option<(&Self, SceneRef)>> {
+		if let Some(scene) = self.scene(path).await? {
+			return (self, scene).xsome().xok();
+		}
+		let Some((prefix, name)) = path.as_str().split_once('/') else {
+			return Ok(None);
+		};
+		let Some((names, documents)) = PackageName::parse(prefix)
+			.ok()
+			.and_then(|prefix| self.dependencies.get(&prefix))
+		else {
+			return Ok(None);
+		};
+		let Some(file) = names.get(&FwdPath::new(name)?) else {
+			return Ok(None);
+		};
+		documents
+			.scene(file)
+			.await?
+			.map(|scene| (documents, scene))
+			.xok()
+	}
+
+	/// The scene this package's own file at `path` compiled to.
+	async fn scene(&self, path: &FwdPath) -> Result<Option<SceneRef>> {
+		self.package
+			.folders()
+			.file(self.root(), path)
+			.await?
+			.and_then(|file| file.scene)
+			.xok()
 	}
 
 	/// The package's store.
@@ -169,9 +228,10 @@ impl DocProvider for PackageDocStore {
 		let this = self.clone();
 		let path = path.clone();
 		Box::pin(async move {
-			let file = this.package.folders().file(this.root(), &path).await?;
-			match file.and_then(|file| file.scene) {
-				Some(scene) => this.document(path, scene).await?.xsome(),
+			match this.locate(&path).await? {
+				Some((package, scene)) => {
+					package.document(path, scene).await?.xsome()
+				}
 				None => None,
 			}
 			.xok()
@@ -207,14 +267,18 @@ impl DocProvider for PackageDocStore {
 
 	fn get_document_blob(
 		&self,
-		_path: &FwdPath,
+		path: &FwdPath,
 		blob: &BlobRef,
 	) -> SendBoxedFuture<Result<Bytes>> {
-		let this = self.clone();
+		let (this, path) = (self.clone(), path.clone());
 		let blob = blob.clone();
 		Box::pin(async move {
-			let pds = this.package.pds();
-			match this.package.cache() {
+			let package = match this.locate(&path).await? {
+				Some((package, ..)) => &package.package,
+				None => &this.package,
+			};
+			let pds = package.pds();
+			match package.cache() {
 				Some(cache) => cache.get(pds, &blob.cid).await?.bytes.xok(),
 				None => DocBlobs::Pds(pds.clone()).get(None, &blob).await,
 			}

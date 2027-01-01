@@ -33,7 +33,7 @@ use bevy::ecs::system::SystemParam;
 #[derive(Debug, Clone, Component)]
 #[component(on_insert = hook_ext::component_hook(|linked: &LinkedPackage| {
 	let upstream = linked.upstream().ok();
-	let documents = linked.loader.documents(&linked.package);
+	let documents = linked.documents();
 	let repo = linked.repo();
 	move |entity: &mut EntityCommands| {
 		entity.insert(repo);
@@ -696,6 +696,26 @@ impl LinkedPackage {
 						FwdPath::new(format!("{prefix}/{name}")).ok()
 					})
 			})
+	}
+
+	/// This package's documents, and each a direct dependency exports by the
+	/// name [`name_document`](Self::name_document) gives it.
+	fn documents(&self) -> Result<DocStore> {
+		self.dependencies
+			.iter()
+			.try_fold(
+				self.loader.documents(&self.package)?,
+				|documents, (prefix, LinkedDependency { linked, names })| {
+					documents
+						.with_dependency(
+							prefix.clone(),
+							names.clone(),
+							linked.loader.documents(&linked.package)?,
+						)
+						.xok::<BevyError>()
+				},
+			)
+			.map(DocStore::new)
 	}
 
 	/// The direct dependency `key` names, `None` for a package this one names
@@ -1966,6 +1986,27 @@ mod test {
 		read(&own, "widgets/Card.bsx")
 			.await
 			.xpect_contains("v1.0.0");
+		// its document is read by that name too, and listed as none of ours
+		let documents = world.get::<DocStore>(root).unwrap().clone();
+		let card = documents
+			.get::<()>(&fwd_path!("widgets/Card.bsx"))
+			.await
+			.unwrap()
+			.unwrap();
+		documents
+			.load::<SceneBody>(&card)
+			.await
+			.unwrap()
+			.entities
+			.is_empty()
+			.xpect_false();
+		documents
+			.list_all::<()>(DocScan::beneath(default()))
+			.await
+			.unwrap()
+			.iter()
+			.any(|document| document.path().as_str().starts_with("widgets"))
+			.xpect_false();
 		let card = world
 			.query_once::<&Activation>()
 			.into_iter()

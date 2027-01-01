@@ -5,8 +5,8 @@ use beet_net::exports::bytes::Bytes;
 
 /// A file a post holds by reference, one of its [`Attachments`], ie one of
 /// the files a tool answered ([`AgentPost::new_function_call_output_files`]),
-/// named by its post and its index there. Its bytes live at
-/// `blobs/<thread>/<cid>` in the nearest blob store, or in memory on the post until they are written
+/// named by its post and its index there. Its bytes live in the
+/// blobs of the folder keeping its thread, or in memory on the post until they are written
 /// (the model page, [`crate::table`], "Bytes").
 #[derive(Debug, Clone, PartialEq)]
 pub struct PostFile {

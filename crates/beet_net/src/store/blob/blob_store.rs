@@ -72,6 +72,17 @@ impl BlobStore {
 	/// A new, empty [`InMemoryBlobStore`], for a test or scratch work.
 	pub fn temp() -> BlobStore { BlobStore::new(InMemoryBlobStore::new()) }
 
+	/// [`describe`](StoreBackend::describe) with the folder of it this is, so
+	/// two folders of one store are told apart.
+	#[cfg(feature = "json")]
+	pub(crate) fn describe_folder(&self) -> String {
+		let folder = self.subfolder();
+		match folder.is_empty() {
+			true => self.describe(),
+			false => format!("{}/{folder}", self.describe()),
+		}
+	}
+
 	/// The error a backend answers for a read of an absent object, a `404`
 	/// naming its key, so a served route tells an absent file from a broken
 	/// store whatever the backend.

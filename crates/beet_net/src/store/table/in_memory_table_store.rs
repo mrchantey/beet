@@ -39,6 +39,8 @@ pub struct InMemoryTableStore {
 }
 
 impl InMemoryTableStore {
+	pub(super) const ID: &'static str = "memory";
+
 	/// A new, empty store.
 	pub fn new() -> Self { Self::default() }
 
@@ -64,7 +66,7 @@ impl InMemoryTableStore {
 }
 
 impl StoreBackend for InMemoryTableStore {
-	fn id(&self) -> &'static str { "memory" }
+	fn id(&self) -> &'static str { Self::ID }
 
 	fn describe(&self) -> String {
 		match &self.partition {

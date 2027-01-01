@@ -191,13 +191,10 @@ async fn compaction_refresh_on_a_local_model() {
 			store,
 		))
 		.id();
-	app.world_mut().spawn((ChildOf(root), DocFolder {
-		path: fwd_path!("chat"),
-		store: Some(kept),
-		partition: DocPartition::Child,
-		backup: Duration::ZERO,
-		..default()
-	}));
+	app.world_mut().spawn((
+		ChildOf(root),
+		DocFolder::of_children(fwd_path!("chat"), kept),
+	));
 	let window = BsxParser::spawn(
 		app.world_mut(),
 		r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>

@@ -171,13 +171,15 @@ impl PackageLoader {
 
 	/// The documents of `package`, as it was read, sharing the folders, the
 	/// scene records and the blobs this keeps.
-	pub fn documents(&self, package: &LoadedPackage) -> Result<DocStore> {
+	pub fn documents(
+		&self,
+		package: &LoadedPackage,
+	) -> Result<PackageDocStore> {
 		PackageDocStore::new(
 			self.pds_store(package),
 			self.scenes.clone(),
 			package.body().try_get::<RootFolder>()?,
 		)
-		.xmap(DocStore::new)
 		.xok()
 	}
 
@@ -339,6 +341,7 @@ impl PackageLoader {
 	) -> Result<(Self, LoadedPackage)> {
 		let loader = Self {
 			folders: FolderStore::new(pds.clone()),
+			scenes: SceneRecordStore::new(pds.clone()),
 			pds,
 			store: None,
 			..self.clone()

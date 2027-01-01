@@ -5,6 +5,8 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::platform::sync::Mutex;
 use bytes::Bytes;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering;
 
 /// Documents in one table of a [`TableStore`], `org.beet.document`, a row a
 /// document keyed by its path: in process memory, SQLite, a Durable Object,
@@ -21,8 +23,8 @@ use bytes::Bytes;
 ///   partition of its own, isolated and written in batches of its own. The
 ///   listing above them holds each one's index document, a copy brought up
 ///   to date after it is written, so a list of threads opens none. One a
-///   crash left behind is made as the folder next opens
-///   ([`settle`](Self::settle)).
+///   crash left behind is made as the folder next opens, and one that failed
+///   before the listing is next read ([`settle`](Self::settle)).
 #[derive(Debug, Clone)]
 pub struct TableDocStore {
 	tables: TableStore,
@@ -31,6 +33,8 @@ pub struct TableDocStore {
 	indexes: Vec<TableIndex>,
 	/// The partitions this knows [`PARTITIONS`](Self::PARTITIONS) lists.
 	listed: Arc<Mutex<HashSet<PartitionId>>>,
+	/// Whether a copy this was to make failed, so the listing is behind.
+	is_behind: Arc<AtomicBool>,
 }
 
 /// How a folder's documents are divided among its store's partitions.
@@ -91,6 +95,7 @@ impl TableDocStore {
 			partition: default(),
 			indexes: default(),
 			listed: default(),
+			is_behind: default(),
 		}
 	}
 
@@ -482,6 +487,20 @@ impl TableDocStore {
 		copies.len().xok()
 	}
 
+	/// The partition of `folder` to list, the store's own for none, which
+	/// first has any copy this failed to make.
+	async fn listing(
+		&self,
+		folder: Option<&PathSegment>,
+	) -> Result<TableStore> {
+		if folder.is_none() && self.is_behind.swap(false, Ordering::AcqRel) {
+			self.settle().await.inspect_err(|_| {
+				self.is_behind.store(true, Ordering::Release)
+			})?;
+		}
+		self.partition(folder)
+	}
+
 	/// Whether the document at `path` is its folder's index.
 	fn is_index(path: &FwdPath) -> bool {
 		path.as_smol_path().file_stem() == Some(Self::INDEX)
@@ -633,7 +652,7 @@ impl TableDocStore {
 		let written = self.land(folder.as_ref(), kept, rows).await;
 		for (folder, copy) in owed {
 			// the write stands whether or not its copy does, so what fails
-			// here is made as the folder next opens
+			// here is made before the listing is next read
 			let copied = async {
 				if written.is_ok() {
 					self.copy_index(&partition, folder, &copy.path).await?;
@@ -641,6 +660,7 @@ impl TableDocStore {
 				copies.remove(copy.key()).await
 			};
 			if let Err(err) = copied.await {
+				self.is_behind.store(true, Ordering::Release);
 				warn!(
 					"the listing of {} is behind its folder `{folder}`: {err}",
 					self.tables.describe()
@@ -670,6 +690,10 @@ impl StoreBackend for TableDocStore {
 impl DocProvider for TableDocStore {
 	fn supports_documents(&self, capability: Capability) -> bool {
 		self.tables.supports(capability)
+	}
+
+	fn doc_partition(&self) -> Option<DocPartition> {
+		(!self.tables.is_records_only()).then_some(self.partition)
 	}
 
 	fn get_document(
@@ -706,7 +730,8 @@ impl DocProvider for TableDocStore {
 				}
 				None => scan,
 			};
-			this.partition(folder.as_ref())?
+			this.listing(folder.as_ref())
+				.await?
 				.scan(this.spec(), scan.keys()?)
 				.await?
 				.try_map(|row| Self::read(folder.as_ref(), row))
@@ -721,7 +746,7 @@ impl DocProvider for TableDocStore {
 		Box::pin(async move {
 			let place = this.place(&find.folder, true)?;
 			let beneath = DocKey::beneath(&place.path);
-			let partition = this.partition(place.folder.as_ref())?;
+			let partition = this.listing(place.folder.as_ref()).await?;
 			let mut page = match partition.supports(Capability::Indexes) {
 				true => {
 					partition
@@ -861,6 +886,39 @@ mod test {
 		docs.settle().await.unwrap().xpect_eq(1);
 		title().await.xpect_eq("renamed");
 		docs.settle().await.unwrap().xpect_eq(0);
+	}
+
+	/// A document whose copy failed is listed all the same, as soon as the
+	/// store answers again and not once the folder next opens.
+	#[beet_core::test]
+	async fn a_failed_copy_is_made_before_the_next_listing() {
+		// each document is four writes of a row: its partition listed, its
+		// copy owed, itself, and last the copy, the second of which fails
+		let tables = FaultyTableStore::new(InMemoryTableStore::new())
+			.with_fault_after(TableOp::Put, 7, TableFault::Unavailable);
+		let store = TableDocStore::new(
+			TableStore::new(tables.clone()),
+			DocBlobs::Store(BlobStore::temp()),
+		)
+		.with_partition(DocPartition::Child)
+		.xmap(DocStore::new);
+		let listed = async || {
+			store
+				.list::<()>(DocScan::beneath(default()))
+				.await
+				.map(|page| page.rows.len())
+		};
+		store
+			.create(&fwd_path!("a/index"), words("a"))
+			.await
+			.unwrap();
+		store
+			.create(&fwd_path!("b/index"), words("b"))
+			.await
+			.unwrap();
+		listed().await.xpect_err();
+		tables.set_fault(TableOp::Put, None);
+		listed().await.unwrap().xpect_eq(2);
 	}
 
 	/// The folder above its partitions lists the index of each and nothing

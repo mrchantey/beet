@@ -17,7 +17,7 @@
 //! | `initialize` | keeps the client's capabilities ([`AcpClient`]) and says the agent loads, lists and closes sessions |
 //! | `session/new` | a window joins a new thread, which records the client's directory ([`Thread::directory`]) |
 //! | `session/load` | a window joins the session's thread and sends every post of it before answering, taking over from a window already there |
-//! | `session/list` | the threads in the folder the server's mount names, of the directory asked about |
+//! | `session/list` | the threads the server's mount lists, of the directory asked about |
 //! | `session/prompt` | posts the prompt as the thread's first User actor, and answers once its turn ends |
 //! | `session/cancel` | interrupts each turn the held thread takes until it waits on the person |
 //! | `session/close` | ends a prompt in flight as cancelled, and the window leaves |

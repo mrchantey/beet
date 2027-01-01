@@ -317,13 +317,10 @@ impl Call {
 				JsonTableStore::over(store).unwrap(),
 			))
 			.id();
-		app.world_mut().spawn((ChildOf(router), DocFolder {
-			path: fwd_path!("calls"),
-			store: Some(kept),
-			partition: DocPartition::Child,
-			backup: Duration::ZERO,
-			..default()
-		}));
+		app.world_mut().spawn((
+			ChildOf(router),
+			DocFolder::of_children(fwd_path!("calls"), kept),
+		));
 		let root = app
 			.world_mut()
 			.query_filtered::<Entity, With<RunThread>>()

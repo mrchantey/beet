@@ -1,4 +1,4 @@
-//! [`ThreadJoins`], windows joining a thread one at a time per folder.
+//! [`ThreadJoins`], windows joining a thread one at a time per mount.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ pub struct ThreadJoins(HashMap<(String, FwdPath), Arc<async_lock::Mutex<()>>>);
 
 impl ThreadJoins {
 	/// Join the thread entity `window` onto `resolved`, under its
-	/// folder's lock:
+	/// mount's lock:
 	///
 	/// - resolve again, since the answer an open got may be stale;
 	/// - with no `hold`, join the window, ie a navigated group chat;
@@ -27,7 +27,7 @@ impl ThreadJoins {
 	/// carrying `--new`, or on a `new` mount, resolves to no thread, so it
 	/// starts a canonical window of its own beside any other, each still at
 	/// most one per thread. A thread mounting no store is joined as it is,
-	/// having no folder to share.
+	/// having no mount to share.
 	///
 	/// ## Errors
 	///
@@ -39,7 +39,7 @@ impl ThreadJoins {
 		mut resolved: ResolvedThread,
 		hold: Option<(HoldThread, Entity)>,
 	) -> Result {
-		let Some(folder) = resolved.folder() else {
+		let Some(mount) = resolved.join_key() else {
 			if let Some((_, route)) = hold {
 				bevybail!(
 					"the `HoldThread` of {route} holds the thread its \
@@ -50,7 +50,7 @@ impl ThreadJoins {
 		};
 		let lock = world
 			.with(move |world: &mut World| {
-				world.resource_mut::<ThreadJoins>().lock(folder)
+				world.resource_mut::<ThreadJoins>().lock(mount)
 			})
 			.await;
 		let _joining = lock.lock_arc().await;
@@ -114,13 +114,10 @@ impl ThreadJoins {
 		joined
 	}
 
-	/// The join lock of `folder`, forgetting those no join or held
+	/// The join lock of `mount`, forgetting those no join or held
 	/// thread holds.
-	fn lock(
-		&mut self,
-		folder: (String, FwdPath),
-	) -> Arc<async_lock::Mutex<()>> {
+	fn lock(&mut self, mount: (String, FwdPath)) -> Arc<async_lock::Mutex<()>> {
 		self.0.retain(|_, lock| Arc::strong_count(lock) > 1);
-		self.0.entry(folder).or_default().clone()
+		self.0.entry(mount).or_default().clone()
 	}
 }

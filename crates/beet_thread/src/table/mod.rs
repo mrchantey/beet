@@ -34,7 +34,9 @@
 //!   on every entry, so an entry continuing a thread discards its seed unread,
 //!   and an edited seed reaches a new thread only (`--new`).
 //!
-//! Anything persisted names another thread or post by id, never by `Entity`.
+//! Anything persisted names a post of its own
+//! thread by id and another thread, or a post of one, by the path of its
+//! document, never by `Entity`.
 //!
 //! # The store
 //!
@@ -116,7 +118,9 @@
 //! ```
 //!
 //! - **Status.** `in_progress` while it streams, then `completed`,
-//!   `interrupted` where an interrupt closed it, or `deleted`.
+//!   `interrupted` where it was closed with nothing more to come, by an
+//!   interrupt or by a branch leaving its call's answer with the parent, or
+//!   `deleted`.
 //! - **Subject.** The post this one is about: the call an output answers, the
 //!   post edited or deleted, the last post a compaction covers, the post a
 //!   [`PostText`], [`PostLink`] or [`Attachments`] replies to.
@@ -194,14 +198,14 @@
 //! # Bytes
 //!
 //! A file's bytes are never in a document. A post's [`Attachments`] hold a `BlobRef` each
-//! ([`PostFile`]), the bytes at `blobs/<thread>/<cid>` in the nearest `BlobStore` at or above the
-//! thread, as a PDS holds them. They are written before the post, so a stored reference always
+//! ([`PostFile`]), the bytes beside the thread in its folder's blobs
+//! ([`DocBlobs`](beet_net::prelude::DocBlobs)), as a PDS holds them. They are written before the post, so a stored reference always
 //! resolves, and addressed by content, so the same bytes twice in
 //! a thread are one blob.
-//! Where that blob store is the repo store, the thread is as public as the
-//! repo, which is intended. A thread with no store above it holds bytes in
-//! memory on its window, bounded to what its contexts keep. A deleted or
-//! edited post's blob is kept, as the post is.
+//! So they are as public as the store the folder names, a public repo's
+//! included. A thread mounting nothing holds bytes in memory on its window,
+//! bounded to what its contexts keep. A deleted or edited post's blob is kept,
+//! since the post or its log still names it, and one nothing names is swept.
 //!
 //! A request is built in two steps ([`RequestBlobs`](crate::prelude::RequestBlobs)): the records answer its
 //! posts, then the bytes they reference are read, so neither mapper reads a
@@ -302,7 +306,7 @@
 //!   chosen by navigating ([`HoldThread`](crate::prelude::HoldThread)),
 //!   declared on a route beside its mount. The first window joining it,
 //!   ie a page's, builds the behavior beneath the route and starts it, and
-//!   every window after joins the same canonical window. Windows of one folder join
+//!   every window after joins the same canonical window. Windows of one mount join
 //!   one at a time ([`ThreadJoins`](crate::prelude::ThreadJoins)), each
 //!   resolving again, so two first joins never both create a thread.
 //!
@@ -342,8 +346,7 @@
 //! - **Resolve** ([`Thread::resolve`], a [`ResolvedThread`]), reading only:
 //!   1. fill the mount's path from the request, refusing an escaping value;
 //!   2. find the stored thread (`--thread`, `--new`, the mount's `new`, else
-//!      the newest in the folder), none when joining creates it, a store
-//!      not created yet holding none.
+//!      the newest the mount lists), none when joining creates it.
 //! - **Open** ([`Thread::open`]), reading only: load the newest stored posts
 //!   a view shows, with no seed, the scene's actors waiting for the join.
 //! - **Join** ([`Thread::join`]):
@@ -486,7 +489,8 @@
 //! and appends a [`PostEdited`] holding the original. A
 //! deletion ([`DeletePost`]) is a tombstone: the post's status becomes
 //! `deleted` and its body stays, with a [`PostDeleted`] saying when
-//! ([`PostDeleted`]). Each is one atomic batch, the post replaced under the
+//! ([`PostDeleted`]). The log and the post are one atomic batch, or where
+//! the store has none the log is written first. The post is replaced under the
 //! cid its window read it at, so a conflicting change is refused to whoever
 //! made it, never retried over another's. Window sync carries the change to
 //! every window of the runtime that loaded the post, and only the window
@@ -700,6 +704,8 @@ pub(crate) use entry_posts::FoundOrigins;
 mod owed_turn;
 #[cfg(feature = "action")]
 pub use owed_turn::OwedTurn;
+#[cfg(feature = "action")]
+pub(crate) use owed_turn::Unanswered;
 mod revision;
 pub use revision::PostRevision;
 pub use revision::Revision;

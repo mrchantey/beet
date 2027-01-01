@@ -38,13 +38,10 @@ pub fn keep_sessions(world: &mut World, root: Entity, store: &BlobStore) {
 			JsonTableStore::over(store.clone()).unwrap(),
 		))
 		.id();
-	world.spawn((ChildOf(root), DocFolder {
-		path: fwd_path!("sessions"),
-		store: Some(kept),
-		partition: DocPartition::Child,
-		backup: Duration::ZERO,
-		..default()
-	}));
+	world.spawn((
+		ChildOf(root),
+		DocFolder::of_children(fwd_path!("sessions"), kept),
+	));
 	world
 		.entity_mut(root)
 		.insert_if_new(DocStore::new(TableDocStore::temp()));

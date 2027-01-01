@@ -389,6 +389,29 @@ impl Value {
 		}
 	}
 
+	/// Replace each value `func` answers for, at every depth, the outermost
+	/// first and nothing within a replacement: in place, since few values hold
+	/// one and a map rebuilt hashes every key again.
+	pub fn replace_with(&mut self, func: &impl Fn(&Value) -> Option<Value>) {
+		if let Some(value) = func(self) {
+			*self = value;
+			return;
+		}
+		match self {
+			Value::List(items) => {
+				for item in items {
+					item.replace_with(func);
+				}
+			}
+			Value::Map(map) => {
+				for value in map.0.values_mut() {
+					value.replace_with(func);
+				}
+			}
+			_ => {}
+		}
+	}
+
 	/// Sort every map's entries by key, at every depth: the canonical order,
 	/// so values equal by content write the same text, see
 	/// [`to_json_string`](Self::to_json_string).

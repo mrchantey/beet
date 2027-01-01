@@ -3,8 +3,9 @@
 //! Only its author may change a post, and only a completed post of
 //! text or attachments of the thread itself, never one a branch inherits (the model page,
 //! [`crate::table`], "Editing and deleting"). Each change is one atomic batch
-//! in the post's partition: the post put under the cid the window read it
-//! at, and its log, an [`PostEdited`] or [`PostDeleted`], absent. A
+//! in the post's partition, or where its store has none two writes, the
+//! second first: the post put under the cid the window read it
+//! at, and its log, a [`PostEdited`] or [`PostDeleted`], absent. A
 //! conflicting change is answered to whoever asked, never retried over
 //! another's. Nothing is scrubbed: the records and the store keep the
 //! original, and only what is shown ([`ShownPosts`]) leaves it out.
@@ -78,7 +79,7 @@ impl PostContent for PostDeleted {
 }
 
 /// Replace the content of a post with `content`, as its author, whatever it
-/// carries beside it kept, ie its [`Attachments`]: one atomic batch putting the post under the cid its window read it at and appending
+/// carries beside it kept, ie its [`Attachments`]: the post put under the cid its window read it at, and with it
 /// a [`PostEdited`] log holding the original.
 ///
 /// ```no_run
@@ -127,9 +128,8 @@ impl EditPost {
 	}
 }
 
-/// Delete a post, as its author: one atomic batch putting the post under the
-/// cid its window read it at with the status `deleted`, its body kept, and
-/// appending a [`PostDeleted`] log.
+/// Delete a post, as its author: the post put under the cid its
+/// window read it at with the status `deleted`, its body kept, and with it a [`PostDeleted`] log.
 #[derive(Debug, Clone)]
 pub struct DeletePost {
 	/// The actor asking, who must be the post's author.
@@ -163,7 +163,7 @@ enum PostChange {
 impl PostChange {
 	/// Make this change to `post` as `actor` in the window `window`: flush
 	/// the window so the store holds the post, check and build the change
-	/// from the records, write it in one batch, then apply it to the records
+	/// from the records, write it, then apply it to the records
 	/// as written. A window with no store changes its records the same way.
 	async fn apply(
 		self,
@@ -316,7 +316,7 @@ impl LoadedPost {
 }
 
 impl ThreadStore {
-	/// Write `changed`, the post `read` as changed, and its log as one batch
+	/// Write `changed`, the post `read` as changed, and its log
 	/// in the post's partition: the post under the cid `read` has, the log
 	/// absent, with any bytes `changed` holds.
 	///
@@ -677,6 +677,99 @@ mod test {
 			.unwrap()
 			.text()
 			.xpect_eq(Some("second"));
+	}
+
+	/// Where the store has no batches, a change stopped at any write leaves
+	/// the original to be read, in the post or in its log, and one refused
+	/// logs nothing.
+	#[beet_core::test]
+	async fn a_change_without_batches_keeps_the_original() {
+		let ann = ThreadActor::new("Ann", ActorRole::User).unwrap();
+		let thread = Thread::new("Chat");
+		let said = AgentPost::new_text(
+			ANN,
+			thread.id(),
+			"first",
+			PostStatus::Completed,
+		);
+		let change = |text: &str| {
+			let mut changed = said.clone();
+			changed.set_text(text);
+			let log = LoadedPost::new_log(ANN, thread.id(), &PostEdited {
+				was: said.body().clone(),
+			})
+			.unwrap()
+			.with_subject(said.id());
+			[changed, log]
+		};
+		let mount = || fwd_path!("threads");
+		let mut stopped_between = false;
+		for writes in 1.. {
+			let tables = RowFileTableStore::over(BlobStore::temp()).unwrap();
+			let blobs = BlobStore::temp();
+			let open = |tables: TableStore| {
+				ThreadStore::new(
+					&ThreadStore::package(tables, blobs.clone()),
+					mount(),
+				)
+				.unwrap()
+			};
+			let store = open(tables.clone());
+			store
+				.store_thread(&thread, vec![ann.clone()], vec![said.clone()])
+				.await
+				.unwrap();
+			let stopping = FaultyTableStore::over(tables).stop_after(writes);
+			let is_over = open(TableStore::new(stopping))
+				.change(&said, &change("second"))
+				.await
+				.is_ok();
+			let posts = store.posts(thread.id()).await.unwrap();
+			let is_logged = posts.iter().any(LoadedPost::is_change);
+			let is_changed = posts
+				.iter()
+				.any(|post| post.id() == said.id() && post != &said);
+			stopped_between |= is_logged && !is_changed;
+			(is_logged || !is_changed).xpect_true();
+			if is_over {
+				break;
+			}
+		}
+		stopped_between.xpect_true();
+
+		// another's landing with the log refuses it, and the log is taken back
+		let faulty = FaultyTableStore::over(
+			RowFileTableStore::over(BlobStore::temp()).unwrap(),
+		);
+		let store = ThreadStore::new(
+			&ThreadStore::package(
+				TableStore::new(faulty.clone()),
+				BlobStore::temp(),
+			),
+			mount(),
+		)
+		.unwrap();
+		store
+			.store_thread(&thread, vec![ann], vec![said.clone()])
+			.await
+			.unwrap();
+		let (other, others, read) =
+			(store.clone(), change("theirs"), said.clone());
+		faulty.race(async move { other.change(&read, &others).await.unwrap() });
+		store
+			.change(&said, &change("ours"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("changed since it was read");
+		let posts = store.posts(thread.id()).await.unwrap();
+		posts.len().xpect_eq(2);
+		posts
+			.iter()
+			.find(|post| post.id() == said.id())
+			.unwrap()
+			.text()
+			.xpect_eq(Some("theirs"));
 	}
 
 	/// A change landing in the store after the window read the post refuses

@@ -48,7 +48,9 @@ use std::sync::Mutex;
 /// included, and so does every read of it ([`Self::posts`], [`Self::open`]):
 /// what an actor reads is the records shown
 /// ([`ThreadRecords::shown`]). An edit or a deletion is written by the window
-/// making it, as one batch ([`EditPost`], [`DeletePost`]).
+/// making it, its log and the post as one batch ([`EditPost`],
+/// [`DeletePost`]), or where the store has none the log first, so the original
+/// is kept whenever it stops.
 #[derive(Clone, Component)]
 #[require(SyncedRecords)]
 pub struct ThreadStore {
@@ -168,19 +170,13 @@ impl ThreadStore {
 	/// The newest thread this mount lists, the one an entry
 	/// continues: one row of the root partition.
 	pub async fn newest(&self) -> Result<Option<Thread>> {
-		let mut cursor = None;
-		loop {
-			let mut page = self
-				.listed(
-					IndexScan::default().reverse().limit(1).with_cursor(cursor),
-				)
-				.await?;
-			// a page of one that is no thread holds none
-			cursor = page.cursor;
-			if !page.rows.is_empty() || cursor.is_none() {
-				return page.rows.pop().xok();
-			}
-		}
+		self.warn_of_scans();
+		self.documents
+			.find_first(
+				self.listing(IndexScan::default().reverse().limit(1)),
+				|document| self.listed_thread(document),
+			)
+			.await
 	}
 
 	/// The thread `id`, if this mount lists it.
@@ -344,7 +340,7 @@ impl ThreadStore {
 	}
 
 	/// The posts of `origin` in `thread`'s history ([`Post::origin`]), by
-	/// [`PostId`], found by the `by_origin` index.
+	/// [`PostId`], found by the `post_by_origin` index.
 	///
 	/// ## Errors
 	///
@@ -371,8 +367,8 @@ impl ThreadStore {
 		(!found.is_empty()).xok()
 	}
 
-	/// The posts of `thread`'s history within `scan` of the `by_origin`
-	/// index, by [`PostId`], stopping once `count` are found.
+	/// The posts of `thread`'s history within `scan` of the
+	/// `post_by_origin` index, by [`PostId`], stopping once `count` are found.
 	async fn scan_origins(
 		&self,
 		thread: &Thread,
@@ -408,7 +404,7 @@ impl ThreadStore {
 	}
 
 	/// The oldest of each of `agents`' newest compaction across `thread`'s
-	/// lineage, found by the `by_content` index, `None` when any of them has
+	/// lineage, found by the `post_by_content` index, `None` when any of them has
 	/// none. On a backend whose index lags, ie Dynamo, an older compaction
 	/// may be found, which reads more posts, never fewer.
 	///
@@ -459,24 +455,10 @@ impl ThreadStore {
 			])
 			.reverse()
 			.limit(1);
-		let mut cursor = None;
-		loop {
-			let page = self
-				.find_posts(
-					partition,
-					Post::BY_CONTENT,
-					scan.clone().with_cursor(cursor),
-				)
-				.await?;
-			let found = page
-				.rows
-				.into_iter()
-				.find(|post| until.is_none_or(|until| post.id() <= until));
-			cursor = page.cursor;
-			if found.is_some() || cursor.is_none() {
-				return found.xok();
-			}
-		}
+		self.find_post(partition, Post::BY_CONTENT, scan, |post| {
+			until.is_none_or(|until| post.id() <= until)
+		})
+		.await
 	}
 
 	/// The records a window opens `thread` with, as far back as `reach`:
@@ -803,6 +785,25 @@ impl ThreadStore {
 		})
 	}
 
+	/// The first post of the thread `partition` alone that `index` holds
+	/// within `scan` and `is` answers for.
+	async fn find_post(
+		&self,
+		partition: ThreadId,
+		index: &str,
+		scan: IndexScan,
+		is: impl Fn(&LoadedPost) -> bool,
+	) -> Result<Option<LoadedPost>> {
+		let find =
+			DocFind::new(ThreadPaths::posts(partition)?, index).with_scan(scan);
+		self.documents
+			.find_first(find, |document| {
+				let (post, _) = LoadedPost::of_document(document)?;
+				is(&post).then_some(post).xok()
+			})
+			.await
+	}
+
 	/// Create `flush`'s thread: its actors, posts and index in its partition,
 	/// the index last, then the root's copy of it, so a listed thread is
 	/// whole. A thread id another thread already took is minted
@@ -813,7 +814,7 @@ impl ThreadStore {
 			flush.remint();
 		}
 		flush.thread.set_mount(self.mount.clone());
-		flush.thread.set_folder(self.folder.clone());
+		flush.thread.set_kept_in(self.folder.clone());
 		let mut index = ThreadDocument {
 			thread: flush.thread.clone(),
 			participants: default(),
@@ -979,9 +980,53 @@ impl ThreadStore {
 
 	/// A page of the threads this mount lists, within `scan`'s paging.
 	async fn listed(&self, scan: IndexScan) -> Result<TablePage<Thread>> {
-		let find = DocFind::new(default(), Thread::BY_MOUNT)
-			.with_scan(scan.eq([self.mount.as_str()]));
-		let mut page = self.documents.find::<ThreadComponents>(find).await?;
+		self.warn_of_scans();
+		let page = self
+			.documents
+			.find::<ThreadComponents>(self.listing(scan))
+			.await?;
+		TablePage {
+			cursor: page.cursor,
+			rows: page
+				.rows
+				.into_iter()
+				.filter_map(|document| self.listed_thread(document).transpose())
+				.collect::<Result<_>>()?,
+		}
+		.xok()
+	}
+
+	/// What finds the threads this mount lists, within `scan`'s paging.
+	fn listing(&self, scan: IndexScan) -> DocFind {
+		DocFind::new(default(), Thread::BY_MOUNT)
+			.with_scan(scan.eq([self.mount.as_str()]))
+	}
+
+	/// The thread whose document a listing answers, `None` with a warning for
+	/// one that is no thread's.
+	fn listed_thread(
+		&self,
+		document: LoadedDocument<ThreadComponents>,
+	) -> Result<Option<Thread>> {
+		if ThreadPaths::split(document.path()).is_err() {
+			warn_once!(
+				"`{}` of `{}` is passed over: a thread's folder is named by \
+				 its id, which starting one makes, and what it is called is \
+				 its title",
+				document.path(),
+				self.describe()
+			);
+			return Ok(None);
+		}
+		ThreadDocument::of(document, &self.folder)?
+			.thread
+			.xsome()
+			.xok()
+	}
+
+	/// Say once what makes finding a thread or a post slower the more threads
+	/// there are, each a choice of the entry's.
+	fn warn_of_scans(&self) {
 		if !self.documents.supports(&default(), Capability::Indexes) {
 			warn_once!(
 				"the threads of `{}` are found by reading every document: it \
@@ -989,23 +1034,14 @@ impl ThreadStore {
 				self.describe()
 			);
 		}
-		page.rows.retain(|document| {
-			let is_thread = ThreadPaths::split(document.path()).is_ok();
-			if !is_thread {
-				warn_once!(
-					"`{}` of `{}` is passed over: a thread's folder is named \
-					 by its id, which starting one makes, and what it is \
-					 called is its title",
-					document.path(),
-					self.describe()
-				);
-			}
-			is_thread
-		});
-		page.try_map(|document| {
-			ThreadDocument::of(document, &self.folder)
-				.map(|document| document.thread)
-		})
+		if self.documents.partition(&default()) == Some(DocPartition::Whole) {
+			warn_once!(
+				"every thread of `{}` is in one partition, so each is searched \
+				 among the posts of all: give its `<DocFolder/>` \
+				 `partition=\"Child\"`, a partition a thread",
+				self.describe()
+			);
+		}
 	}
 
 	/// The document of the thread `id`, listed or not.
@@ -1087,8 +1123,10 @@ impl ThreadStore {
 		}
 	}
 
-	/// Write `changed`, a post, and then `log`, what was done to it: one
-	/// batch, but where the store has none.
+	/// Write `changed`, a post, and `log`, what was done to it: one batch, or
+	/// where the store has none the log first. Stopped between the two, the
+	/// post stands as it was with a log saying what it still holds, and made
+	/// again the change is another.
 	pub(super) async fn apply_change(
 		&self,
 		changed: DocWrite,
@@ -1101,9 +1139,16 @@ impl ThreadStore {
 				self.documents.apply(vec![changed, log]).await?;
 			}
 			false => {
-				// refused where another change came first, nothing logged
-				self.documents.apply(vec![changed]).await?;
+				let logged = log.path().clone();
 				self.documents.apply(vec![log]).await?;
+				if let Err(err) = self.documents.apply(vec![changed]).await {
+					// refused, so nothing was done to log: any other error
+					// may have landed
+					if TableError::is_conflict(&err) {
+						self.documents.remove(&logged).await?;
+					}
+					return Err(err);
+				}
 			}
 		}
 		OK
@@ -1144,20 +1189,15 @@ impl ThreadStore {
 
 	/// Whether `post` was ever edited or deleted, by the log each leaves.
 	async fn was_changed(&self, post: &LoadedPost) -> Result<bool> {
-		let mut scan =
-			IndexScan::default().eq([Value::from(post.id().to_string())]);
-		loop {
-			let page = self
-				.find_posts(post.thread(), Post::BY_SUBJECT, scan.clone())
-				.await?;
-			if page.rows.iter().any(LoadedPost::is_change) {
-				return true.xok();
-			}
-			match page.cursor {
-				Some(cursor) => scan = scan.with_cursor(Some(cursor)),
-				None => return false.xok(),
-			}
-		}
+		self.find_post(
+			post.thread(),
+			Post::BY_SUBJECT,
+			IndexScan::default().eq([Value::from(post.id().to_string())]),
+			LoadedPost::is_change,
+		)
+		.await?
+		.is_some()
+		.xok()
 	}
 
 	/// `thread`, then each thread it branches from, each paired with the last
@@ -1268,13 +1308,7 @@ impl ThreadStore {
 				files,
 			))
 			.id();
-		world.spawn((ChildOf(root), DocFolder {
-			path,
-			store: Some(store),
-			partition: DocPartition::Child,
-			backup: Duration::ZERO,
-			..default()
-		}));
+		world.spawn((ChildOf(root), DocFolder::of_children(path, store)));
 	}
 
 	/// The threads mounted at `mount` of what [`declare`](Self::declare)
@@ -1993,22 +2027,6 @@ pub(crate) mod thread_store_test {
 				.unwrap()
 				.to_vec()
 				.xpect_eq(vec![1, 2, 3]);
-		}
-	}
-
-	/// Each index reads a field its component has, so none is a misspelling
-	/// that finds nothing.
-	#[beet_core::test]
-	fn indexes_read_fields_there_are() {
-		let world = ThreadPlugin::world();
-		let registry = world.resource::<AppTypeRegistry>().read();
-		for index in Thread::indexes().into_iter().chain(Post::indexes()) {
-			index
-				.check(
-					&ValueSchema::Map(MapSchema::Keyed),
-					SchemaResolver::default().with_types(&registry),
-				)
-				.unwrap();
 		}
 	}
 

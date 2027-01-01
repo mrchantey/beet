@@ -137,7 +137,7 @@ impl AcpServer {
 		Value::from_serde(&LoadSessionResponse::new())
 	}
 
-	/// `session/list`: the threads in the folder the server's mount names,
+	/// `session/list`: the threads the server's mount lists,
 	/// newest first, those of the directory the client asks about where it
 	/// names one. A thread recording none is in the process's own.
 	async fn list_sessions(

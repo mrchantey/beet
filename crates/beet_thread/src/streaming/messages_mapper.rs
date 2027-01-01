@@ -706,7 +706,7 @@ fn image_type(
 fn cut_short(call: &BetaToolUseBlockParam) -> BetaToolResultBlockParam {
 	BetaToolResultBlockParam::new(call.id.clone())
 		.add_block(BetaToolResultBlockParamContentItem::text(
-			FunctionCallView::interrupted_output(&call.name),
+			Unanswered::CutShort.output(&call.name),
 		))
 		.is_error(true)
 }

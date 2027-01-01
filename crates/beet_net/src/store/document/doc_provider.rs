@@ -17,6 +17,10 @@ pub trait DocProvider: StoreBackend {
 	/// batch, [`Capability::Indexes`] for a find.
 	fn supports_documents(&self, capability: Capability) -> bool;
 
+	/// How its folders are divided among partitions, `None` for one that has
+	/// none to divide them among.
+	fn doc_partition(&self) -> Option<DocPartition> { None }
+
 	/// The document at `path`, `None` where there is none. A component that
 	/// spilled is left named by its blob.
 	fn get_document(

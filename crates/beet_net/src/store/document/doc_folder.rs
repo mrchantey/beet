@@ -10,8 +10,7 @@ use bytes::Bytes;
 ///
 /// ```html
 /// <SqliteStore bx:ref="threads" path="threads.db"/>
-/// <FsStore bx:ref="files" path="files"/>
-/// <DocFolder path="threads" store=$entity:threads blobs=$entity:files partition="Child"/>
+/// <DocFolder path="threads" store=$entity:threads partition="Child"/>
 /// ```
 ///
 /// Whatever is reached by path is reached alike on either side of it
@@ -20,8 +19,9 @@ use bytes::Bytes;
 /// indexes each registered component asks for ([`DocIndexes`]), or a
 /// [`DocStore`] its declaration landed whole.
 ///
-/// Its store is its alone: a second folder naming it is refused, since their
-/// documents would be one another's and so would the blobs each sweeps.
+/// Its store is its alone: a second folder kept there is refused, by its name
+/// or by another declaration of the same place, since their documents would be
+/// one another's and so would the blobs each sweeps.
 ///
 /// It opens once the stores it names have landed, and [`DocStoreQuery`] waits
 /// for it. A new store begins with what the folder had: its last backup where
@@ -38,9 +38,10 @@ pub struct DocFolder {
 	#[entities]
 	pub store: Option<Entity>,
 	/// The [`BlobStore`] a component too large for its row goes to, in
-	/// `blobs/<path>`, so several folders may name one: the one `store`
-	/// declares beside its tables where none is named, and the account's own
-	/// for a repo's records.
+	/// `blobs/<path>`, so several folders may name one. Where none is named,
+	/// the one `store` declares beside its tables, else where its tables keep
+	/// them ([`TableProvider::document_blobs`]): SQLite's own file, or the
+	/// account's for a repo's records.
 	#[reflect(default)]
 	#[entities]
 	pub blobs: Option<Entity>,
@@ -134,6 +135,19 @@ pub(super) enum FolderState {
 }
 
 impl DocFolder {
+	/// The folder at `path` kept in the tables of `store`, each folder within
+	/// it a partition and none of it backed up, ie the threads of a runtime
+	/// built in code.
+	pub fn of_children(path: FwdPath, store: Entity) -> Self {
+		Self {
+			path,
+			store: Some(store),
+			blobs: None,
+			partition: DocPartition::Child,
+			backup: Duration::ZERO,
+		}
+	}
+
 	/// How long after a folder could not be opened it is tried again, at
 	/// first and at most.
 	const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -152,9 +166,9 @@ impl DocFolder {
 	) -> Result {
 		let folder = self.clone();
 		entity
-			.with_state::<Query<(Entity, &DocFolder)>, _>(
-				move |entity, folders| folder.assert_unshared(entity, &folders),
-			)
+			.with_state::<FolderStores, _>(move |entity, folders| {
+				folder.assert_unshared(entity, &folders)
+			})
 			.await??;
 		documents.root().store_try_create().await?;
 		let is_new = documents.root().wants_seed().await?;
@@ -202,15 +216,20 @@ impl DocFolder {
 	fn assert_unshared(
 		&self,
 		entity: Entity,
-		folders: &Query<(Entity, &DocFolder)>,
+		folders: &FolderStores,
 	) -> Result {
-		for (_, other) in
-			folders.iter().filter(|(declared, _)| *declared != entity)
+		for (_, other) in folders
+			.folders
+			.iter()
+			.filter(|(declared, _)| *declared != entity)
 		{
-			let shares_blobs = self.blobs.is_some()
-				&& self.blobs == other.blobs
-				&& self.path == other.path;
-			if self.store == other.store || shares_blobs {
+			// two of one path and place keep the same documents
+			let shares_tables = self.store == other.store
+				|| (self.path != other.path
+					&& folders.share_tables(self, other));
+			let shares_blobs =
+				self.path == other.path && folders.share_blobs(self, other);
+			if shares_tables || shares_blobs {
 				bevybail!(
 					"{} is kept where {} is: give each a store of its own, \
 					 and blobs of its own where both are at one path",
@@ -280,14 +299,16 @@ impl DocFolder {
 					DocBlobs::beside_folder(&store, &self.path)
 				})?
 				.xsome(),
-			None => match tables.provider().document_blobs() {
-				Some(blobs) => Some(blobs),
-				None => world
-					.entity(store)
-					.get::<BlobStore, _>(DocBlobs::beside)
-					.await
-					.ok(),
-			},
+			// a record names a blob of its own repo alone
+			None if tables.is_records_only() => {
+				tables.provider().document_blobs()
+			}
+			None => world
+				.entity(store)
+				.get::<BlobStore, _>(DocBlobs::beside)
+				.await
+				.ok()
+				.or_else(|| tables.provider().document_blobs()),
 		};
 		let blobs = blobs.ok_or_else(|| {
 			bevyhow!(
@@ -300,6 +321,35 @@ impl DocFolder {
 			.with_partition(self.partition)
 			.with_indexes(ReflectDocIndexes::of_world(world).await?);
 		(DocStore::new(tables.clone()), Some(tables)).xok()
+	}
+}
+
+/// Each [`DocFolder`] and where the stores it names keep what they hold.
+#[derive(SystemParam)]
+struct FolderStores<'w, 's> {
+	folders: Query<'w, 's, (Entity, &'static DocFolder)>,
+	tables: Query<'w, 's, &'static TableStore>,
+	blobs: Query<'w, 's, &'static BlobStore>,
+}
+
+impl FolderStores<'_, '_> {
+	/// Whether the rows of both are kept in one place.
+	fn share_tables(&self, folder: &DocFolder, other: &DocFolder) -> bool {
+		let tables = |folder: &DocFolder| self.tables.get(folder.store?).ok();
+		tables(folder)
+			.zip(tables(other))
+			.is_some_and(|(tables, other)| tables.is_at(other))
+	}
+
+	/// Whether the blob stores both name are one place.
+	fn share_blobs(&self, folder: &DocFolder, other: &DocFolder) -> bool {
+		let blobs = |folder: &DocFolder| {
+			self.blobs
+				.get(folder.blobs?)
+				.ok()
+				.map(|blobs| (blobs.root_key(), blobs.subfolder()))
+		};
+		blobs(folder).is_some_and(|place| blobs(other) == Some(place))
 	}
 }
 
@@ -664,6 +714,54 @@ mod test {
 			})
 			.await
 			.unwrap();
+	}
+
+	/// Nor do two declarations of one file, which are one store as much. A
+	/// SQLite file keeps what spills too, so nothing else need be declared.
+	#[cfg(feature = "sqlite")]
+	#[beet_core::test]
+	async fn two_declarations_of_one_file_are_one_store() {
+		let mut world = world();
+		let (root, page) = package(&mut world);
+		let store = |world: &mut World| {
+			world
+				.spawn((ChildOf(root), SqliteStore::memory("one-file")))
+				.id()
+		};
+		let kept = store(&mut world);
+		world.spawn((
+			ChildOf(root),
+			DocFolder::of_children(fwd_path!("threads"), kept),
+		));
+		let threads = fwd_path!("threads/chat/a");
+		let long = world
+			.run_async_local_then(async move |world: AsyncWorld| {
+				let store = DocStoreQuery::resolve(&world.entity(page)).await?;
+				store.create(&threads, words("w".repeat(90_000))).await?;
+				store.get::<Words>(&threads).await
+			})
+			.await
+			.unwrap()
+			.unwrap();
+		long.0.len().xpect_eq(90_000);
+		let again = store(&mut world);
+		world.spawn((
+			ChildOf(root),
+			DocFolder::of_children(fwd_path!("notes"), again),
+		));
+		world
+			.run_async_local_then(async move |world: AsyncWorld| {
+				DocStoreQuery::resolve(&world.entity(page))
+					.await?
+					.create(&fwd_path!("notes/chat/a"), words("lost"))
+					.await
+			})
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"is kept where the `<DocFolder path=\"threads\"/>`",
+			);
 	}
 
 	/// Two folders naming one blob store keep their blobs apart, so what one

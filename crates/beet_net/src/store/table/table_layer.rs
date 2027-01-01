@@ -94,6 +94,11 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	}
 	#[cfg(feature = "json")]
 	fn painted(&self) -> Option<PaintedTableStore> { self.0.painted() }
+	#[cfg(all(feature = "json", feature = "postcard"))]
+	fn document_blobs(&self) -> Option<DocBlobs> {
+		self.0.inner().provider().document_blobs()
+	}
+
 	/// Whatever the tables beneath do, but for sql, whose writes would pass
 	/// the layer by.
 	fn supports(&self, capability: Capability) -> bool {

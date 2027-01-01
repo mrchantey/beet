@@ -97,7 +97,7 @@ impl AtprotoValue {
 	/// every `$bytes` a byte string again.
 	pub fn decode(self) -> Value {
 		let mut value = self.0;
-		Self::decode_value(&mut value);
+		value.replace_with(&Self::decoded);
 		value
 	}
 
@@ -166,57 +166,36 @@ impl AtprotoValue {
 	#[cfg(feature = "serde")]
 	pub fn blob_refs(&self) -> Vec<BlobRef> { BlobRef::all_in(&self.0) }
 
-	/// Write every float and byte string as its object, in place: few values
-	/// hold either, and a map rebuilt hashes every key again.
-	fn encode(value: &mut Value) {
+	/// A byte string as its `$bytes` object, [`as_bytes`](Self::as_bytes)'s
+	/// other way.
+	pub fn of_bytes(bytes: &[u8]) -> Value {
+		value!({
+			"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
+				.encode(bytes))
+		})
+	}
+
+	/// The object a float or a byte string is written as.
+	fn encoded(value: &Value) -> Option<Value> {
 		match value {
-			Value::Float(float) => {
-				*value = value!({
-					"$type": (Self::FLOAT.as_str()),
-					"value": (float.to_string())
-				});
-			}
-			Value::Bytes(bytes) => {
-				*value = value!({
-					"$bytes": (base64::engine::general_purpose::STANDARD_NO_PAD
-						.encode(bytes))
-				});
-			}
-			Value::List(items) => {
-				for item in items {
-					Self::encode(item);
-				}
-			}
-			Value::Map(map) => {
-				for value in map.0.values_mut() {
-					Self::encode(value);
-				}
-			}
-			_ => {}
+			Value::Float(float) => value!({
+				"$type": (Self::FLOAT.as_str()),
+				"value": (float.to_string())
+			})
+			.xsome(),
+			Value::Bytes(bytes) => Self::of_bytes(bytes).xsome(),
+			_ => None,
 		}
 	}
 
-	/// Read every float and byte string back from its object, in place.
-	fn decode_value(value: &mut Value) {
-		match value {
-			Value::List(items) => {
-				for item in items {
-					Self::decode_value(item);
-				}
-			}
-			Value::Map(map) => {
-				if let Some(float) = Self::as_float(map) {
-					*value = Value::Float(float);
-				} else if let Some(bytes) = Self::as_bytes(map) {
-					*value = Value::Bytes(bytes);
-				} else {
-					for value in map.0.values_mut() {
-						Self::decode_value(value);
-					}
-				}
-			}
-			_ => {}
-		}
+	/// The float or byte string an object is.
+	fn decoded(value: &Value) -> Option<Value> {
+		let Value::Map(map) = value else {
+			return None;
+		};
+		Self::as_float(map)
+			.map(Value::Float)
+			.or_else(|| Self::as_bytes(map).map(Value::Bytes))
 	}
 
 	/// Refuse anything [`decode`](Self::decode) could not read back, naming
@@ -307,7 +286,7 @@ impl TryFrom<Value> for AtprotoValue {
 	type Error = BevyError;
 	fn try_from(value: Value) -> Result<Self> {
 		let mut value = value;
-		Self::encode(&mut value);
+		value.replace_with(&Self::encoded);
 		Self::from_wire(value)
 	}
 }

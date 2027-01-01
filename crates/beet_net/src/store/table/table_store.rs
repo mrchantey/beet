@@ -162,6 +162,15 @@ impl TableStore {
 	/// clone rather than another store over the same backend.
 	pub fn same(&self, other: &Self) -> bool { self.identity == other.identity }
 
+	/// Whether `other` keeps its rows where this does: a handle on this very
+	/// store, or another declaration of the same file, database or repo.
+	/// Tables in memory are where no other declaration can name.
+	pub fn is_at(&self, other: &Self) -> bool {
+		self.same(other)
+			|| (self.provider.id() != InMemoryTableStore::ID
+				&& self.describe() == other.describe())
+	}
+
 	/// A number two handles share exactly when they are one store
 	/// ([`same`](Self::same)), never given to another once it is gone: a key
 	/// for what is read from it.

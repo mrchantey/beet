@@ -56,8 +56,9 @@ pub trait TableProvider: StoreBackend {
 	#[cfg(feature = "json")]
 	fn painted(&self) -> Option<PaintedTableStore> { None }
 
-	/// Where what a document kept here spills is kept, where that is no
-	/// blob store's to say: a repo's own blobs.
+	/// Where what a document kept here spills is kept unless it is told
+	/// another place: a repo's own blobs, or beside the rows. `None` for
+	/// tables holding rows alone.
 	#[cfg(all(feature = "json", feature = "postcard"))]
 	fn document_blobs(&self) -> Option<DocBlobs> { None }
 

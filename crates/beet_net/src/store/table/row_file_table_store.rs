@@ -302,9 +302,12 @@ impl StoreBackend for RowFileTableProvider {
 	fn describe(&self) -> String {
 		match &self.partition {
 			Some(partition) => {
-				format!("row-files:{}/{partition}", self.blobs.describe())
+				format!(
+					"row-files:{}/{partition}",
+					self.blobs.describe_folder()
+				)
 			}
-			None => format!("row-files:{}", self.blobs.describe()),
+			None => format!("row-files:{}", self.blobs.describe_folder()),
 		}
 	}
 
@@ -336,6 +339,12 @@ impl StoreBackend for RowFileTableProvider {
 }
 
 impl TableProvider for RowFileTableProvider {
+	/// Beside the files of its rows.
+	#[cfg(all(feature = "json", feature = "postcard"))]
+	fn document_blobs(&self) -> Option<DocBlobs> {
+		DocBlobs::beside(&self.blobs).xsome()
+	}
+
 	fn box_clone_table(&self) -> Box<dyn TableProvider> {
 		Box::new(self.clone())
 	}

@@ -317,7 +317,7 @@ impl StoreBackend for JsonTableProvider {
 	fn id(&self) -> &'static str { "json" }
 
 	fn describe(&self) -> String {
-		format!("json:{}/{}", self.blobs.describe(), self.file_name())
+		format!("json:{}/{}", self.blobs.describe_folder(), self.file_name())
 	}
 
 	fn region(&self) -> Option<String> { self.blobs.region() }
@@ -376,6 +376,12 @@ impl StoreBackend for JsonTableProvider {
 }
 
 impl TableProvider for JsonTableProvider {
+	/// Beside the files of its rows.
+	#[cfg(all(feature = "json", feature = "postcard"))]
+	fn document_blobs(&self) -> Option<DocBlobs> {
+		DocBlobs::beside(&self.blobs).xsome()
+	}
+
 	fn box_clone_table(&self) -> Box<dyn TableProvider> {
 		Box::new(self.clone())
 	}

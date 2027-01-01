@@ -11,6 +11,38 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, PartialEq, Eq, Component, Deref)]
 pub struct OwedTurn(ActorId);
 
+/// Why a tool call is given an output saying it has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unanswered {
+	/// Its turn was cut short.
+	CutShort,
+	/// The runtime taking its turn stopped.
+	Stopped,
+	/// A branch left its parent at it, so what answered it, if anything did,
+	/// is the parent's.
+	LeftInParent,
+}
+
+impl Unanswered {
+	/// What a model reads as the output of the call `name`.
+	pub(crate) fn output(self, name: &str) -> String {
+		match self {
+			Self::CutShort => format!(
+				"Function call interrupted '{name}': the turn was cut short \
+				 before it answered"
+			),
+			Self::Stopped => format!(
+				"Function call interrupted '{name}': the thread stopped \
+				 before it answered, so it may or may not have run"
+			),
+			Self::LeftInParent => format!(
+				"The answer to the function call '{name}' is not known here: \
+				 this thread branched off before it was given"
+			),
+		}
+	}
+}
+
 impl ThreadRecords {
 	/// Close every tool call the thread's last runtime stopped without an
 	/// output, any it inherits among them, as no turn is open on a thread
@@ -41,59 +73,57 @@ impl ThreadRecords {
 			true => PostStatus::Completed,
 			false => PostStatus::Interrupted,
 		};
-		self.answer_dangling(thread, status, |_| true);
+		self.answer_calls(thread, status, |post| {
+			match post.thread() == thread {
+				true => Unanswered::Stopped,
+				false => Unanswered::LeftInParent,
+			}
+			.xsome()
+		});
 		owed
 	}
 
-	/// Close every tool call the branch `thread` inherits that was yet to
-	/// answer where it left its parent, as [`close_dangling`] closes a stopped
-	/// one: its answer is the parent's, so without one of its own the branch
-	/// would send the call unanswered for good.
-	///
-	/// [`close_dangling`]: Self::close_dangling
+	/// Close every tool call the branch `thread` inherits whose answer came
+	/// after it left its parent, or never did: without an output of its own
+	/// the branch would send the call unanswered for good.
 	pub(crate) fn close_inherited(&mut self, thread: ThreadId) {
-		self.answer_dangling(thread, PostStatus::Interrupted, |post| {
-			post.thread() != thread
+		self.answer_calls(thread, PostStatus::Interrupted, |post| {
+			(post.thread() != thread).then_some(Unanswered::LeftInParent)
 		});
 	}
 
-	/// Write in `thread` an output for each call `closes` that has none,
-	/// saying why, and refuse the permission it waited on.
-	fn answer_dangling(
+	/// Write in `thread` an output for each call with none that `why` answers
+	/// for, saying so, and refuse the permission it waited on.
+	pub(crate) fn answer_calls(
 		&mut self,
 		thread: ThreadId,
 		status: PostStatus,
-		closes: impl Fn(&LoadedPost) -> bool,
+		why: impl Fn(&LoadedPost) -> Option<Unanswered>,
 	) {
 		let answered = self.answered_calls();
-		let dangling = self
+		let unanswered = self
 			.posts()
 			.iter()
-			.filter(|post| closes(post) && !answered.contains(&post.id()))
-			.filter_map(|post| match AgentPost::new(post)? {
-				AgentPost::FunctionCall(call) => {
-					(post.author().clone(), post.thread(), call.into_owned())
-						.xsome()
-				}
-				_ => None,
+			.filter(|post| {
+				post.is::<ToolCall>() && !answered.contains(&post.id())
+			})
+			.filter_map(|post| {
+				let why = why(post)?;
+				let AgentPost::FunctionCall(call) = AgentPost::new(post)?
+				else {
+					return None;
+				};
+				(post.author().clone(), call.into_owned(), why).xsome()
 			})
 			.collect::<Vec<_>>();
-		for (actor, asked, call) in dangling {
-			let why = match asked == thread {
-				true => {
-					"the thread stopped before it answered, so it may or may not have run"
-				}
-				false => {
-					"this thread branched off before it answered, so its answer is not known here"
-				}
-			};
+		for (actor, call, why) in unanswered {
 			self.refuse_unanswered(&actor, thread, call.post());
 			self.upsert_post(AgentPost::new_function_call_output(
 				actor,
 				thread,
 				call.post(),
 				call.call_id().to_string(),
-				format!("Function call interrupted '{}': {why}", call.name()),
+				why.output(call.name()),
 				status,
 			));
 		}
@@ -374,7 +404,9 @@ mod test {
 				]);
 			output(app.world(), window)
 				.0
-				.xpect_contains("branched off before it answered");
+				.xpect_contains("branched off before it was given")
+				.xnot()
+				.xpect_contains("interrupted");
 			// a branch left at a call owes no turn until it is joined again
 			app.world()
 				.get::<OwedTurn>(window)

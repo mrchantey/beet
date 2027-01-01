@@ -192,14 +192,14 @@ impl ThreadPaths {
 			.xmap(ActorId::parse)
 	}
 
-	/// How a post of `thread` is named from anywhere in its package, `folder`
-	/// being the one the thread is kept in.
+	/// How a post of `thread` is named from anywhere in its package, `kept_in`
+	/// the folder keeping the thread.
 	pub fn post_reference(
-		folder: &FwdPath,
+		kept_in: &FwdPath,
 		thread: ThreadId,
 		post: PostId,
 	) -> Result<DocPath> {
-		folder
+		kept_in
 			.join(&Self::post(thread, post)?)
 			.xinto::<DocPath>()
 			.xok()
@@ -251,17 +251,17 @@ pub(crate) struct ThreadDocument {
 }
 
 impl ThreadDocument {
-	/// The document read at a thread's index, the thread kept in `folder` of
-	/// its package.
+	/// The document read at a thread's index, the thread kept in the
+	/// folder `kept_in` of its package.
 	pub fn of(
 		document: LoadedDocument<ThreadComponents>,
-		folder: &FwdPath,
+		kept_in: &FwdPath,
 	) -> Result<Self> {
 		let (id, _) = ThreadPaths::split(document.path())?;
 		let (meta, thread, participants) = document.into_value();
 		let title = meta.and_then(|meta| meta.title);
 		Self {
-			thread: thread.stored(id, title, folder.clone()),
+			thread: thread.stored(id, title, kept_in.clone()),
 			participants: participants.unwrap_or_default(),
 		}
 		.xok()

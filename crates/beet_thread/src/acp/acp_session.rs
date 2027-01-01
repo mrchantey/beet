@@ -109,8 +109,8 @@ impl AcpSession {
 	///
 	/// ## Errors
 	///
-	/// Errors as [`create`](Self::create), and when `id` names no thread in
-	/// the server's folder.
+	/// Errors as [`create`](Self::create), and when `id` names no thread
+	/// the server's mount lists.
 	pub(super) async fn load(
 		server: &AsyncEntity,
 		id: SessionId,
@@ -155,7 +155,7 @@ impl AcpSession {
 		.await;
 		let resolved = match (resolved, &session) {
 			(Ok(resolved), _) => resolved,
-			// a session naming no thread of the folder is unknown
+			// a session naming no thread of the mount is unknown
 			(Err(err), Some(id)) => {
 				debug!("no thread for the session `{id}`: {err}");
 				return Err(UnknownSession(id.clone()).into());
@@ -356,7 +356,7 @@ impl AcpSession {
 			.await
 	}
 
-	/// Every thread in the folder the mount of `server` names.
+	/// Every thread the mount of `server` lists.
 	///
 	/// ## Errors
 	///

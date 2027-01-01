@@ -437,6 +437,16 @@ impl TableProvider for SqliteStore {
 		Ok(Box::new(self.partition_store(id)))
 	}
 
+	/// In the same file ([`SqliteBlobStore`]), so one path keeps a folder of
+	/// documents whole.
+	#[cfg(all(feature = "json", feature = "postcard"))]
+	fn document_blobs(&self) -> Option<DocBlobs> {
+		SqliteBlobStore::from(self.clone())
+			.xmap(BlobStore::new)
+			.xmap(|blobs| DocBlobs::beside(&blobs))
+			.xsome()
+	}
+
 	/// Everything but what a host does: a file opened directly runs no
 	/// action, its [`PartitionHost`] does.
 	fn supports(&self, capability: Capability) -> bool {
