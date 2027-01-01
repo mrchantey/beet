@@ -38,6 +38,7 @@ pub use tab_window::*;
 mod thread_tabs;
 #[cfg(not(target_arch = "wasm32"))]
 pub use thread_tabs::*;
+mod thread_check;
 mod thread_ref;
 pub use thread_ref::*;
 mod row_places;
@@ -76,7 +77,9 @@ impl Plugin for ThreadUiPlugin {
 			.add_observer(thread_ask::answer_ask)
 			.add_observer(read_older_answered)
 			.add_observer(draw_whole)
-			.add_observer(input::stop_on_dismiss);
+			.add_observer(input::stop_on_dismiss)
+			// what `beet check` says of a page's thread
+			.install(PageCheck(thread_check::check_page_threads));
 		// a tab's thread, over the channel to its server
 		app.install_types::<ClientIoPlugin>()
 			.register_type::<TabWindow>()
@@ -107,7 +110,14 @@ impl Plugin for ThreadUiPlugin {
 			(sync_thread_rows, follow_thread_scroll, read_older_on_scroll)
 				.chain(),
 		)
-		.add_systems(Update, voice_controls::sync_voice_controls)
+		.add_systems(
+			Update,
+			(voice_controls::sync_voice_controls, input::hide_closed),
+		)
+		.add_systems(
+			First,
+			crate::types::leave_closed.after(crate::types::judge_readers),
+		)
 		// where the rows were laid out, before anything clamps or paints them
 		.add_systems(
 			PostParseTree,

@@ -26,13 +26,14 @@ waits for the person rather than speaking twice.
 
 Adding `http` to the servers serves the same pages to a browser, to read: an http `GET`
 of `/chat/rust` opens the thread, renders the stored posts and changes nothing, so it
-starts no behavior and draws no composer.
+starts no behavior and draws no composer. The folder's `read="anyone"` is what shows them
+there and over ssh.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
 		<FsStore bx:ref="threads" path="target/held_chat" {JsonTableStore}/>
-		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" read="anyone" backup="0s"/>
 		<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"threads/{topic}"}, HoldThread{source:Document("templates/HeldChat.bsx")})}>
 			<template>
 				<Thread bx:ref="chat" {PageWindow}/>

@@ -210,11 +210,17 @@ impl ThreadWindows<'_, '_> {
 	}
 }
 
+/// Marks an [`OpenedThread`] that window sync tells of each change all the
+/// same: shown as it goes on to somebody taking no part in it, no actor of
+/// theirs joining and no behavior starting for them.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct FollowedThread;
+
 /// Window sync: each window's changed posts, in progress or completed, applied
 /// to every other window of the same stored thread, each received post marked
 /// written so only its author's window ever flushes it. An opened thread
 /// ([`OpenedThread`]) is no window, nor is a [`RemoteThread`], so neither
-/// sends nor receives.
+/// sends nor receives, but for a [`FollowedThread`], which receives.
 pub(crate) fn sync_windows(
 	mut windows: Query<
 		(
@@ -222,19 +228,23 @@ pub(crate) fn sync_windows(
 			&Thread,
 			&mut ThreadRecords,
 			Option<&mut SyncedRecords>,
+			Has<FollowedThread>,
 		),
-		(Without<OpenedThread>, Without<RemoteThread>),
+		(
+			Or<(Without<OpenedThread>, With<FollowedThread>)>,
+			Without<RemoteThread>,
+		),
 	>,
 ) {
 	let mut sent = Vec::new();
-	for (entity, thread, mut records, _) in windows.iter_mut() {
-		if records.has_changes() {
+	for (entity, thread, mut records, _, follows) in windows.iter_mut() {
+		if !follows && records.has_changes() {
 			let changes = records.bypass_change_detection().take_changes();
 			sent.push((entity, thread.id(), changes));
 		}
 	}
 	for (source, id, changes) in sent {
-		for (_, _, mut records, synced) in
+		for (_, _, mut records, synced, _) in
 			windows.iter_mut().filter(|(entity, thread, ..)| {
 				*entity != source && thread.id() == id
 			}) {

@@ -26,6 +26,10 @@ so the tab reads and posts beside the terminals, as whoever this page's composer
 Only that directory is served to it, never a thread's rows. `{ThreadTabs}` says whose tabs
 take part, here any on this machine, addressing it as `localhost`.
 
+The folder's `read="anyone"` says who is shown the chat, in the terminal, over ssh and in a
+browser alike: one kept among friends would say `members`, and one saying nothing is shown
+to this machine's terminal alone.
+
 There is nothing to run: people post whenever they like, so neither route holds a
 behavior. Each actor's id is its name in kebab-case, `ann` and `bob`, which is how
 each composer names its author and each window finds the stored thread's actors.
@@ -42,7 +46,7 @@ each composer names its author and each window finds the stored thread's actors.
 		<Route path="tab" {ServeBlobs} {FsStore{path:"examples/thread/group_chat"}}/>
 		<ClientIoRoute/>
 		<FsStore bx:ref="threads" path="target/group_chat" {JsonTableStore}/>
-		<DocFolder path="threads" store=$entity:threads partition="Child" backup="0s"/>
+		<DocFolder path="threads" store=$entity:threads partition="Child" read="anyone" backup="0s"/>
 		<Route path="/" {(PrefabPage, MountThreadStore{path:"threads"}, ThreadTabs{admits:Local})}>
 			<template>
 				<Thread bx:ref="home" {PageWindow}>

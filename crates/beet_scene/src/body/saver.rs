@@ -30,6 +30,8 @@ pub struct TemplateSaver {
 	resource_filter: TypeFilter,
 	entities: Vec<Entity>,
 	extract_resources: bool,
+	/// Whether an [`Unserved`] subtree is left out.
+	is_served: bool,
 }
 
 impl TemplateSaver {
@@ -60,6 +62,13 @@ impl TemplateSaver {
 		entities: impl IntoIterator<Item = Entity>,
 	) -> Self {
 		self.entities.extend(entities);
+		self
+	}
+
+	/// Leaves out what a page answered as data does ([`Unserved`]), from every
+	/// tree added after.
+	pub fn served(mut self) -> Self {
+		self.is_served = true;
 		self
 	}
 
@@ -250,7 +259,9 @@ impl TemplateSaver {
 	/// the entity set, stopping at a [`Derived`] subtree, which is never content.
 	fn collect_descendants(&mut self, world: &World, entity: Entity) {
 		let entity_ref = world.entity(entity);
-		if entity_ref.contains::<Derived>() {
+		if entity_ref.contains::<Derived>()
+			|| (self.is_served && entity_ref.contains::<Unserved>())
+		{
 			return;
 		}
 		self.entities.push(entity);

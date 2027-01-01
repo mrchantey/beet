@@ -126,6 +126,8 @@ pub enum DiagnosticKind {
 	/// What a check a plugin adds found wrong with the package
 	/// ([`PackageCheck`]).
 	PackageCheck,
+	/// What a check a plugin adds says of a page ([`PageCheck`]).
+	PageCheck,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
@@ -215,6 +217,8 @@ pub struct RenderDiagnostics {
 	pub unknown_role: DiagnosticSeverity,
 	/// What a plugin's check found. Default [`Error`](DiagnosticSeverity::Error).
 	pub package_check: DiagnosticSeverity,
+	/// What a plugin's check says of a page. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub page_check: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -239,6 +243,7 @@ impl Default for RenderDiagnostics {
 			breaking_release: DiagnosticSeverity::Warn,
 			unknown_role: DiagnosticSeverity::Warn,
 			package_check: DiagnosticSeverity::Error,
+			page_check: DiagnosticSeverity::Warn,
 		}
 	}
 }
@@ -266,6 +271,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::BreakingRelease => self.breaking_release,
 			DiagnosticKind::UnknownRole => self.unknown_role,
 			DiagnosticKind::PackageCheck => self.package_check,
+			DiagnosticKind::PageCheck => self.page_check,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}
