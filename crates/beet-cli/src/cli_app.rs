@@ -22,10 +22,20 @@ impl CliApp {
 
 	/// The `App` every launch of this binary builds, driven by `driver`.
 	pub fn new<M>(driver: impl beet::exports::bevy::app::Plugins<M>) -> App {
-		let mut app = Self::over(BeetPlugins);
+		let mut app = App::new();
+		Self::build(&mut app, driver);
+		app
+	}
+
+	/// Add to `app` all a launch of this binary holds, driven by `driver`.
+	fn build<M>(
+		app: &mut App,
+		driver: impl beet::exports::bevy::app::Plugins<M>,
+	) {
+		Self::build_over(app, BeetPlugins);
 		app.add_plugins(driver);
 		// what a runtime serving copies of a package launches each by
-		app.insert_resource(LaunchApp::new(|| Self::over(SecondAppPlugins)));
+		app.insert_resource(LaunchApp::new(Self::second));
 		// what the binary adds to the windows an entry opens: escape to leave a
 		// scene and the `BEET_SCREENSHOT` capture. The facade's `BeetPlugins`
 		// links the event loop, opens no window, and ends with the last.
@@ -34,13 +44,20 @@ impl CliApp {
 			any(feature = "winit", feature = "window")
 		))]
 		app.add_plugins(crate::prelude::render_window_plugin);
+	}
+
+	/// An `App` run beside the one of this process, whose end is not the
+	/// process's.
+	fn second() -> App {
+		let mut app = App::new();
+		Self::build_over(&mut app, SecondAppPlugins);
 		app
 	}
 
-	/// All every `App` of this binary holds, over the facade's `plugins`.
-	fn over(plugins: impl PluginGroup) -> App {
-		let mut app = App::new();
-		app.add_plugins(plugins.build().add(cli_plugins));
+	/// Add to `app` all every `App` of this binary holds, over the facade's
+	/// `plugins`.
+	fn build_over(app: &mut App, plugins: impl PluginGroup) {
+		app.add_plugins((plugins, cli_plugins));
 		// this binary's cargo features, spawned before the entry loads so its
 		// `<RequireCfg/>` verifies against them, and its feature graph, which a
 		// compile expands a declared runtime's features through. The primary
@@ -50,7 +67,6 @@ impl CliApp {
 		let registration =
 			registration.with_names(SmolStr::new_static(Self::FEATURE_NAMES));
 		app.world_mut().spawn(registration);
-		app
 	}
 }
 
@@ -109,6 +125,18 @@ mod test {
 				(table.path().into(), table.short_path().into())
 			})
 			.collect()
+	}
+
+	/// A runtime that stops serving a copy ends that copy's `App`, and goes on
+	/// itself.
+	#[beet::test]
+	fn a_second_app_ends_no_process() {
+		let mut app = App::new();
+		CliApp::build(&mut app, LaunchPlugin);
+		app.is_plugin_added::<AppExitPlugin>().xpect_true();
+		CliApp::second()
+			.is_plugin_added::<AppExitPlugin>()
+			.xpect_false();
 	}
 
 	/// Each feature on lists exactly the names its types have, and none listed
