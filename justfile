@@ -705,7 +705,28 @@ check-embedded:
 # vice versa under deno). Needs chromedriver + a chromium on PATH. For a
 # WebGPU-granting session append `-- --chrome-args='--enable-unsafe-webgpu --use-angle=gl'`.
 test-wasm-browser crate *args:
-	BEET_WASM_HOST=browser {{ _wasm-test }} -p {{ crate }} --lib {{ args }}
+	BEET_WASM_HOST=browser just test-crate-wasm {{ crate }} {{ args }}
+
+# The core crates' tests that need a real browser, in the builds `test-core` made
+# of them, so this compiles none again: the pages a native test drives, in Firefox
+# too where it and geckodriver are installed, then every crate's own tests from
+# inside a tab. A script runs in the browser's own engine only where `beet_action`
+# embeds none, the build `test-scripting-fallback` made. Same PATH deps.
+#
+# One crate's, built for it alone: `just test-wasm-browser beet_ui`, or
+# `just test-crate beet_router --lib -- --include-ignored script_sandbox`.
+test-core-browser *args:
+	#!/usr/bin/env bash
+	{{ _steps }}
+	step just _test-pkgs "{{ _core-pkgs }}" --lib {{ args }} -- --include-ignored {{ _browser-cases }}
+	step env BEET_WASM_HOST=browser just _test-pkgs-wasm "{{ _core-pkgs-wasm }}" {{ args }}
+	step env BEET_WASM_HOST=browser {{ _wasm-test }} -p beet_action --lib {{ args }}
+	end_steps
+
+# The native tests that drive a browser: `beet_net`'s drivers, `beet_vector`'s
+# animated svgs and player, and `beet_router`'s sandbox, its page rule, a listing
+# narrowed by its reader and the island script.
+_browser-cases := "webdriver animated_svg/chromium player/chromium script_sandbox page_policy narrows_and_keeps_the_address island_script"
 
 # Headless-chrome verification of the browser render boot: builds
 # beet-render.wasm, serves it at a generated page and asserts the WebGPU boot
@@ -797,12 +818,12 @@ test-voice-rig *args:
 
 # Video export against the `ffmpeg` installed here, each case refused naming
 # it where none is: an mp4's streams, sound, words and frames, two exports the
-# same bytes, a `<VideoDerivation/>` and `beet export-video`.
+# same bytes, a `<VideoDerivation/>` and `beet export-video`, the first two in the
+# build `test-core` made.
 test-video *args:
 	#!/usr/bin/env bash
 	{{ _steps }}
-	step cargo test -p beet_vector $(just _core-features beet_vector) --lib {{ args }} -- --include-ignored video
-	step cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored video_derivation
+	step just _test-pkgs "{{ _core-pkgs }}" --lib {{ args }} -- --include-ignored beet_vector/src/video video_derivation
 	step cargo test -p beet-cli --all-features {{ args }} -- --include-ignored export_video
 	end_steps
 
@@ -836,19 +857,12 @@ _suite-wasm-ui:
 	just _extra-features={{ _tab-features }} build-wasm-ui
 	just _extra-features={{ _worker-features }} build-wasm-sw
 
-# The browser-driving smoketests: the beet_net webdriver suite against local
-# fixtures, in Firefox too where it and geckodriver are installed, the same page
-# suite from inside a tab, and the example pages booting the wasm binary in the tab (which
-# build it first). Same PATH deps.
+# The browser-driving smoketests: the core crates' own, and the example pages
+# booting the wasm binary in the tab (which build it first). Same PATH deps.
 test-browser *args:
 	#!/usr/bin/env bash
 	{{ _steps }}
-	step cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
-	step just test-wasm-browser beet_net --features page {{ args }}
-	step just test-sandbox-browser {{ args }}
-	step just _test-animated-svg-browser {{ args }}
-	step just _test-player-browser {{ args }}
-	step just test-narrow-browser {{ args }}
+	step just test-core-browser {{ args }}
 	if step just _suite-wasm-ui; then
 		step just _test-beetmania-browser {{ args }}
 		step just _test-scene-editor-browser {{ args }}
@@ -857,7 +871,6 @@ test-browser *args:
 		step just _test-island-browser {{ args }}
 	fi
 	step just test-counter-browser {{ args }}
-	step just test-dom-browser {{ args }}
 	step just test-shell-browser {{ args }}
 	step just test-shell-remote
 	step just test-thread-browser {{ args }}
@@ -871,37 +884,13 @@ test-browser *args:
 		&& step just _test-site-browser {{ args }}
 	end_steps
 
-# The sandbox a page's script runs in, each of its walls tried in a real browser:
-# the frame a script is run in, then the document a site serves it from and the
-# rule of which scripts run in the page itself.
-test-sandbox-browser *args:
-	just test-wasm-browser beet_action {{ args }}
-	just test-wasm-browser beet_action --features quickjs {{ args }} -- --include '*quickjs_backend*'
-	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*script_sandbox*' --include '*page_policy*'
-
-# Animated svgs seeked in headless Chromium, each instant agreeing with the
-# sampler's frame: every ease and every kind of change.
-_test-animated-svg-browser *args:
-	cargo test -p beet_vector --features webdriver --lib {{ args }} -- --include-ignored --include '*animated_svg/chromium*'
-
-# The static player served and played in headless Chromium, muted: play,
-# pause and seek, the picture held to the sound, reduced motion and captions.
-_test-player-browser *args:
-	cargo test -p beet_vector --features webdriver,player,opus --lib {{ args }} -- --include-ignored --include '*player/chromium*'
-
-# A listing narrowed by its reader in a real browser, its address kept.
-test-narrow-browser *args:
-	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored --include '*narrows_and_keeps_the_address*'
-
-# Server islands in a real browser: the island script's own suite against
-# hand written fixtures, then a seeded entry whose tab boots a runtime under
-# the origin's service worker, fixi owning every island request.
+# Server islands in a real browser: a seeded entry whose tab boots a runtime
+# under the origin's service worker, fixi owning every island request.
 test-island-browser *args:
 	just _suite-wasm-ui
 	just _test-island-browser {{ args }}
 
 _test-island-browser *args:
-	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*island_script*'
 	cargo test --test island_browser --features "router style json fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The beetmania example in a real browser: build `beet-ui.wasm` (what its page
@@ -1008,11 +997,6 @@ test-counter-browser *args:
 	just build-wasm-counter
 	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
 
-# What a page paints, adopts, follows and hears, under a browser's own layout and
-# events. Needs the test-browser PATH deps.
-test-dom-browser *args:
-	just test-wasm-browser beet_ui $(just _core-features beet_ui "cloudflare|sqlite|rust") {{ args }}
-
 # A shell of this machine worked from two browsers, and an account's: build the
 # fixture's runtime, then each case.
 test-shell-browser *args:
@@ -1077,7 +1061,7 @@ _test-sign-in-browser *args:
 # every feature, which always selects the embedded `quickjs` engine and compiles
 # the fallback out. The deno test harness has no DOM, so this drives the
 # iframe's protocol twin, a permissionless deno Worker; the iframe itself runs
-# under `test-sandbox-browser`.
+# under `test-core-browser`.
 test-scripting-fallback *args:
 	{{ _wasm-test }} -p beet_action --lib --features beet_action/scripting {{ args }} -- {{ test-threads }}
 

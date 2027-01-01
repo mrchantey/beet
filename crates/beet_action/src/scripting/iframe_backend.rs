@@ -246,7 +246,7 @@ impl Drop for FrameGuard {
 /// skips them everywhere except a browser-hosted suite (the deno wasm runner
 /// has no `document`).
 ///
-/// Run: `just test-wasm-browser beet_action`.
+/// Run by `just test-core-browser`, in the build of this crate with no `quickjs`.
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
