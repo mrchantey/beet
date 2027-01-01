@@ -36,6 +36,39 @@ impl CliArgs {
 	///
 	/// Tokens are taken verbatim, so any quoting must already be resolved.
 	pub fn parse_tokens(tokens: impl IntoIterator<Item = SmolStr>) -> Self {
+		let Self { path, params } = Self::parse_whole_tokens(tokens);
+		let mut segments = Vec::new();
+		for token in path {
+			if token == "/" {
+				// the root route, as `--help` lists it, is no segment
+			} else if token.starts_with('/') || token.contains("://") {
+				// an absolute path (`beet load /abs/x.json`) or a url
+				// (`pretty_curl https://example.com`) is one value, never a
+				// route: kept whole so its `/`s survive
+				segments.push(token);
+			} else {
+				// a relative positional splits into route segments, so
+				// `blog/post-1` is `["blog", "post-1"]`
+				segments.extend(
+					token
+						.split('/')
+						.filter(|segment| !segment.is_empty())
+						.map(SmolStr::from),
+				);
+			}
+		}
+		Self {
+			path: segments,
+			params,
+		}
+	}
+
+	/// Parses as [`parse_tokens`](Self::parse_tokens) does, each positional
+	/// kept whole, for a command line whose positionals are no route, ie a
+	/// test runner's filters.
+	pub fn parse_whole_tokens(
+		tokens: impl IntoIterator<Item = SmolStr>,
+	) -> Self {
 		let mut path = Vec::new();
 		let mut params = RequestParams::new();
 		let mut tokens = tokens.into_iter();
@@ -46,22 +79,8 @@ impl CliArgs {
 				}
 			} else if let Some(entry) = RequestParams::parse_cli_token(&token) {
 				params.push(entry.key, entry.input);
-			} else if token == "/" {
-				// the root route, as `--help` lists it, is no segment
-			} else if token.starts_with('/') || token.contains("://") {
-				// an absolute path (`beet load /abs/x.json`) or a url
-				// (`pretty_curl https://example.com`) is one value, never a
-				// route: kept whole so its `/`s survive
-				path.push(token);
 			} else {
-				// a relative positional splits into route segments, so
-				// `blog/post-1` is `["blog", "post-1"]`
-				path.extend(
-					token
-						.split('/')
-						.filter(|segment| !segment.is_empty())
-						.map(SmolStr::from),
-				);
+				path.push(token);
 			}
 		}
 		Self { path, params }
@@ -188,6 +207,17 @@ mod tests {
 		CliArgs::parse("https://example.com/a?b=1")
 			.path
 			.xpect_eq(vec!["https://example.com/a?b=1".to_string()]);
+	}
+
+	/// A positional that is no route keeps its `/`s.
+	#[crate::test]
+	fn parse_whole_tokens() {
+		let args = CliArgs::parse_whole_tokens(
+			["src/main.rs", "--quiet", "/"].map(SmolStr::new),
+		);
+		args.path
+			.xpect_eq(vec!["src/main.rs".to_string(), "/".into()]);
+		args.params.contains("quiet").xpect_true();
 	}
 
 	/// Every input keeps its spelling and its place.
