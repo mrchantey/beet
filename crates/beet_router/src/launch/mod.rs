@@ -17,8 +17,8 @@ pub use entry_build::NoEntryFound;
 pub use entry_build::ResolvedEntry;
 #[cfg(feature = "std")]
 mod fetch_world;
-#[cfg(all(test, feature = "compile"))]
-pub(crate) use entry_build::test_package;
+#[cfg(all(any(test, feature = "testing"), feature = "compile"))]
+pub use entry_build::test_package;
 #[cfg(feature = "std")]
 pub use fetch_world::*;
 mod launch_plugin;

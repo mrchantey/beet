@@ -29,7 +29,7 @@ impl LexiconRenderer for SceneBodyLexicon {
 	fn def(&self) -> DefId { SceneBody::DEF }
 
 	fn render(&mut self, cx: &mut RenderContext) -> Result<OpenUnion> {
-		let (body, _) = TemplateSaver::new().roots_body(
+		let (body, _) = TemplateSaver::new().served().roots_body(
 			cx.world,
 			&[cx.entity],
 			default(),

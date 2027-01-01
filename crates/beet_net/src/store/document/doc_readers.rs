@@ -1,0 +1,68 @@
+//! [`DocReaders`]: who reads the documents of a folder.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// Who may read what a folder of documents keeps
+/// ([`DocFolder::read`](crate::prelude::DocFolder::read)), in the words a
+/// collection grants a verb ([`Grantee`]). The default is nobody, which still
+/// leaves the package's own process, since that holds every grant.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// let readers = DocReaders::parse("members").unwrap();
+/// readers.needs_access().xpect_true();
+/// readers.admits(&DocCaller::default()).xpect_true();
+/// readers.admits(&DocCaller::new(Caller::Anonymous)).xpect_false();
+/// // a document names nobody as its author
+/// DocReaders::parse("author").unwrap_err();
+/// ```
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DocReaders(Vec<Grantee>);
+
+impl DocReaders {
+	/// Those `text` names, comma separated: `anyone`, `signed-in`, `members`,
+	/// `role:<name>` or `nobody`.
+	///
+	/// ## Errors
+	/// Errors on a word naming nobody who reads a page: `author`, since no
+	/// document says whose account made it, and `action:<path>`, since an
+	/// action reads as its package does.
+	pub fn parse(text: &str) -> Result<Self> {
+		let grantees = Grantee::parse_list(text)?;
+		for grantee in &grantees {
+			let why = match grantee {
+				Grantee::Author => {
+					"a document in it names an actor and never the account \
+					 they are, so nobody can be told from its author"
+				}
+				Grantee::Action(_) => {
+					"an action reads every folder already, as its package does"
+				}
+				_ => continue,
+			};
+			bevybail!(
+				"`{grantee}` reads no folder: {why}. Write `anyone`, \
+				 `signed-in`, `members`, `role:<name>` or `nobody`"
+			);
+		}
+		Self(grantees).xok()
+	}
+
+	/// Whether `caller` may read it.
+	pub fn admits(&self, caller: &DocCaller) -> bool {
+		let cx = GrantContext {
+			caller: &caller.caller,
+			author: None,
+			access: &caller.access,
+		};
+		caller.caller == Caller::Package
+			|| self.0.iter().any(|grantee| grantee.admits(&cx))
+	}
+
+	/// Whether who may read it turns on what an account is in the package's
+	/// space, so a caller is judged by their [`CallerAccess`].
+	pub fn needs_access(&self) -> bool {
+		self.0.iter().any(Grantee::needs_access)
+	}
+}

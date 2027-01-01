@@ -869,7 +869,20 @@ pub(crate) mod held_test {
 		thread
 	}
 
-	/// An http `GET` of `path` from `router`: its status and body.
+	/// Say that whoever `read` names reads the folder at `path`, closed until
+	/// then.
+	#[cfg(feature = "ui")]
+	pub fn set_read(app: &mut App, path: &str, read: &str) {
+		app.world_mut()
+			.query::<&mut DocFolder>()
+			.iter_mut(app.world_mut())
+			.find(|folder| folder.path.as_str() == path)
+			.unwrap()
+			.read = Some(read.into());
+	}
+
+	/// The operator's http `GET` of `path` from `router`: its status and
+	/// body.
 	#[cfg(feature = "ui")]
 	pub async fn get(
 		app: &mut App,
@@ -879,7 +892,7 @@ pub(crate) mod held_test {
 		let response = app
 			.world_mut()
 			.entity_mut(router)
-			.exchange(Request::get(path))
+			.exchange(Operator::stamp(Request::get(path)))
 			.await;
 		let status = response.status();
 		(status, response.text().await.unwrap())

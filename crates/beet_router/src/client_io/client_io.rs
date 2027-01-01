@@ -70,6 +70,10 @@ pub struct ClientIoClient {
 	/// Whether whoever is at this machine opened it
 	/// ([`SameOrigin::is_from_this_machine`]), which its headers cannot prove.
 	pub is_from_this_machine: bool,
+	/// Who the request was made by, as the route's middleware proved it
+	/// ([`PageCaller::of`]).
+	#[cfg(feature = "json")]
+	pub caller: PageCaller,
 	/// The route joined through.
 	pub route: Entity,
 }

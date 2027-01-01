@@ -14,9 +14,11 @@ next turn, never the one under way.
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh && feature:extra"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:cave)}/>
-			<ThreadView {ThreadRef($entity:cellar)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:cave)}/>
+				<ThreadView {ThreadRef($entity:cellar)}/>
+			</template>
 		</Route>
 		<RepeatTimes total_times=2 {RunThread}>
 			<Thread bx:ref="cave" name="cave" {Sequence}>

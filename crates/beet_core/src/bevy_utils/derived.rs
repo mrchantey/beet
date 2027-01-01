@@ -53,6 +53,14 @@ impl<T> CreateTypeData<T> for ReflectDerived {
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub struct Derived;
 
+/// Marks an entity, and every descendant under it, as left out of a page
+/// answered as data, ie the window a page's view of a thread reads: what the
+/// view draws is the page's to show, and who reads it asked there, while the
+/// window holds the thread whole. A scene saved by its author holds it as any
+/// other.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct Unserved;
+
 impl Derived {
 	/// Whether `entity` is derived: it carries the mark, or an owner does (its
 	/// [`ChildOf`] parent, or the element an attribute entity belongs to).
