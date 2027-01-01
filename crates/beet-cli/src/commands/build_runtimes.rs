@@ -7,11 +7,13 @@ use beet::prelude::*;
 /// those its documents need where it names none ([`RuntimeBuild`]), so a compile
 /// lists them as files of the package. The entry is a document or the folder
 /// holding it, relative to the package store; `--name` builds the one runtime
-/// of that name:
+/// of that name, and `--extra-features` builds each with features beside its own,
+/// so runtimes differing only in those share one build:
 ///
 /// ```sh
 /// beet build-runtimes examples/beetmania
 /// beet build-runtimes examples/ui/scene_editor.bsx --name=beet-sw
+/// beet build-runtimes tests/records --extra-features=web_thread,project
 /// ```
 #[action(exchange)]
 #[derive(Component, Reflect)]
@@ -21,6 +23,10 @@ pub async fn BuildRuntimes(
 	/// The one runtime to build, every one declared when absent.
 	#[param]
 	name: Option<RuntimeName>,
+	/// Cargo features each runtime is built with beside its own, comma
+	/// separated.
+	#[param]
+	extra_features: Option<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let world = cx.world();
@@ -37,5 +43,12 @@ pub async fn BuildRuntimes(
 		})?
 		.join(source.subfolder().as_str())
 		.join(entry.parent().unwrap_or_default().as_str());
-	RuntimeBuild::default().build(&package, &runtimes).await
+	RuntimeBuild::default()
+		.with_extra_features(
+			str_ext::csv(&extra_features.unwrap_or_default())
+				.map(SmolStr::new)
+				.collect::<Vec<_>>(),
+		)
+		.build(&package, &runtimes)
+		.await
 }

@@ -42,6 +42,9 @@ pub struct RuntimeBuild {
 	/// Its binary target.
 	#[set_with(into)]
 	bin: SmolStr,
+	/// Cargo features every runtime builds with beside its own, none by
+	/// default, so several that differ only in those become one build.
+	extra_features: Vec<SmolStr>,
 	/// The cargo profile a browser runtime builds under.
 	#[set_with(into)]
 	wasm_profile: SmolStr,
@@ -60,6 +63,7 @@ impl Default for RuntimeBuild {
 		Self {
 			cargo_package: "beet-cli".into(),
 			bin: "beet".into(),
+			extra_features: default(),
 			wasm_profile: "wasm-release".into(),
 			workspace_dir: None,
 			sysroot: None,
@@ -157,8 +161,12 @@ impl RuntimeBuild {
 		let mut built = Vec::new();
 		for runtime in &runtimes.0 {
 			let dir = package.join(runtime.folder().as_str());
-			let features = runtime.features.join(",");
-			info!("building `{}` with {features}", runtime.folder());
+			let features = self.features(runtime);
+			info!(
+				"building `{}` with {}",
+				runtime.folder(),
+				features.join(",")
+			);
 			match runtime.platform {
 				Platform::Browser => {
 					let mut build = BuildWasm::default();
@@ -170,7 +178,7 @@ impl RuntimeBuild {
 						.with_profile(self.wasm_profile.to_string())
 						.with_cargo_package(self.cargo_package.to_string())
 						.with_bin(self.bin.to_string())
-						.with_features(features)
+						.with_features(features.join(","))
 						.with_out(dir.join(Platform::WASM).as_str().to_string())
 						.build()
 						.await?;
@@ -185,7 +193,7 @@ impl RuntimeBuild {
 					built.push(format!("{}: {main}", runtime.folder()));
 				}
 				platform if platform.is_native() => {
-					let cargo = self.native(platform, &runtime.features);
+					let cargo = self.native(platform, &features);
 					cargo.run().await?;
 					fs_ext::create_dir_all(&dir)?;
 					let main = dir.join(Platform::MAIN);
@@ -210,6 +218,21 @@ impl RuntimeBuild {
 			}
 		}
 		built.join("\n").xok()
+	}
+
+	/// The features `runtime` builds with: its own, then each of
+	/// [`extra_features`](Self::extra_features) it does not name.
+	fn features(&self, runtime: &Runtime) -> Vec<SmolStr> {
+		runtime
+			.features
+			.iter()
+			.chain(
+				self.extra_features
+					.iter()
+					.filter(|extra| !runtime.features.contains(extra)),
+			)
+			.cloned()
+			.collect()
 	}
 
 	/// `binary` as a gzipped tarball holding it alone, executable and named
@@ -308,6 +331,25 @@ mod test {
 		fs_ext::read_to_string(dir.join("beet"))
 			.unwrap()
 			.xpect_eq("binary");
+	}
+
+	/// Runtimes of different features, given each other's, build alike.
+	#[beet_core::test]
+	fn extra_features_are_named_once() {
+		let features = |own: &[&str]| {
+			RuntimeBuild::default()
+				.with_extra_features(vec!["web_ui".into(), "project".into()])
+				.features(&Runtime {
+					name: RuntimeName::parse("beet-ui").unwrap(),
+					platform: Platform::Browser,
+					features: own.iter().map(SmolStr::new).collect(),
+					size_budget_kib: None,
+					crates: default(),
+				})
+				.join(",")
+		};
+		features(&["web_ui"]).xpect_eq("web_ui,project");
+		features(&["shell"]).xpect_eq("shell,web_ui,project");
 	}
 
 	/// A thin web runtime is one script written into the package, built by no
