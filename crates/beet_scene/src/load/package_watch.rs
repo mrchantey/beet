@@ -137,6 +137,13 @@ pub struct PackageReloaded {
 	pub changed: Vec<FwdPath>,
 }
 
+/// Triggered on the host of a [`SceneDocument`] a reload is about to replace,
+/// before anything is: whatever holds an edit back from its record, ie a field
+/// until it loses the focus, lands it now. An edit landed so is written first
+/// and merged as any other, so a reload never waits for one to be finished.
+#[derive(Debug, Clone, EntityTargetEvent)]
+pub struct SceneReplacing;
+
 /// On an entry's root while its package loads, from before its store is first
 /// read: a change to the store then is latched here, and followed once the
 /// load is over and this removed. Without it an edit made mid load would
@@ -714,13 +721,17 @@ impl PackageReload {
 			PackageChanged::latch(world, root, former != relinked.key());
 			return Ok(root);
 		}
+		let sites = targets.iter().map(|(site, _)| *site).collect();
+		if Self::land_edits(world, &relinked, &former, &sites) {
+			PackageChanged::latch(world, root, former != relinked.key());
+			return Ok(root);
+		}
 		// one batch, so what the relinked package and the reloaded
 		// activations wake, ie every page declaring its params again,
 		// settles once as it ends rather than once a page
 		let root = WorldBatch::scoped(world, |world| -> Result<Entity> {
 			relinked.land_version(world, root);
 			world.entity_mut(root).insert(relinked);
-			let sites = targets.iter().map(|(site, _)| *site).collect();
 			let mut root = root;
 			for (site, key) in targets {
 				if !outermost(world, site, &sites)
@@ -744,6 +755,55 @@ impl PackageReload {
 		// what observes it has begun before the package reads as settled
 		world.flush();
 		Ok(root)
+	}
+
+	/// Land every edit still held back from a scene this is about to replace
+	/// ([`SceneReplacing`]), a document `relinked` shows otherwise or one open
+	/// beneath a reloading site, answering whether there was one to write.
+	fn land_edits(
+		world: &mut World,
+		relinked: &LinkedPackage,
+		former: &PackageKey,
+		sites: &HashSet<Entity>,
+	) -> bool {
+		let graph = relinked.graph();
+		let is_moved = |scene: &SceneDocument| {
+			let key = match scene.package() == former {
+				true => relinked.key(),
+				false => scene.package().clone(),
+			};
+			graph
+				.iter()
+				.find(|linked| linked.key() == key)
+				.and_then(|linked| {
+					let document = DocPath::from(scene.path().clone());
+					linked.package().scene(&document).ok()
+				})
+				.is_some_and(|(_, cid)| &cid != scene.cid())
+		};
+		// one already being written sits the reload out
+		let hosts = world
+			.query::<(Entity, &SceneDocument)>()
+			.iter(world)
+			.filter(|(host, scene)| {
+				scene.is_written()
+					&& (is_moved(scene) || !outermost(world, *host, sites))
+			})
+			.map(|(host, _)| host)
+			.collect::<Vec<_>>();
+		if hosts.is_empty() {
+			return false;
+		}
+		for host in &hosts {
+			world.entity_mut(*host).trigger_target(SceneReplacing);
+		}
+		world.flush();
+		RecordSync::settle(world);
+		hosts.into_iter().any(|host| {
+			world
+				.get::<SceneDocument>(host)
+				.is_some_and(|scene| !scene.is_written())
+		})
 	}
 }
 

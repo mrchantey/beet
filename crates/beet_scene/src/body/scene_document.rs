@@ -112,6 +112,18 @@ pub struct SceneDocument {
 	kept: (Value, Cid),
 	/// Why the last edit was not kept.
 	refusal: Option<EditRefusal>,
+	/// The last edit merged into a scene that moved under it, which the
+	/// reload its write signals opens.
+	merged: Option<MergedEdit>,
+}
+
+/// An edit laid over a scene that had moved since it was made.
+#[derive(Clone)]
+struct MergedEdit {
+	/// The scene without the edit.
+	before: SceneBody,
+	/// The content id of the scene with it.
+	shown: Cid,
 }
 
 impl SceneDocument {
@@ -139,6 +151,7 @@ impl SceneDocument {
 				unwritten: false,
 				writing: false,
 				refusal: None,
+				merged: None,
 			},
 		));
 		Ok(())
@@ -161,10 +174,37 @@ impl SceneDocument {
 	/// this process claims the package.
 	pub fn refusal(&self) -> Option<&EditRefusal> { self.refusal.as_ref() }
 
-	/// The same document opened again, ie on the newer scene the refused edit
-	/// found: keep saying why that edit is gone.
-	pub fn keep_refusal(&mut self, refusal: EditRefusal) {
-		self.refusal = Some(refusal);
+	/// [`open`](Self::open) the document `previous` held again, ie on the newer
+	/// scene its last edit found: still saying why a refused edit is gone, and
+	/// with a merged one to undo.
+	///
+	/// ## Errors
+	/// Errors as [`open`](Self::open) does.
+	pub fn reopen(
+		world: &mut World,
+		host: Entity,
+		prefab: &InstancePrefab,
+		previous: Self,
+	) -> Result {
+		Self::open(world, host, prefab)?;
+		if previous.path != *prefab.path() {
+			return OK;
+		}
+		world.get_mut::<Self>(host).unwrap().refusal = previous.refusal;
+		if let Some(merged) = previous.merged
+			&& merged.shown == *prefab.cid()
+		{
+			let types = SampleTypes::of(world);
+			let mut history = EditHistory::new(merged.before.clone());
+			history.record(
+				&merged.before,
+				prefab.body(),
+				prefab.path().as_str(),
+				&types,
+			);
+			world.entity_mut(host).insert(history);
+		}
+		OK
 	}
 
 	/// This process claimed the package, so what refused an edit has ended.
@@ -528,15 +568,23 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 								(!written.dropped.is_empty()).then(|| {
 									EditRefusal::Moved(written.dropped.clone())
 								});
-							// a merged scene is opened by the reload below
-							if !written.is_merged {
-								scene.kept = (sent, written.shown.clone());
+							match &written.merged_over {
+								// a merged scene is opened by the reload below
+								Some(before) => {
+									scene.merged = Some(MergedEdit {
+										before: before.clone(),
+										shown: written.shown.clone(),
+									});
+								}
+								None => {
+									scene.kept = (sent, written.shown.clone());
+								}
 							}
 						}
 					}
 					if let Some(WrittenEdit {
 						shown,
-						is_merged: false,
+						merged_over: None,
 						..
 					}) = shown
 					{

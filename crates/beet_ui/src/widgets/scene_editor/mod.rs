@@ -98,6 +98,7 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	)>()
 	.add_observer(step_on_intent)
 	.add_observer(point_and_edit)
+	.add_observer(land_typed_edits)
 	.add_observer(follow_package_reload)
 	// an inspector is aimed once what it inspects is built, then sends its
 	// edits and follows its component, before its controls follow it

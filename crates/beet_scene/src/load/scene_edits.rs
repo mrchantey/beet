@@ -14,9 +14,9 @@ use bevy::ecs::reflect::AppTypeRegistry;
 pub struct WrittenEdit {
 	/// The content id the document now shows ([`LoadedPackage::scene`]).
 	pub shown: Cid,
-	/// Whether the document had moved since the edit's base, so it shows more
-	/// than the scene the editor sent.
-	pub is_merged: bool,
+	/// What the document showed without the edit, where it had moved since the
+	/// edit's base, so it shows more than the scene the editor sent.
+	pub merged_over: Option<SceneBody>,
 	/// Why each change left out of a merged edit no longer applied.
 	pub dropped: Vec<SmolStr>,
 }
@@ -134,18 +134,19 @@ impl LinkedPackage {
 				.map(|((stored, _), _)| stored.record().uri.rkey().clone())
 				.collect::<HashSet<_>>();
 			let merged = moved_from.map(|base| {
-				Self::merge_edit(
+				let (merged, dropped) = Self::merge_edit(
 					path,
 					base,
 					edited,
 					resolved.body(),
 					SchemaResolver::new(&schemas, &registry),
-				)
+				);
+				(merged, (dropped, resolved.body().clone()))
 			});
 			(applied, merged)
 		};
-		let is_merged = merged.is_some();
-		let (merged, dropped) = merged.unzip();
+		let (merged, left) = merged.unzip();
+		let (dropped, merged_over) = left.unzip();
 
 		// the patches the edit spells over the compiled scene, an entity it
 		// adds keyed as an insert keys one
@@ -225,7 +226,7 @@ impl LinkedPackage {
 		);
 		WrittenEdit {
 			shown,
-			is_merged,
+			merged_over,
 			dropped: dropped.unwrap_or_default(),
 		}
 		.xok()

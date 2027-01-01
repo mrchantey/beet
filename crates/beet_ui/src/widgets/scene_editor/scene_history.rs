@@ -396,4 +396,58 @@ mod test {
 		history.can_undo().xpect_false();
 		history.can_redo().xpect_false();
 	}
+
+	/// A character typed at any frame of a reload, so held by its field and not
+	/// yet by the scene as the reload lands, is kept or said to be dropped.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_character_typed_at_a_reload_is_kept_or_told() {
+		for frame in 0..8 {
+			let (mut world, host, source) = test_ext::editor_compiling().await;
+			let garden = test_ext::key(&world, host, "\"Garden\"");
+			test_ext::select(&mut world, &garden);
+			let field = world
+				.query::<(Entity, &Element, &Value)>()
+				.iter(&world)
+				.find(|(_, element, value)| {
+					matches!(element.tag(), "input" | "textarea")
+						&& **value == Value::str("Garden")
+				})
+				.map(|(entity, ..)| entity)
+				.unwrap();
+			let frames = Store::<usize>::default();
+			let typed = Store::<bool>::default();
+			let (count, has_typed) = (frames.clone(), typed.clone());
+			world.resource_mut::<Schedules>().add_systems(
+				Last,
+				move |mut values: Query<&mut Value>| {
+					if count.get() == frame
+						&& let Ok(mut value) = values.get_mut(field)
+					{
+						*value = Value::str("Gardens");
+						has_typed.set(true);
+					}
+					count.set(count.get() + 1);
+				},
+			);
+			source
+				.insert(
+					&test_ext::PAGE_PATH,
+					"<main><h1>Garden</h1><h2>Beds</h2></main>".to_string(),
+				)
+				.await
+				.unwrap();
+			for _ in 0..4 {
+				test_ext::settle(&mut world).await;
+			}
+			let shown = test_ext::render_charcell(&mut world);
+			shown.as_str().xpect_contains("\"Beds\"");
+			let is_kept =
+				shown.contains("\"Gardens\"") || shown.contains("not kept");
+			(frame, is_kept).xpect_eq((frame, typed.get()));
+			// the editor had opened again before a later frame
+			if frame == 0 {
+				typed.get().xpect_true();
+			}
+		}
+	}
 }

@@ -2010,6 +2010,92 @@ mod test {
 		shown.xpect_contains("first").xpect_contains("second");
 	}
 
+	/// What somebody is still typing as a process takes over, held by its field
+	/// until they leave it, is saved over what the sources became meanwhile,
+	/// and holds up neither the takeover nor its reload.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn an_edit_held_at_a_takeover_is_saved() {
+		use beet_ui::prelude::*;
+		let package = SharedPackage::new();
+		let author = |entry: &str| {
+			fs_ext::write(package.dir.join("main.bsx"), entry).unwrap()
+		};
+		author("<Router><i>one</i><b>two</b></Router>");
+		let mut world = (AsyncPlugin, RouterPlugin, FormPlugin).into_world();
+		let root = load(
+			&mut world,
+			ResolvedEntry::source(package.store(), fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		let document = DocPath::from(fwd_path!("main.bsx"));
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let prefab = linked.held(&mut world, &document).unwrap().unwrap();
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(&mut world, host, &prefab).unwrap();
+		let value = DefId::of::<Value>();
+		let mut path = {
+			let scene = &world.get::<Record>(host).unwrap().value;
+			let entities = SceneEntities::of(scene).unwrap();
+			let key = entities
+				.keys()
+				.unwrap()
+				.into_iter()
+				.find(|key| {
+					entities.component(key.clone(), &value)
+						== Some(&Value::from("two"))
+				})
+				.unwrap();
+			SceneEntities::entity_path(key)
+		};
+		path.push(FieldSegment::key(value.as_str()));
+		let field = world
+			.spawn((
+				ChildOf(host),
+				Value::default(),
+				FieldRef::new(path),
+				WritePolicy::Blur,
+			))
+			.id();
+		RecordSync::settle(&mut world);
+		world
+			.get::<Value>(field)
+			.unwrap()
+			.xpect_eq(Value::str("two"));
+
+		// the sources move while another process serves them
+		let first = package.held("pds.serving");
+		test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+		author("<Router><i>one</i><b>two</b><u>three</u></Router>");
+		world.entity_mut(field).insert(Focus);
+		*world.get_mut::<Value>(field).unwrap() = Value::str("second");
+		run_for(&mut world, Duration::from_millis(200)).await;
+		world.entity(field).contains::<WriteHeld>().xpect_true();
+		world
+			.get::<SceneDocument>(host)
+			.unwrap()
+			.cid()
+			.xpect_eq(prefab.cid().clone());
+
+		first.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		world
+			.run_async_local_then(async move |world| {
+				PackageWatchPlugin::settle(&world).await
+			})
+			.await;
+
+		let (mut reader, root) = package.launch().await.unwrap();
+		let linked = reader.get::<LinkedPackage>(root).unwrap().clone();
+		let shown = linked.held(&mut reader, &document).unwrap().unwrap();
+		format!("{:?}", shown.body().to_value().unwrap())
+			.xpect_contains("second")
+			.xpect_contains("three");
+	}
+
 	/// A package another process serves compiles in memory where its sources
 	/// moved, unless edits saved from a page would then go unseen.
 	#[cfg(feature = "compile")]

@@ -216,13 +216,12 @@ impl SceneEditorRoot {
 			});
 			return Ok(());
 		};
-		// a refused edit is still said to be, its document opening again
-		let refusal = world
+		// what became of its last edit outlives a document opening again
+		let previous = world
 			.get::<ScenePreviewOf>(editor)
-			.and_then(|preview| world.get::<SceneDocument>(preview.host))
-			.filter(|scene| scene.path() == &target.document)
-			.and_then(SceneDocument::refusal)
-			.cloned();
+			.map(|preview| preview.host)
+			.and_then(|host| world.get_entity_mut(host).ok())
+			.and_then(|mut host| host.take::<SceneDocument>());
 		if let Some(preview) = world.entity_mut(editor).take::<ScenePreviewOf>()
 		{
 			preview.close(world);
@@ -243,11 +242,11 @@ impl SceneEditorRoot {
 			prefab.cid()
 		);
 		let host = world.spawn((ChildOf(editor), Derived)).id();
-		SceneDocument::open(world, host, &prefab)?;
-		if let Some(refusal) = refusal
-			&& let Some(mut scene) = world.get_mut::<SceneDocument>(host)
-		{
-			scene.keep_refusal(refusal);
+		match previous {
+			Some(previous) => {
+				SceneDocument::reopen(world, host, &prefab, previous)?
+			}
+			None => SceneDocument::open(world, host, &prefab)?,
 		}
 		world
 			.entity_mut(host)
@@ -369,6 +368,33 @@ pub(super) fn select_in_preview(
 			Err(err) => debug!("{err}"),
 		}
 	}
+}
+
+/// Observer: a reload about to replace an editor's open scene takes its fields
+/// with it, so each lands what was typed in it as leaving the field would.
+pub(super) fn land_typed_edits(
+	ev: On<SceneReplacing>,
+	held: Query<Entity, (With<WriteHeld>, With<Focus>)>,
+	records: RecordResolver,
+	mut commands: Commands,
+) {
+	/// How many records deep a control may edit a part of a part.
+	const MAX_DEPTH: usize = 16;
+	let host = ev.target();
+	for control in held.iter() {
+		let record = records.entity(control, &RecordPath::Ancestor);
+		let edits_scene = core::iter::successors(Some(record), |record| {
+			records
+				.entity_above(*record, &RecordPath::Ancestor)
+				.xmap(Some)
+		})
+		.take(MAX_DEPTH)
+		.any(|record| record == host);
+		if edits_scene {
+			commands.entity(control).remove::<Focus>();
+		}
+	}
+	commands.queue(FormSync::run);
 }
 
 /// Observer: a package reloading under an editor whose open scene it moved,
@@ -500,6 +526,144 @@ pub(super) fn portal_previews(
 mod test {
 	use super::*;
 	use crate::widgets::scene_editor::test_ext;
+	use beet_net::prelude::*;
+
+	/// A component edited by a number field.
+	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Plot {
+		count: i64,
+	}
+
+	/// A page whose paragraph holds a [`Plot`].
+	const PLOT_PAGE: &str = "<main><h1>Garden</h1><p {Plot{count:1}}/></main>";
+	/// [`PLOT_PAGE`] with a heading more.
+	const PLOT_PAGE_EDITED: &str =
+		"<main><h1>Garden</h1><p {Plot{count:1}}/><h2>Beds</h2></main>";
+
+	/// An editor over [`PLOT_PAGE`], `typed` in the plot's number field and
+	/// held there by the focus: `(world, field, source)`.
+	async fn typing_a_number(typed: i64) -> (World, Entity, BlobStore) {
+		let world = test_ext::editor_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Plot>();
+		let (mut world, host, source) =
+			test_ext::editor_compiling_in(world, PLOT_PAGE).await;
+		let paragraph = test_ext::key(&world, host, " p");
+		test_ext::select(&mut world, &paragraph);
+		let field = world
+			.query::<(Entity, &Element, &ResolvedFieldPath)>()
+			.iter(&world)
+			.find(|(_, element, path)| {
+				element.tag() == "input"
+					&& path.field_path.to_string().ends_with("count")
+			})
+			.map(|(entity, ..)| entity)
+			.expect("no number field");
+		world.entity_mut(field).insert(Focus);
+		test_ext::settle(&mut world).await;
+		*world.get_mut::<Value>(field).unwrap() = Value::Int(typed);
+		test_ext::settle(&mut world).await;
+		world.entity(field).contains::<WriteHeld>().xpect_true();
+		(world, field, source)
+	}
+
+	/// Write the page's source, then settle twice, as an edit the reload
+	/// lands is written, then followed.
+	async fn rewrite(world: &mut World, source: &BlobStore, page: &str) {
+		source
+			.insert(&test_ext::PAGE_PATH, page.to_string())
+			.await
+			.unwrap();
+		for _ in 0..3 {
+			test_ext::settle(world).await;
+		}
+		// a field being typed in holds up no reload
+		PackageWatchPlugin::is_settled(world).xpect_true();
+	}
+
+	/// The counts the live plots hold.
+	fn counts(world: &mut World) -> Vec<i64> {
+		world
+			.query_once::<&Plot>()
+			.into_iter()
+			.map(|plot| plot.count)
+			.collect()
+	}
+
+	/// A number typed in a field and not yet left is kept over a reload, which
+	/// does not wait for it.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_number_being_typed_outlives_a_reload() {
+		let (mut world, _, source) = typing_a_number(12).await;
+		counts(&mut world).xpect_eq(vec![1]);
+		rewrite(&mut world, &source, PLOT_PAGE_EDITED).await;
+		test_ext::render_charcell(&mut world).xpect_contains("\"Beds\"");
+		counts(&mut world).xpect_eq(vec![12]);
+	}
+
+	/// A number saved half typed by a reload is taken back by one undo, to the
+	/// page as the reload left it.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_number_saved_by_a_reload_is_undone() {
+		let (mut world, _, source) = typing_a_number(12).await;
+		rewrite(&mut world, &source, PLOT_PAGE_EDITED).await;
+		counts(&mut world).xpect_eq(vec![12]);
+		let editor = test_ext::editor_root(&mut world);
+		let host = world.get::<RecordRef>(editor).unwrap().record();
+		SceneDocument::undo(&mut world, host).unwrap();
+		test_ext::settle(&mut world).await;
+		counts(&mut world).xpect_eq(vec![1]);
+		test_ext::render_charcell(&mut world).xpect_contains("\"Beds\"");
+		let history = world.get::<EditHistory>(host).unwrap();
+		history.can_undo().xpect_false();
+		history.can_redo().xpect_true();
+	}
+
+	/// A number typed for an entity the reload takes away is said to be lost.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_number_typed_for_what_a_reload_removes_is_told() {
+		let (mut world, _, source) = typing_a_number(12).await;
+		rewrite(&mut world, &source, "<main><h1>Garden</h1></main>").await;
+		counts(&mut world).xpect_empty();
+		test_ext::render_charcell(&mut world).xpect_contains("not kept");
+	}
+
+	/// A reload of a page whose field has the focus and no edit lands none.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_focused_field_with_no_edit_writes_nothing() {
+		let (mut world, _, source) = typing_a_number(1).await;
+		rewrite(&mut world, &source, PLOT_PAGE_EDITED).await;
+		test_ext::render_charcell(&mut world)
+			.xpect_contains("\"Beds\"")
+			.xnot()
+			.xpect_contains("not kept");
+		let editor = test_ext::editor_root(&mut world);
+		let host = world.get::<RecordRef>(editor).unwrap().record();
+		world
+			.get::<EditHistory>(host)
+			.unwrap()
+			.can_undo()
+			.xpect_false();
+		counts(&mut world).xpect_eq(vec![1]);
+	}
+
+	/// A reload of something the editor is not showing leaves a number being
+	/// typed in its field.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_reload_of_another_document_leaves_a_field_alone() {
+		let (mut world, field, source) = typing_a_number(12).await;
+		source
+			.insert(&fwd_path!("Other.bsx"), "<i>other</i>".to_string())
+			.await
+			.unwrap();
+		test_ext::settle(&mut world).await;
+		world.entity(field).contains::<WriteHeld>().xpect_true();
+		world.get::<Value>(field).unwrap().xpect_eq(Value::Int(12));
+		counts(&mut world).xpect_eq(vec![1]);
+	}
 
 	/// The instance of the page the editor previews.
 	fn preview(world: &mut World) -> ScenePreviewOf {

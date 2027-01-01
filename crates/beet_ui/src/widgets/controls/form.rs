@@ -235,27 +235,47 @@ pub struct FormSyncPlugin;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct FormSyncSet;
 
+/// The [`FormSyncSet`] systems alone, for a caller that needs what a form
+/// holds in its record before the next [`Update`].
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FormSync;
+
+impl FormSync {
+	/// Write what every bound control holds to its record now, where a
+	/// runtime registers the form systems. A [held](WriteHeld) control keeps
+	/// its edit.
+	pub fn run(world: &mut World) {
+		// a part reaches its own record before the whole it is a part of
+		RecordSync::settle(world);
+		world.try_run_schedule(Self).ok();
+		RecordSync::settle(world);
+	}
+}
+
 impl Plugin for FormSyncPlugin {
 	fn build(&self, app: &mut App) {
-		// the payload-enum control's select edits which variant its field
-		// carries, the entity picker's which entity its field references,
-		// a color field's inputs the color as a hex, and a field view's
-		// parts their whole value: writes no ordinary binding makes for them
-		app.add_systems(
-			Update,
-			(
-				bind_authored_state,
-				crate::widgets::schema_ui::variant_select::write_selected_variant,
-				crate::widgets::schema_ui::entity_picker::write_picked_entity,
-				crate::widgets::schema_ui::entity_picker::follow_picked_entity,
-				super::color_field::write_color_input,
-				super::color_field::follow_color_input,
-				crate::widgets::schema_ui::field_view_field::sync_field_views,
-			)
-				.chain()
-				.in_set(FormSyncSet),
-		);
+		app.add_systems(Update, form_sync_systems().in_set(FormSyncSet))
+			.add_systems(FormSync, form_sync_systems());
 	}
+}
+
+/// The payload-enum control's select edits which variant its field carries,
+/// the entity picker's which entity its field references, a color field's
+/// inputs the color as a hex, and a field view's parts their whole value:
+/// writes no ordinary binding makes for them.
+fn form_sync_systems()
+-> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+	(
+		bind_authored_state,
+		crate::widgets::schema_ui::variant_select::write_selected_variant,
+		crate::widgets::schema_ui::entity_picker::write_picked_entity,
+		crate::widgets::schema_ui::entity_picker::follow_picked_entity,
+		super::color_field::write_color_input,
+		super::color_field::follow_color_input,
+		crate::widgets::schema_ui::field_view_field::sync_field_views,
+	)
+		.chain()
+		.into_configs()
 }
 
 impl Plugin for FormPlugin {

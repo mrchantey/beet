@@ -99,11 +99,18 @@ pub(super) async fn editor_of(
 /// ([`SourceCompile`]), so a write to a source compiles the package again:
 /// `(world, host, source)`.
 pub(super) async fn editor_compiling() -> (World, Entity, BlobStore) {
+	editor_compiling_in(editor_world(), PAGE).await
+}
+
+/// [`editor_compiling`] in `world`, `page` the page.
+pub(super) async fn editor_compiling_in(
+	mut world: World,
+	page: &str,
+) -> (World, Entity, BlobStore) {
 	let memory = InMemoryBlobStore::new();
 	let source = BlobStore::new(memory.clone());
-	write_files(&source, &[(PAGE_PATH.as_str(), PAGE), ("main.bsx", MAIN)])
+	write_files(&source, &[(PAGE_PATH.as_str(), page), ("main.bsx", MAIN)])
 		.await;
-	let mut world = editor_world();
 	world.add_observer(open_as_its_route);
 	let compile = SourceCompile::new(
 		PackageCompiler::new(
