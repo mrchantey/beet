@@ -51,7 +51,8 @@
 //! else's business, so each client is told of such a collection as its user
 //! last read it ([`ClientHears`](beet_net::prelude::ClientHears)): a client is
 //! named as it joins and its page's reads carry the name, a socket proving
-//! nobody itself. As its user signs in or out it joins again under another.
+//! nobody itself. As its user signs in or out it joins again under another, over
+//! a connection of its own, so what else its runtime hears there goes on.
 //!
 //! ```mermaid
 //! flowchart TD

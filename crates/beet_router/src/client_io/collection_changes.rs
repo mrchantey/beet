@@ -162,7 +162,7 @@ impl CollectionChanges {
 		let joins = world.with_state::<(
 			Query<(), With<ClientIoRoute>>,
 			Query<(), (With<PackageTableStore>, With<DurableObjectStore>)>,
-			Query<&PersistentSocket, With<ClientIoConnection>>,
+			Query<&PersistentSocket, With<CollectionConnection>>,
 		), _>(|(routes, tables, connections)| {
 			!routes.is_empty()
 				&& !tables.is_empty()
@@ -171,7 +171,7 @@ impl CollectionChanges {
 					.all(|connection| connection.url != url.to_string())
 		});
 		if joins {
-			world.spawn(ClientIo::connect(url));
+			world.spawn((CollectionConnection, ClientIo::connect(url)));
 		}
 	}
 
@@ -190,7 +190,7 @@ impl CollectionChanges {
 		origin: Option<Res<OriginRecords>>,
 		connections: Query<
 			(Entity, &PersistentSocket),
-			With<ClientIoConnection>,
+			With<CollectionConnection>,
 		>,
 		mut commands: Commands,
 	) {
@@ -216,7 +216,7 @@ impl CollectionChanges {
 	/// Another server's channel names nothing its origin knows.
 	pub(crate) fn read_as_joined(
 		ev: On<JoinedChanges>,
-		connections: Query<&PersistentSocket, With<ClientIoConnection>>,
+		connections: Query<&PersistentSocket, With<CollectionConnection>>,
 		origin: Option<Res<OriginRecords>>,
 		mut commands: Commands,
 	) {
@@ -231,5 +231,60 @@ impl CollectionChanges {
 		};
 		origin.joined(ev.event().client.clone());
 		commands.queue(FollowedCollection::read_all_again);
+	}
+}
+
+/// The connection this runtime hears its origin's collections over, its own
+/// whatever else joined the same channel, ie a [`ClientIoWatch`] or a thread's
+/// tab. It alone is named in what its user reads, so it alone closes as an
+/// account comes or goes, and those others hear on.
+#[derive(Debug, Default, Clone, Component)]
+#[require(ClientIoConnection)]
+pub(crate) struct CollectionConnection;
+
+#[cfg(all(test, feature = "atproto", feature = "http"))]
+mod test {
+	use super::*;
+
+	/// As an account comes or goes the connection its reads were named by
+	/// closes, and a package's watch over the same channel, which is never
+	/// named, stays open.
+	#[beet_core::test]
+	fn a_watch_outlives_an_account() {
+		let origin = Url::parse("http://127.0.0.1:1").unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.insert_resource(OriginRecords::new(
+			RecordsClient::http(origin.clone().push("xrpc").to_string())
+				.unwrap(),
+		));
+		let is_joined =
+			|world: &World| world.resource::<OriginRecords>().is_joined();
+		let joined = || JoinedChanges {
+			client: "ada's tab".into(),
+		};
+		let watch = world
+			.spawn(ClientIoWatch::new(BlobStore::temp(), &origin))
+			.id();
+		world.entity_mut(watch).trigger_target(joined());
+		world.flush();
+		is_joined(&world).xpect_false();
+
+		let own = world
+			.spawn((
+				CollectionConnection,
+				ClientIo::connect(ClientIo::url(&origin)),
+			))
+			.id();
+		world.entity_mut(own).trigger_target(joined());
+		world.flush();
+		is_joined(&world).xpect_true();
+
+		world
+			.global_mut()
+			.trigger(|entity| UserAccountChanged { entity });
+		world.flush();
+		is_joined(&world).xpect_false();
+		world.get_entity(own).is_err().xpect_true();
+		world.get_entity(watch).is_ok().xpect_true();
 	}
 }
