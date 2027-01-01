@@ -68,7 +68,7 @@ beet publish . --account=ada.example.com
 
 Without `--account` it goes to a copy kept in the folder itself, `.beet/pds`, and nobody else can see it.
 
-Anybody can now use it as `@ada.example.com/widgets@0.1`.
+Anybody can now [use it](/docs/how-to/use-a-package) as `@ada.example.com/widgets@0.1`.
 
 ## Publish a change
 
