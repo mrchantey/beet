@@ -88,6 +88,9 @@ pub struct SourceCompile {
 	/// This process's place among those using the directory the compiler
 	/// writes, `None` where no other can.
 	pub lock: Option<PdsLock>,
+	/// The form compiled as its package is linked from it, `None` where that is
+	/// the compiler's own PDS.
+	pages: Option<Pds>,
 }
 
 /// What a compile of a package found before writing any of it
@@ -119,6 +122,7 @@ impl SourceCompile {
 			entry,
 			cache,
 			lock: None,
+			pages: None,
 		}
 	}
 
@@ -126,6 +130,14 @@ impl SourceCompile {
 	/// PDS its compiler writes ([`PackageLoader::shared_pds`]).
 	pub fn with_lock(mut self, lock: Option<PdsLock>) -> Self {
 		self.lock = lock;
+		self
+	}
+
+	/// Link the package compiled through `pages`, the same form as the compiler
+	/// writes: one refusing what its pages write, where it goes as this process
+	/// ends ([`PackageLoader::refusing_pds`]).
+	pub fn with_pages(mut self, pages: Option<Pds>) -> Self {
+		self.pages = pages;
 		self
 	}
 
@@ -209,8 +221,11 @@ impl SourceCompile {
 		report: CompileReport,
 	) -> Result<LinkedPackage> {
 		let name = report.package.name.clone();
+		let pages = self.pages.as_ref().unwrap_or(self.compiler.pds());
 		LinkedPackage::open(
-			self.compiler.loader(name.as_str(), self.cache.clone())?,
+			self.compiler
+				.over(pages.clone())
+				.loader(name.as_str(), self.cache.clone())?,
 			&name,
 			&PackageVariant::Branch(report.branch),
 		)

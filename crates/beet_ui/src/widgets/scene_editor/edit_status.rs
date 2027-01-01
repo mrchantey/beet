@@ -251,6 +251,7 @@ mod test {
 		SceneDocument::refuse(&mut world, host, PdsHeld {
 			root: "garden/.beet/pds".into(),
 			holder: " (pid 7)".into(),
+			is_apart: false,
 		})
 		.unwrap();
 		test_ext::settle(&mut world).await;

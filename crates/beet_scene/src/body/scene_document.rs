@@ -72,6 +72,12 @@ pub enum EditRefusal {
 impl core::fmt::Display for EditRefusal {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
+			Self::Held(held) if held.is_apart => write!(
+				f,
+				"this process started beside another{}, so it keeps no edit: \
+				 edit it there, or start this one again once that has ended",
+				held.holder
+			),
 			Self::Held(held) => write!(
 				f,
 				"another process{} serves this package, so edit it there or \

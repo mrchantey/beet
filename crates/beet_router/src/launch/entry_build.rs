@@ -546,12 +546,24 @@ impl EntryLink {
 								(Some(shared), Some(prepared))
 							}
 							Some(Err(err)) => {
-								let pds = match PdsHeld::of(&err).is_some() {
-									true => held_pds(store, entry, err).await?,
-									false => read_only_pds(store, err)?,
+								let (pds, pages) = match PdsHeld::of(&err) {
+									Some(held) => {
+										let (pds, pages) = held_pds(
+											store,
+											entry,
+											held.clone(),
+										)
+										.await?;
+										(pds, Some(pages))
+									}
+									None => (read_only_pds(store, err)?, None),
 								};
 								(
-									Some(compile(pds, None).await),
+									Some(
+										compile(pds, None)
+											.await
+											.with_pages(pages),
+									),
 									Some(PreparedCompile::Due(None)),
 								)
 							}
@@ -726,19 +738,20 @@ pub async fn compile_pds(store: &BlobStore) -> Result<(Pds, Option<PdsLock>)> {
 }
 
 /// The PDS in memory the package of `entry` compiles to where its sources
-/// moved from the `.beet/pds/` of `store`, which the process `refusal` names
-/// serves from. What is edited in this one's pages is its own, and gone as it
-/// ends.
+/// moved from the `.beet/pds/` of `store`, which the process `held` names
+/// serves from, and the same as its pages have it. Nothing in it outlives this
+/// process, so whatever a page writes there, an edit or a person's record, is
+/// refused.
 ///
 /// ## Errors
-/// Errors with the `refusal` where the package holds edits saved from a page:
+/// Errors with `held` where the package holds edits saved from a page:
 /// compiled past them, it would show the package without them.
 #[cfg(feature = "compile")]
 async fn held_pds(
 	store: &BlobStore,
 	entry: &FwdPath,
-	refusal: BevyError,
-) -> Result<Pds> {
+	held: PdsHeld,
+) -> Result<(Pds, Pds)> {
 	let entry = FwdPath::new(entry.file_name().unwrap_or_default())?;
 	// a package that never compiled has no edits to lose
 	if let Some(name) = CompiledEntries::read(store, &entry).await?
@@ -748,17 +761,20 @@ async fn held_pds(
 			.await?
 			.is_empty()
 	{
-		return Err(refusal);
+		return Err(held.into());
 	}
 	warn!(
 		"`{}` is open in another process{}, so this one compiled it for itself \
-		 and keeps no edit made in its own pages",
+		 and takes no edit in its own pages until it is started again",
 		store.describe(),
-		PdsHeld::of(&refusal)
-			.map(|held| held.holder.as_str())
-			.unwrap_or_default()
+		held.holder
 	);
-	PackageLoader::local_pds(&BlobStore::temp()).xok()
+	let form = BlobStore::temp();
+	(
+		PackageLoader::local_pds(&form),
+		PackageLoader::refusing_pds(&form, held),
+	)
+		.xok()
 }
 
 /// The PDS in memory a `store` this process may only read compiles to, where
@@ -2096,6 +2112,126 @@ mod test {
 			.xpect_contains("three");
 	}
 
+	/// A launch of a package another process serves, whose sources moved since
+	/// it compiled, so it runs on a form of its own: its world, its root and the
+	/// other's hold.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	async fn launched_apart(
+		package: &SharedPackage,
+	) -> (World, Entity, std::fs::File) {
+		let author = |text: &str| {
+			fs_ext::write(
+				package.dir.join("main.bsx"),
+				format!(
+					"<Router><PackageSpaceStore/><i>{text}</i><b>two</b></Router>"
+				),
+			)
+			.unwrap();
+		};
+		author("one");
+		drop(package.launch().await.unwrap());
+		author("moved");
+		let server = package.held("pds.serving");
+		let (world, root) = package.launch().await.unwrap();
+		(world, root, server)
+	}
+
+	/// A process running on a form of its own, beside the one serving its
+	/// package, refuses an edit and says so, and goes on refusing once the
+	/// other has ended.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_form_of_its_own_keeps_no_edit_unsaid() {
+		let package = SharedPackage::new();
+		let (mut world, root, server) = launched_apart(&package).await;
+		let document = DocPath::from(fwd_path!("main.bsx"));
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let prefab = linked.held(&mut world, &document).unwrap().unwrap();
+		format!("{:?}", prefab.body().to_value().unwrap())
+			.xpect_contains("moved");
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(&mut world, host, &prefab).unwrap();
+		for has_ended in [false, true] {
+			if has_ended {
+				server.unlock().unwrap();
+			}
+			let value = DefId::of::<Value>();
+			let mut document = world.get_mut::<Record>(host).unwrap();
+			let entities = SceneEntities::of(&document.value).unwrap();
+			let key = entities
+				.keys()
+				.unwrap()
+				.into_iter()
+				.find(|key| {
+					entities.component(key.clone(), &value)
+						== Some(&Value::from("two"))
+				})
+				.unwrap();
+			SceneEntities::of_mut(&mut document.value)
+				.unwrap()
+				.insert_component(key, &value, "typed")
+				.unwrap();
+			RecordSync::settle(&mut world);
+			run_for(&mut world, Duration::from_millis(200)).await;
+			world
+				.get::<SceneDocument>(host)
+				.unwrap()
+				.refusal()
+				.unwrap()
+				.to_string()
+				.xpect_contains("started beside another (pid 7)")
+				.xpect_contains("keeps no edit");
+			format!("{:?}", world.get::<Record>(host).unwrap().value)
+				.xnot()
+				.xpect_contains("typed");
+		}
+	}
+
+	/// What a person saves in a process running on a form of its own is refused
+	/// as an edit is, where the package keeps its people's records itself.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_form_of_its_own_keeps_no_record_unsaid() {
+		const NOTE: &str = "org.example.note";
+		let package = SharedPackage::new();
+		let (mut world, _root, server) = launched_apart(&package).await;
+		let records = world
+			.query::<&TableStore>()
+			.iter(&world)
+			.find(|store| store.provider().id() == PdsTableStore::ID)
+			.expect("the package keeps its people's records")
+			.clone();
+		for has_ended in [false, true] {
+			if has_ended {
+				server.unlock().unwrap();
+			}
+			let note = Row::from_json_form(value!({
+				"$type": NOTE,
+				"text": "saved"
+			}))
+			.unwrap();
+			let saved = records
+				.put(
+					NOTE,
+					StoredRow::new("first", note).unwrap(),
+					Precondition::Any,
+				)
+				.await;
+			match saved {
+				Ok(()) => {
+					let on_disk = ReadDir::files_recursive(&package.dir)
+						.unwrap()
+						.iter()
+						.any(|path| path.to_string_lossy().contains(NOTE));
+					panic!("the record was taken, on disk: {on_disk}");
+				}
+				Err(err) => {
+					PdsHeld::of(&err).unwrap().is_apart.xpect_true();
+				}
+			}
+		}
+	}
+
 	/// A package another process serves compiles in memory where its sources
 	/// moved, unless edits saved from a page would then go unseen.
 	#[cfg(feature = "compile")]
@@ -2104,15 +2240,11 @@ mod test {
 		let store = test_package::store(&[("main.bsx", "<Router/>")]).await;
 		let entry = fwd_path!("main.bsx");
 		let held = || {
-			held_pds(
-				&store,
-				&entry,
-				PdsHeld {
-					root: ".beet/pds".into(),
-					holder: " (pid 7)".into(),
-				}
-				.into(),
-			)
+			held_pds(&store, &entry, PdsHeld {
+				root: ".beet/pds".into(),
+				holder: " (pid 7)".into(),
+				is_apart: false,
+			})
 		};
 		// never compiled, then compiled by the first process
 		held().await.xpect_ok();

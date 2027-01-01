@@ -95,6 +95,10 @@ pub struct EmulatorPds {
 	#[get(skip)]
 	#[set_with(skip)]
 	lock: Option<PdsLock>,
+	/// What every write is refused with, see [`refusing`](Self::refusing).
+	#[get(skip)]
+	#[set_with(skip)]
+	refusal: Option<PdsHeld>,
 }
 
 impl EmulatorPds {
@@ -149,6 +153,7 @@ impl EmulatorPds {
 			storage_format: MediaType::DagCbor,
 			blob_limit: None,
 			lock: None,
+			refusal: None,
 		}
 	}
 
@@ -164,12 +169,30 @@ impl EmulatorPds {
 		self.xok()
 	}
 
+	/// This repo to read alone, every write refused with `held`: a form
+	/// compiled beside the process holding the package, which goes as this
+	/// process ends, so nothing written there would be kept.
+	pub fn refusing(mut self, held: PdsHeld) -> Self {
+		self.refusal = Some(PdsHeld {
+			is_apart: true,
+			..held
+		});
+		self
+	}
+
 	/// This process's place among those using the root, `None` where it is
 	/// used alone.
 	pub fn lock(&self) -> Option<&PdsLock> { self.lock.as_ref() }
 
 	/// Hold the root for one write, nothing where it is used alone.
+	///
+	/// ## Errors
+	/// Errors as [`PdsLock::write`] does, and always where it is
+	/// [`refusing`](Self::refusing).
 	async fn writing(&self) -> Result<Option<PdsWriter>> {
+		if let Some(refusal) = &self.refusal {
+			return Err(refusal.clone().into());
+		}
 		match &self.lock {
 			Some(lock) => lock.write().await?.xsome().xok(),
 			None => Ok(None),

@@ -58,19 +58,34 @@ pub struct PdsAlone {
 /// Another process serves the package of an [`EmulatorPds`]'s root, or has held
 /// it as its one writer for longer than any write takes ([`PdsLock::write`]).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error(
-	"`{root}` is held by another process{holder}, which alone may write the \
-	 package while it serves it: stop it, or run this through it"
-)]
+#[error("`{root}` is held by another process{holder}, {}", Self::advice(.is_apart))]
 pub struct PdsHeld {
 	/// The folder held.
 	pub root: SmolStr,
 	/// The holder as the message says it, ie ` (pid 4021)`, empty where it is
 	/// not known.
 	pub holder: SmolStr,
+	/// Whether the process refused runs on a form of its own, compiled beside
+	/// the holder ([`EmulatorPds::refusing`]), so it is refused until it is
+	/// started again, whether or not the holder has ended.
+	pub is_apart: bool,
 }
 
 impl PdsHeld {
+	/// Why it is refused, and what to do of it.
+	fn advice(is_apart: &bool) -> &'static str {
+		match is_apart {
+			true => {
+				"so this one compiled it for itself and keeps nothing written \
+				 here: start it again once that one has ended"
+			}
+			false => {
+				"which alone may write the package while it serves it: stop \
+				 it, or run this through it"
+			}
+		}
+	}
+
 	/// The refusal `err` is, when it is one.
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 }
@@ -191,6 +206,7 @@ impl PdsLock {
 				.pid
 				.map(|pid| format!(" (pid {pid})").into())
 				.unwrap_or_default(),
+			is_apart: false,
 		}
 	}
 

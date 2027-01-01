@@ -95,6 +95,13 @@ impl PackageLoader {
 		(Pds::new(emulator), lock).xok()
 	}
 
+	/// [`local_pds`](Self::local_pds) refusing every write with `held`, for the
+	/// pages of a process that compiled `source` beside the one holding it
+	/// ([`EmulatorPds::refusing`]).
+	pub fn refusing_pds(source: &BlobStore, held: PdsHeld) -> Pds {
+		Pds::new(Self::local_emulator(source).refusing(held))
+	}
+
 	/// The emulator a source directory's compiled form is laid out by.
 	fn local_emulator(source: &BlobStore) -> EmulatorPds {
 		EmulatorPds::new(

@@ -300,9 +300,12 @@ impl PackageCompiler {
 	/// This compiler over [`Pds::dry`], so a compile says what it would write
 	/// and writes nothing, neither into the repo nor beside it
 	/// ([`CompileReport::unkept`]). It shares every document compiled so far.
-	pub fn dry(&self) -> Self {
+	pub fn dry(&self) -> Self { self.over(self.pds.dry()) }
+
+	/// This compiler over `pds`, sharing every document compiled so far.
+	pub(crate) fn over(&self, pds: Pds) -> Self {
 		Self {
-			pds: self.pds.dry(),
+			pds,
 			..self.clone()
 		}
 	}
