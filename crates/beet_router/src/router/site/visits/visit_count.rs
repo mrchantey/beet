@@ -139,11 +139,6 @@ pub(super) mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// The visits collection, as a site's entry declares it.
-	const COLLECTION: &str = r#"<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
-		<CounterField name="count" increment="anyone"/>
-	</Collection>"#;
-
 	/// The home page, the count in an island under the recorder.
 	const HOME: &str = "<VisitRecorder/>\n\n<ServerIsland name=\"visits\" ignore>\n\t<p><VisitCount/> and counting</p>\n\t<p slot=\"fallback\">Every visit counts.</p>\n</ServerIsland>\n";
 
@@ -156,10 +151,20 @@ pub(super) mod test {
 	pub(in crate::router::site::visits) async fn site(
 		tables: Option<TableStore>,
 	) -> (World, Entity) {
+		site_read(r#"read="anyone""#, tables).await
+	}
+
+	/// [`site`], its count read by whom `read` grants it.
+	async fn site_read(
+		read: &str,
+		tables: Option<TableStore>,
+	) -> (World, Entity) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let main = format!(
 			r#"<Router {{(CacheHeaders, CacheHeadersMiddleware)}}>
-				{COLLECTION}
+				<Collection name="org.beet.visits" owner="package" key="literal:self" {read}>
+					<CounterField name="count" increment="anyone"/>
+				</Collection>
 				<ServerIslands/>
 				<ServeRecords/>
 				<Route path="/" {{ScenePage{{document:"index.md"}}}}/>
@@ -250,6 +255,24 @@ pub(super) mod test {
 				.xpect_contains(&format!("<span>{expected}</span>"));
 		}
 		count(&store).await.xpect_eq(2);
+	}
+
+	/// A count moved by who may not read it is counted, and the island
+	/// answering them never shows it.
+	#[beet_core::test]
+	async fn a_count_unread_is_never_answered() {
+		let store = TableStore::new(InMemoryTableStore::new());
+		let (mut world, router) = site_read("", Some(store.clone())).await;
+		world
+			.entity_mut(router)
+			.exchange(load(uuid_ext::now_v7(), "/", Some("visits")))
+			.await
+			.text()
+			.await
+			.unwrap()
+			.xnot()
+			.xpect_contains("1 visit");
+		count(&store).await.xpect_eq(1);
 	}
 
 	/// A page of a package designating no tables, or tables that fail,

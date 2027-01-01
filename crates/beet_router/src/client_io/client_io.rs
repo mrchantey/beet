@@ -22,6 +22,7 @@ impl Plugin for ClientIoPlugin {
 		app.init_resource::<ClientIoEvents>()
 			.install(ClientIoEvent::<StoreChange>::from_server())
 			.install(ClientIoEvent::<CollectionChange>::from_server())
+			.install(ClientIoEvent::<JoinedChanges>::from_server())
 			.register_type::<ClientIoRoute>()
 			.add_observer(send_client_io_messages)
 			.add_observer(receive_client_io_messages)
@@ -30,6 +31,8 @@ impl Plugin for ClientIoPlugin {
 		app.add_observer(CollectionChanges::join_as_shown)
 			.add_observer(CollectionChanges::read_as_joined)
 			.add_observer(CollectionChanges::send);
+		#[cfg(feature = "atproto")]
+		app.add_observer(CollectionChanges::join_afresh);
 		#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 		app.init_resource::<UnsentStoreChanges>()
 			.add_observer(broadcast_store_changes)

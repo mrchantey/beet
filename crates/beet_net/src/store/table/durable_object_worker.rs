@@ -2,6 +2,7 @@
 //! partition's requests to its object, and the object answering them over its
 //! own SQLite storage.
 use crate::prelude::*;
+use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering;
@@ -71,12 +72,86 @@ impl DurableObjectStore {
 	/// ([`CollectionChange::frame`]). The object sleeps with its sockets
 	/// open, so one nobody writes to costs nothing.
 	///
-	/// Nothing of the caller's request is sent on, the object proving nobody.
-	pub async fn join_changes(&self) -> Result<Response> {
-		let request =
-			Request::get(Self::CHANGES).with_header_raw("upgrade", "websocket");
+	/// The object knows no grants, so it is told which collections are
+	/// `partly_read`, whose changes the client hears as its user reads them
+	/// ([`hear_changes`](Self::hear_changes)). Nothing of the caller's
+	/// request is sent on, the object proving nobody.
+	pub async fn join_changes(
+		&self,
+		partly_read: BTreeSet<Nsid>,
+	) -> Result<Response> {
+		let request = partly_read.iter().fold(
+			Request::get(Self::CHANGES).with_header_raw("upgrade", "websocket"),
+			|request, collection| {
+				request.with_param(Self::PARTLY_READ, collection.as_str())
+			},
+		);
 		Self::fetch(self.binding(), self.rollup_binding().clone(), request)
 			.await
+	}
+
+	/// Tell the joined `client` of the changes of `collection` its user
+	/// `caller` reads, `reach` of it, which whoever asks proved
+	/// ([`ClientHears`]). A client
+	/// gone meanwhile hears nothing.
+	pub async fn hear_changes(
+		&self,
+		client: SmolStr,
+		caller: Caller,
+		collection: Nsid,
+		reach: Option<ReadReach>,
+	) -> Result {
+		let request = Request::post(Self::CHANGES)
+			.with_body(MediaType::Json.serialize(&HearChanges {
+				client,
+				caller,
+				collection,
+				reach,
+			})?)
+			.with_content_type(MediaType::Json);
+		Self::fetch(self.binding(), self.rollup_binding().clone(), request)
+			.await?
+			.into_result()
+			.await?;
+		OK
+	}
+}
+
+/// What a joined client's user reads of one collection, as the Worker that
+/// proved them tells the object holding the socket.
+#[derive(Serialize, Deserialize)]
+struct HearChanges {
+	client: SmolStr,
+	caller: Caller,
+	collection: Nsid,
+	reach: Option<ReadReach>,
+}
+
+/// What an object keeps with a joined socket, found again as it wakes.
+#[derive(Serialize, Deserialize)]
+struct JoinedSocket {
+	heard: ClientHears,
+	/// The collections some read only in part, as the client joined.
+	partly_read: BTreeSet<Nsid>,
+}
+
+impl JoinedSocket {
+	/// What is kept with `socket`, `None` where nothing is.
+	fn of(socket: &worker::WebSocket) -> Option<Self> {
+		let kept = socket.deserialize_attachment::<String>().ok().flatten()?;
+		MediaType::Json.deserialize(kept.as_bytes()).ok()
+	}
+
+	/// Keep this with `socket`.
+	fn keep(&self, socket: &worker::WebSocket) -> Result {
+		let kept = String::from_utf8(MediaType::Json.serialize(self)?)?;
+		socket.serialize_attachment(kept)?;
+		OK
+	}
+
+	fn hears(&self, change: &CollectionChange) -> bool {
+		self.heard
+			.hears(change, self.partly_read.contains(&change.collection))
 	}
 }
 
@@ -120,14 +195,16 @@ impl DurableObjectSql {
 		Box::pin(SendWrapper::new(async move { func(&this) }))
 	}
 
-	/// [`run`](Self::run) `func`, which lands a write of `changed`.
-	fn write(
-		&self,
-		changed: alloc::collections::BTreeSet<Nsid>,
-		func: impl 'static + FnOnce(&Self) -> Result,
-	) -> SendBoxedFuture<Result> {
+	/// Land `writes`, noting what they change.
+	fn write(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
 		self.run(move |this| {
-			func(this)?;
+			let mut changed = NotedChanges::of(&writes);
+			for (table, key) in NotedChanges::removals(&writes) {
+				let held = SqlTable::new(table)
+					.and_then(|sql_table| sql_table.get(this, key));
+				changed.remove(table, held);
+			}
+			SqlTable::apply(this, &writes)?;
 			this.changes.note(changed);
 			OK
 		})
@@ -315,10 +392,11 @@ impl TableProvider for DurableObjectSql {
 		row: StoredRow,
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
-		let table = table.clone();
-		self.write(table.collection().into_iter().collect(), move |this| {
-			SqlTable::new(&table)?.put(this, &row, &precondition)
-		})
+		self.write(vec![TableWrite::Put {
+			table: table.clone(),
+			row,
+			precondition,
+		}])
 	}
 	fn remove_row(
 		&self,
@@ -326,11 +404,11 @@ impl TableProvider for DurableObjectSql {
 		key: &TableKey,
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
-		let table = table.clone();
-		let key = key.clone();
-		self.write(table.collection().into_iter().collect(), move |this| {
-			SqlTable::new(&table)?.remove(this, &key, &precondition)
-		})
+		self.write(vec![TableWrite::Remove {
+			table: table.clone(),
+			key: key.clone(),
+			precondition,
+		}])
 	}
 	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
 		self.run(|this| SqlTable::names(this))
@@ -344,9 +422,7 @@ impl TableProvider for DurableObjectSql {
 		self.run(move |this| SqlTable::new(&table)?.scan(this, &scan))
 	}
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
-		self.write(CollectionChange::of(&writes), move |this| {
-			SqlTable::apply(this, &writes)
-		})
+		self.write(writes)
 	}
 	fn scan_index(
 		&self,
@@ -535,6 +611,8 @@ mod class {
 		/// once for whoever waits on it.
 		#[cfg(feature = "sqlite")]
 		const SHIP: Duration = Duration::from_secs(60 * 60);
+		/// The most bytes saying what one client's user reads.
+		const MAX_HEARD: usize = 4096;
 		/// How long after a failed alarm it is tried again.
 		const RETRY: Duration = Duration::from_secs(60);
 
@@ -549,7 +627,10 @@ mod class {
 			if request.path_string().trim_matches('/')
 				== DurableObjectStore::CHANGES
 			{
-				return self.join();
+				return match request.method() {
+					HttpMethod::Post => self.hear(request).await,
+					_ => self.join(&request),
+				};
 			}
 			let tables = self.tables(clock, &address)?;
 			let scope =
@@ -563,31 +644,79 @@ mod class {
 			response.xok()
 		}
 
-		/// Hold one end of a new socket, answering the other.
-		fn join(&self) -> Result<Response> {
+		/// Hold one end of a new socket, answering the other, over which its
+		/// client is told its name.
+		fn join(&self, request: &Request) -> Result<Response> {
+			let socket = JoinedSocket {
+				heard: default(),
+				partly_read: request
+					.params()
+					.get_all(DurableObjectStore::PARTLY_READ)
+					.into_iter()
+					.map(Nsid::parse)
+					.collect::<Result<_, _>>()?,
+			};
 			let pair = worker::WebSocketPair::new()?;
-			self.state.accept_web_socket(&pair.server);
+			self.state.accept_websocket_with_tags(&pair.server, &[socket
+				.heard
+				.client()]);
+			socket.keep(&pair.server)?;
+			pair.server.send_with_str(socket.heard.joined().frame()?)?;
 			WorkerEnv::socket_response(pair.client).xok()
 		}
 
-		/// Send every joined runtime each collection changed since the last.
+		/// Keep with a client's socket what its user was proved to read.
+		async fn hear(&self, request: Request) -> Result<Response> {
+			let HearChanges {
+				client,
+				caller,
+				collection,
+				reach,
+			} = MediaType::Json.deserialize(
+				&request
+					.into_parts()
+					.1
+					.into_bytes_within(BeetTableObject::MAX_HEARD)
+					.await?,
+			)?;
+			for socket in self.state.get_websockets_with_tag(&client) {
+				if let Some(mut joined) = JoinedSocket::of(&socket) {
+					joined.heard.read(
+						caller.clone(),
+						collection.clone(),
+						reach.clone(),
+					);
+					joined.keep(&socket)?;
+				}
+			}
+			Response::ok().xok()
+		}
+
+		/// Send every joined runtime each collection changed since the last
+		/// that it hears of.
 		fn tell_changes(&self) {
-			let frames = self
+			let changes = self
 				.changes
 				.take()
-				.iter()
+				.into_iter()
 				.filter_map(|change| {
-					change
+					let frame = change
 						.frame()
 						.inspect_err(|err| error!("a change not sent: {err}"))
-						.ok()
+						.ok()?;
+					Some((change, frame))
 				})
 				.collect::<Vec<_>>();
-			if frames.is_empty() {
+			if changes.is_empty() {
 				return;
 			}
 			for socket in self.state.get_websockets() {
-				for frame in &frames {
+				let Some(joined) = JoinedSocket::of(&socket) else {
+					continue;
+				};
+				for (_, frame) in
+					changes.iter().filter(|(change, _)| joined.hears(change))
+				{
 					// one closing meanwhile hears no more
 					socket.send_with_str(frame).ok();
 				}
