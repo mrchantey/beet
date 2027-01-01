@@ -151,6 +151,13 @@ pub struct OpenEntry(pub RowEntry);
 #[component(clone_behavior = Ignore)]
 pub(crate) struct RowsListed(u64);
 
+/// Marks a [`RecordRows`] whose rows were listed for whoever its page was for
+/// before ([`PageCaller`]), until it is listed again: a listing that fails
+/// meanwhile keeps none of them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(clone_behavior = Ignore)]
+pub(crate) struct RowsOfAnother;
+
 /// Marks a [`RecordRows`] whose listing has read the row its url opens, so no
 /// later one opens it again, and never cloned, so a list cloned from a
 /// prefab reads its own.
@@ -348,6 +355,9 @@ impl RecordRows {
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let listed = Self::list_rows(&entity, generation).await;
+				if listed.is_err() {
+					Self::drop_anothers(&entity, generation).await?;
+				}
 				if listed.is_err() && Self::is_linked(&entity).await {
 					// a page waiting on it is answered with the rows it has
 					Self::end_loading(&entity, generation).await?;
@@ -355,6 +365,38 @@ impl RecordRows {
 				listed
 			},
 		);
+	}
+
+	/// Despawn the record rows of the list `entity` read for somebody its page
+	/// is for no more, unless a later listing than `generation` began.
+	async fn drop_anothers(
+		entity: &AsyncEntity,
+		generation: RowsListed,
+	) -> Result {
+		entity
+			.with_world(move |world, entity| {
+				let Ok(mut list) = world.get_entity_mut(entity) else {
+					return;
+				};
+				if list.get::<RowsListed>() != Some(&generation)
+					|| list.take::<RowsOfAnother>().is_none()
+				{
+					return;
+				}
+				let rows = list
+					.get::<Children>()
+					.map(|children| children.iter().collect::<Vec<_>>())
+					.unwrap_or_default();
+				for row in rows {
+					if world.get::<RecordRow>(row).is_some_and(|row| {
+						matches!(row.entry, RowEntry::Record(_))
+					}) {
+						Self::unbind(world, row, entity);
+						world.entity_mut(row).despawn();
+					}
+				}
+			})
+			.await
 	}
 
 	/// Let a page waiting on the list `entity` be answered, unless a later
@@ -416,7 +458,10 @@ impl RecordRows {
 					Some(records) => Some(records),
 					// a collection the user has not shared asks, never
 					// raises, the list as listed as it will be
-					None => return Self::end_loading(entity, generation).await,
+					None => {
+						Self::drop_anothers(entity, generation).await?;
+						return Self::end_loading(entity, generation).await;
+					}
 				}
 			}
 			None => None,
@@ -785,7 +830,8 @@ impl RecordRows {
 	/// was listed of each unless it changed `since` it was asked, despawn the
 	/// rest, and clone a row for each entry new to the list. A collection
 	/// that failed to list keeps its rows as they were, and marks the list,
-	/// one refused its user keeping none.
+	/// one refused its user keeping none, nor one whose rows are another's
+	/// ([`RowsOfAnother`]).
 	/// Nothing is left to do for a list its page has let go of, ie one
 	/// replaced as the user signs out.
 	fn reconcile(
@@ -845,6 +891,8 @@ impl RecordRows {
 		let all = collection
 			.as_ref()
 			.map(|collection| RecordId::named(collection.clone(), Rkey::SELF));
+		let is_anothers =
+			world.entity_mut(entity).take::<RowsOfAnother>().is_some();
 		let (default, listed) = match records {
 			Some(Ok((default, listed))) => {
 				if let Some(all) = &all {
@@ -856,9 +904,10 @@ impl RecordRows {
 				(default, Some(listed))
 			}
 			Some(Err(failure)) => {
-				let is_refused = failure.kind == RecordFailureKind::Refused;
+				let is_dropped =
+					is_anothers || failure.kind == RecordFailureKind::Refused;
 				LayeredRecord::fail(world, entity, failure);
-				(Value::Null, is_refused.then(Vec::new))
+				(Value::Null, is_dropped.then(Vec::new))
 			}
 			None => (Value::Null, Some(Vec::new())),
 		};
