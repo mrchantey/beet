@@ -448,6 +448,18 @@ impl ServeRecords {
 			.records
 			.with_space(space)
 			.with_caller(caller, access);
+		// ahead of the read, so no change lands between the two unheard
+		if let Some(client) = param(RecordsClient::CLIENT)
+			.filter(|_| decl.grants.is_partly_read())
+		{
+			let reach = records
+				.package_writer(&collection)
+				.await?
+				.read_reach()
+				.ok();
+			CollectionChanges::hear(route, client, collection.clone(), reach)
+				.await?;
+		}
 		let answer = match (method, key) {
 			(method, Some(key)) if method == RecordsClient::GET_RECORD => {
 				records
@@ -521,10 +533,10 @@ impl ServeRecords {
 		record
 	}
 
-	/// Say that `collection` changed ([`CollectionChange`]), where the tables
+	/// Say that a collection changed ([`CollectionChange`]), where the tables
 	/// of the package of `route` have no holder of their own to: a file's or a
 	/// database's, which a terminal's page over ssh follows as any other does.
-	async fn tell(route: &AsyncEntity, collection: Nsid) -> Result {
+	async fn tell(route: &AsyncEntity, change: CollectionChange) -> Result {
 		let route_id = route.id();
 		route
 			.world()
@@ -542,7 +554,7 @@ impl ServeRecords {
 				if let Some(tables) = unheld {
 					world
 						.entity_mut(tables)
-						.trigger_target(CollectionChange { collection });
+						.trigger_target(change);
 				}
 				OK
 			})
@@ -1006,7 +1018,9 @@ impl ServeRecords {
 	}
 
 	/// Make the change `request` sends to `key` of `collection`, answering
-	/// the record made beside what its caller is, or the island it names.
+	/// the record made beside what its caller is, or the island it names. A
+	/// record its caller may change and not read, ie a counter anyone moves,
+	/// is answered as none but to who created it just now.
 	async fn change(
 		route: &AsyncEntity,
 		records: &Records,
@@ -1043,10 +1057,23 @@ impl ServeRecords {
 				.into());
 			}
 		};
+		let is_created =
+			matches!(change.ops.first(), Some(RecordOp::Create { .. }));
 		let made = records
 			.change_package(collection, &key, change.ops, change.token)
 			.await?;
-		Self::tell(route, collection.clone()).await?;
+		let is_read = match &made {
+			Some(made) if !is_created => {
+				records.package_writer(collection).await?.reads(made)
+			}
+			_ => true,
+		};
+		let changed = CollectionChange::new(collection.clone());
+		let changed = match &made {
+			Some(record) => changed.with_author(record.author.clone()),
+			None => changed,
+		};
+		Self::tell(route, changed).await?;
 		match (change.page, change.island) {
 			(Some(page), Some(island)) => {
 				// the page's own read, carrying the record it committed
@@ -1060,14 +1087,18 @@ impl ServeRecords {
 				page.headers_mut().remove::<header::ContentLength>();
 				let mut page = Request::from_parts(page, default());
 				page.extensions = extensions;
-				page.extensions.insert(CommittedRecord {
-					id: RecordId::named(collection.clone(), key.clone()),
-					value: made.map(|record| record.value),
-				});
+				if is_read {
+					page.extensions.insert(CommittedRecord {
+						id: RecordId::named(collection.clone(), key.clone()),
+						value: made.map(|record| record.value),
+					});
+				}
 				ServerIsland::respond(route, path, island, page).await
 			}
 			_ => Response::with_json(&RecordReply {
-				record: made.map(|record| Self::completed(decl, record)),
+				record: made
+					.filter(|_| is_read)
+					.map(|record| Self::completed(decl, record)),
 				member,
 			}),
 		}
@@ -1111,6 +1142,19 @@ mod test {
 	<Collection name="org.beet.beetmania.messageLabel" owner="package"
 		labels="org.beet.beetmania.message"
 		create="role:moderator" delete="role:moderator"/>
+	<InMemoryTableStore {PackageTableStore}/>
+	<ServeRecords/>
+</Router>"#;
+
+	/// A group's diaries, each page its author's to read and a moderator's,
+	/// its opens counted by whoever has its address.
+	const DIARY: &str = r#"<Router>
+	<Collection name="org.beet.beetmania.message" owner="package" key="tid"
+		read="author, role:moderator" create="signed-in" set="author"
+		delete="author">
+		<StringField name="text"/>
+		<CounterField name="visits" increment="anyone"/>
+	</Collection>
 	<InMemoryTableStore {PackageTableStore}/>
 	<ServeRecords/>
 </Router>"#;
@@ -1161,9 +1205,17 @@ mod test {
 	/// The router of a package whose account is a group, its members holding
 	/// the roles given.
 	async fn group(members: &[(&Caller, RoleId)]) -> (World, Entity) {
+		group_of(GROUP, members).await
+	}
+
+	/// [`group`] of the package `entry`.
+	async fn group_of(
+		entry: &str,
+		members: &[(&Caller, RoleId)],
+	) -> (World, Entity) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let router =
-			test_package::load_own_files(&mut world, &[("main.bsx", GROUP)])
+			test_package::load_own_files(&mut world, &[("main.bsx", entry)])
 				.await;
 		let (account, name) =
 			world.with_state::<LinkedPackageQuery, _>(|linked| {
@@ -1323,6 +1375,115 @@ mod test {
 			.map(|record| record.value)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![value!({ "title": "Sow" })]);
+	}
+
+	/// Who reads only what they wrote lists and gets that and nothing saying
+	/// there is more: no other's word, author, key or count, nor a page after,
+	/// however many are held. A role beside `author` reads them all.
+	#[beet_core::test]
+	async fn an_author_lists_their_own() {
+		let (mut world, router) =
+			group_of(DIARY, &[(&moderator(), RoleId::parse("moderator").unwrap())]).await;
+		let write = |text: &str| {
+			call(&RecordsClient::CHANGE_RECORD, MESSAGE, None)
+				.with_body(
+					MediaType::Json
+						.serialize(&RecordChange::new(create("text", text)))
+						.unwrap(),
+				)
+				.with_content_type(MediaType::Json)
+		};
+		// the stranger's pages lie among more of the member's than one page
+		let mut others = Vec::new();
+		for index in 0..RecordsClient::PAGE + 2 {
+			let made = send(
+				&mut world,
+				router,
+				by(&member(), write(&format!("hidden {index}"))),
+			)
+			.await;
+			others.push(record(made).await.unwrap().key);
+			if index == 0 || index == RecordsClient::PAGE {
+				send(
+					&mut world,
+					router,
+					by(&stranger(), write(&format!("own {index}"))),
+				)
+				.await
+				.status()
+				.xpect_eq(StatusCode::OK);
+			}
+		}
+		let listed = send(&mut world, router, by(&stranger(), list(MESSAGE)))
+			.await
+			.text()
+			.await
+			.unwrap();
+		listed.as_str().xpect_contains("own 0").xpect_contains("own 100");
+		for hint in ["hidden", member().did().unwrap().as_str(), "cursor"] {
+			listed.as_str().xnot().xpect_contains(hint);
+		}
+		// one held and one never there are answered alike
+		let other = others.remove(0).to_string();
+		let mut ask = async |key: &str| {
+			let request =
+				call(&RecordsClient::GET_RECORD, MESSAGE, Some(key));
+			let response =
+				send(&mut world, router, by(&stranger(), request)).await;
+			(response.status(), response.text().await.unwrap())
+		};
+		ask(&other).await.xpect_eq(ask(KEY).await);
+
+		send(&mut world, router, list(MESSAGE))
+			.await
+			.status()
+			.xpect_eq(StatusCode::FORBIDDEN);
+		let page = send(&mut world, router, by(&moderator(), list(MESSAGE)))
+			.await
+			.json::<RecordsPage>()
+			.await
+			.unwrap();
+		page.records.len().xpect_eq(RecordsClient::PAGE);
+		page.cursor.is_some().xpect_true();
+	}
+
+	/// Changing a record answers it to who may read it, and to who may not
+	/// says only that it was done.
+	#[beet_core::test]
+	async fn a_change_answers_only_what_is_read() {
+		let (mut world, router) = group_of(DIARY, &[]).await;
+		let visit = || vec![RecordOp::increment("visits")];
+		send(
+			&mut world,
+			router,
+			by(&member(), change(MESSAGE, create("text", "hidden"))),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::OK);
+		for caller in [stranger(), Caller::Anonymous] {
+			let answer = send(
+				&mut world,
+				router,
+				by(&caller, change(MESSAGE, visit())),
+			)
+			.await;
+			answer.status().xpect_eq(StatusCode::OK);
+			answer
+				.text()
+				.await
+				.unwrap()
+				.xnot()
+				.xpect_contains("hidden");
+		}
+		record(
+			send(&mut world, router, by(&member(), change(MESSAGE, visit())))
+				.await,
+		)
+		.await
+		.unwrap()
+		.value
+		.xpect_eq(value!({ "text": "hidden", "visits": 3 }));
 	}
 
 	/// A create naming no key is given one of the collection's kind, each

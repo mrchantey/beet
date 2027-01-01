@@ -135,7 +135,14 @@ impl TableLayer for HostedPartition {
 			if let Some(due) = Wake::asked(&writes)? {
 				this.host.note_wake(this.id.as_ref(), due).await?;
 			}
-			let changed = CollectionChange::of(&writes);
+			let mut changed = NotedChanges::of(&writes);
+			if this.id.is_none() {
+				for (table, key) in NotedChanges::removals(&writes) {
+					let held =
+						this.database.provider().get_row(table, key).await?;
+					changed.remove(table, held.as_ref());
+				}
+			}
 			this.database.provider().apply(writes).await?;
 			if this.id.is_none() {
 				this.host.changes.note(changed);

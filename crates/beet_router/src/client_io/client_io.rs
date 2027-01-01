@@ -22,6 +22,7 @@ impl Plugin for ClientIoPlugin {
 		app.init_resource::<ClientIoEvents>()
 			.install(ClientIoEvent::<StoreChange>::from_server())
 			.install(ClientIoEvent::<CollectionChange>::from_server())
+			.install(ClientIoEvent::<JoinedChanges>::from_server())
 			.register_type::<ClientIoRoute>()
 			.add_observer(send_client_io_messages)
 			.add_observer(receive_client_io_messages)

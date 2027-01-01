@@ -11,6 +11,7 @@ use beet_net::sockets::*;
 use beet_scene::prelude::*;
 
 const TASK: Nsid = nsid!("org.beet.beetmania.task");
+const DIARY: Nsid = nsid!("org.beet.beetmania.diary");
 
 /// The page listing the tasks whoever signs in shares, which its runtime
 /// serves natively and a Worker's document (`runtime_worker.bsx`) declares the
@@ -22,12 +23,30 @@ const DOCUMENT: &str = r#"<Router>
 		<StringField name="title"/>
 		<StringField name="who"/>
 	</Collection>
-	<ul bx:for="$collection:org.beet.beetmania.task"><li>{$record:title}</li></ul>
+	<Collection name="org.beet.beetmania.diary" owner="package" key="tid"
+		read="author" create="signed-in" set="author" delete="author">
+		<StringField name="title"/>
+	</Collection>
+	{list}
 	<InMemoryTableStore {UserTableStore}/>
 	<DurableObjectStore binding="TABLES" {(PackageTableStore, RuntimeTableStore)}/>
 	<ServeRecords/>
 	<ClientIoRoute/>
 </Router>"#;
+
+/// [`DOCUMENT`] listing the titles of each of `shown`.
+fn document(shown: &[Nsid]) -> String {
+	let lists = shown
+		.iter()
+		.map(|collection| {
+			format!(
+				"<ul bx:for=\"$collection:{collection}\">\
+				 <li>{{$record:title}}</li></ul>"
+			)
+		})
+		.collect::<String>();
+	DOCUMENT.replace("{list}", &lists)
+}
 
 /// Someone looking at the page: their runtime, and each collection it was told
 /// changed.
@@ -37,16 +56,21 @@ struct Reader {
 }
 
 impl Reader {
-	/// The page of the runtime at `url`, signed in to by `account` where one
-	/// is given, once its runtime has joined.
-	async fn open(url: &str, service: &str, account: Option<&Pds>) -> Self {
+	/// The page of the runtime at `url` listing `shown`, signed in to by
+	/// `account` where one is given, once its runtime has joined.
+	async fn open(
+		url: &str,
+		service: &str,
+		shown: &[Nsid],
+		account: Option<&Pds>,
+	) -> Self {
 		let told = Store::<Vec<Nsid>>::default();
 		let joined = Store::<Vec<()>>::default();
-		let mut world = open_page_at(DOCUMENT, url, service, |world| {
+		let mut world = open_page_at(&document(shown), url, service, |world| {
 			world.add_observer(move |ev: On<CollectionChange>| {
 				told.push(ev.event().collection.clone());
 			});
-			world.add_observer(move |_: On<SocketReady>| joined.push(()));
+			world.add_observer(move |_: On<JoinedChanges>| joined.push(()));
 		})
 		.await;
 		if let Some(account) = account {
@@ -97,6 +121,20 @@ impl Reader {
 		self.until("told", |_| told.len() >= count).await;
 	}
 
+	/// Write `title` in the first list shown.
+	async fn write(&mut self, collection: Nsid, title: &str) {
+		let list = self.world.query_once::<(Entity, &RecordRows)>()[0].0;
+		self.world
+			.entity_mut(list)
+			.trigger(|entity| CreateRecord {
+				entity,
+				collection,
+				value: value!({ "title": title }),
+				key: None,
+			});
+		settle(&mut self.world).await;
+	}
+
 	/// The first row shown.
 	fn row(&mut self) -> Entity {
 		self.world.query_once::<(Entity, &RecordRow)>()[0].0
@@ -106,9 +144,9 @@ impl Reader {
 /// Two people share a list, `ada` and `ben` of the runtime at `url`, and
 /// somebody signed in to nothing looks at the same page.
 pub(super) async fn suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
-	let mut ada = Reader::open(url, service, Some(ada)).await;
-	let mut ben = Reader::open(url, service, Some(ben)).await;
-	let mut stranger = Reader::open(url, service, None).await;
+	let mut ada = Reader::open(url, service, &[TASK], Some(ada)).await;
+	let mut ben = Reader::open(url, service, &[TASK], Some(ben)).await;
+	let mut stranger = Reader::open(url, service, &[TASK], None).await;
 	ben.shows(&[]).await;
 
 	let list = ada.world.query_once::<(Entity, &RecordRows)>()[0].0;
@@ -149,6 +187,52 @@ pub(super) async fn suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
 	stranger.told.get().xpect_eq(vec![TASK; 3]);
 }
 
+/// `ada` keeps a diary on two devices of theirs and `ben` one of their own, in
+/// a collection each reads only what they wrote of, while somebody signed in
+/// to nothing looks at the same page: each is told of their own and of nobody
+/// else's, not so much as that there was a change.
+pub(super) async fn own_suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
+	let mut phone = Reader::open(url, service, &[DIARY], Some(ada)).await;
+	let mut laptop = Reader::open(url, service, &[DIARY], Some(ada)).await;
+	let mut other = Reader::open(url, service, &[DIARY], Some(ben)).await;
+	let mut stranger = Reader::open(url, service, &[DIARY], None).await;
+	other.shows(&[]).await;
+
+	phone.write(DIARY, "ada's day").await;
+	laptop.shows(&["ada's day"]).await;
+	other.write(DIARY, "ben's day").await;
+	other.shows(&["ben's day"]).await;
+	other.hears(1).await;
+	let row = laptop.row();
+	laptop
+		.world
+		.entity_mut(row)
+		.trigger(|entity| DeleteRecord { entity });
+	settle(&mut laptop.world).await;
+	phone.shows(&[]).await;
+	other.shows(&["ben's day"]).await;
+
+	// whatever everyone hears comes after all that went before it
+	let mut sharing = Reader::open(url, service, &[TASK], Some(ben)).await;
+	sharing.write(TASK, "sweep").await;
+	for (reader, own) in [
+		(&mut phone, 2),
+		(&mut laptop, 2),
+		(&mut other, 1),
+		(&mut stranger, 0),
+	] {
+		let told = reader.told;
+		reader
+			.until("told of the task", |_| told.get().contains(&TASK))
+			.await;
+		told.get()
+			.iter()
+			.filter(|collection| **collection == DIARY)
+			.count()
+			.xpect_eq(own);
+	}
+}
+
 /// A native runtime, the partition hosted in its process.
 #[beet_core::test(timeout_ms = 120_000)]
 async fn a_native_runtime_tells_its_readers() {
@@ -156,11 +240,27 @@ async fn a_native_runtime_tells_its_readers() {
 	let [ada, ben] = people(&served).await;
 	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
 	let runtime = ServedRuntime::spawn(
-		DOCUMENT.to_string(),
+		document(&[TASK]),
 		&store,
 		&dir,
 		served.plc.resolver(),
 	)
 	.await;
 	suite(&runtime.url, &runtime.service, [&ada, &ben]).await;
+}
+
+/// A native runtime tells nobody of a record they may not read.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_native_runtime_tells_each_their_own() {
+	let served = ServedPds::spawn().await;
+	let [ada, ben] = people(&served).await;
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = ServedRuntime::spawn(
+		document(&[DIARY]),
+		&store,
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	own_suite(&runtime.url, &runtime.service, [&ada, &ben]).await;
 }

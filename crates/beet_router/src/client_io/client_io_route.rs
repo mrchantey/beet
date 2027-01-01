@@ -66,19 +66,28 @@ impl ClientIo {
 
 	/// Join `socket` to the channel as a client, spawning the channel for the
 	/// first, beside the entry so a client outlives an entry reloading under
-	/// it. A client leaves the channel as its connection closes.
+	/// it, and tell it its name there ([`JoinedChanges`]). A client leaves the
+	/// channel as its connection closes.
 	fn adopt(world: &mut World, socket: impl Bundle) -> Entity {
 		let channel = world
 			.query_filtered::<Entity, With<Self>>()
 			.iter(world)
 			.next()
 			.unwrap_or_else(|| world.spawn(Self).id());
-		let client = world.spawn((socket, ChildOf(channel))).id();
+		let heard = ClientHears::default();
+		let joined = heard.joined();
+		let client = world.spawn((socket, heard, ChildOf(channel))).id();
 		world.entity_mut(client).observe_any(
 			move |_ev: On<SocketClosed>, mut commands: Commands| {
 				commands.entity(client).try_despawn();
 			},
 		);
+		match ClientIoSend::new(&joined) {
+			Ok(joined) => {
+				world.entity_mut(client).trigger_target(joined);
+			}
+			Err(err) => world.handle_command_error::<Self>(err),
+		}
 		client
 	}
 }
@@ -117,7 +126,8 @@ impl ClientIo {
 					 declare a `<DurableObjectStore {PackageTableStore}/>`",
 				)
 			})?;
-		store.join_changes().await
+		let partly_read = CollectionChanges::partly_read(&cx.caller).await?;
+		store.join_changes(partly_read).await
 	}
 }
 
