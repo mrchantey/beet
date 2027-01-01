@@ -1,49 +1,27 @@
-/// when we need an internal package name for proc macros, ie `beet_core`,
-/// determine whether to use that internal name, or if it has been reexported
-/// by beet.
+/// The path a macro names `pkg_name` by, one of beet's own packages, ie
+/// `beet_core`: its own name in a package of beet's, and `beet`, which
+/// reexports it, in any other.
 ///
-/// - if its external use `beet`
-/// - if its internal and current use `crate`
-/// - if its a different internal  use `pkg_name`
-///
-/// ## Examples and Integration Tests
-///
-/// Examples and integration tests will need to reexport the crate dependencies.
-/// If the macro expands to `crate::prelude::foo`
-/// then the example should `use beet_core::prelude;`
-/// which allows `crate::prelude` to resolve to `beet_core`.
-///
-/// Crates downstream of beet, like a site's own binary, will not use the
-/// internal name
+/// A crate whose macros name it is named so within itself too, which its root
+/// declares with `extern crate self as beet_core;`. The one path then resolves
+/// in the library and in its doctests, integration tests and examples, each a
+/// crate of its own where `crate` is not the library.
 pub fn internal_or_beet(pkg_name: &str) -> syn::Path {
-	if !is_internal() {
-		syn::parse_str("beet").unwrap()
-	} else if pkg_name == crate_name() {
-		syn::parse_str("crate").unwrap()
-	} else {
-		syn::parse_str(pkg_name).unwrap()
-	}
+	let name = if is_internal() { pkg_name } else { "beet" };
+	syn::parse_str(name).unwrap()
 }
+
 /// Resolve the path to the `bevy` crate for macro output.
 ///
 /// Always reached through a `beet_core`/`beet` re-export (`exports::bevy`), so a
-/// crate consuming the macro needs no direct `bevy` dependency — only the
-/// `beet_core` (internal) or `beet` (downstream) it already depends on. Mirrors
-/// [`internal_or_beet`]: `crate` inside `beet_core`, `beet_core` for other
-/// internal crates, `beet` downstream.
+/// crate consuming the macro needs no direct `bevy` dependency, only the
+/// `beet_core` (internal) or `beet` (downstream) it already depends on, as
+/// [`internal_or_beet`] names it.
 pub fn bevy() -> syn::Path {
-	let base = if !is_internal() {
-		"beet"
-	} else if crate_name() == "beet_core" {
-		"crate"
-	} else {
-		"beet_core"
-	};
-	syn::parse_str(&alloc::format!("{base}::exports::bevy")).unwrap()
-}
-
-fn crate_name() -> alloc::string::String {
-	std::env::var("CARGO_PKG_NAME").unwrap()
+	let mut path = internal_or_beet("beet_core");
+	path.segments.push(syn::parse_quote!(exports));
+	path.segments.push(syn::parse_quote!(bevy));
+	path
 }
 
 /// checks the CARGO_PKG_NAME against a list of internal packages
@@ -71,5 +49,6 @@ pub fn is_internal() -> bool {
 		"beet_vector",
 		"beet_browser",
 	];
-	INTERNAL_PKGS.contains(&crate_name().as_str())
+	let package = std::env::var("CARGO_PKG_NAME").unwrap();
+	INTERNAL_PKGS.contains(&package.as_str())
 }

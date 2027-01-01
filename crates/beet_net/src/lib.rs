@@ -5,6 +5,8 @@
 // the callsite rather than the matcher body
 #![cfg_attr(feature = "nightly", feature(async_fn_track_caller))]
 extern crate alloc;
+// the macros name this crate `beet_net`, here as anywhere
+extern crate self as beet_net;
 
 beet_core::test_main!();
 
