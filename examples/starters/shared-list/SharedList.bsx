@@ -6,18 +6,18 @@
 		<template>
 			<div {Record{id:"org.beet.beetmania.heading/self"}}>
 				<h2>{$record:title}</h2>
-				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input value=$record:title/></label>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input class="input input-outlined" value=$record:title/></label>
 			</div>
-			<ul bx:for="$collection:org.beet.beetmania.task">
-				<li>
-					<label>What needs doing <input value=$record:title/></label>
-					<label>Who is doing it <input value=$record:who/></label>
-					<label>By which day <input value=$record:day/></label>
+			<ul {RecordRows{collection:"org.beet.beetmania.task"}}>
+				<template><li class="card-outlined">
+					<label>What needs doing <input class="input input-outlined" value=$record:title/></label>
+					<label>Who is doing it <input class="input input-outlined" value=$record:who/></label>
+					<label>By which day <input class="input input-outlined" value=$record:day/></label>
 					<label><input type="checkbox" checked=$record:done/> Done</label>
-					<button bx:event:click="target.delete_record()">Remove</button>
-				</li>
+					<button class="btn btn-outlined" bx:event:click="target.delete_record()">Remove</button>
+				</li></template>
+				<li><button class="btn btn-filled" bx:event:click="target.create_record('org.beet.beetmania.task', {title: 'New task'})" {HeldVerb{verb:RecordVerb::Create}}>Add a task</button></li>
 			</ul>
-			<button bx:event:click="target.create_record('org.beet.beetmania.task', {title: 'New task'})">Add a task</button>
 			<h2>Who is in</h2>
 			<GroupMembers manage=true/>
 		</template>

@@ -6,19 +6,19 @@
 		<template>
 			<div {Record{id:"org.beet.beetmania.heading/self"}}>
 				<h2>{$record:title}</h2>
-				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input value=$record:title/></label>
+				<label {HeldVerb{verb:RecordVerb::Set, field:"title"}}>What it is called <input class="input input-outlined" value=$record:title/></label>
 			</div>
 			<ul {RecordRows{collection:"org.beet.beetmania.slot"}}>
-				<template><li>
+				<template><li class="card-outlined">
 					<strong>{$record:what}</strong>
-					<label>Who <input value=$record:who/></label>
+					<label>Who <input class="input input-outlined" value=$record:who/></label>
 					<details {HeldVerb{verb:RecordVerb::Set, field:"what"}}>
 						<summary>Edit</summary>
-						<label>Slot <input value=$record:what/></label>
+						<label>Slot <input class="input input-outlined" value=$record:what/></label>
 					</details>
-					<button bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
+					<button class="btn btn-outlined" bx:event:click="target.delete_record()" {HeldVerb{verb:RecordVerb::Delete}}>Remove</button>
 				</li></template>
-				<li><button bx:event:click="target.create_record('org.beet.beetmania.slot', {what: 'New slot'})" {HeldVerb{verb:RecordVerb::Create}}>Add a slot</button></li>
+				<li><button class="btn btn-filled" bx:event:click="target.create_record('org.beet.beetmania.slot', {what: 'New slot'})" {HeldVerb{verb:RecordVerb::Create}}>Add a slot</button></li>
 			</ul>
 			<h2>Who is in</h2>
 			<GroupMembers manage=true/>
