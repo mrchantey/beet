@@ -600,6 +600,8 @@ pub struct LoadedPackage {
 	/// release, whose scenes are already resolved, only those entering an
 	/// instance ([`BranchPatches::frozen`]).
 	patches: Arc<BranchPatches>,
+	/// The documents its production leaves out.
+	drafts: Arc<DraftDocuments>,
 }
 
 impl LoadedPackage {
@@ -622,6 +624,7 @@ impl LoadedPackage {
 				)
 			})?
 			.0;
+		let drafts = DraftDocuments::of(&body, &files)?;
 		let mut scene_paths = HashMap::<Cid, Vec<FwdPath>>::default();
 		for (path, scene) in files.scenes() {
 			scene_paths
@@ -645,6 +648,7 @@ impl LoadedPackage {
 			entry,
 			body,
 			patches: Arc::new(patches),
+			drafts: Arc::new(drafts),
 		}
 		.xok()
 	}
@@ -652,6 +656,10 @@ impl LoadedPackage {
 	/// The patches laid over this branch's scenes as they load, for a
 	/// release only those entering an instance.
 	pub fn patches(&self) -> &BranchPatches { &self.patches }
+
+	/// The documents its author is still writing, which its production
+	/// leaves out, a release holding none.
+	pub fn drafts(&self) -> &DraftDocuments { &self.drafts }
 
 	/// The record read.
 	pub fn record(&self) -> &StrongRef { &self.record }

@@ -102,9 +102,9 @@ fn clashing_routes_end_every_command() {
 	}
 }
 
-/// A production launch answers a draft as no page at all, asked for by its url
-/// or by an island it holds, where any other launch shows it to whoever is
-/// writing it.
+/// A production launch answers a draft as no page at all, asked for by its
+/// url, by an island it holds or at its file in the package, which lists it
+/// nowhere, where any other launch shows it to whoever is writing it.
 #[beet::test]
 fn a_draft_is_no_page_in_production() {
 	let shop = Launched::new(&[
@@ -115,6 +115,7 @@ fn a_draft_is_no_page_in_production() {
 <Router>
 	<RoutesFolder src="routes"/>
 	<ServerIslands/>
+	<Route path="package" {ServePackage}/>
 </Router>
 </CliServer>"#,
 		),
@@ -136,6 +137,8 @@ nobody announced this
 		("hours", "open until nine", false),
 		("plans", "nobody announced this", true),
 		("_server-islands/plans/tally", "nine plans", true),
+		("package/routes/hours.md", "open until nine", false),
+		("package/routes/plans.md", "nobody announced this", true),
 	] {
 		for stage in ["dev", "prod"] {
 			let asked = shop
@@ -155,5 +158,14 @@ nobody announced this
 				}
 			}
 		}
+	}
+	for (stage, is_listed) in [("dev", true), ("prod", false)] {
+		let listed = shop
+			.beet(&["package/routes", "--list", &format!("--stage={stage}")])
+			.output()
+			.unwrap()
+			.xmap(answer);
+		listed.contains("hours.md").xpect_true();
+		listed.contains("plans.md").xpect_eq(is_listed);
 	}
 }

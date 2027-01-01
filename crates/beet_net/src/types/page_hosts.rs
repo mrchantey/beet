@@ -26,6 +26,7 @@
 //! ```
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 use bevy::reflect::CreateTypeData;
 
@@ -687,6 +688,17 @@ impl PackageMeta for PageHosts {
 		}
 		if is_bounded || !hosts.0.is_empty() {
 			*cx.meta_mut::<Self>() = hosts;
+		}
+		OK
+	}
+
+	fn leave_out(
+		record: &mut EntityBodyRecord,
+		documents: &BTreeSet<FwdPath>,
+	) -> Result {
+		if let Some(mut kept) = record.try_get::<Self>()? {
+			kept.0.retain(|path, _| !documents.contains(path));
+			record.insert(&kept)?;
 		}
 		OK
 	}

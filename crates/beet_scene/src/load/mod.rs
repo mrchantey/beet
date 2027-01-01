@@ -30,6 +30,7 @@ mod account_tables;
 mod compiled_entries;
 #[cfg(feature = "json")]
 mod device_tables;
+mod draft_documents;
 #[cfg(feature = "json")]
 mod home_sync;
 mod linked_package;
@@ -56,6 +57,7 @@ pub use account_tables::*;
 pub use compiled_entries::*;
 #[cfg(feature = "json")]
 pub(crate) use device_tables::*;
+pub use draft_documents::*;
 #[cfg(feature = "json")]
 pub use home_sync::*;
 pub use linked_package::*;

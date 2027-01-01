@@ -481,6 +481,44 @@ mod test {
 			.xpect_false();
 	}
 
+	/// A page naming another package's draft is told it is one, however it
+	/// names it, and every other document of that package is named as ever.
+	#[beet_core::test]
+	async fn refuses_a_dependencys_draft() {
+		let compiled = async |named: &str, import: &str| {
+			compile(&[
+				(
+					"todos/main.bsx",
+					&format!(
+						r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/>{import}</Package><Instance document="{named}"/>"#
+					),
+				),
+				(
+					"widgets/main.bsx",
+					r#"<Package name="widgets" version="0.2.0"><Export path="cards/"/></Package>"#,
+				),
+				(
+					"widgets/cards/Next.bsx",
+					"<article {DocMeta{draft:true}}><p>nine plans</p></article>",
+				),
+				("widgets/cards/Card.bsx", "<p>a card</p>"),
+			])
+			.await
+		};
+		compiled("widgets/cards/Card.bsx", "").await.unwrap();
+		for (named, import) in [
+			("widgets/cards/Next.bsx", ""),
+			("widgets/cards/Next", ""),
+			("cards/Next", r#"<Import name="." from="widgets"/>"#),
+		] {
+			compiled(named, import)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(&format!("`{named}` is a draft of `widgets`"));
+		}
+	}
+
 	/// A dependency's derived file is reached through its export by the
 	/// prefix it is named by, before its derive as a warning and after as any
 	/// file.

@@ -1014,6 +1014,11 @@ impl PackageCompiler {
 						(key.clone(), DependencyNames {
 							names: opened.names.clone(),
 							files: opened.package.files().clone(),
+							drafts: opened.package.drafts().clone(),
+							is_release: !matches!(
+								opened.package.variant(),
+								PackageVariant::Branch(_)
+							),
 							exports: body
 								.try_get::<Exports>()?
 								.unwrap_or_default(),
@@ -1853,7 +1858,10 @@ impl PackageCompiler {
 				// a failed document is never cached, so the next compile
 				// raises it again until it is fixed
 				Err(err) => {
-					documents.fail(last, path, &err.to_string()).await?;
+					let is_draft = DraftDocuments::is_written(parsers, &bytes);
+					documents
+						.fail(last, path, &err.to_string(), is_draft)
+						.await?;
 				}
 			}
 		}

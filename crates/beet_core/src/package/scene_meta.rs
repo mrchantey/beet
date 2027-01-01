@@ -2,6 +2,7 @@
 //! record beside a compiled scene, and to its package record.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use bevy::ecs::component::Mutable;
 use bevy::reflect::CreateTypeData;
 use core::any::TypeId;
@@ -230,12 +231,23 @@ impl core::error::Error for SceneMetaError {}
 pub trait PackageMeta {
 	/// Contribute to the package record's meta entity.
 	fn apply(cx: &mut PackageMetaContext) -> Result;
+
+	/// Take what it says of `documents` out of the package record `record`,
+	/// which releases without them: a component keyed by document implements
+	/// it.
+	fn leave_out(
+		_record: &mut EntityBodyRecord,
+		_documents: &BTreeSet<FwdPath>,
+	) -> Result {
+		OK
+	}
 }
 
 /// [`PackageMeta`] as type data.
 #[derive(Debug, Clone)]
 pub struct ReflectPackageMeta {
 	apply: fn(&mut PackageMetaContext) -> Result,
+	leave_out: fn(&mut EntityBodyRecord, &BTreeSet<FwdPath>) -> Result,
 }
 
 impl ReflectPackageMeta {
@@ -243,10 +255,24 @@ impl ReflectPackageMeta {
 	pub fn apply(&self, cx: &mut PackageMetaContext) -> Result {
 		(self.apply)(cx)
 	}
+
+	/// Run the type's [`PackageMeta::leave_out`].
+	pub fn leave_out(
+		&self,
+		record: &mut EntityBodyRecord,
+		documents: &BTreeSet<FwdPath>,
+	) -> Result {
+		(self.leave_out)(record, documents)
+	}
 }
 
 impl<T: PackageMeta> CreateTypeData<T> for ReflectPackageMeta {
-	fn create_type_data(_input: ()) -> Self { Self { apply: T::apply } }
+	fn create_type_data(_input: ()) -> Self {
+		Self {
+			apply: T::apply,
+			leave_out: T::leave_out,
+		}
+	}
 }
 
 /// The compile world's view for one [`PackageMeta::apply`]: the branch's files

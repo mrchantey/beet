@@ -131,6 +131,10 @@ pub(super) struct DependencyNames {
 	pub names: ExportedNames,
 	/// Its files, which tell a private name from a missing one.
 	pub files: FileIndex,
+	/// Its drafts, which no other package names.
+	pub drafts: DraftDocuments,
+	/// Whether it is read from a release, which holds no draft.
+	pub is_release: bool,
 	/// Its exports as declared, which reach a file it has not derived yet.
 	pub exports: Exports,
 	/// Its derivations' output folders.
@@ -233,11 +237,36 @@ impl Namespace {
 	///
 	/// ## Errors
 	/// Errors when it names no file, a file a dependency does not export, or
-	/// two by leaving off an extension they differ by, and as
-	/// [`DerivedFiles::resolve`] does. One into a folder with a store of its
+	/// two by leaving off an extension they differ by, when it names a draft
+	/// of a dependency, and as [`DerivedFiles::resolve`] does. One into a
+	/// folder with a store of its
 	/// own never does: its document may be written yet or be gone since, so
 	/// whoever reads it finds out.
 	pub fn complete(
+		&self,
+		document: &FwdPath,
+		reference: &DocPath,
+	) -> Result<FwdPath> {
+		let path = self.complete_any(document, reference)?;
+		if let Some((key, name)) = self.dependency_of(&path) {
+			let dependency = &self.dependencies[&key];
+			if dependency
+				.names
+				.get(&name)
+				.is_some_and(|file| dependency.drafts.contains(file))
+			{
+				bevybail!(
+					"`{reference}` is a draft of `{key}`, which is still being \
+					 written and which no release of `{key}` holds: name \
+					 another of its documents, or remove `draft = true` from it"
+				);
+			}
+		}
+		path.xok()
+	}
+
+	/// [`complete`](Self::complete), a draft of a dependency as any other.
+	fn complete_any(
 		&self,
 		document: &FwdPath,
 		reference: &DocPath,
@@ -262,6 +291,10 @@ impl Namespace {
 					)
 				}
 				[] if dependency.unmade(&within) => prefix.join(&within).xok(),
+				[] if dependency.is_release => bevybail!(
+					"`{reference}` names nothing `{key}` exports, its drafts \
+					 left out of its releases"
+				),
 				[] => bevybail!("`{reference}` names nothing `{key}` exports"),
 				many => bevybail!(
 					"`{reference}` is ambiguous, naming {}: write its extension",
