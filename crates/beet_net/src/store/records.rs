@@ -739,6 +739,14 @@ impl Records {
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
 		let (table, key) = Self::table_key(id);
+		if let Some(granted) = self.granted(id, &table).await? {
+			return granted
+				.read(&key)
+				.await
+				.map_err(|err| self.unanswered(id, err))?
+				.map(|record| record.value)
+				.xok();
+		}
 		if let Some(moderated) = self.moderated(id, &table).await?
 			&& moderated.is_taken_down(&key).await.map_err(|err| {
 				self.failure(id, RecordFailureKind::Unreadable, err)
@@ -767,10 +775,38 @@ impl Records {
 			.xok()
 	}
 
+	/// The package's own `collection`, that of `id`, as the caller's grants
+	/// let it be read here, `None` where that is not this process's to check:
+	/// the package's own reads all of it, and a server asked checks for
+	/// itself.
+	async fn granted(
+		&self,
+		id: &RecordId,
+		collection: &Nsid,
+	) -> Result<Option<RecordWriter>, RecordFailure> {
+		match self.caller {
+			Caller::Package => None.xok(),
+			_ => self.kept_here(id, collection).await,
+		}
+	}
+
 	/// The writer of the package's own `collection`, that of `id`, where
 	/// something of it may be taken down and this process, not a server
 	/// asked, is who leaves that out.
 	async fn moderated(
+		&self,
+		id: &RecordId,
+		collection: &Nsid,
+	) -> Result<Option<RecordWriter>, RecordFailure> {
+		self.kept_here(id, collection)
+			.await?
+			.filter(RecordWriter::is_moderated)
+			.xok()
+	}
+
+	/// The writer of `collection`, that of `id`, where the package keeps it
+	/// itself, in tables this process holds.
+	async fn kept_here(
 		&self,
 		id: &RecordId,
 		collection: &Nsid,
@@ -785,11 +821,11 @@ impl Records {
 		{
 			return Ok(None);
 		}
-		let writer = self
-			.package_writer(collection)
+		self.package_writer(collection)
 			.await
-			.map_err(|err| self.unanswered(id, err))?;
-		writer.is_moderated().then_some(writer).xok()
+			.map_err(|err| self.unanswered(id, err))?
+			.xsome()
+			.xok()
 	}
 
 	/// What the caller is in the package's space, asked where `collection`, or
@@ -1565,6 +1601,16 @@ impl Records {
 				.requested_store(&all, requested, PermissionAction::Read)
 				.await?;
 			let rows = self.scan(store, collection).await?;
+			return self.completed(collection, rows).await;
+		}
+		if let Some(granted) = self.granted(&all, collection).await? {
+			let rows = granted
+				.list()
+				.await
+				.map_err(|err| self.unanswered(&all, err))?
+				.into_iter()
+				.map(|record| (record.key, Ok(record.value)))
+				.collect();
 			return self.completed(collection, rows).await;
 		}
 		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
@@ -3387,6 +3433,8 @@ pub struct RecordsQuery<'w, 's> {
 		Has<UserlessPage>,
 		Or<(With<UserlessPage>, With<UserSurfaceRef>)>,
 	>,
+	/// Who a page a server renders is for.
+	page_caller: AncestorQuery<'w, 's, &'static PageCaller>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	/// The public repo of the account the user is signed in as, theirs where
@@ -3713,14 +3761,18 @@ impl RecordsQuery<'_, '_> {
 				),
 			};
 		// a page here is the package's own process to one person, and to many
-		// what each may change is what its server would let them
+		// what each may read and change is what its server would let them
 		let caller = match is_connected || is_shared {
 			true => session_user
 				.filter(|_| !is_shared)
 				.and_then(|(_, _, _, _, account)| account?.did.clone())
 				.map(Caller::Account)
 				.unwrap_or_default(),
-			false => Caller::Package,
+			false => self
+				.page_caller
+				.get(subject)
+				.map(|caller| (**caller).clone())
+				.unwrap_or(Caller::Package),
 		};
 		let runtime_tables = match session_user.filter(|_| is_connected) {
 			None => Err(Records::NO_RUNTIME_TABLES.into()),

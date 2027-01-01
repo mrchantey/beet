@@ -3,6 +3,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(all(feature = "json", feature = "scene"))]
+use beet_scene::prelude::FollowedCollection;
 
 /// The surface a request's page is being built for: the [`PageHost`] a
 /// navigator will bind the page to, hold and repaint.
@@ -29,6 +31,40 @@ impl LiveSurface {
 	/// page rendered once and released.
 	pub fn of(extensions: &Extensions) -> Option<Entity> {
 		extensions.get::<Self>().map(|surface| surface.0)
+	}
+
+	/// Say whose `root` is, a tree built to answer a request of `parts` and
+	/// `extensions`: its surface's user's ([`link`](Self::link)), else, where a
+	/// server accepted it, whoever asked's ([`PageCaller`]), a page every
+	/// request shares ([`PersistentPage`]) being anyone's. Said once, and what
+	/// a tree built before then read as the package itself is read again.
+	#[cfg(feature = "std")]
+	pub(crate) fn link_user(
+		world: &mut World,
+		parts: &RequestParts,
+		extensions: &Extensions,
+		root: Entity,
+	) {
+		if let Some(surface) = Self::of(extensions) {
+			Self::link(world, surface, root);
+			return;
+		}
+		#[cfg(feature = "json")]
+		if let Some(caller) = PageCaller::of(parts, extensions)
+			&& let Ok(mut entity) = world.get_entity_mut(root)
+		{
+			if entity.contains::<PageCaller>() {
+				return;
+			}
+			entity.insert(match entity.contains::<PersistentPage>() {
+				true => PageCaller::ANYONE,
+				false => caller,
+			});
+			#[cfg(feature = "scene")]
+			FollowedCollection::read_below(world, root);
+		}
+		#[cfg(not(feature = "json"))]
+		let _ = parts;
 	}
 
 	/// Link `root`, a tree built for `surface`, to it ([`UserSurfaceRef`]), so

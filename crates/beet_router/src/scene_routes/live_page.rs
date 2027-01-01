@@ -104,14 +104,18 @@ impl LivePage {
 		};
 		let request = parts.clone();
 		let mount = UrlMount::of(&parts);
-		// a page no route built, ie a miss's notice, is its surface's too
-		if let Some(surface) = LiveSurface::of(&extensions) {
-			route
-				.world()
-				.with(move |world: &mut World| {
-					LiveSurface::link(world, surface, page)
-				})
-				.await;
+		// a page no route built, ie a miss's notice, is its surface's too, and
+		// one built before anybody asked is now whoever asked's
+		let linked = (parts.clone(), extensions.clone());
+		let is_reading = route
+			.world()
+			.with(move |world: &mut World| {
+				LiveSurface::link_user(world, &linked.0, &linked.1, page);
+				Self::is_read_for_caller(world, page)
+			})
+			.await;
+		if is_reading {
+			TemplatePending::settle_root(&route.world().entity(page)).await;
 		}
 		// apply ancestor render middleware (layout wrapping, etc.)
 		let render_request = RenderRequest {
@@ -728,6 +732,23 @@ impl LivePage {
 				Err(error.into())
 			}
 			None => Ok(()),
+		}
+	}
+
+	/// Whether `page` is still reading its records again for who asked for it
+	/// ([`PageCaller`]), which a page built before they did waits on, never
+	/// answering with what the package itself read.
+	fn is_read_for_caller(world: &mut World, page: Entity) -> bool {
+		cfg_if! {
+			if #[cfg(all(feature = "json", feature = "scene"))] {
+				world.entity(page).contains::<PageCaller>()
+					&& beet_scene::prelude::FollowedCollection::is_reading_below(
+						world, page,
+					)
+			} else {
+				let _ = (world, page);
+				false
+			}
 		}
 	}
 

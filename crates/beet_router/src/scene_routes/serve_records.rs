@@ -1126,6 +1126,21 @@ mod test {
 	<ul bx:for="$collection:org.beet.beetmania.note"><li>{$record:text}</li></ul>
 </Router>"#;
 
+	/// Todos for the package's members alone, a page listing them built for
+	/// each request, another built once for every one, and one showing a todo
+	/// by itself.
+	const PAGES: &str = r#"<Router>
+	<Collection name="org.beet.beetmania.todo" owner="package" key="tid"
+		read="members" create="members">
+		<StringField name="title"/>
+	</Collection>
+	<InMemoryTableStore {PackageTableStore}/>
+	<ServeRecords/>
+	<Route path="scene" {ScenePage{document:"List.bsx"}}/>
+	<Route path="fixed" {FixedPage}><ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul></Route>
+	<Route path="one" {ScenePage{document:"One.bsx"}}/>
+</Router>"#;
+
 	const NOTE: &str = "org.beet.beetmania.note";
 	const TODO: &str = "org.beet.beetmania.todo";
 	const MESSAGE: &str = "org.beet.beetmania.message";
@@ -1394,6 +1409,67 @@ mod test {
 			send(&mut world, router, change(NOTE, ops)).await;
 			AsyncRunner::settle_async_tasks(&mut world).await;
 			shown(&mut world).xpect_eq(vec![Value::str(text)]);
+		}
+	}
+
+	/// REGRESSION: a page asked of a server showed whoever asked every record
+	/// of the package's own, whatever its records route refuses them.
+	#[beet_core::test]
+	async fn a_page_shows_what_its_reader_may_read() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let one = format!(
+			r#"<p {{Record{{id:"{TODO}/{KEY}"}}}}>{{$record:title}}</p>"#
+		);
+		let router = test_package::load_own_files(&mut world, &[
+			("main.bsx", PAGES),
+			(
+				"List.bsx",
+				"<ul bx:for=\"$collection:org.beet.beetmania.todo\">\
+				 <li>{$record:title}</li></ul>",
+			),
+			("One.bsx", &one),
+		])
+		.await;
+		let owner = world.with_state::<LinkedPackageQuery, _>(|linked| {
+			linked.get(router).unwrap().loader().pds().did().clone()
+		});
+		let owner = Caller::Account(owner);
+		send(
+			&mut world,
+			router,
+			by(&owner, change(TODO, create("title", "Sow"))),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::OK);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		for path in ["scene", "fixed", "one"] {
+			let page = || Request::get(path).with_accept(MediaType::Html);
+			let mut html = async |request| {
+				send(&mut world, router, request)
+					.await
+					.text()
+					.await
+					.unwrap()
+			};
+			// the operator's command line, before anybody visits
+			html(page()).await.xpect_contains("Sow");
+			for _ in 0..2 {
+				html(Arrival::now().stamp(page()))
+					.await
+					.xnot()
+					.xpect_contains("Sow");
+			}
+			// one tree for every request is for anyone at all
+			if path != "fixed" {
+				html(by(&owner, Arrival::now().stamp(page())))
+					.await
+					.xpect_contains("Sow");
+				html(by(&stranger(), Arrival::now().stamp(page())))
+					.await
+					.xnot()
+					.xpect_contains("Sow");
+			}
 		}
 	}
 

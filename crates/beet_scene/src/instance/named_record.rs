@@ -379,18 +379,21 @@ impl NamedRecords {
 					_ => None,
 				}) {
 			commands.queue(move |world: &mut World| {
-				let Ok(mut entity) = world.get_entity_mut(entity) else {
-					return;
-				};
-				// held from the pass it lands, before its read begins
-				Loading::hold::<LayeredRecord>(&mut entity);
-				entity.run_async_local(
-					async move |entity: AsyncEntity| -> Result {
-						Self::place(&entity, id).await
-					},
-				);
+				Self::place_again(world, entity, id)
 			});
 		}
+	}
+
+	/// Read the record `id` shown on `entity`, by whoever it is for now.
+	pub(super) fn place_again(world: &mut World, entity: Entity, id: RecordId) {
+		let Ok(mut entity) = world.get_entity_mut(entity) else {
+			return;
+		};
+		// held from the pass it lands, before its read begins
+		Loading::hold::<LayeredRecord>(&mut entity);
+		entity.run_async_local(async move |entity: AsyncEntity| -> Result {
+			Self::place(&entity, id).await
+		});
 	}
 
 	/// Resolve the record `id` on `entity` and land it, or mark it failed,
