@@ -546,7 +546,7 @@ impl LayeredRecord {
 		for marked in Self::marked(world, entity) {
 			world.entity_mut(marked).insert(failure.clone());
 		}
-		RecordFailures::raise(world, failure);
+		RecordFailures::raise(world, entity, failure);
 	}
 
 	/// `entity` and the elements its record is shown by: itself where it is
@@ -1081,8 +1081,9 @@ impl RecordFailures {
 	/// Every failure not yet read again successfully.
 	pub fn found(&self) -> &[RecordFailure] { &self.0 }
 
-	/// List `failure`, raising it unless it is listed already.
-	fn raise(world: &mut World, failure: RecordFailure) {
+	/// List `failure` of the record on `entity`, raising it unless it is
+	/// listed already.
+	fn raise(world: &mut World, entity: Entity, failure: RecordFailure) {
 		let mut failures = world.resource_mut::<Self>();
 		if failures.0.contains(&failure) {
 			return;
@@ -1090,10 +1091,16 @@ impl RecordFailures {
 		failures.0.retain(|listed| listed.id != failure.id);
 		failures.0.push(failure.clone());
 		// a warning: one record that fails is its own element's problem,
-		// never the runtime's
+		// never the runtime's, and no fault at all where it is not its
+		// reader's to see
+		let is_expected = failure.kind == RecordFailureKind::Refused
+			&& AncestorQuery::world_get::<PageCaller>(world, entity)
+				.is_some_and(|caller| *caller != PageCaller::PACKAGE);
 		world.handle_command_error::<Self>(
-			BevyError::from(failure)
-				.with_severity(bevy::ecs::error::Severity::Warning),
+			BevyError::from(failure).with_severity(match is_expected {
+				true => bevy::ecs::error::Severity::Debug,
+				false => bevy::ecs::error::Severity::Warning,
+			}),
 		);
 	}
 
