@@ -7,8 +7,6 @@ use beet_core::testing::panic_in_other_file;
 
 /// This test panics in a different file, verifying that the error location
 /// points to `panic_in_other_file.rs` not this file.
-use beet_core::testing;
-
 #[beet_core::test]
 #[should_panic]
 fn panic_in_different_file() { panic_in_other_file::panic_in_this_file(); }

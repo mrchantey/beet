@@ -894,7 +894,7 @@ mod test {
 		generate_serde("test", &mut source_buf, &registry.unwrap()).unwrap();
 		// Inject stubs so the generated preamble resolves in the temp crate:
 		// - `use beet_core::prelude::*` → provides `SmolStr`
-		// - `use crate::prelude::*`     → empty module, satisfies the import
+		// - `use beet_infra::prelude::*` → empty module, satisfies the import
 		let generated = String::from_utf8(source_buf).unwrap();
 		let preamble_stubs = concat!(
 			"pub mod beet_core {\n",
@@ -902,7 +902,9 @@ mod test {
 			"        pub use smol_str::SmolStr;\n",
 			"    }\n",
 			"}\n",
-			"pub mod prelude {}\n",
+			"pub mod beet_infra {\n",
+			"    pub mod prelude {}\n",
+			"}\n",
 		);
 		// Insert after the first line (the `#![allow(…)]` inner attribute).
 		let source_with_stub = if let Some(nl) = generated.find('\n') {

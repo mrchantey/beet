@@ -436,8 +436,6 @@ impl ParamsScope {
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # use beet_action::prelude::*;
-/// # // inside beet_net the macro names it `crate`
-/// # use beet_net::prelude;
 /// # fn main() {}
 /// #[derive(Reflect)]
 /// struct Verbosity {

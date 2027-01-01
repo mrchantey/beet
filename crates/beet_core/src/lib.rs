@@ -39,6 +39,9 @@ extern crate std;
 #[doc(hidden)]
 pub extern crate alloc as _alloc;
 
+// the macros name this crate `beet_core`, here as anywhere
+extern crate self as beet_core;
+
 #[cfg(feature = "custom_test_frameworks")]
 extern crate test;
 

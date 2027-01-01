@@ -19,8 +19,6 @@ use beet_core::prelude::*;
 #[test]
 fn __beet_inventory() { beet_core::testing::test_main(); }
 
-use beet_core::testing;
-
 #[beet_core::test]
 fn returns_ok() -> Result<(), String> { Ok(()) }
 
