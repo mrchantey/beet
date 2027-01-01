@@ -88,9 +88,7 @@ impl PackageWatchPlugin {
 			.iter(world)
 			.collect::<Vec<_>>()
 		{
-			world
-				.entity_mut(root)
-				.insert(PackageChanged { compile: true });
+			PackageChanged::latch(world, root, true);
 		}
 	}
 
@@ -104,10 +102,8 @@ impl PackageWatchPlugin {
 			Entity,
 			(With<LinkedPackage>, With<Activation>),
 		>, _>(|roots| roots.get(entity).ok());
-		if let Some(root) = root
-			&& !world.entity(root).contains::<PackageChanged>()
-		{
-			world.entity_mut(root).insert(PackageChanged::default());
+		if let Some(root) = root {
+			PackageChanged::latch(world, root, false);
 		}
 	}
 }
@@ -313,6 +309,20 @@ fn reload_changed_packages(world: &mut World) {
 }
 
 impl PackageChanged {
+	/// Latch a change on `root`, where it still is, compiling before it
+	/// relinks where `compile` or a change already latched asks.
+	fn latch(world: &mut World, root: Entity, compile: bool) {
+		let Ok(mut root) = world.get_entity_mut(root) else {
+			return;
+		};
+		match root.get_mut::<Self>() {
+			Some(mut latched) => latched.compile |= compile,
+			None => {
+				root.insert(Self { compile });
+			}
+		}
+	}
+
 	/// Whether `reloaded` refused because a source was written while it
 	/// compiled, logging it: that write is a change like any other, so the
 	/// root latches again and compiles once the burst settles, where a
@@ -333,15 +343,8 @@ impl PackageChanged {
 	/// A reload of `root` ended, latching it to compile again where `retry`.
 	fn reloaded(world: &mut World, root: Entity, retry: bool) {
 		world.resource_mut::<PackageReloading>().running -= 1;
-		let Ok(mut root) = world.get_entity_mut(root) else {
-			return;
-		};
-		match (retry, root.get_mut::<PackageChanged>()) {
-			(false, _) => {}
-			(true, Some(mut latched)) => latched.compile = true,
-			(true, None) => {
-				root.insert(PackageChanged { compile: true });
-			}
+		if retry {
+			Self::latch(world, root, true);
 		}
 	}
 }
@@ -492,6 +495,9 @@ struct PackageReload {
 	writes: u64,
 	/// The package as read.
 	relinked: LinkedPackage,
+	/// The key of the package linked as this began to read, another than
+	/// [`relinked`](Self::relinked)'s where the sources renamed it.
+	former: PackageKey,
 	/// Every live instance to reload, with the document it shows.
 	targets: Vec<(Entity, (PackageKey, FwdPath))>,
 	/// The scene each of those documents now compiles to.
@@ -677,6 +683,7 @@ impl PackageReload {
 			root,
 			writes,
 			relinked,
+			former,
 			targets,
 			prefabs,
 			changed: named,
@@ -694,6 +701,7 @@ impl PackageReload {
 			root,
 			writes,
 			relinked,
+			former,
 			targets,
 			prefabs,
 			changed,
@@ -702,11 +710,8 @@ impl PackageReload {
 		// an editor wrote since the record was read, which may be behind
 		// what its scene shows: read again once the write has landed
 		if PackageReloading::writes(world) != writes {
-			if let Ok(mut root) = world.get_entity_mut(root)
-				&& !root.contains::<PackageChanged>()
-			{
-				root.insert(PackageChanged::default());
-			}
+			// a rename is known only to the compile that made it
+			PackageChanged::latch(world, root, former != relinked.key());
 			return Ok(root);
 		}
 		// one batch, so what the relinked package and the reloaded
@@ -1085,6 +1090,51 @@ mod test {
 		card(&mut world).xpect_contains("one");
 		edit(&mut world, &source, "Card.bsx", "<i>two</i>").await;
 		card(&mut world).xpect_contains("two");
+	}
+
+	/// A rename read as an editor's write lands is read again and followed,
+	/// never left until a source next changes.
+	#[beet_core::test]
+	async fn a_rename_overtaken_by_an_edit_is_followed() {
+		let main =
+			|name: &str| format!(r#"{name}<Instance document="Card.bsx"/>"#);
+		let (mut world, source, root) = load(
+			&[("main.bsx", &main("")), ("Card.bsx", "<i>one</i>")],
+			Launched,
+		)
+		.await;
+		// no reload of the world's own beside the one driven here
+		world.entity_mut(root).insert(PackageLoading);
+		source
+			.insert(&fwd_path!("main.bsx"), main(r#"<Package name="todos"/>"#))
+			.await
+			.unwrap();
+		let compile = world.get::<SourceCompile>(root).unwrap().clone();
+		let reload = world
+			.run_async_local_then(async move |world| {
+				let report = compile.compile_changed().await.unwrap();
+				let renamed = compile.open(report).await.unwrap();
+				PackageReload::read(&world, root, Some(renamed)).await
+			})
+			.await
+			.unwrap()
+			.unwrap();
+		// the change was taken as the reload began
+		world
+			.entity_mut(root)
+			.remove::<(PackageChanged, PackageLoading)>();
+		PackageReloading::overtake(&mut world);
+		reload.land(&mut world).unwrap();
+		settle(&mut world).await;
+		let root = self::root(&mut world);
+		world
+			.get::<LinkedPackage>(root)
+			.unwrap()
+			.package()
+			.package()
+			.name
+			.as_str()
+			.xpect_eq("todos");
 	}
 
 	/// A runtime is of the version its package declares, an edit of it
