@@ -16,7 +16,8 @@
 	SweepDescendants
 )}>
 	<IndexedDbStore bx:cfg="feature:web" db_name="starters" {(JsonTableStore{path:".records"}, UserTableStore)}/>
-	<DurableObjectStore binding="starters" {PackageTableStore}/>
+	<!-- who has which, kept beside the copies themselves -->
+	<DurableObjectStore binding="starters" dir="examples/starters/.records/host" {PackageTableStore}/>
 	<Router {Layout(Document("Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>

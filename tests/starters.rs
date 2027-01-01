@@ -114,6 +114,11 @@ impl Starters {
 			)
 			.unwrap();
 		}
+		// its records there too, no other run's
+		let entry = fs_ext::read_to_string(source.join(ENTRY)).unwrap();
+		entry.as_str().xpect_contains(ENTRY_DIR);
+		let entry = entry.replace(ENTRY_DIR, &dir.path().to_string());
+		fs_ext::write(dir.path().join(ENTRY), entry).unwrap();
 		dir
 	}
 
