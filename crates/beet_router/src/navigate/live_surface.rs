@@ -31,6 +31,58 @@ impl LiveSurface {
 		extensions.get::<Self>().map(|surface| surface.0)
 	}
 
+	/// Say whose `root` is, a page being built to answer a request of `parts`
+	/// and `extensions`: its surface's user's ([`link`](Self::link)), else
+	/// whoever asked's ([`PageCaller::of`]), as often as it is asked. A page is
+	/// anyone's until then and somebody's from then on, so a later step of the
+	/// same request that knows less of who made it takes nothing back.
+	#[cfg(feature = "std")]
+	pub(crate) fn link_user(
+		world: &mut World,
+		parts: &RequestParts,
+		extensions: &Extensions,
+		root: Entity,
+	) {
+		if let Some(surface) = Self::of(extensions) {
+			Self::link(world, surface, root);
+			return;
+		}
+		#[cfg(feature = "json")]
+		Self::set_caller(world, root, PageCaller::of(parts, extensions));
+		#[cfg(not(feature = "json"))]
+		let _ = (world, parts, root);
+	}
+
+	/// Give `root` to `caller` unless it is somebody's already. One tree
+	/// answering every request ([`PersistentPage`]) is whoever runs this
+	/// process's for as long as nobody else has asked for it, and anyone's
+	/// from then on.
+	#[cfg(all(feature = "std", feature = "json"))]
+	fn set_caller(world: &mut World, root: Entity, caller: PageCaller) {
+		let Ok(mut root) = world.get_entity_mut(root) else {
+			return;
+		};
+		let held = root.get::<PageCaller>().cloned();
+		let caller = match root.get_mut::<PersistentPage>() {
+			Some(mut page) => {
+				if caller != PageCaller::PACKAGE {
+					page.is_shared = true;
+				}
+				match page.is_shared {
+					true => PageCaller::ANYONE,
+					false => caller,
+				}
+			}
+			None => match held {
+				Some(ref held) if held.is_proven() => return,
+				_ => caller,
+			},
+		};
+		if held.as_ref() != Some(&caller) {
+			root.insert(caller);
+		}
+	}
+
 	/// Link `root`, a tree built for `surface`, to it ([`UserSurfaceRef`]), so
 	/// what it reads and saves is its user's. A page every surface shares
 	/// ([`PersistentPage`]) is no one surface's, so where `surface` is one of
@@ -61,11 +113,23 @@ impl LiveSurface {
 		match (root.contains::<PersistentPage>(), is_connected) {
 			(false, _) => {
 				root.insert(UserSurfaceRef(surface));
+				// a window of this machine's is whoever runs the process's
+				#[cfg(feature = "json")]
+				if !is_connected {
+					let root = root.id();
+					Self::set_caller(world, root, PageCaller::PACKAGE);
+				}
 			}
 			#[cfg(feature = "json")]
 			(true, true) => {
 				root.insert(UserlessPage);
 			}
+			#[cfg(feature = "json")]
+			(true, false) => {
+				let root = root.id();
+				Self::set_caller(world, root, PageCaller::PACKAGE);
+			}
+			#[cfg(not(feature = "json"))]
 			_ => {}
 		}
 	}

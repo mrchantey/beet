@@ -522,34 +522,11 @@ impl IslandScope {
 		Some(style).xok()
 	}
 
-	/// Await every [`TemplatePending`] set on the `content` roots, the async
-	/// content the island step builds before the root resolves. A dropped
-	/// guard resolves through the sweep, so this cannot hang on a lost one.
+	/// Await what each of the `content` roots waits on, its dependencies and
+	/// the records it shows, before the root resolves.
 	async fn settle(world: &AsyncWorld, content: impl Iterator<Item = Entity>) {
-		let content = content.collect::<Vec<_>>();
-		if content.is_empty() {
-			return;
-		}
-		loop {
-			let content = content.clone();
-			let pending = world
-				.with(move |world: &mut World| {
-					world.flush();
-					TemplatePending::sweep_dropped(world);
-					content.iter().any(|entity| {
-						world
-							.get::<TemplatePending>(*entity)
-							.is_some_and(|pending| !pending.is_empty())
-					})
-				})
-				.await;
-			if !pending {
-				return;
-			}
-			// a dependency task bridges the world between its awaits, so give
-			// it a sync point before counting again (see `TemplatePending::settle`)
-			async_ext::yield_now().await;
-			world.with(|_| ()).await;
+		for content in content {
+			TemplatePending::settle_root(&world.entity(content)).await;
 		}
 	}
 

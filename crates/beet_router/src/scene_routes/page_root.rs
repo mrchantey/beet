@@ -17,7 +17,11 @@ use beet_net::prelude::*;
 /// [`DespawnAfterRender`], since cleanup is *not* derived from tree
 /// membership: a shared fragment can be slotted into a render without being
 /// owned by it.
+///
+/// Every page is for somebody ([`PageCaller`]), and for anyone until its
+/// request proves who.
 #[derive(Debug, Default, Clone, Copy, Component)]
+#[cfg_attr(feature = "json", require(PageCaller))]
 pub struct PageRoot;
 
 /// Ephemeral entities despawned once their render root has been rendered, ie a

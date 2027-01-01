@@ -51,7 +51,7 @@ impl FixedPage {
 		entity.insert((
 			PageRoot,
 			DespawnAfterRender::default(),
-			PersistentPage,
+			PersistentPage::default(),
 		));
 	}
 }
@@ -60,7 +60,12 @@ impl FixedPage {
 /// ([`FixedPage`]): what a check scans as it stands rather than requesting,
 /// since its action may move what every surface viewing it shares.
 #[derive(Debug, Default, Clone, Copy, Component)]
-pub struct PersistentPage;
+pub struct PersistentPage {
+	/// Whether anybody but whoever runs this process has asked for it, after
+	/// which it shows what anyone may read
+	/// ([`PageCaller`](beet_net::prelude::PageCaller)).
+	pub(crate) is_shared: bool,
+}
 
 #[cfg(test)]
 mod test {
