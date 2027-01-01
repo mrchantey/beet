@@ -1,6 +1,7 @@
 //! [`PartitionChanges`]: whoever holds a partition telling which of its
 //! collections changed.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -11,7 +12,8 @@ use serde::Serialize;
 
 /// A collection of a package's own changed: its name and nothing of what
 /// changed, so whoever hears it reads the collection again by their own
-/// grants, and one who may not read it learns only that it moved.
+/// grants, and one who may not read it learns only that it moved. Who is told
+/// where a collection is read only in part is [`ClientHears`]'s to say.
 ///
 /// Triggered on the declaration of the package's tables where this process
 /// hosts them ([`PartitionChanges`]), and sent as data to the runtimes that
@@ -30,23 +32,26 @@ use serde::Serialize;
 pub struct CollectionChange {
 	/// The collection that changed.
 	pub collection: Nsid,
+	/// Who created the records that changed, `None` the package or nobody it
+	/// could name: what decides who is told ([`ClientHears`]), so it never
+	/// leaves the process.
+	#[serde(skip)]
+	pub authors: BTreeSet<Option<Did>>,
 }
 
 impl CollectionChange {
-	/// The collections `writes` change, each once: a table no collection
-	/// names, ie a partition's own bookkeeping, is nobody else's to hear of.
-	#[cfg_attr(
-		not(any(
-			feature = "sqlite",
-			all(target_arch = "wasm32", feature = "cloudflare")
-		)),
-		allow(dead_code)
-	)]
-	pub(crate) fn of(writes: &[TableWrite]) -> BTreeSet<Nsid> {
-		writes
-			.iter()
-			.filter_map(|write| write.table().collection())
-			.collect()
+	/// A change of `collection`, of records nobody is known to have created.
+	pub fn new(collection: Nsid) -> Self {
+		Self {
+			collection,
+			authors: default(),
+		}
+	}
+
+	/// This change, of a record `author` created.
+	pub fn with_author(mut self, author: Option<Did>) -> Self {
+		self.authors.insert(author);
+		self
 	}
 
 	/// This change as the text frame it is sent to a runtime in, the `$type`
@@ -63,6 +68,198 @@ impl CollectionChange {
 	}
 }
 
+/// Said to a client as it joins a package's changes, and to it alone: the
+/// name it gives as it reads its package's records
+/// ([`RecordsClient::CLIENT`]), by which the server learns what it may hear
+/// ([`ClientHears`]).
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	LexiconDef,
+	EntityTargetEvent,
+)]
+pub struct JoinedChanges {
+	/// The client's name, which nobody could guess.
+	pub client: SmolStr,
+}
+
+impl JoinedChanges {
+	/// This as the text frame it is sent in, see [`CollectionChange::frame`].
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "cloudflare")),
+		allow(dead_code)
+	)]
+	pub(crate) fn frame(&self) -> Result<String> {
+		OpenUnion::from_serde(Self::DEF, self)?
+			.xmap(Value::from)
+			.to_json_string()
+			.xok()
+	}
+}
+
+/// What one client joined to a package's changes is told, beside its socket.
+///
+/// A collection some may read only in part ([`Grants::is_partly_read`]) says
+/// even by moving that somebody else is there, so a client hears of one only
+/// as its user last read it: every change for who reads every record, and for
+/// who reads their own, those of their own. Until they read it they hear
+/// nothing. A change of any other collection is told to whoever joined.
+///
+/// A socket proves nobody, so the user is who the package's server proved as
+/// it answered a read naming this client ([`RecordsClient::CLIENT`]), and is
+/// several where one runtime shows it to several, ie a terminal's over ssh.
+/// None is let go of by name: a runtime whose account changes joins afresh.
+#[derive(
+	Debug, Clone, PartialEq, Eq, Get, Serialize, Deserialize, Component,
+)]
+pub struct ClientHears {
+	/// The client's name ([`JoinedChanges`]).
+	client: SmolStr,
+	/// What each of its users reads of each collection partly read.
+	reads: BTreeMap<Nsid, Vec<(Caller, ReadReach)>>,
+}
+
+impl Default for ClientHears {
+	/// A client just joined, under a name of its own.
+	fn default() -> Self {
+		Self {
+			client: Uuid::new_v4().to_string().into(),
+			reads: default(),
+		}
+	}
+}
+
+impl ClientHears {
+	/// What the client is told as it joins.
+	pub fn joined(&self) -> JoinedChanges {
+		JoinedChanges {
+			client: self.client.clone(),
+		}
+	}
+
+	/// Its user `caller` reads `reach` of `collection`, `None` nothing any
+	/// more.
+	pub fn read(
+		&mut self,
+		caller: Caller,
+		collection: Nsid,
+		reach: Option<ReadReach>,
+	) {
+		let reads = self.reads.entry(collection).or_default();
+		reads.retain(|(reader, _)| *reader != caller);
+		reads.extend(reach.map(|reach| (caller, reach)));
+	}
+
+	/// Whether the client is told of `change`, its collection partly read or
+	/// not.
+	pub fn hears(
+		&self,
+		change: &CollectionChange,
+		is_partly_read: bool,
+	) -> bool {
+		if !is_partly_read {
+			return true;
+		}
+		self.reads
+			.get(&change.collection)
+			.into_iter()
+			.flatten()
+			.any(|(_, reach)| match reach {
+				ReadReach::Every => true,
+				ReadReach::Own(_) => change
+					.authors
+					.iter()
+					.any(|author| reach.admits(author.as_ref())),
+			})
+	}
+}
+
+/// The changes some writes make, each of a collection's own with the authors
+/// of its records. A table no collection names, ie a partition's own
+/// bookkeeping, is nobody else's to hear of.
+#[derive(Debug, Default, Clone)]
+#[cfg_attr(
+	not(any(
+		feature = "sqlite",
+		all(target_arch = "wasm32", feature = "cloudflare")
+	)),
+	allow(dead_code)
+)]
+pub(crate) struct NotedChanges(BTreeMap<Nsid, BTreeSet<Option<Did>>>);
+
+#[cfg_attr(
+	not(any(
+		feature = "sqlite",
+		all(target_arch = "wasm32", feature = "cloudflare")
+	)),
+	allow(dead_code)
+)]
+impl NotedChanges {
+	/// What `writes` change, the authors of the rows they remove still to be
+	/// read ([`removals`](Self::removals)).
+	pub(crate) fn of(writes: &[TableWrite]) -> Self {
+		let mut noted = Self::default();
+		for write in writes {
+			let Some(collection) = write.table().collection() else {
+				continue;
+			};
+			let authors = noted.0.entry(collection).or_default();
+			if let TableWrite::Put { row, .. } = write {
+				authors.insert(StoredRecord::author_of(row.row()));
+			}
+		}
+		noted
+	}
+
+	/// Each row of a collection `writes` remove, whose author goes with it.
+	pub(crate) fn removals(
+		writes: &[TableWrite],
+	) -> impl Iterator<Item = (&TableSpec, &TableKey)> {
+		writes.iter().filter_map(|write| match write {
+			TableWrite::Remove { table, key, .. }
+				if table.collection().is_some() =>
+			{
+				Some((table, key))
+			}
+			_ => None,
+		})
+	}
+
+	/// The row of `table` being removed as it was `held`, `Ok(None)` where
+	/// there is none. One that cannot be read is removed all the same, its
+	/// author unknown.
+	pub(crate) fn remove(
+		&mut self,
+		table: &TableSpec,
+		held: Result<Option<StoredRow>>,
+	) {
+		let held = held
+			.inspect_err(|err| {
+				warn!("a row of `{}` removed unread: {err}", table.name)
+			})
+			.ok()
+			.flatten();
+		if let (Some(collection), Some(row)) = (table.collection(), held) {
+			self.0
+				.entry(collection)
+				.or_default()
+				.insert(StoredRecord::author_of(row.row()));
+		}
+	}
+
+	fn is_empty(&self) -> bool { self.0.is_empty() }
+
+	fn extend(&mut self, other: Self) {
+		for (collection, authors) in other.0 {
+			self.0.entry(collection).or_default().extend(authors);
+		}
+	}
+}
+
 /// The collections a partition's writes changed since they were last taken,
 /// noted by whatever holds the partition as each write lands: natively a
 /// [`PartitionHost`], landing this beside the [`TableStore`] it hosts, where
@@ -73,7 +270,7 @@ impl CollectionChange {
 /// what nobody hears never grows.
 #[derive(Debug, Clone, Component)]
 pub struct PartitionChanges {
-	changed: Arc<Mutex<BTreeSet<Nsid>>>,
+	changed: Arc<Mutex<NotedChanges>>,
 	/// Told as something is noted, holding one message at most.
 	noted: async_channel::Sender<()>,
 	heard: async_channel::Receiver<()>,
@@ -91,7 +288,7 @@ impl Default for PartitionChanges {
 }
 
 impl PartitionChanges {
-	/// Note that `collections` changed, their writes having landed.
+	/// Note `changes`, their writes having landed.
 	#[cfg_attr(
 		not(any(
 			feature = "sqlite",
@@ -99,14 +296,14 @@ impl PartitionChanges {
 		)),
 		allow(dead_code)
 	)]
-	pub(crate) fn note(&self, collections: BTreeSet<Nsid>) {
-		if collections.is_empty() {
+	pub(crate) fn note(&self, changes: NotedChanges) {
+		if changes.is_empty() {
 			return;
 		}
 		self.changed
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.extend(collections);
+			.extend(changes);
 		// a message already waiting is heard with these noted
 		self.noted.try_send(()).ok();
 	}
@@ -116,8 +313,12 @@ impl PartitionChanges {
 		core::mem::take(
 			&mut *self.changed.lock().unwrap_or_else(PoisonError::into_inner),
 		)
+		.0
 		.into_iter()
-		.map(|collection| CollectionChange { collection })
+		.map(|(collection, authors)| CollectionChange {
+			collection,
+			authors,
+		})
 		.collect()
 	}
 
@@ -161,6 +362,88 @@ impl PartitionChanges {
 			},
 		);
 		OK
+	}
+}
+
+#[cfg(test)]
+mod heard_test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	const DIARY: Nsid = nsid!("com.example.diary");
+
+	fn did(name: &str) -> Did {
+		Did::parse(&format!("did:web:{name}.example")).unwrap()
+	}
+
+	/// A collection partly read is heard of as it was read: nothing before,
+	/// then one's own or everyone's, and nothing once a read is refused.
+	#[beet_core::test]
+	fn hears_what_it_reads() {
+		let [ada, ben] = [did("ada"), did("ben")];
+		let reader = || Caller::Account(did("ada"));
+		let of_ada =
+			CollectionChange::new(DIARY).with_author(ada.clone().xsome());
+		let of_nobody = CollectionChange::new(DIARY);
+		let mut heard = ClientHears::default();
+		// what anybody may read says itself to all
+		heard.hears(&of_ada, false).xpect_true();
+		heard.hears(&of_ada, true).xpect_false();
+		for (reach, expected) in [
+			(Some(ReadReach::Own(ada.clone())), (true, false)),
+			(Some(ReadReach::Own(ben.clone())), (false, false)),
+			(Some(ReadReach::Every), (true, true)),
+			(None, (false, false)),
+		] {
+			heard.read(reader(), DIARY, reach);
+			(heard.hears(&of_ada, true), heard.hears(&of_nobody, true))
+				.xpect_eq(expected);
+		}
+		// one of several is enough
+		heard.read(reader(), DIARY, Some(ReadReach::Own(ben.clone())));
+		heard
+			.hears(&of_ada.with_author(Some(ben)), true)
+			.xpect_true();
+	}
+
+	/// A runtime showing a page to several hears of each one's own, whoever
+	/// read last, and of one's no more once they are refused.
+	#[beet_core::test]
+	fn hears_for_each_reader() {
+		let mut heard = ClientHears::default();
+		let of = |name: &str| {
+			CollectionChange::new(DIARY).with_author(did(name).xsome())
+		};
+		for name in ["ada", "ben"] {
+			heard.read(
+				Caller::Account(did(name)),
+				DIARY,
+				ReadReach::Own(did(name)).xsome(),
+			);
+		}
+		heard.read(Caller::Anonymous, DIARY, None);
+		["ada", "ben", "eve"]
+			.map(|name| heard.hears(&of(name), true))
+			.xpect_eq([true, true, false]);
+		heard.read(Caller::Account(did("ben")), DIARY, None);
+		["ada", "ben"]
+			.map(|name| heard.hears(&of(name), true))
+			.xpect_eq([true, false]);
+	}
+
+	/// Whose records changed is never said, and each client's name is its own.
+	#[beet_core::test]
+	fn says_no_author() {
+		CollectionChange::new(DIARY)
+			.with_author(did("ada").xsome())
+			.frame()
+			.unwrap()
+			.xpect_eq(CollectionChange::new(DIARY).frame().unwrap())
+			.as_str()
+			.xnot()
+			.xpect_contains("ada");
+		(ClientHears::default().client() == ClientHears::default().client())
+			.xpect_false();
 	}
 }
 
@@ -239,6 +522,40 @@ mod test {
 			"com.example.note".into(),
 			"com.example.task".into(),
 		]);
+	}
+
+	/// A change names who created what it wrote, and what it removed.
+	#[beet_core::test]
+	async fn a_change_knows_its_authors() {
+		let dir = TempDir::new_ws().unwrap();
+		let host = PartitionHost::new(dir.path().clone());
+		let tables = TableStore::new(host.client().await.unwrap());
+		let ada = Did::parse("did:web:ada.example").unwrap();
+		let collection = nsid!("com.example.diary");
+		let key = Rkey::parse("3mw72aaeuj22n").unwrap();
+		let changed = || host.changes().take();
+		let expected = vec![
+			CollectionChange::new(collection.clone())
+				.with_author(ada.clone().xsome()),
+		];
+		let row = StoredRecord {
+			key: key.clone(),
+			value: value!({ "text": "plant" }),
+			author: ada.xsome(),
+			labels: default(),
+		}
+		.into_row(&collection)
+		.unwrap();
+		tables
+			.put(collection.as_str(), row, Precondition::Any)
+			.await
+			.unwrap();
+		changed().xpect_eq(expected.clone());
+		tables
+			.remove(collection.as_str(), key.as_str(), Precondition::Any)
+			.await
+			.unwrap();
+		changed().xpect_eq(expected);
 	}
 
 	/// A refused write changed nothing, so nothing is told.

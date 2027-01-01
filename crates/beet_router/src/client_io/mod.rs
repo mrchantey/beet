@@ -47,11 +47,17 @@
 //! somebody who may not read it is refused as before, learning only that it
 //! moved. An edit of the user's own not yet stored stays.
 //!
+//! Where some read only what they wrote, that it moved is already somebody
+//! else's business, so each client is told of such a collection as its user
+//! last read it ([`ClientHears`](beet_net::prelude::ClientHears)): a client is
+//! named as it joins and its page's reads carry the name, a socket proving
+//! nobody itself. As its user signs in or out it joins again under another.
+//!
 //! ```mermaid
 //! flowchart TD
 //!     write[somebody changes a record] --> partition[the partition's holder names its collection]
-//!     partition -->|natively, a PartitionHost| channel[ClientIo sends it to every client]
-//!     partition -->|in a Worker, the Durable Object| object[the object sends it to every socket joined]
+//!     partition -->|natively, a PartitionHost| channel[ClientIo sends it to every client that hears of it]
+//!     partition -->|in a Worker, the Durable Object| object[the object sends it to every socket that hears of it]
 //!     channel --> page[each page showing the collection reads it again]
 //!     object --> page
 //! ```

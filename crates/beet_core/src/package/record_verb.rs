@@ -702,6 +702,42 @@ impl Grants {
 		}
 	}
 
+	/// Which records of `collection` `cx`'s caller reads: every one, or, where
+	/// only `author` grants it the read, those it created.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] naming who reads it, where the caller
+	/// reads none, or may read every one and who is in the package's space
+	/// could not be read.
+	pub fn read_reach(
+		&self,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+		cx: &GrantContext,
+	) -> Result<ReadReach, GrantRefusal> {
+		match (self.check_read(collection, key, cx), cx.caller) {
+			(Ok(()), _) => Ok(ReadReach::Every),
+			(
+				Err(GrantRefusal {
+					kind: GrantRefusalKind::NotHeld { .. },
+					..
+				}),
+				Caller::Account(did),
+			) if self.read.contains(&Grantee::Author) => Ok(ReadReach::Own(did.clone())),
+			(Err(refusal), _) => Err(refusal),
+		}
+	}
+
+	/// Whether somebody may read only some of the collection's records, its
+	/// creators their own where not every account reads them all, so nothing
+	/// said of the rest may reach them.
+	pub fn is_partly_read(&self) -> bool {
+		self.read.contains(&Grantee::Author)
+			&& !self.read.iter().any(|grantee| {
+				matches!(grantee, Grantee::Anyone | Grantee::SignedIn)
+			})
+	}
+
 	/// Refuse a read of the record `key` of `collection` where `cx` holds
 	/// no read.
 	///
@@ -723,6 +759,26 @@ impl Grants {
 				caller: cx.caller.clone(),
 				kind: GrantRefusalKind::not_held(&self.read, cx.access),
 			}),
+		}
+	}
+}
+
+/// Which records of a collection a caller reads ([`Grants::read_reach`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadReach {
+	/// Every one.
+	Every,
+	/// Those this account created.
+	Own(Did),
+}
+
+impl ReadReach {
+	/// Whether a record `author` created is read.
+	pub fn admits(&self, author: Option<&Did>) -> bool {
+		match self {
+			Self::Every => true,
+			Self::Own(did) => author == Some(did),
 		}
 	}
 }

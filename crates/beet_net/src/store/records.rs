@@ -2655,7 +2655,8 @@ impl Records {
 
 	/// Make `ops` on the package's record `key` of `collection` as one
 	/// change named by `token`, so the same change sent again changes it
-	/// once, answering the record made, `None` once deleted: sent to the
+	/// once, answering the record made, `None` once deleted or where the
+	/// package's server says the user may not read it: sent to the
 	/// package's server where these records reach the package's through
 	/// it, else made here as its single writer ([`package_writer`](Self::package_writer)),
 	/// the seed copied with a collection's first change.
