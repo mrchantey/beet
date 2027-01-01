@@ -255,6 +255,38 @@ What a user keeps in their account is private by permission and not encrypted, s
 
 The user's home follows them between devices where the site declares `<AtprotoSignInRoutes home=true/>`: a theme set everywhere on one is worn on the next as they sign in there, in packages never opened before, and a permission allowed on one is asked for on no other. Their home on the device stays the one every page reads, so it works offline and signed out, and it is synced with the one in their account as they sign in, after each change and as a page is shown again. Two devices' changes to one record both land, and a permission revoked on either is revoked on both. A second account in the same browser has a home of its own, seeing nothing of the first's, and what the browser held for nobody is offered to an account as it first signs in there and never taken unasked. Asking for the home lets the site's pages read and change all of it, the permissions allowed to other packages among it, so a site asks only where its users trust it as they trust their device. Without it the home stays on the device, and a page still reads only what it was allowed.
 
+### Who a list is for
+
+A collection of the package's own says who may do what to it, each verb a list of who. What nobody is named for, nobody may do.
+
+| who | lets in |
+| --- | --- |
+| `anyone` | whoever opens the page |
+| `signed-in` | whoever has an account, which anybody may make |
+| `members` | the people let in, by the list below or a group |
+| `author` | whoever made that record |
+| `role:admin` | the account the package belongs to, and whoever a group gives that role |
+| `nobody` | nobody |
+
+A list for a few people names the account it belongs to, keeps who is in it, and is served as that account:
+
+```html
+<AtprotoAccount bx:ref="office" {AtprotoIdentity{handle:"office.example.com", did:"did:plc:.."}}/>
+<Collection name="com.example.office.task" owner="package" key="tid"
+	read="members" create="members" set="members" delete="role:admin">
+	<StringField name="title"/>
+</Collection>
+<Collection name="org.beet.core.packageMember" owner="package"
+	read="members" create="role:admin" delete="role:admin"/>
+<CallOnReady {(HttpServer, AccountRef($entity:office))}>
+	..
+</CallOnReady>
+```
+
+Whoever signs in to the page as `office.example.com` lets people in there by their handle and takes them out, with `<GroupMembers manage=true/>` on it. Starting all this takes a terminal and somebody at ease in one. Once it runs, a browser is enough for everybody, whoever lets people in included.
+
+Somebody, or an assistant, who may read a list and never change it has an account of their own and is let in to a list whose writes aren't granted to them: `read="members" create="role:admin" set="role:admin" delete="role:admin"` lets every member read and the account alone write, and a group's [roles](/docs/glossary) tell its members apart. Never give an assistant a password of yours, an app password included, since it may write whatever that reaches.
+
 A page puts its user's part in a group in reach with three controls, drawn alike on the page and in the terminal. `<GroupMembership/>` shows how they stand in it and joins or leaves, asking the group where it lets in only who it approves. `<GroupMembers/>` lists who is in it, for a user who is in it too. With `manage=true` it is also where whoever's role in the group allows it invites someone by their handle, answers who asks to join and takes someone out, so a list its collection grants to `members` says beside it who sees it. `<GroupInvitations/>` lists every group's invitation waiting for them, and placing it is what makes them an inbox to be invited in. The group is the account the page's package belongs to, or the did a control's `group` names, and a site asks its users for their part in groups with `<AtprotoSignInRoutes groups=true/>`.
 
 Changing who is in a group is done as the group. Pressing "Invite or take out" has the group's host ask first whether the page may, which a site declares with `<AtprotoSignInRoutes members=true/>`. The user stays signed in as themselves, and the page can then change the group's members and nothing else of its, no further than their own role lets them, until they say they are done or sign out. Someone who never looked for an invitation has nowhere to receive one, so is let in at once where the group's host allows it. Someone taken out stops reading and changing what the group shares within five minutes, and keeps what they copied before.

@@ -242,6 +242,7 @@ mod test {
 		.inline_defs(&lookup);
 		let collection = CollectionDecl {
 			typed: false,
+			component: false,
 			..CollectionDecl::table(
 				nsid!("org.beet.beetmania.todo"),
 				RecordKeyKind::Tid,

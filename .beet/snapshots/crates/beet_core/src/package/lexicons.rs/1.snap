@@ -310,6 +310,7 @@
           "fields_document",
           "seed",
           "typed",
+          "component",
           "labels"
         ],
         "untyped": {
@@ -323,6 +324,11 @@
         }
       },
       "properties": {
+        "component": {
+          "default": false,
+          "description": "Declared by the entry for a registered component type, ie `org.beet.ui.theme`: its name and fields are the type's, so as with `typed` the package's authority bounds neither and its lexicon is the defining crate's to publish.",
+          "type": "boolean"
+        },
         "fields_document": {
           "description": "The document whose fields are the record's, which the compile reads into `fields`.",
           "type": "string"

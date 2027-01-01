@@ -9,7 +9,7 @@ visibility = "unlisted"
 
 This guide shows you how to run a personal data server, a PDS, for yourself and whoever you invite: the server an account's posts, files and private spaces live on, which every app of the open social network reads and writes. You need a machine that stays on, a domain whose DNS you can edit, and a bucket or a second disk for the copy.
 
-It is one entry, `examples/pds/main.bsx`, and one binary, `beet` with its `pds_host` feature. Nothing in it calls on a service of beet's.
+It is one entry, `examples/pds/main.bsx`, and one binary, `beet` with its `pds_host` feature, which [the download for Linux](/docs/crates/beet-cli) has. Nothing in it calls on a service of beet's.
 
 ## Install the binary and take the entry
 

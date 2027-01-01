@@ -8,6 +8,8 @@ visibility = "unlisted"
 
 # Package versions
 
+`beet check`, `beet diff` and `beet publish` below are there once your entry names each as a route, ie `<Route path="check" {Check}/>`, as [publishing a package](/docs/how-to/publish-a-package) shows.
+
 A release takes the version its changes require. `beet release`, `beet publish` and a deploy each compare the package with its newest release, in the package's space or published, and number the new one by what a dependent of the last could notice.
 
 ## The version

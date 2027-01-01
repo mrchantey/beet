@@ -157,9 +157,9 @@ impl PackageCompiler {
 	/// the package's authority, a grant written in a document no collection
 	/// takes its fields from and a seed its collection's fields refuse,
 	/// answering each key a seed holds that they do not declare and each
-	/// collection anyone with an account changes. A typed row
-	/// table's name is its type's, under the authority of the crate defining
-	/// it.
+	/// collection anyone with an account changes. The name of a typed row
+	/// table or of a component type's collection is its type's, under the
+	/// authority of the crate defining it.
 	///
 	/// A name is checked against `authorities`, each account's the entry
 	/// declares ([`check_accounts`](Self::check_accounts)): under one of them
@@ -227,11 +227,13 @@ impl PackageCompiler {
 			.iter()
 			.filter(|decl| decl.from.is_none() && !decl.typed)
 		{
-			Self::check_authority(
-				"collection",
-				decl.name.as_str(),
-				authorities,
-			)?;
+			if decl.is_package_defined() {
+				Self::check_authority(
+					"collection",
+					decl.name.as_str(),
+					authorities,
+				)?;
+			}
 			let verbs = decl.grants.signed_in_writes();
 			if !verbs.is_empty() {
 				warnings.push(CompileWarning::SignedInWrites {
@@ -515,6 +517,37 @@ mod test {
 			.set
 			.clone()
 			.xpect_eq(Some(vec![Grantee::SignedIn]));
+	}
+
+	/// REGRESSION: a package with an account was refused the collection of a
+	/// component type, ie who its members are, as outside its authority.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_component_types_collection_is_its_crates() {
+		let source = source(&[
+			(
+				"todos/main.bsx",
+				r#"<AtprotoAccount actor="actors/beetmania"/>
+<Collection name="org.beet.core.packageMember" owner="package"
+	read="members" create="role:admin" delete="role:admin"/>
+<Collection name="org.beet.beetmania.recipe"><StringField name="title"/></Collection>"#,
+			),
+			("todos/actors/beetmania.md", ACTOR),
+		])
+		.await;
+		compile(&source).await.unwrap();
+		// and its lexicon is never the package's to publish
+		package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<Collections>()
+			.unwrap()
+			.lexicons(&default())
+			.unwrap()
+			.docs()
+			.map(|doc| doc.id.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["org.beet.beetmania.recipe".to_string()]);
 	}
 
 	#[beet_core::test]

@@ -156,6 +156,7 @@ impl Collection {
 			.map_err(|err| error(err.to_string()))?
 			.unwrap_or_default();
 		let fields = FieldFold::collection(cx, cx.entity)?;
+		let is_component = component.is_some();
 		let fields = match (fields, component) {
 			(Some(_), Some(_)) => {
 				return Err(error(format!(
@@ -250,6 +251,7 @@ impl Collection {
 			fields_document: declared.fields,
 			seed: declared.seed,
 			typed: false,
+			component: is_component,
 			labels: None,
 		}
 		.xok()
@@ -527,8 +529,9 @@ impl Collections {
 
 	/// Each lexicon the package publishes: one per declared collection,
 	/// generated from its fields, and each shape of `schema_defs` a document
-	/// of the package declares, under its own def id. Those another package
-	/// or a crate's typed row table defined are left to their own publisher.
+	/// of the package declares, under its own def id. Those another package, a
+	/// crate's typed row table or a component type defined are left to their
+	/// own publisher.
 	///
 	/// ## Errors
 	/// Errors when a field has no lexicon form.
@@ -537,7 +540,7 @@ impl Collections {
 		for (def, schema) in schema_defs.offered() {
 			set.insert_value_schema(def, schema)?;
 		}
-		for decl in self.0.iter().filter(|decl| !decl.typed) {
+		for decl in self.0.iter().filter(|decl| decl.is_package_defined()) {
 			decl.insert_lexicon(&mut set)?;
 		}
 		// a def a field refers to by its id is its own publisher's
@@ -597,6 +600,13 @@ pub struct CollectionDecl {
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	#[reflect(@OnMissing::Zero)]
 	pub typed: bool,
+	/// Declared by the entry for a registered component type, ie
+	/// `org.beet.ui.theme`: its name and fields are the type's, so as with
+	/// [`typed`](Self::typed) the package's authority bounds neither and its
+	/// lexicon is the defining crate's to publish.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	#[reflect(@OnMissing::Zero)]
+	pub component: bool,
 	/// The collection whose rows its records label, each a [`LabelRow`],
 	/// `None` for any other.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -604,6 +614,14 @@ pub struct CollectionDecl {
 }
 
 impl CollectionDecl {
+	/// Whether the package itself names the collection and its fields, rather
+	/// than another package, a typed row table's crate or a component type's,
+	/// so its name is under the package's authority and its lexicon the
+	/// package's to publish.
+	pub fn is_package_defined(&self) -> bool {
+		self.from.is_none() && !self.typed && !self.component
+	}
+
 	/// Whether the package keeps the collection's records itself, so each
 	/// verb on one is held by who its grants admit, never a user's own.
 	pub fn is_package_kept(&self) -> bool {
@@ -667,6 +685,7 @@ impl CollectionDecl {
 			fields_document: None,
 			seed: None,
 			typed: true,
+			component: false,
 			labels: None,
 		}
 	}

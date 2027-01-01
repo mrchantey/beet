@@ -40,7 +40,7 @@ async fn SignGuestbook(cx: ActionContext<Entry>) -> Result<String> {
 <Route path="guests/sign" {SignGuestbook}/>
 ```
 
-Where the action lives in the url space is the scene's decision rather than the plugin's, so a compiled word is moved, renamed and composed without a rebuild. A runtime lacking the plugin leaves the tag inert rather than failing, so the same scene loads whole in a lean binary and in a full one.
+Where the action lives in the url space is the scene's decision rather than the plugin's, so a compiled word is moved, renamed and composed without a rebuild. A runtime lacking the plugin leaves the tag inert and names it in the terminal, with its file and line, rather than failing, so the same scene loads whole in a lean binary and in a full one.
 
 ## The layer with authority
 

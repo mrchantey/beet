@@ -279,6 +279,7 @@ impl RecordWriter {
 			fields_document: None,
 			seed: None,
 			typed: false,
+			component: false,
 			labels: None,
 		}
 	}
@@ -992,6 +993,7 @@ mod test {
 			fields_document: None,
 			seed: None,
 			typed: false,
+			component: false,
 			labels: None,
 		}
 	}

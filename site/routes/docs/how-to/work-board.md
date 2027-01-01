@@ -183,7 +183,7 @@ beet check .
 
 It exits with a failure where it finds one, so it can run before each commit.
 
-`beet schema Issue` explains everything an `[Issue]` table takes, and `beet schema Actor` an `[Actor]` one.
+`beet schema Issue` explains everything an `[Issue]` table takes, and `beet schema Actor` an `[Actor]` one, as it does any tag by its name.
 
 ## Give work to an agent
 

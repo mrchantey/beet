@@ -9,7 +9,7 @@ visibility = "unlisted"
 
 Your account on the open social network lives at a host, and your identity does not: it is a line in a public directory, your did, which says where the account is and whose keys may change it. This guide gives you a key of your own in that line and a copy of everything in the account, then uses them to undo a change you did not make, to move, and to carry on after a host is gone.
 
-It works with an account at any host, one of beet's or Bluesky's. You need the `beet` binary with its `pds_host` feature and somewhere to keep the copy.
+It works with an account at any host, one of beet's or Bluesky's. You need the `beet` binary with its `pds_host` feature, which [the download for Linux](/docs/crates/beet-cli) has, and somewhere to keep the copy.
 
 ## Declare the copy
 

@@ -14,7 +14,7 @@ Two things before we start. Beet's secrets have no third-party service in them: 
 
 ## What you need
 
-The `beet` binary, and the `age` command line for the last section:
+The `beet` binary, which 64-bit Linux can [download](/docs/crates/beet-cli) and any other machine compiles, and the `age` command line for the last section:
 
 ```sh
 cargo install --locked beet-cli

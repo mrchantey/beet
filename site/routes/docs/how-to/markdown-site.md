@@ -89,7 +89,9 @@ Write `main.bsx`:
 beet --server=http --watch
 ```
 
-Open `http://127.0.0.1:8080` and leave it open while you write. Each save shows in the browser by itself, which is what `<ClientIoRoute/>` is for, and a new file under `routes` is a new page. A mistyped tag or a link to a page that isn't there is named in the terminal, with its file and line.
+Open `http://127.0.0.1:8080` and leave it open while you write. Each save shows in the browser by itself, which is what `<ClientIoRoute/>` is for, and a new file under `routes` is a new page. A mistyped tag or a link to a page that isn't there is named in the terminal, with its file and line. Where something else uses port 8080, add `--port=8081` or any other.
+
+To have every page checked at once, add `<Route path="check" {Check}/>` to the router and run `beet check .`, which names each mistake and opens none of them.
 
 ## Put pictures beside the pages
 

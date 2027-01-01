@@ -8,7 +8,7 @@ visibility = "unlisted"
 
 # How to share a list between devices
 
-This guide shows you how to make a list that is kept, opened on a laptop and a phone at once. It needs the `beet` binary, which the [first tutorial](/docs/tutorials/guestbook-scenes) installs, and nothing is compiled. The list here is what is broken in a project, each entry a few words and whether it is done.
+This guide shows you how to make a list that is kept, opened on a laptop and a phone at once. It needs the `beet` binary, which the [first tutorial](/docs/tutorials/guestbook-scenes) installs, and nothing is compiled. Setting a list up takes a terminal, as no web page does it yet, and everybody you share it with then needs only a browser. The list here is what is broken in a project, each entry a few words and whether it is done.
 
 You will end with this folder:
 
@@ -49,7 +49,7 @@ If the folder is in a git repository, first add these two lines to its `.gitigno
 - `<Collection>` declares what an entry holds. Its name is one nobody else uses, a domain of yours written backwards and then a word for the entry. `owner="package"` makes it one list for everybody, where a collection that says nothing keeps a list of their own for each user.
 - A field is `<StringField>`, `<BoolField>`, a number (`<I64Field>`, `<F64Field>` or a smaller one, ie `<U8Field name="severity" min=1 max=3 default=1/>`) or one of a few words, `<EnumField name="severity" variants=["annoying", "bad"]/>`. Add one whenever you like: an entry made before it reads its `default`.
 - `read`, `create` and `set` say who may do each. Nobody may remove an entry, since no `delete` is written. `anyone` means what it says, so read [who can reach it](#open-it-from-another-device) before you start it for a network.
-- `<JsonTableStore>` keeps the entries in a file, and `{PackageTableStore}` makes it the place for what the package keeps for everybody.
+- `<JsonTableStore>` keeps the entries in a file, and `{PackageTableStore}` makes it the place for what the package keeps for everybody. Without one a list for everybody is refused, rather than kept only until the server stops.
 - `<ServeRecords/>` answers the page's reads and changes.
 - The `scripts` route serves the page's script.
 
@@ -172,7 +172,7 @@ beet --server=http
 
 A warning says that `org.example.bug` is under no account this package declares. It matters only once a package is published, so carry on.
 
-Open `http://127.0.0.1:8080` and add an entry. Stop the server, start it again and the entry is still there. It is in `.records/@root.json`, beside a row or two of beet's own, which you can read, copy and, while the server is stopped, edit.
+Open `http://127.0.0.1:8080` and add an entry. Where something else uses the port, give another, `beet --server=http --port=8081`. Stop the server, start it again and the entry is still there. It is in `.records/@root.json`, beside a row or two of beet's own, which you can read, copy and, while the server is stopped, edit.
 
 While you change the page, start it with `beet --server=http --watch` instead, or an edit shows only once you start it again. Load the page again to see it, or write `<ClientIoRoute/>` beside `<ServeRecords/>` and a page left open loads itself.
 
@@ -194,7 +194,7 @@ The line saying it is listening ends with the address to open on the phone, ie `
 
 Everybody on that network can now read the list, add to it and change it, without a password, and what they send isn't encrypted. That suits a network at home and not one in a cafe. Your files stay yours: `.records` and `main.bsx` are never served.
 
-There is no shared password to set. To let in only people you know, each needs an atproto account, ie the one they have on Bluesky. Keep the list under an account or a group, write `members` in place of `anyone`, and give the page a way to sign in: [Scenes](/docs/scenes#records) explains each, and it is a good deal more to set up than this page. `signed-in` doesn't do it: anybody may make an account, so it lets in whoever does.
+There is no shared password to set. To let in only people you know, each needs an atproto account, ie the one they have on Bluesky. Keep the list under an account or a group, write `members` in place of `anyone`, and give the page a way to sign in: [Scenes](/docs/scenes#who-a-list-is-for) explains each, and it is a good deal more to set up than this page. `signed-in` doesn't do it: anybody may make an account, so it lets in whoever does.
 
 ## Use it from a terminal
 

@@ -40,10 +40,10 @@ Within the package, go on naming the document. Every place that does is publishe
 
 ## Publish it
 
-Publish the package:
+Publish the package, whose entry names `publish` among its routes as [the guide to it](/docs/how-to/publish-a-package) shows:
 
 ```sh
-beet publish todos
+beet publish todos --account=beetmania.beet.org
 ```
 
 Its lexicons are published with it, the shape among them, for any AT Protocol tool to read. From then on its fields only grow, since other tools hold values and rules read from it. Adding an optional field is allowed. A release that narrows a field, widens one or makes one optional is refused, naming the field: give the change a field of its own.
