@@ -715,9 +715,7 @@ impl Grants {
 					..
 				}),
 				Caller::Account(did),
-			) if self.read.contains(&Grantee::Author) => {
-				Ok(ReadReach::Own(did.clone()))
-			}
+			) if self.read.contains(&Grantee::Author) => Ok(ReadReach::Own(did.clone())),
 			(Err(refusal), _) => Err(refusal),
 		}
 	}

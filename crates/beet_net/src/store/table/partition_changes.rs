@@ -12,7 +12,8 @@ use serde::Serialize;
 
 /// A collection of a package's own changed: its name and nothing of what
 /// changed, so whoever hears it reads the collection again by their own
-/// grants, and one who may not read it learns only that it moved.
+/// grants, and one who may not read it learns only that it moved. Who is told
+/// where a collection is read only in part is [`ClientHears`]'s to say.
 ///
 /// Triggered on the declaration of the package's tables where this process
 /// hosts them ([`PartitionChanges`]), and sent as data to the runtimes that
@@ -110,7 +111,9 @@ impl JoinedChanges {
 ///
 /// A socket proves nobody, so the user is who the package's server proved as
 /// it answered a read naming this client ([`RecordsClient::CLIENT`]).
-#[derive(Debug, Clone, PartialEq, Eq, Get, Serialize, Deserialize, Component)]
+#[derive(
+	Debug, Clone, PartialEq, Eq, Get, Serialize, Deserialize, Component,
+)]
 pub struct ClientHears {
 	/// The client's name ([`JoinedChanges`]).
 	client: SmolStr,
@@ -146,7 +149,11 @@ impl ClientHears {
 
 	/// Whether the client is told of `change`, its collection partly read or
 	/// not.
-	pub fn hears(&self, change: &CollectionChange, is_partly_read: bool) -> bool {
+	pub fn hears(
+		&self,
+		change: &CollectionChange,
+		is_partly_read: bool,
+	) -> bool {
 		if !is_partly_read {
 			return true;
 		}
@@ -213,7 +220,11 @@ impl NotedChanges {
 	}
 
 	/// The `row` of `table` being removed, `None` where there is none.
-	pub(crate) fn remove(&mut self, table: &TableSpec, row: Option<&StoredRow>) {
+	pub(crate) fn remove(
+		&mut self,
+		table: &TableSpec,
+		row: Option<&StoredRow>,
+	) {
 		if let (Some(collection), Some(row)) = (table.collection(), row) {
 			self.0
 				.entry(collection)
@@ -387,10 +398,8 @@ mod heard_test {
 			.as_str()
 			.xnot()
 			.xpect_contains("ada");
-		ClientHears::default()
-			.joined()
-			.xnot()
-			.xpect_eq(ClientHears::default().joined());
+		(ClientHears::default().client() == ClientHears::default().client())
+			.xpect_false();
 	}
 }
 

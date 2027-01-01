@@ -124,14 +124,12 @@ impl Reader {
 	/// Write `title` in the first list shown.
 	async fn write(&mut self, collection: Nsid, title: &str) {
 		let list = self.world.query_once::<(Entity, &RecordRows)>()[0].0;
-		self.world
-			.entity_mut(list)
-			.trigger(|entity| CreateRecord {
-				entity,
-				collection,
-				value: value!({ "title": title }),
-				key: None,
-			});
+		self.world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection,
+			value: value!({ "title": title }),
+			key: None,
+		});
 		settle(&mut self.world).await;
 	}
 

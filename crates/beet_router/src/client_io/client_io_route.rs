@@ -260,7 +260,10 @@ mod test {
 				.unwrap();
 		let mut received = None;
 		for _ in 0..40 {
-			if let Some(Ok(Message::Text(text))) = client.next().await {
+			// its name comes first, as it joins
+			if let Some(Ok(Message::Text(text))) = client.next().await
+				&& !text.contains(&JoinedChanges::DEF.to_string())
+			{
 				received = Some(text);
 				break;
 			}

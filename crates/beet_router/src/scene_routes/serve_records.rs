@@ -452,11 +452,8 @@ impl ServeRecords {
 		if let Some(client) = param(RecordsClient::CLIENT)
 			.filter(|_| decl.grants.is_partly_read())
 		{
-			let reach = records
-				.package_writer(&collection)
-				.await?
-				.read_reach()
-				.ok();
+			let reach =
+				records.package_writer(&collection).await?.read_reach().ok();
 			CollectionChanges::hear(route, client, collection.clone(), reach)
 				.await?;
 		}
@@ -552,9 +549,7 @@ impl ServeRecords {
 						.xok()
 				})?;
 				if let Some(tables) = unheld {
-					world
-						.entity_mut(tables)
-						.trigger_target(change);
+					world.entity_mut(tables).trigger_target(change);
 				}
 				OK
 			})
@@ -1382,8 +1377,11 @@ mod test {
 	/// however many are held. A role beside `author` reads them all.
 	#[beet_core::test]
 	async fn an_author_lists_their_own() {
-		let (mut world, router) =
-			group_of(DIARY, &[(&moderator(), RoleId::parse("moderator").unwrap())]).await;
+		let (mut world, router) = group_of(DIARY, &[(
+			&moderator(),
+			RoleId::parse("moderator").unwrap(),
+		)])
+		.await;
 		let write = |text: &str| {
 			call(&RecordsClient::CHANGE_RECORD, MESSAGE, None)
 				.with_body(
@@ -1419,15 +1417,17 @@ mod test {
 			.text()
 			.await
 			.unwrap();
-		listed.as_str().xpect_contains("own 0").xpect_contains("own 100");
+		listed
+			.as_str()
+			.xpect_contains("own 0")
+			.xpect_contains("own 100");
 		for hint in ["hidden", member().did().unwrap().as_str(), "cursor"] {
 			listed.as_str().xnot().xpect_contains(hint);
 		}
 		// one held and one never there are answered alike
 		let other = others.remove(0).to_string();
 		let mut ask = async |key: &str| {
-			let request =
-				call(&RecordsClient::GET_RECORD, MESSAGE, Some(key));
+			let request = call(&RecordsClient::GET_RECORD, MESSAGE, Some(key));
 			let response =
 				send(&mut world, router, by(&stranger(), request)).await;
 			(response.status(), response.text().await.unwrap())
@@ -1462,19 +1462,11 @@ mod test {
 		.status()
 		.xpect_eq(StatusCode::OK);
 		for caller in [stranger(), Caller::Anonymous] {
-			let answer = send(
-				&mut world,
-				router,
-				by(&caller, change(MESSAGE, visit())),
-			)
-			.await;
+			let answer =
+				send(&mut world, router, by(&caller, change(MESSAGE, visit())))
+					.await;
 			answer.status().xpect_eq(StatusCode::OK);
-			answer
-				.text()
-				.await
-				.unwrap()
-				.xnot()
-				.xpect_contains("hidden");
+			answer.text().await.unwrap().xnot().xpect_contains("hidden");
 		}
 		record(
 			send(&mut world, router, by(&member(), change(MESSAGE, visit())))
