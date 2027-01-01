@@ -83,7 +83,8 @@ impl TestRunnerConfig {
 		}
 	}
 
-	/// Creates a config from a [`CliArgs`] instance.
+	/// Creates a config from a [`CliArgs`] instance, its positionals
+	/// [whole](CliArgs::parse_whole_tokens).
 	///
 	/// A test is selected by positional args and `--include`, and dropped by
 	/// `--exclude` or libtest's `--skip`, each a glob over its name or source
@@ -169,13 +170,16 @@ impl TestRunnerConfig {
 	/// point: a real run reads the process args through [`Self::from_env`].
 	#[cfg(all(test, feature = "std"))]
 	pub fn from_cli_str(args: &str) -> Result<Self> {
-		Self::from_cli_args(CliArgs::parse(args))
+		Self::from_cli_args(CliArgs::parse_whole_tokens(
+			args.split_whitespace().map(SmolStr::new),
+		))
 	}
 
 	/// Creates a config from environment CLI arguments.
 	#[cfg(feature = "std")]
 	pub fn from_env() -> Self {
-		Self::from_cli_args(CliArgs::parse_env()).unwrap_or_exit()
+		Self::from_cli_args(CliArgs::parse_whole_tokens(env_ext::args()))
+			.unwrap_or_exit()
 	}
 
 	/// Returns the instant this was created.
@@ -210,5 +214,20 @@ mod test {
 		args.filter
 			.passes("crates/beet_core/tests/a.rs")
 			.xpect_false();
+	}
+
+	/// A filter is one pattern over a path, never its segments, by which
+	/// `beet_core/src/utils` once ran every file under any `src`.
+	#[crate::test]
+	fn a_filter_keeps_its_slashes() {
+		for args in ["beet_core/src/utils", "--include *beet_core/src/utils*"] {
+			let args = TestRunnerConfig::from_cli_str(args).unwrap();
+			args.filter
+				.passes("crates/beet_core/src/utils/cli_args.rs")
+				.xpect_true();
+			args.filter
+				.passes("crates/beet_core/src/lib.rs")
+				.xpect_false();
+		}
 	}
 }
