@@ -39,6 +39,8 @@ const TASK: &str = "What needs doing";
 /// The host offering the starters, open in a tab.
 struct Starters {
 	host: BrowserHost,
+	/// Whose accounts its people sign in to.
+	pds: Arc<TestPds>,
 }
 
 impl core::ops::Deref for Starters {
@@ -75,7 +77,10 @@ impl Starters {
 		)
 		.await;
 		host.stand_in(&SignInNetwork::new(pds)).await;
-		Self { host }
+		Self {
+			host,
+			pds: pds.clone(),
+		}
 	}
 
 	/// Follow the page's link to the list the person signed in as `handle`
@@ -92,7 +97,11 @@ impl Starters {
 		self.evaluate("location.origin").await.unwrap()
 	}
 
-	async fn close(self) { self.host.close().await; }
+	async fn close(self) {
+		self.host
+			.close_signed_in(&[self.pds.url.clone(), self.pds.issuer()])
+			.await;
+	}
 
 	/// The starters as they are on disk, in a directory a run writes to.
 	fn held() -> TempDir {

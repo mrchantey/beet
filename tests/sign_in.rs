@@ -191,28 +191,18 @@ impl SignInHost {
 	}
 
 	/// Close the browser, the site itself having failed nothing it was asked
-	/// for. A provider refuses a request on its way to answering it, ie to
-	/// hand out a nonce, Firefox asks any site for a favicon, and `faults`
-	/// are what the console says of a case's own.
+	/// for, where `faults` are what the console says of a case's own.
 	async fn close(mut self, faults: &[&str]) {
-		let expected = [
-			self.pds.url.clone(),
-			self.pds.issuer(),
-			self.provider.clone(),
-			"/favicon.ico".into(),
-		];
-		self.host
-			.failed_responses()
-			.into_iter()
-			.filter(|response| {
-				!expected.iter().any(|url| response.contains(url.as_str()))
-			})
-			.collect::<Vec<_>>()
-			.xpect_empty();
-		for fault in faults.iter().chain(&["Failed to load resource"]) {
+		for fault in faults {
 			self.host.allow_faults(fault);
 		}
-		self.host.close().await;
+		self.host
+			.close_signed_in(&[
+				self.pds.url.clone(),
+				self.pds.issuer(),
+				self.provider.clone(),
+			])
+			.await;
 	}
 
 	/// The partition of the site's tables its pages show, a visitor's none.
