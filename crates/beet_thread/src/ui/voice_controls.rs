@@ -152,14 +152,20 @@ impl VoiceView {
 	}
 }
 
-/// Write each bar's document from its thread's voice, as it changes.
+/// Write each bar's document from its thread's voice, as it changes, one on
+/// the page of somebody the thread is closed to saying nothing of it.
 pub(super) fn sync_voice_controls(
-	mut controls: Query<(&ThreadRef, &mut Record), With<VoiceControls>>,
+	mut controls: Query<(Entity, &ThreadRef, &mut Record), With<VoiceControls>>,
+	readers: ThreadReaders,
 	voice: VoiceQuery,
 ) {
-	for (thread_ref, mut document) in controls.iter_mut() {
-		document
-			.set_if_neq(VoiceView::of(&voice, thread_ref.thread()).document());
+	for (bar, thread_ref, mut document) in controls.iter_mut() {
+		let window = thread_ref.thread();
+		let view = match readers.may_read(bar, window) {
+			MayRead::Yes => VoiceView::of(&voice, window),
+			_ => VoiceView::default(),
+		};
+		document.set_if_neq(view.document());
 	}
 }
 
@@ -180,11 +186,13 @@ fn toggle_voice(
 	ev: On<PointerUp>,
 	parents: Query<&ChildOf>,
 	controls: Query<(&VoiceControls, &ThreadRef)>,
+	readers: ThreadReaders,
 	voice: VoiceQuery,
 	mut commands: Commands,
 ) {
 	if let Some((controls, window)) =
 		controls_of(ev.event_target(), &parents, &controls)
+		&& readers.may_read(ev.event_target(), window) == MayRead::Yes
 	{
 		commands.trigger(SetVoice {
 			entity: window,
@@ -199,11 +207,13 @@ fn toggle_mute(
 	ev: On<PointerUp>,
 	parents: Query<&ChildOf>,
 	controls: Query<(&VoiceControls, &ThreadRef)>,
+	readers: ThreadReaders,
 	voice: VoiceQuery,
 	mut commands: Commands,
 ) {
 	if let Some((_, window)) =
 		controls_of(ev.event_target(), &parents, &controls)
+		&& readers.may_read(ev.event_target(), window) == MayRead::Yes
 	{
 		commands.trigger(SetMuted {
 			entity: window,

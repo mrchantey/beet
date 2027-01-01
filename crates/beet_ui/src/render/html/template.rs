@@ -48,6 +48,7 @@ impl DocRenderer for TemplateRenderer {
 	) -> Result<MediaBytes, RenderError> {
 		let media_type = Self::negotiate(&cx.accepts())?;
 		TemplateSaver::new()
+			.served()
 			.save_roots_mapped(cx.world, media_type, &[cx.entity], default())?
 			.0
 			.xok()

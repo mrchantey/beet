@@ -203,22 +203,31 @@ impl AskThread {
 			asker: self.asker,
 			window: self.window,
 			request: self.request,
-			refused: result.err().map(|err| err.to_string()),
+			// read by a person, who has no use for where in the code
+			refused: result.err().map(|err| {
+				BevyhowError::unlocated(&err.to_string()).trim().to_string()
+			}),
 		}
 	}
 }
 
 /// Observer: do what is asked of a window, unless it is a tab's, whose server
-/// does it. What needs no store is done as it is asked.
+/// does it. What needs no store is done as it is asked, and nothing is where
+/// whoever asks may not read the thread ([`ThreadReaders`]).
 pub(super) fn answer_ask(
 	ev: On<AskThread>,
 	tabs: Query<(), With<TabWindow>>,
+	readers: ThreadReaders,
 	mut commands: AsyncCommands,
 ) {
 	if tabs.contains(ev.window) {
 		return;
 	}
 	let ask = ev.event().clone();
+	if let Err(err) = readers.assert_may_read(ask.asker, ask.window) {
+		commands.commands.trigger(ask.answer(Err(err)));
+		return;
+	}
 	if ask.request.is_immediate() {
 		commands.commands.queue(move |world: &mut World| {
 			let result = ask.request.clone().apply_now(

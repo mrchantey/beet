@@ -12,8 +12,10 @@ run is finite, so the transcript settles and the terminal holds it until Ctrl+C.
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {ThreadRef($entity:thread)}/>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<ThreadView {ThreadRef($entity:thread)}/>
+			</template>
 		</Route>
 		<RepeatTimes total_times=10 {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, FsStore{path:"target/examples/self_evolving"})}>

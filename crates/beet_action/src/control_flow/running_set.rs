@@ -95,6 +95,12 @@ where
 		self.stop_signals.iter().map(|(label, _)| label)
 	}
 
+	/// The label of each facet declared, started or not, in the order they
+	/// were added.
+	pub fn labels(&self) -> impl Iterator<Item = &SmolStr> {
+		self.facets.iter().map(|facet| &facet.label)
+	}
+
 	/// Append a facet, get-or-inserting the set on `entity`.
 	///
 	/// The one way a long-running facet joins an entity's run: called from the

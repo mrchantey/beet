@@ -112,8 +112,9 @@ impl ThreadStore {
 			bevybail!(
 				"the threads mounted at `{mount}` have no folder to be kept \
 				 in: declare one, ie `<DocFolder path=\"{}\" \
-				 store=$entity:threads partition=\"Child\"/>` beside a \
-				 `<SqliteStore bx:ref=\"threads\" path=\"threads.db\"/>`",
+				 store=$entity:threads partition=\"Child\" read=\"members\"/>` \
+				 beside a `<SqliteStore bx:ref=\"threads\" \
+				 path=\"threads.db\"/>`, its `read` who is shown them",
 				mount.first_segment().unwrap_or("threads")
 			);
 		};
@@ -145,6 +146,20 @@ impl ThreadStore {
 
 	/// The path this store's threads are listed under.
 	pub fn mount(&self) -> &FwdPath { &self.mount }
+
+	/// Whether `caller` may read these threads, by the `read` of the folder
+	/// keeping them ([`DocFolder::read`](beet_net::prelude::DocFolder::read)),
+	/// asked of none of them.
+	pub fn may_read(&self, caller: &DocCaller) -> bool {
+		self.package.may_read(&self.mount, caller)
+	}
+
+	/// Whether who may turns on what an account is in the package's space.
+	pub fn needs_access(&self) -> bool {
+		self.package
+			.readers(&self.mount)
+			.is_some_and(DocReaders::needs_access)
+	}
 
 	/// Which store keeps this, for keying what is shared by every handle onto
 	/// it.
@@ -585,7 +600,11 @@ impl ThreadStore {
 		let Some((store, thread, start, floor)) = entity
 			.world()
 			.with(move |world: &mut World| {
-				let store = world.get::<ThreadStore>(id)?.clone();
+				// a window following its thread holds the store it opened from
+				let store = match world.get::<ThreadStore>(id) {
+					Some(store) => store.clone(),
+					None => world.get::<OpenedThread>(id)?.store().clone()?,
+				};
 				let thread = world.get::<Thread>(id)?.clone();
 				let records = world.get::<ThreadRecords>(id)?;
 				(store, thread, records.run_start()?, records.run_floor())
