@@ -1275,6 +1275,18 @@ mod test {
 	/// The router of [`MAIN`], and its owner's account.
 	async fn site() -> (World, Entity, Caller) { site_of(MAIN).await }
 
+	/// [`site`], its owner letting people in to its space.
+	async fn team_site() -> (World, Entity, Caller) {
+		let (mut world, router, owner) = site().await;
+		world
+			.with_state::<PackageSpaceQuery, _>(|spaces| spaces.get(router))
+			.unwrap()
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
+		(world, router, owner)
+	}
+
 	/// The router of the package `entry`, and its owner's account.
 	async fn site_of(entry: &str) -> (World, Entity, Caller) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -1416,11 +1428,34 @@ mod test {
 		response.json::<RecordReply>().await.unwrap().record
 	}
 
+	/// A team's list served under no account has nobody for a member, which
+	/// its every refusal says with what to declare and the log once, and its
+	/// owner is let in.
+	#[beet_core::test]
+	async fn a_team_of_no_account_says_what_to_declare() {
+		let (mut world, router, owner) = site().await;
+		let logged = LoggedLines::record();
+		send(&mut world, router, by(&stranger(), list(TODO))).await;
+		let refused =
+			send(&mut world, router, by(&stranger(), list(TODO))).await;
+		logged.containing("AccountRef").len().xpect_eq(1);
+		refused.status().xpect_eq(StatusCode::FORBIDDEN);
+		let refused = refusal(refused).await;
+		let GrantRefusalKind::Unread { why, .. } = &refused.kind else {
+			panic!("somebody could be a member of it: {refused}");
+		};
+		why.xpect_contains("AccountRef");
+		send(&mut world, router, by(&owner, list(TODO)))
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
+	}
+
 	/// A todo is created and read by the team's members alone, a stranger
 	/// refused with who holds the verb.
 	#[beet_core::test]
 	async fn team_todos_are_their_members() {
-		let (mut world, router, owner) = site().await;
+		let (mut world, router, owner) = team_site().await;
 		let refused = send(
 			&mut world,
 			router,
@@ -2532,7 +2567,7 @@ mod test {
 		/// The site declaring its homepage, resolving accounts through a
 		/// directory of `accounts`.
 		async fn signed_site(accounts: &[&Account]) -> (World, Entity) {
-			let (mut world, router, _) = site().await;
+			let (mut world, router, _) = team_site().await;
 			world.insert_resource(DidResolver {
 				plc_directory: directory(accounts).await.into(),
 			});

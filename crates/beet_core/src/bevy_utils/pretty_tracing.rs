@@ -406,11 +406,8 @@ mod console_writer {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use crate::testing::CaptureWriter;
 	use bevy::log::tracing;
-	use bevy::log::tracing_subscriber::fmt::MakeWriter;
-	use std::io;
-	use std::sync::Arc;
-	use std::sync::Mutex;
 
 	/// A person at a terminal is told what went wrong, a log where it was
 	/// raised as well.
@@ -420,29 +417,6 @@ mod test {
 		PrettyTracing::told_to(&error, true).xpect_eq("reading: no such file");
 		PrettyTracing::told_to(&error, false)
 			.xpect_contains("pretty_tracing.rs");
-	}
-
-	/// A [`MakeWriter`] collecting formatted events into a shared buffer.
-	#[derive(Default, Clone)]
-	struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
-
-	impl CaptureWriter {
-		fn into_string(self) -> String {
-			String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-		}
-	}
-
-	impl io::Write for CaptureWriter {
-		fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-			self.0.lock().unwrap().extend_from_slice(data);
-			Ok(data.len())
-		}
-		fn flush(&mut self) -> io::Result<()> { Ok(()) }
-	}
-
-	impl<'a> MakeWriter<'a> for CaptureWriter {
-		type Writer = Self;
-		fn make_writer(&'a self) -> Self::Writer { self.clone() }
 	}
 
 	/// A person at a terminal is told where in the source an event is from

@@ -58,7 +58,14 @@ impl CallerAccessResolver {
 			.body()
 			.try_get::<Collections>()?
 			.unwrap_or_default();
+		let unread = route
+			.world()
+			.with(|world: &mut World| {
+				world.get_resource_or_init::<UnreadSpaces>().clone()
+			})
+			.await;
 		let members = SpaceMembers::new(space.clone(), tables)
+			.with_unread(unread)
 			.with_collections(&collections);
 		if members.is_listed() {
 			return members.xok();

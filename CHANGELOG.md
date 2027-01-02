@@ -59,7 +59,7 @@ Made on the nightly of 31 December or an earlier one, a project that keeps recor
 | what it was | what to write now | what you saved |
 | --- | --- | --- |
 | A page asked for over http could hold records its reader may not read | Nothing. Where a list meant for everybody now shows empty, its collection wants `read="anyone"` | not touched |
-| A list with `read="members"` refuses its own members too, as it did on the nightly | Name the account the list belongs to on what serves it, `<CallOnReady {(HttpServer, AccountRef($entity:office))}>`, as [Who a list is for](https://github.com/mrchantey/beet/blob/main/site/routes/docs/scenes.md#who-a-list-is-for) shows whole | not touched |
+| A list with `read="members"` refuses its own members too, as it did on the nightly, and now says why | Name the account the list belongs to on what serves it, `<CallOnReady {(HttpServer, AccountRef($entity:office))}>`, as [Who a list is for](https://github.com/mrchantey/beet/blob/main/site/routes/docs/scenes.md#who-a-list-is-for) shows whole | not touched |
 | `read="author"` listed nothing | Nothing. It lists the records whoever asks made | not touched |
 
 **Pages that no longer compile**
