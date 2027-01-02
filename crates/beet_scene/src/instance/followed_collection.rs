@@ -27,6 +27,14 @@ pub struct FollowedCollection {
 	through_origin: bool,
 }
 
+/// On a shared page's render root once its lists have been read for a request:
+/// the build reads the tree once, when the store may not be ready, so the first
+/// request reads it again ([`FollowedCollection::read_first`]) and this mark
+/// keeps every later request on the shared tree.
+#[cfg(feature = "records")]
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct PageFirstRead;
+
 impl FollowedCollection {
 	/// Follow `collection`, which `entity` is about to read through
 	/// `resolved`, where its package keeps it.
@@ -82,6 +90,22 @@ impl FollowedCollection {
 	pub(crate) fn given(ev: On<Insert<PageCaller>>, mut commands: Commands) {
 		let root = ev.entity;
 		commands.queue(move |world: &mut World| Self::read_below(world, root));
+	}
+
+	/// Read a shared page's lists for the first time since it was built, as a
+	/// change of hands reads them. A page serving one tree to everyone (a
+	/// persistent page) builds and reads that tree once, at
+	/// build, when its store may not have been ready; so the first request
+	/// reads it again for whoever asks, and a mark ([`PageFirstRead`]) keeps
+	/// later requests on the shared tree. Answers whether a read is now under
+	/// way, which the request then waits on.
+	#[cfg(feature = "records")]
+	pub fn read_first(world: &mut World, root: Entity) -> bool {
+		if !world.entity(root).contains::<PageFirstRead>() {
+			world.entity_mut(root).insert(PageFirstRead);
+			Self::read_below(world, root);
+		}
+		Self::is_reading_below(world, root)
 	}
 
 	/// Read every list and record at or below `root` again by who it is for
