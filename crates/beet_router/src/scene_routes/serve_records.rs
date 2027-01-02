@@ -1275,6 +1275,18 @@ mod test {
 	/// The router of [`MAIN`], and its owner's account.
 	async fn site() -> (World, Entity, Caller) { site_of(MAIN).await }
 
+	/// [`site`], its owner letting people in to its space.
+	async fn team_site() -> (World, Entity, Caller) {
+		let (mut world, router, owner) = site().await;
+		world
+			.with_state::<PackageSpaceQuery, _>(|spaces| spaces.get(router))
+			.unwrap()
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
+		(world, router, owner)
+	}
+
 	/// The router of the package `entry`, and its owner's account.
 	async fn site_of(entry: &str) -> (World, Entity, Caller) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -1443,13 +1455,7 @@ mod test {
 	/// refused with who holds the verb.
 	#[beet_core::test]
 	async fn team_todos_are_their_members() {
-		let (mut world, router, owner) = site().await;
-		world
-			.with_state::<PackageSpaceQuery, _>(|spaces| spaces.get(router))
-			.unwrap()
-			.update_space(SpacePolicy::member(false))
-			.await
-			.unwrap();
+		let (mut world, router, owner) = team_site().await;
 		let refused = send(
 			&mut world,
 			router,
@@ -2561,7 +2567,7 @@ mod test {
 		/// The site declaring its homepage, resolving accounts through a
 		/// directory of `accounts`.
 		async fn signed_site(accounts: &[&Account]) -> (World, Entity) {
-			let (mut world, router, _) = site().await;
+			let (mut world, router, _) = team_site().await;
 			world.insert_resource(DidResolver {
 				plc_directory: directory(accounts).await.into(),
 			});
