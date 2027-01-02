@@ -103,7 +103,8 @@ impl ScenePage {
 
 	/// Activate `documents` onto a fresh render root for `request` to
 	/// `caller`, the route serving them, carrying the request's extensions and
-	/// body ([`RequestContext::extensions`], [`RequestContext::body`]). One
+	/// body ([`RequestContext::extensions`], [`RequestContext::body`]), and
+	/// [`Undrawn`] where the request is. One
 	/// document is activated onto the root itself, so it carries the
 	/// document's own components, several into a `<section>` each. Where the
 	/// package last failed to reload ([`ReloadFailure`]), or a document the
@@ -193,6 +194,9 @@ impl ScenePage {
 				// a scope of its route, so the page reads its store, package
 				// and theme
 				let content = world.spawn(ScopeOf(route)).id();
+				if let Some(undrawn) = extensions.get::<Undrawn>() {
+					world.entity_mut(content).insert(*undrawn);
+				}
 				let cx =
 					RequestContext::of_route(world, parts, content, route)?
 						.with_extensions(extensions)

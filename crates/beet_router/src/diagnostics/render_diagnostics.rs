@@ -26,6 +26,8 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 use bevy::reflect::TypeRegistry;
+use core::cell::LazyCell;
+use core::ops::Deref;
 
 /// The severity of a render [`Diagnostic`], also the per-check configuration in
 /// [`RenderDiagnostics`]: a check set to [`Off`](Self::Off) emits nothing.
@@ -482,7 +484,8 @@ impl core::fmt::Display for Diagnostic {
 ///
 /// Walks the [`Element`]/[`Attribute`]/[`Classes`] tree with [`DiagnosticsQuery`]
 /// (a [`SystemParam`], not ad-hoc world poking), validating internal hrefs
-/// against `route_tree` and classes against `rule_set`. Any [`TemplateError`] or
+/// against `route_tree` and classes against the rules in scope as it runs, so
+/// one the page's own build registered is known. Any [`TemplateError`] or
 /// [`Unregistered`] on the tree folds in as an
 /// [`Unregistered`](DiagnosticKind::Unregistered) error, one per name, so a
 /// no-code author sees the build failure loudly rather than as a blank page.
@@ -490,11 +493,10 @@ pub(crate) fn render_diagnostics(
 	world: &mut World,
 	root: Entity,
 	route_tree: &RouteTree,
-	rule_set: &RuleSet,
 	config: &RenderDiagnostics,
 ) -> Vec<Diagnostic> {
 	world.with_state::<DiagnosticsQuery, _>(|query| {
-		query.collect(root, route_tree, rule_set, config)
+		query.collect(root, route_tree, config)
 	})
 }
 
@@ -511,6 +513,7 @@ pub(super) struct DiagnosticsQuery<'w, 's> {
 	packages: LinkedPackageQuery<'w, 's>,
 	types: Res<'w, AppTypeRegistry>,
 	binaries: Query<'w, 's, &'static CrateRegistration>,
+	rule_sets: AncestorQuery<'w, 's, &'static RuleSet>,
 }
 
 impl DiagnosticsQuery<'_, '_> {
@@ -519,10 +522,11 @@ impl DiagnosticsQuery<'_, '_> {
 		&self,
 		root: Entity,
 		route_tree: &RouteTree,
-		rule_set: &RuleSet,
 		config: &RenderDiagnostics,
 	) -> Vec<Diagnostic> {
 		let mut out = Vec::new();
+		// read once a page, each of its classes then a lookup
+		let styled = LazyCell::new(|| self.styled_classes(root));
 		// a build failure rides `TemplateError` and an unresolvable component
 		// rides `Unregistered`; fold every one reachable from the root in as
 		// an unregistered error so neither is silently dropped.
@@ -537,7 +541,7 @@ impl DiagnosticsQuery<'_, '_> {
 				if el.tag() == "svg" {
 					continue;
 				}
-				self.check_element(&el, route_tree, rule_set, config, &mut out);
+				self.check_element(&el, route_tree, &styled, config, &mut out);
 			}
 			if let Ok(children) = self.children.get(entity) {
 				stack.extend(children.iter().rev());
@@ -644,12 +648,24 @@ impl DiagnosticsQuery<'_, '_> {
 			.find(|registration| registration.skip_prefix())
 	}
 
+	/// Every class name a selector of the rules in `root`'s scope references,
+	/// the `:root` default's included.
+	fn styled_classes(&self, root: Entity) -> HashSet<&str> {
+		self.rule_sets
+			.get_entities(root)
+			.into_iter()
+			.filter_map(|scope| self.rule_sets.query().get(scope).ok())
+			.flat_map(RuleSet::iter)
+			.flat_map(|rule| selector_classes(rule.selector()))
+			.collect()
+	}
+
 	/// Run the per-element checks (literal uppercase tag, internal href, classes).
-	fn check_element(
+	fn check_element<'a>(
 		&self,
 		el: &ElementView,
 		route_tree: &RouteTree,
-		rule_set: &RuleSet,
+		styled: &impl Deref<Target = HashSet<&'a str>>,
 		config: &RenderDiagnostics,
 		out: &mut Vec<Diagnostic>,
 	) {
@@ -704,7 +720,7 @@ impl DiagnosticsQuery<'_, '_> {
 				if in_code || class.starts_with("hl-") {
 					continue;
 				}
-				if !rule_set_has_class(rule_set, &class) {
+				if !styled.contains(class.as_str()) {
 					out.push(
 						Diagnostic::new(
 							DiagnosticKind::UnknownClass,
@@ -757,22 +773,6 @@ fn internal_href_segments(href: &str) -> Option<Vec<SmolStr>> {
 		.xmap(Some)
 }
 
-/// Whether the [`RuleSet`] carries any selector matching the class `name`,
-/// scanning every rule (incl the `:root` default) for a [`Class`](Selector::Class)
-/// branch naming it.
-fn rule_set_has_class(rule_set: &RuleSet, name: &str) -> bool {
-	rule_set_classes(rule_set).any(|class| class == name)
-}
-
-/// Every class name a selector in the [`RuleSet`] references (incl the `:root`
-/// default), read by the unknown-class check ([`rule_set_has_class`]). Names
-/// repeat across rules.
-fn rule_set_classes(rule_set: &RuleSet) -> impl Iterator<Item = &str> {
-	rule_set
-		.iter()
-		.flat_map(|rule| selector_classes(rule.selector()))
-}
-
 /// Every [`Class`](Selector::Class) name within a [`Selector`], recursing through
 /// the `AnyOf`/`AllOf`/`Not`/`Descendant`/`Child` combinators.
 fn selector_classes(selector: &Selector) -> Vec<&str> {
@@ -803,12 +803,13 @@ mod test {
 	use super::*;
 
 	/// A world with the substrate + a `RuleSet` carrying a single `.page` rule,
-	/// and a route tree exposing `/` and `/about`.
-	fn diagnostics_world() -> World { (ScenePlugin, RecordPlugin).into_world() }
-
-	/// A `RuleSet` with one `.page` class rule, the "known class" fixture.
-	fn rule_set() -> RuleSet {
-		RuleSet::default().with_rule(Rule::class("page"))
+	/// the "known class" fixture.
+	fn diagnostics_world() -> World {
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
+		world
+			.global_mut()
+			.insert(RuleSet::default().with_rule(Rule::class("page")));
+		world
 	}
 
 	/// A route tree exposing `/` (home) and `/about`, the "known route" fixture.
@@ -831,9 +832,8 @@ mod test {
 	fn run(bundle: impl Bundle, config: &RenderDiagnostics) -> Vec<Diagnostic> {
 		let mut world = diagnostics_world();
 		let tree = route_tree();
-		let rules = rule_set();
 		let root = world.spawn(bundle).flush();
-		render_diagnostics(&mut world, root, &tree, &rules, config)
+		render_diagnostics(&mut world, root, &tree, config)
 	}
 
 	/// The diagnostics of a given [`DiagnosticKind`].
@@ -860,12 +860,10 @@ mod test {
 			})
 			.flush();
 		let tree = route_tree();
-		let rules = rule_set();
 		let diagnostics = render_diagnostics(
 			&mut world,
 			root,
 			&tree,
-			&rules,
 			&RenderDiagnostics::default(),
 		);
 		let tag = of_kind(&diagnostics, DiagnosticKind::Unregistered);
@@ -1008,7 +1006,6 @@ mod test {
 		// a `TemplateError` placed directly on a built root surfaces loudly.
 		let mut world = diagnostics_world();
 		let tree = route_tree();
-		let rules = rule_set();
 		let root = world
 			.spawn((Element::new("div"), TemplateError::new(bevyhow!("boom"))))
 			.flush();
@@ -1016,7 +1013,6 @@ mod test {
 			&mut world,
 			root,
 			&tree,
-			&rules,
 			&RenderDiagnostics::default(),
 		);
 		let tag = of_kind(&diagnostics, DiagnosticKind::Unregistered);

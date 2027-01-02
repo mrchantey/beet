@@ -13,6 +13,7 @@ use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use core::hash::BuildHasher;
 use mermaid_rs_renderer::LayoutConfig;
+use mermaid_rs_renderer::ParseOutput;
 use mermaid_rs_renderer::Theme;
 use std::sync::Arc;
 
@@ -140,6 +141,11 @@ pub(super) fn spawn_raster(
 	}
 }
 
+/// Parse `source`, the one step of a [`render`] that can fail.
+pub(super) fn parse(source: &str) -> Result<ParseOutput> {
+	mermaid_rs_renderer::parse_mermaid_strict(source)?.xok()
+}
+
 /// The svg string and its natural width, in one parse and layout; the cache
 /// above is the way in for a build.
 fn render(
@@ -147,7 +153,7 @@ fn render(
 	theme: &Theme,
 	layout: &LayoutConfig,
 ) -> Result<(String, f32)> {
-	let parsed = mermaid_rs_renderer::parse_mermaid_strict(source)?;
+	let parsed = parse(source)?;
 	let computed =
 		mermaid_rs_renderer::compute_layout(&parsed.graph, theme, layout);
 	let width =
@@ -293,6 +299,20 @@ mod test {
 			.xpect_contains("diagram-text")
 			.xnot()
 			.xpect_contains("<svg");
+	}
+
+	/// A tree never shown lays out no diagram, and one that does not parse
+	/// still says so.
+	#[beet_core::test]
+	fn an_undrawn_tree_lays_out_none() {
+		let mut world = StylePlugin.into_world();
+		let page = world.spawn(Undrawn).id();
+		parse_md(&mut world, page, FLOWCHART);
+		world.resource::<DiagramSvgCache>().len().xpect_eq(0);
+		html(&mut world, page).xnot().xpect_contains("<svg");
+		let page = world.spawn(Undrawn).id();
+		parse_md(&mut world, page, "```mermaid\nnonsense\n```");
+		html(&mut world, page).xpect_contains("mermaid: ");
 	}
 
 	/// A page built again lays out only the diagrams that changed: one source

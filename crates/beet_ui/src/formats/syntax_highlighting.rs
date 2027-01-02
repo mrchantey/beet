@@ -353,6 +353,7 @@ pub(crate) fn apply_syntax_highlighting(
 	mut commands: Commands,
 	highlighter: Res<SyntaxHighlighting>,
 	elements: ElementQuery,
+	undrawn: AncestorQuery<(), With<Undrawn>>,
 ) {
 	for view in elements.iter() {
 		if view.tag() != "code" {
@@ -368,6 +369,9 @@ pub(crate) fn apply_syntax_highlighting(
 		}) else {
 			continue;
 		};
+		if undrawn.contains(view.entity) {
+			continue;
+		}
 		let spans =
 			highlighter.highlight(&lang, source).unwrap_or_else(|err| {
 				commands.handle_command_error::<SyntaxHighlighting>(err);

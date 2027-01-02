@@ -439,8 +439,12 @@ mod test {
 					lapsed.status.xpect_eq(StatusCode::BAD_REQUEST);
 					lapsed
 						.text
-						.xpect_contains("<title>the app&apos;s request has lapsed")
-						.xpect_contains("<h1>This page can&apos;t be shown</h1>")
+						.xpect_contains(
+							"<title>the app&apos;s request has lapsed",
+						)
+						.xpect_contains(
+							"<h1>This page can&apos;t be shown</h1>",
+						)
 						.xpect_contains(PdsVisitor::ACCOUNT);
 					allowed.location.xok()
 				})

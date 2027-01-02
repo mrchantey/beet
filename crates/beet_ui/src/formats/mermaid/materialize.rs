@@ -87,11 +87,14 @@ enum Sink {
 ///   gives it by the charcell reflow on a terminal.
 ///
 /// A render error keeps the source visible in a `<pre>` under a material error
-/// box, and warns.
+/// box, and warns, a picture's found by its parse alone in a tree never shown
+/// ([`Undrawn`]), which lays out none.
 pub(crate) fn materialize_diagrams(
 	mut commands: Commands,
 	diagrams: Populated<(Entity, &MermaidDiagram, Option<&DiagramForm>)>,
 	rules: RuleSetQuery,
+	#[cfg(all(feature = "mermaid_svg", not(target_arch = "wasm32")))]
+	undrawn: AncestorQuery<(), With<Undrawn>>,
 	#[cfg(all(feature = "mermaid_svg", not(target_arch = "wasm32")))]
 	mut cache: ResMut<DiagramSvgCache>,
 	#[cfg(all(
@@ -158,6 +161,14 @@ pub(crate) fn materialize_diagrams(
 					Err(err) => {
 						spawn_error(&mut commands, figure, &diagram.source, err)
 					}
+				}
+			}
+			#[cfg(all(feature = "mermaid_svg", not(target_arch = "wasm32")))]
+			DiagramForm::Svg | DiagramForm::Raster
+				if undrawn.contains(figure) =>
+			{
+				if let Err(err) = super::svg::parse(&diagram.source) {
+					spawn_error(&mut commands, figure, &diagram.source, err);
 				}
 			}
 			#[cfg(all(feature = "mermaid_svg", not(target_arch = "wasm32")))]
