@@ -140,7 +140,8 @@ impl HttpError {
 	}
 
 	/// `answer` as an xrpc method gives it: a failure told as json, its `error`
-	/// named for its status and its `message` saying why, the one form a PDS
+	/// named for its status and its `message` saying why and never where in the
+	/// source it was raised, the one form a PDS
 	/// proxying the call hands on to whoever made it.
 	#[cfg(feature = "json")]
 	pub async fn answer_xrpc(answer: Result<Response>) -> Response {
@@ -175,7 +176,7 @@ impl HttpError {
 				"error": name,
 				"message": (match error.message.is_empty() {
 					true => error.status_code.message().to_string(),
-					false => error.message,
+					false => BevyhowError::unlocated(&error.message),
 				})
 			})
 			.to_json_string(),
@@ -404,6 +405,11 @@ mod test {
 		kept.text().await.unwrap().xpect_eq("kept");
 		for failure in [
 			Err(HttpError::new(StatusCode::FORBIDDEN, "not yours").into()),
+			Err(HttpError::new(
+				StatusCode::FORBIDDEN,
+				bevyhow!("not yours").to_string(),
+			)
+			.into()),
 			Response::status_text(StatusCode::FORBIDDEN, "not yours").xok(),
 		] {
 			let told = HttpError::answer_xrpc(failure).await.into_error().await;
