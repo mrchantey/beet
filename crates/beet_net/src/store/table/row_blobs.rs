@@ -86,6 +86,8 @@ pub struct RowBlobs {
 	patience: Duration,
 	/// [`LOOK`](Self::LOOK), shorter in a test.
 	look: Duration,
+	/// How a write refused as a sweep moved on is made again.
+	retry: ConflictRetry,
 }
 
 /// What a [`RowBlobs::sweep`] did.
@@ -151,6 +153,7 @@ impl RowBlobs {
 			lease: Self::LEASE,
 			patience: Self::PATIENCE,
 			look: Self::LOOK,
+			retry: default(),
 		}
 		.xok()
 	}
@@ -216,7 +219,7 @@ impl RowBlobs {
 		if named.is_empty() {
 			return self.tables.apply(writes).await;
 		}
-		ConflictRetry::default()
+		self.retry
 			.run(|| async {
 				match self.try_apply(&blobs, &named, &writes).await {
 					// the caller's own precondition is the caller's to retry
@@ -738,6 +741,10 @@ mod test {
 	struct Partition {
 		tables: TableStore,
 		blobs: BlobStore,
+		/// What counts the calls `tables` takes.
+		counted_tables: FaultyTableStore,
+		/// What counts the calls `blobs` takes.
+		counted_blobs: CountingBlobStore,
 	}
 
 	/// A batch past its store's limit says how many of the caller's own
@@ -771,13 +778,32 @@ mod test {
 			self.look = Duration::from_micros(100);
 			self
 		}
+
+		/// Waiting by turns alone, so that whoever steps the tasks of several
+		/// decides the order they act in.
+		fn without_a_clock(mut self) -> Self {
+			self.look = Duration::ZERO;
+			self.patience = Duration::from_secs(60 * 60);
+			self.retry = ConflictRetry::new(Backoff::new(
+				1_000,
+				Duration::ZERO,
+				Duration::ZERO,
+			));
+			self
+		}
 	}
 
 	impl Partition {
 		fn new() -> Self {
+			let counted_tables =
+				FaultyTableStore::new(InMemoryTableStore::new());
+			let counted_blobs =
+				CountingBlobStore::new(InMemoryBlobStore::new());
 			Self {
-				tables: TableStore::new(InMemoryTableStore::new()),
-				blobs: BlobStore::temp(),
+				tables: TableStore::new(counted_tables.clone()),
+				blobs: BlobStore::new(counted_blobs.clone()),
+				counted_tables,
+				counted_blobs,
 			}
 		}
 
@@ -857,6 +883,19 @@ mod test {
 				.exists(&FwdPath::from(&Cid::raw(text.as_bytes())))
 				.await
 				.unwrap()
+		}
+
+		/// How many calls could have left a row naming a blob that is gone,
+		/// the writes of rows and the removals of blobs.
+		fn risks(&self) -> usize {
+			[TableOp::Put, TableOp::Apply]
+				.map(|op| self.counted_tables.calls(op))
+				.into_iter()
+				.chain(
+					[BlobOp::Remove, BlobOp::RemoveIf]
+						.map(|op| self.counted_blobs.calls(op)),
+				)
+				.sum()
 		}
 
 		/// Whether each blob a row names is stored.
@@ -1042,8 +1081,9 @@ mod test {
 	}
 
 	/// Writers and sweeps taking turns at random at every step, over so few
-	/// texts that they are forever naming what another just let go. A page
-	/// takes far longer over each order, so tries fewer.
+	/// texts that they are forever naming what another just let go. No clock
+	/// has a say in the order, so a seed is the same one again. A page takes
+	/// far longer over each, so tries fewer.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn never_removes_what_a_writer_is_about_to_name() {
 		let texts: [&[&str]; 4] =
@@ -1065,7 +1105,8 @@ mod test {
 					.collect::<Vec<_>>();
 				let (partition, texts) = (&partition, &texts);
 				tasks.push(Box::pin(async move {
-					let row_blobs = partition.interrupted(false);
+					let row_blobs =
+						partition.interrupted(false).without_a_clock();
 					for (action, text) in steps {
 						let key = format!("row-{writer}");
 						match action {
@@ -1083,8 +1124,8 @@ mod test {
 			for _ in 0..2 {
 				let (partition, removals) = (&partition, &removals);
 				tasks.push(Box::pin(async move {
-					let mut row_blobs = partition.interrupted(false);
-					row_blobs.patience = Duration::from_secs(60 * 60);
+					let row_blobs =
+						partition.interrupted(false).without_a_clock();
 					for _ in 0..3 {
 						// one of two sweeps gives way to the other
 						if let Ok(report) = row_blobs.sweep().await {
@@ -1093,20 +1134,25 @@ mod test {
 					}
 				}));
 			}
+			let mut checked = 0;
 			for steps in 1.. {
 				if tasks.is_empty() {
 					break;
 				}
-				// a page's timers run only while nothing else does, and a
-				// refused write waits on one
-				if steps % 50 == 0 {
+				// a page's timers run only while nothing else does, even one of
+				// no time at all
+				if cfg!(target_arch = "wasm32") && steps % 50 == 0 {
 					time_ext::sleep(Duration::from_micros(100)).await;
 				}
 				let next = random(tasks.len());
 				if step(&mut tasks[next]) {
 					drop(tasks.swap_remove(next));
 				}
-				if !partition.is_whole().await {
+				// a check reads every row and blob, so only where one is due
+				let risks = partition.risks();
+				if core::mem::replace(&mut checked, risks) != risks
+					&& !partition.is_whole().await
+				{
 					panic!("a row names a blob that is gone, seed {seed}");
 				}
 			}

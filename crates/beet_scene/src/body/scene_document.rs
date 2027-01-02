@@ -345,7 +345,12 @@ impl SceneDocument {
 	}
 
 	/// Land every write of the scene, [held](Self::hold_write) or waiting.
-	#[cfg(test)]
+	#[cfg(all(
+		test,
+		feature = "records",
+		feature = "compile",
+		feature = "bsx"
+	))]
 	pub(crate) fn land_write(world: &mut World, host: Entity) {
 		let mut scene = world.get_mut::<Self>(host).unwrap();
 		scene.writing = false;

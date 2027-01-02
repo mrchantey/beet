@@ -443,11 +443,16 @@ factory = ["router", "ui", "dep:beet_factory"]
 # state worked out from it and each mistake in it named by `beet check`, added
 # to `BeetPlugins` as `ProjectPlugin`.
 project = ["router_render", "ui", "dep:beet_project"]
-http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
+# beet_net's own http server without a router: the serverless
+# `net/http_server.rs` pattern, routes as actions on a bare `HttpServer` with no
+# `Router` spawned. A router user does not need it, since `router` already
+# serves http (it enables `beet_router/http`, ie `beet_net/server`), so
+# `client_io`, the watch channel served over a router's port, names `router`.
+http_server = ["net", "action", "beet_net/server"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime
 # reloading what changed. The browser's half rides `web`.
-client_io = ["http_server", "tungstenite", "beet_router?/client_io"]
+client_io = ["router", "tungstenite", "beet_router?/client_io"]
 # `beet_ui/net` lets the live TUI fetch remote `<img>` rasters (kitty
 # graphics); the host runtime supplies the HTTP transport (eg `ureq` + a TLS).
 tui_server = ["tui","router", "markdown", "beet_router?/tui", "beet_ui?/net"]
@@ -973,7 +978,7 @@ required-features = ["ssh_server", "tui"]
 [[example]]
 name = "ssh_tui_site"
 path = "examples/ui/ssh_tui_site.rs"
-required-features = ["ssh_tui", "http_server", "markdown"]
+required-features = ["ssh_tui", "router", "markdown"]
 
 [[example]]
 name = "media_renderer"

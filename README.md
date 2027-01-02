@@ -125,6 +125,18 @@ beet --entry=examples/hello
 
 An entry declares its requirements with `<RequireCfg>`, so a leaner install fails fast with the full missing list instead of unresolved tags.
 
+## Using Beet as a library
+
+Most tools are an entry the `beet` runtime loads, not a binary of their own: `beet --entry=path/to/entry.bsx` runs it over the types Beet's plugins register. A tool that adds its own types, ie an `#[action]`, a deploy block or a reflected component, ships a thin runtime instead, a small `main` depending on the `beet` facade that composes `BeetPlugins` with its own plugin and `LaunchPlugin`. The [`beet-cli` documentation](https://docs.rs/beet-cli) sets out this shape under "Downstream binaries".
+
+Either way the crate is composed by its feature flags: turn on the capabilities you need from the [Crates](#crates) table above, and bring the types into scope with `use beet::prelude::*`.
+
+To begin from a working program, the `router` example answers two routes from one scene as a command, an http listener or an interactive prompt. From a checkout:
+
+```sh
+cargo run --example router --features router -- --help
+```
+
 ## Local Development
 
 ### Running

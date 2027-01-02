@@ -579,6 +579,7 @@ mod test {
 
 	/// A folder wanting no backup hears of one made earlier that somebody it
 	/// refuses reads, in either space, and of nothing else.
+	#[cfg(feature = "sqlite")]
 	#[beet_core::test]
 	async fn names_an_earlier_backup() {
 		let spaces = of_group(&GroupPolicy::backup()).await;

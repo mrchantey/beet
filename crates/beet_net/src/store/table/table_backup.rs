@@ -935,6 +935,26 @@ mod test {
 		true
 	}
 
+	/// List enough folders as dropped by the latest backup in `pds` that its
+	/// next run retires, beside those its runs did drop.
+	async fn list_dropped(pds: &Pds) {
+		let mut found =
+			BackedUpTables::read(&FolderStore::new(pds.clone()), &folder())
+				.await
+				.unwrap()
+				.unwrap();
+		let mut dropped =
+			found.body.try_get::<DroppedFolders>().unwrap().unwrap();
+		dropped.folders.extend(
+			(0..FolderStore::RETIRE_AFTER)
+				.map(|index| Cid::raw(index.to_string().as_bytes())),
+		);
+		found.body.insert(&dropped).unwrap();
+		pds.put(&BackupRecord::accept(found.body).unwrap().rkeyed())
+			.await
+			.unwrap();
+	}
+
 	/// What the latest backup in `pds` restores to.
 	async fn restored(pds: &Pds) -> (TableStore, BlobStore) {
 		let (tables, blobs) = (memory(), BlobStore::temp());
@@ -1584,17 +1604,20 @@ mod test {
 	async fn replaced_backups_leave_the_repo() {
 		let pds = temp().await;
 		let (tables, blobs) = (memory(), BlobStore::temp());
-		// each drops two folders, whose blobs go when the next are retired
-		let runs = FolderStore::RETIRE_AFTER + 8;
-		for index in 0..runs {
-			post(&tables, "lobby", "1", &format!("text {index}"), None).await;
+		let run = async |text: &str| {
+			post(&tables, "lobby", "1", text, None).await;
 			backup(&tables, &blobs, &pds).run().await.unwrap();
+			pds.list_blobs().await.unwrap().len()
+		};
+		for index in 1..=4 {
+			run(&format!("text {index}")).await.xpect_eq(index);
 		}
-		pds.list_blobs()
-			.await
-			.unwrap()
-			.len()
-			.xpect_less_than(runs / 3 * 2);
+		// the folders of the first three go in the next run, and their blobs in
+		// the one that retires after it, which still names the fourth's
+		list_dropped(&pds).await;
+		run("retires").await.xpect_eq(5);
+		list_dropped(&pds).await;
+		run("lets go").await.xpect_eq(3);
 		let (last, _) = restored(&pds).await;
 		agrees(&tables, &last).await.xpect_true();
 	}

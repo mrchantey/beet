@@ -272,6 +272,86 @@ impl MediaType {
 			.collect()
 	}
 
+	/// Each type by the name it is known by in a content type, one whose name
+	/// another's is part of first.
+	const KNOWN: &'static [(&'static str, MediaType)] = &[
+		// the Office types first, since their long names carry `xml`
+		(Self::DOCX, MediaType::Docx),
+		(Self::XLSX, MediaType::Xlsx),
+		(Self::PPTX, MediaType::Pptx),
+		(Self::WEB_MANIFEST, MediaType::WebManifest),
+		// before json, whose name is a prefix of it
+		(Self::JSONL, MediaType::Jsonl),
+		(Self::JSON, MediaType::Json),
+		(Self::POSTCARD, MediaType::Postcard),
+		(Self::DAG_CBOR, MediaType::DagCbor),
+		(Self::AUTOMERGE, MediaType::Automerge),
+		(Self::STAR, MediaType::Star),
+		(Self::HTML, MediaType::Html),
+		(Self::BSX, MediaType::Bsx),
+		(Self::MARKDOWN, MediaType::Markdown),
+		(Self::MDX, MediaType::Mdx),
+		(Self::EVENT_STREAM, MediaType::EventStream),
+		("text/xml", MediaType::Xml),
+		(Self::XML, MediaType::Xml),
+		(Self::SVG, MediaType::Svg),
+		(Self::TEXT, MediaType::Text),
+		(Self::BYTES, MediaType::Bytes),
+		(Self::CSS, MediaType::Css),
+		(Self::VTT, MediaType::Vtt),
+		(Self::DIFF, MediaType::Diff),
+		("text/x-patch", MediaType::Diff),
+		(Self::JAVASCRIPT, MediaType::Javascript),
+		(Self::PNG, MediaType::Png),
+		(Self::JPEG, MediaType::Jpeg),
+		(Self::GIF, MediaType::Gif),
+		(Self::WEBP, MediaType::Webp),
+		(Self::ICO, MediaType::Ico),
+		(Self::AVIF, MediaType::Avif),
+		(Self::BMP, MediaType::Bmp),
+		(Self::TIFF, MediaType::Tiff),
+		(Self::PDF, MediaType::Pdf),
+		(Self::ZIP, MediaType::Zip),
+		(Self::GZIP, MediaType::Gzip),
+		(Self::ZSTD, MediaType::Zstd),
+		(Self::TAR, MediaType::Tar),
+		(Self::WASM, MediaType::Wasm),
+		(Self::WOFF2, MediaType::Woff2),
+		(Self::WOFF, MediaType::Woff),
+		(Self::TTF, MediaType::Ttf),
+		(Self::OTF, MediaType::Otf),
+		(Self::MP3, MediaType::Mp3),
+		(Self::FLAC, MediaType::Flac),
+		(Self::AAC, MediaType::Aac),
+		(Self::AUDIO_WEBM, MediaType::AudioWebm),
+		(Self::OGG, MediaType::Ogg),
+		(Self::WAV, MediaType::Wav),
+		(Self::MP4, MediaType::Mp4),
+		(Self::VIDEO_WEBM, MediaType::VideoWebm),
+		(Self::VIDEO_OGG, MediaType::VideoOgg),
+		(Self::YAML, MediaType::Yaml),
+		(Self::CSV, MediaType::Csv),
+		(Self::URL, MediaType::Url),
+		(Self::TOML, MediaType::Toml),
+		(Self::FORM_URL_ENCODED, MediaType::FormUrlEncoded),
+		(Self::FORM_DATA, MediaType::FormData),
+		(Self::MULTIPART_MIXED, MediaType::MultipartMixed),
+		(Self::PROTOBUF, MediaType::Protobuf),
+		(Self::MESSAGE_PACK, MediaType::MessagePack),
+		(Self::SHELL, MediaType::Shell),
+		(Self::RUST, MediaType::Rust),
+		(Self::PYTHON, MediaType::Python),
+		(Self::TYPESCRIPT, MediaType::TypeScript),
+		(Self::CPP_LANG, MediaType::Cpp),
+		(Self::C_LANG, MediaType::C),
+		(Self::JAVA, MediaType::Java),
+		(Self::SQL, MediaType::Sql),
+		(Self::GRAPHQL, MediaType::GraphQl),
+		(Self::ANSI_TERM, MediaType::AnsiTerm),
+		(Self::CHARCELL, MediaType::Charcell),
+		(Self::PIXEL_PNG, MediaType::PixelPng),
+	];
+
 	/// Parse a media type from a content-type string.
 	///
 	/// Strips parameters like `; charset=utf-8` before matching, in any case,
@@ -283,91 +363,15 @@ impl MediaType {
 			.unwrap_or(content_type)
 			.trim()
 			.to_ascii_lowercase();
-		match raw.as_str() {
-			// the Office types first, since their long names carry `xml`
-			val if val.contains(Self::DOCX) => MediaType::Docx,
-			val if val.contains(Self::XLSX) => MediaType::Xlsx,
-			val if val.contains(Self::PPTX) => MediaType::Pptx,
-			val if val.contains(Self::WEB_MANIFEST) => MediaType::WebManifest,
-			// before json, whose name is a prefix of it
-			val if val.contains(Self::JSONL) => MediaType::Jsonl,
-			val if val.contains(Self::JSON) => MediaType::Json,
-			val if val.contains(Self::POSTCARD) => MediaType::Postcard,
-			val if val.contains(Self::DAG_CBOR) => MediaType::DagCbor,
-			val if val.contains(Self::AUTOMERGE) => MediaType::Automerge,
-			val if val.contains(Self::STAR) => MediaType::Star,
-			val if val.contains(Self::HTML) => MediaType::Html,
-			val if val.contains(Self::BSX) => MediaType::Bsx,
-			val if val.contains(Self::MARKDOWN) => MediaType::Markdown,
-			val if val.contains(Self::MDX) => MediaType::Mdx,
-			val if val.contains(Self::EVENT_STREAM) => MediaType::EventStream,
-			val if val.contains("text/xml") || val.contains(Self::XML) => {
-				MediaType::Xml
-			}
-			val if val.contains(Self::SVG) => MediaType::Svg,
-			val if val.contains(Self::TEXT) => MediaType::Text,
-			val if val.contains(Self::BYTES) => MediaType::Bytes,
-			val if val.contains(Self::CSS) => MediaType::Css,
-			val if val.contains(Self::VTT) => MediaType::Vtt,
-			val if val.contains(Self::DIFF) || val.contains("text/x-patch") => {
-				MediaType::Diff
-			}
-			val if val.contains(Self::JAVASCRIPT) => MediaType::Javascript,
-			val if val.contains(Self::PNG) => MediaType::Png,
-			val if val.contains(Self::JPEG) => MediaType::Jpeg,
-			val if val.contains(Self::GIF) => MediaType::Gif,
-			val if val.contains(Self::WEBP) => MediaType::Webp,
-			val if val.contains(Self::ICO) => MediaType::Ico,
-			val if val.contains(Self::AVIF) => MediaType::Avif,
-			val if val.contains(Self::BMP) => MediaType::Bmp,
-			val if val.contains(Self::TIFF) => MediaType::Tiff,
-			val if val.contains(Self::PDF) => MediaType::Pdf,
-			val if val.contains(Self::ZIP) => MediaType::Zip,
-			val if val.contains(Self::GZIP) => MediaType::Gzip,
-			val if val.contains(Self::ZSTD) => MediaType::Zstd,
-			val if val.contains(Self::TAR) => MediaType::Tar,
-			val if val.contains(Self::WASM) => MediaType::Wasm,
-			val if val.contains(Self::WOFF2) => MediaType::Woff2,
-			val if val.contains(Self::WOFF) => MediaType::Woff,
-			val if val.contains(Self::TTF) => MediaType::Ttf,
-			val if val.contains(Self::OTF) => MediaType::Otf,
-			val if val.contains(Self::MP3) => MediaType::Mp3,
-			val if val.contains(Self::FLAC) => MediaType::Flac,
-			val if val.contains(Self::AAC) => MediaType::Aac,
-			val if val.contains(Self::AUDIO_WEBM) => MediaType::AudioWebm,
-			val if val.contains(Self::OGG) => MediaType::Ogg,
-			val if val.contains(Self::WAV) => MediaType::Wav,
-			val if val.contains(Self::MP4) => MediaType::Mp4,
-			val if val.contains(Self::VIDEO_WEBM) => MediaType::VideoWebm,
-			val if val.contains(Self::VIDEO_OGG) => MediaType::VideoOgg,
-			val if val.contains(Self::YAML) => MediaType::Yaml,
-			val if val.contains(Self::CSV) => MediaType::Csv,
-			val if val.contains(Self::URL) => MediaType::Url,
-			val if val.contains(Self::TOML) => MediaType::Toml,
-			val if val.contains(Self::FORM_URL_ENCODED) => {
-				MediaType::FormUrlEncoded
-			}
-			val if val.contains(Self::FORM_DATA) => MediaType::FormData,
-			val if val.contains(Self::MULTIPART_MIXED) => {
-				MediaType::MultipartMixed
-			}
-			val if val.contains(Self::PROTOBUF) => MediaType::Protobuf,
-			val if val.contains(Self::MESSAGE_PACK) => MediaType::MessagePack,
-			val if val.contains(Self::SHELL) => MediaType::Shell,
-			val if val.contains(Self::RUST) => MediaType::Rust,
-			val if val.contains(Self::PYTHON) => MediaType::Python,
-			val if val.contains(Self::TYPESCRIPT) => MediaType::TypeScript,
-			val if val.contains(Self::CPP_LANG) => MediaType::Cpp,
-			val if val.contains(Self::C_LANG) => MediaType::C,
-			val if val.contains(Self::JAVA) => MediaType::Java,
-			val if val.contains(Self::SQL) => MediaType::Sql,
-			val if val.contains(Self::GRAPHQL) => MediaType::GraphQl,
-			val if val.contains(Self::ANSI_TERM) => MediaType::AnsiTerm,
-			val if val.contains(Self::CHARCELL) => MediaType::Charcell,
-			val if val.contains(Self::PIXEL_PNG) => MediaType::PixelPng,
-			other => MediaType::Other(other.into()),
-		}
+		// nearly every one is a name as it is, and the search is long
+		Self::KNOWN
+			.iter()
+			.find(|(name, _)| *name == raw)
+			.or_else(|| Self::KNOWN.iter().find(|(name, _)| raw.contains(name)))
+			.map(|(_, media_type)| media_type.clone())
+			.unwrap_or_else(|| MediaType::Other(raw.into()))
 	}
+
 	/// Create a custom media type from a string.
 	pub fn other(other: impl Into<SmolStr>) -> Self {
 		MediaType::Other(other.into())
@@ -857,6 +861,20 @@ mod test {
 		// json's name is a prefix of jsonl's
 		MediaType::from_content_type("application/jsonl")
 			.xpect_eq(MediaType::Jsonl);
+	}
+
+	/// A name as it is and one inside a longer read as the same type.
+	#[crate::test]
+	fn reads_every_known_name() {
+		for (name, media_type) in MediaType::KNOWN {
+			MediaType::from_content_type(name).xpect_eq(media_type.clone());
+			MediaType::KNOWN
+				.iter()
+				.find(|(known, _)| name.contains(known))
+				.unwrap()
+				.1
+				.xpect_eq(media_type.clone());
+		}
 	}
 
 	#[crate::test]

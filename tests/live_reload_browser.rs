@@ -269,6 +269,49 @@ async fn reloads_on_route_edit() {
 	page.kill().await.unwrap();
 }
 
+/// What is typed in a page with no runtime in it, and where, outlives the
+/// reload of an edit to another page, a password left out of it.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "smoketest"]
+async fn a_reload_keeps_what_is_typed() {
+	let site = SiteFixture::new();
+	let form = |text: &str| {
+		format!(
+			"<form><input name=\"title\" value=\"served\"><input name=\"pass\" type=\"password\"><textarea name=\"note\"></textarea></form>\n\n{text}"
+		)
+	};
+	site.write("routes/index.md", form("first paint"));
+	let page = site.serve().await;
+	page.find_text("first paint").await;
+	page.evaluate(
+		"(() => { const { title, pass, note } = document.forms[0]; title.value = 'typed'; pass.value = 'secret'; note.value = 'half a th'; note.focus(); note.setSelectionRange(4, 6); window.before = true; })()",
+	)
+	.await
+	.unwrap();
+	let left = async || {
+		page.evaluate(
+			"(() => { const { title, pass, note } = document.forms[0]; return window.before ? '' : [title.value, pass.value, note.value, document.activeElement.name, note.selectionStart, note.selectionEnd].join('|'); })()",
+		)
+		.await?
+		.as_str()?
+		.to_string()
+		.xok()
+	};
+
+	site.write("routes/other.md", "# Other".to_string());
+	until_changed("", left)
+		.await
+		.xpect_eq("typed||half a th|note|4|6");
+	// and once more, the text being typed still and not the page's own
+	page.evaluate("window.before = true").await.unwrap();
+	site.write("routes/index.md", form("second paint"));
+	until_changed("", left)
+		.await
+		.xpect_eq("typed||half a th|note|4|6");
+
+	page.kill().await.unwrap();
+}
+
 /// A per-request layout edit (the `Layout.bsx` document): the reloaded page
 /// renders through the edited layout.
 #[beet_core::test(timeout_ms = 120_000)]
@@ -389,6 +432,49 @@ async fn a_runtime_follows_an_edit_in_place() {
 	// would have been sent by now
 	time_ext::sleep(Duration::from_secs(2)).await;
 	records_sent(&page).await.xpect_eq(1);
+
+	page.kill().await.unwrap();
+}
+
+/// What is typed in a page a runtime builds outlives an edit of that page, which
+/// the runtime paints with no page load.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui`"]
+async fn a_runtime_keeps_what_is_typed() {
+	let site = SiteFixture::runtime();
+	let form = |text: &str| {
+		format!("<form><textarea name=\"note\"></textarea></form>\n\n{text}")
+	};
+	site.write("routes/index.md", form("first paint"));
+	let page = site.serve().await;
+	page.find_text("first paint").await;
+	follows_edits(&page).await;
+	page.evaluate("window.kept = true").await.unwrap();
+	BrowserHost::poll_work(async || {
+		Ok(match records_sent(&page).await {
+			0 => ControlFlow::Continue(()),
+			_ => ControlFlow::Break(()),
+		})
+	})
+	.await
+	.unwrap();
+	page.evaluate(
+		"(() => { const note = document.querySelector('textarea'); note.focus(); note.value = 'half a th'; note.dispatchEvent(new Event('input', { bubbles: true })); })()",
+	)
+	.await
+	.unwrap();
+
+	site.write("routes/index.md", form("second paint"));
+	until(
+		&page,
+		"document.body.textContent.includes('second paint') && window.kept === true",
+	)
+	.await;
+	until(
+		&page,
+		"document.querySelector('textarea').value === 'half a th' && document.activeElement.name === 'note'",
+	)
+	.await;
 
 	page.kill().await.unwrap();
 }
