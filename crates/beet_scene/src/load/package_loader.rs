@@ -95,11 +95,26 @@ impl PackageLoader {
 		(Pds::new(emulator), lock).xok()
 	}
 
-	/// [`local_pds`](Self::local_pds) refusing every write with `held`, for the
-	/// pages of a process that compiled `source` beside the one holding it
-	/// ([`EmulatorPds::refusing`]).
-	pub fn refusing_pds(source: &BlobStore, held: PdsHeld) -> Pds {
-		Pds::new(Self::local_emulator(source).refusing(held))
+	/// The PDS in memory a process compiles `source` to beside the one it is
+	/// `held` by, which its pages write nothing to until it takes the package
+	/// over ([`EmulatorPds::refusing`]).
+	///
+	/// ## Errors
+	/// Errors as [`shared_pds`](Self::shared_pds) does.
+	#[cfg(feature = "compile")]
+	pub async fn apart_pds(
+		source: &BlobStore,
+		held: PdsHeld,
+	) -> Result<ApartCompile> {
+		let folder = Self::local_emulator(source).shared().await?;
+		let takeover = PdsTakeover::new(held, folder);
+		let form = Self::local_emulator(&BlobStore::temp());
+		ApartCompile {
+			form: Pds::new(form.clone()),
+			pages: Pds::new(form.refusing(takeover.clone())),
+			takeover,
+		}
+		.xok()
 	}
 
 	/// The emulator a source directory's compiled form is laid out by.

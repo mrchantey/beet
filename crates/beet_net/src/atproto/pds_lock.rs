@@ -66,8 +66,8 @@ pub struct PdsHeld {
 	/// not known.
 	pub holder: SmolStr,
 	/// Whether the process refused runs on a form of its own, compiled beside
-	/// the holder ([`EmulatorPds::refusing`]), so it is refused until it is
-	/// started again, whether or not the holder has ended.
+	/// the holder ([`EmulatorPds::refusing`]), so it is refused until it takes
+	/// the package over, a while after the holder has ended.
 	pub is_apart: bool,
 }
 
@@ -77,7 +77,8 @@ impl PdsHeld {
 		match is_apart {
 			true => {
 				"so this one compiled it for itself and keeps nothing written \
-				 here: start it again once that one has ended"
+				 here until that one has ended and this one, its sources \
+				 compiling, has taken the package over"
 			}
 			false => {
 				"which alone may write the package while it serves it: stop \

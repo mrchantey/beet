@@ -1,6 +1,9 @@
 //! An atproto repo laid out in any [`BlobStore`], doing a PDS's duties on write.
 use crate::prelude::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bevy::platform::sync::atomic::AtomicBool;
+use bevy::platform::sync::atomic::Ordering;
 use bytes::Bytes;
 
 /// A [`PdsProvider`] over any [`BlobStore`]: the PDS a test writes to, and
@@ -95,10 +98,45 @@ pub struct EmulatorPds {
 	#[get(skip)]
 	#[set_with(skip)]
 	lock: Option<PdsLock>,
-	/// What every write is refused with, see [`refusing`](Self::refusing).
+	/// The repo this one becomes, every write refused until it has, see
+	/// [`refusing`](Self::refusing).
 	#[get(skip)]
 	#[set_with(skip)]
-	refusal: Option<PdsHeld>,
+	takeover: Option<PdsTakeover>,
+}
+
+/// When a repo refusing every write ([`EmulatorPds::refusing`]) becomes the
+/// one in the folder another process holds. Clones share it, so every handle
+/// on the repo, whatever its scope, moves at once.
+#[derive(Debug, Clone)]
+pub struct PdsTakeover {
+	/// What a write is refused with until then.
+	held: PdsHeld,
+	/// The folder's repo.
+	folder: Arc<EmulatorPds>,
+	is_taken: Arc<AtomicBool>,
+}
+
+impl PdsTakeover {
+	/// Refuse every write as `held` by another process, until `folder` is
+	/// taken over.
+	pub fn new(held: PdsHeld, folder: EmulatorPds) -> Self {
+		Self {
+			held: PdsHeld {
+				is_apart: true,
+				..held
+			},
+			folder: Arc::new(folder),
+			is_taken: default(),
+		}
+	}
+
+	/// Become the folder's repo from now on. Called once the folder holds what
+	/// the repo did, its write still held.
+	pub fn take(&self) { self.is_taken.store(true, Ordering::Release); }
+
+	/// Whether the folder was taken over.
+	pub fn is_taken(&self) -> bool { self.is_taken.load(Ordering::Acquire) }
 }
 
 impl EmulatorPds {
@@ -153,7 +191,7 @@ impl EmulatorPds {
 			storage_format: MediaType::DagCbor,
 			blob_limit: None,
 			lock: None,
-			refusal: None,
+			takeover: None,
 		}
 	}
 
@@ -169,15 +207,24 @@ impl EmulatorPds {
 		self.xok()
 	}
 
-	/// This repo to read alone, every write refused with `held`: a form
-	/// compiled beside the process holding the package, which goes as this
-	/// process ends, so nothing written there would be kept.
-	pub fn refusing(mut self, held: PdsHeld) -> Self {
-		self.refusal = Some(PdsHeld {
-			is_apart: true,
-			..held
-		});
+	/// This repo to read alone, every write refused until `takeover` is
+	/// [taken](PdsTakeover::take), then the folder's repo it names: a form
+	/// compiled beside the process holding the package goes as this process
+	/// ends, so nothing written there would be kept.
+	pub fn refusing(mut self, takeover: PdsTakeover) -> Self {
+		self.takeover = Some(takeover);
 		self
+	}
+
+	/// The repo this one is now: itself, or the one it became
+	/// ([`refusing`](Self::refusing)).
+	fn current(&self) -> Self {
+		match &self.takeover {
+			Some(takeover) if takeover.is_taken() => {
+				takeover.folder.with_scope(self.scope.clone())
+			}
+			_ => self.clone(),
+		}
 	}
 
 	/// This process's place among those using the root, `None` where it is
@@ -188,10 +235,10 @@ impl EmulatorPds {
 	///
 	/// ## Errors
 	/// Errors as [`PdsLock::write`] does, and always where it is
-	/// [`refusing`](Self::refusing).
+	/// [`refusing`](Self::refusing) and has not become another.
 	async fn writing(&self) -> Result<Option<PdsWriter>> {
-		if let Some(refusal) = &self.refusal {
-			return Err(refusal.clone().into());
+		if let Some(takeover) = &self.takeover {
+			return Err(takeover.held.clone().into());
 		}
 		match &self.lock {
 			Some(lock) => lock.write().await?.xsome().xok(),
@@ -1402,22 +1449,23 @@ impl PdsProvider for EmulatorPds {
 	fn id(&self) -> &'static str { Self::ID }
 
 	fn describe(&self) -> String {
-		format!("{} {} in {}", Self::ID, self.did, self.store.describe())
+		let store = self.current().store;
+		format!("{} {} in {}", Self::ID, self.did, store.describe())
 	}
 
 	fn did(&self) -> &Did { &self.did }
 
 	fn did_change(&self, event: &BlobEvent) -> bool {
-		self.store.did_change(event)
+		self.current().store.did_change(event)
 	}
 
 	fn hold(&self) -> SendBoxedFuture<Result<Option<PdsWriter>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.writing().await })
 	}
 
 	fn shared(&self) -> SendBoxedFuture<Result<Box<dyn PdsProvider>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			#[cfg(feature = "std")]
 			{
@@ -1443,7 +1491,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn alone(&self) -> Result<Option<PdsAlone>> {
-		match &self.lock {
+		match &self.current().lock {
 			Some(lock) => lock.try_alone(),
 			None => PdsAlone::default().xsome().xok(),
 		}
@@ -1462,7 +1510,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		root: Cid,
 	) -> SendBoxedFuture<Result<Option<Vec<AtprotoValue>>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let path = this
 				.record_path(&FolderRecord::COLLECTION, &Rkey::from(&root))?;
@@ -1485,7 +1533,7 @@ impl PdsProvider for EmulatorPds {
 		collection: Nsid,
 		rkey: Rkey,
 	) -> SendBoxedFuture<Result<Option<RecordEntry>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.get(&collection, &rkey).await })
 	}
 
@@ -1495,7 +1543,7 @@ impl PdsProvider for EmulatorPds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result<StrongRef>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.put(collection, record, precondition).await
@@ -1508,7 +1556,7 @@ impl PdsProvider for EmulatorPds {
 		rkey: Rkey,
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.delete(collection, rkey, precondition).await
@@ -1519,7 +1567,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		collection: Nsid,
 	) -> SendBoxedFuture<Result<Vec<RecordEntry>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.list(&collection).await })
 	}
 
@@ -1528,7 +1576,7 @@ impl PdsProvider for EmulatorPds {
 		origin: BlobOrigin,
 		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.upload(origin, blob).await
@@ -1540,7 +1588,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		cid: Cid,
 	) -> SendBoxedFuture<Result<Option<BlobContent>>> {
-		let store = self.store.clone();
+		let store = self.current().store;
 		Box::pin(async move {
 			let path = Self::blob_path(&cid);
 			store
@@ -1556,21 +1604,21 @@ impl PdsProvider for EmulatorPds {
 
 	/// The blob's own file in one read.
 	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
-		self.store.try_get(&Self::blob_path(&cid))
+		self.current().store.try_get(&Self::blob_path(&cid))
 	}
 
 	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
-		let size = self.store.size(&Self::blob_path(&blob.cid));
+		let size = self.current().store.size(&Self::blob_path(&blob.cid));
 		Box::pin(async move { (size.await? == Some(blob.size)).xok() })
 	}
 
 	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>> {
-		let limit = self.blob_limit;
+		let limit = self.current().blob_limit;
 		Box::pin(async move { limit.xok() })
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.blobs().await })
 	}
 
@@ -1578,7 +1626,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		writes: Vec<RecordWrite>,
 	) -> SendBoxedFuture<Result<Vec<Option<StrongRef>>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.apply(writes).await
@@ -1586,7 +1634,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn clear_records(&self) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.clear().await
@@ -1594,7 +1642,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn get_space(&self) -> SendBoxedFuture<Result<Option<SpacePolicy>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.space_policy().await })
 	}
 
@@ -1602,7 +1650,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		policy: SpacePolicy,
 	) -> SendBoxedFuture<Result<bool>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.create(policy).await
@@ -1610,7 +1658,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn update_space(&self, policy: SpacePolicy) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.set_policy(policy).await
@@ -1618,7 +1666,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn delete_space(&self) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.remove_space().await
@@ -1629,7 +1677,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		members: Vec<SpaceMember>,
 	) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			let mut listed = this.members().await?;
@@ -1642,7 +1690,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			let mut listed = this.members().await?;
@@ -1652,7 +1700,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.members().await })
 	}
 
@@ -1660,7 +1708,7 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		r#type: Nsid,
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.spaces(r#type).await })
 	}
 
@@ -1668,12 +1716,12 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		r#type: Nsid,
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.written(r#type).await })
 	}
 
 	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			let _writing = this.writing().await?;
 			this.drop_writer(&repo).await
@@ -1681,7 +1729,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.latest().await })
 	}
 
@@ -1689,19 +1737,19 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		since: Option<Tid>,
 	) -> SendBoxedFuture<Result<RepoOps>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.ops(since).await })
 	}
 
 	fn get_repo(
 		&self,
 	) -> SendBoxedFuture<Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.archive().await })
 	}
 
 	fn list_refs(&self) -> SendBoxedFuture<Result<Vec<StrongRef>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move {
 			this.records()
 				.await?
@@ -1718,7 +1766,7 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>> {
-		let this = self.clone();
+		let this = self.current();
 		Box::pin(async move { this.writers().await })
 	}
 }

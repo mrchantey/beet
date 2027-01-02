@@ -88,9 +88,24 @@ pub struct SourceCompile {
 	/// This process's place among those using the directory the compiler
 	/// writes, `None` where no other can.
 	pub lock: Option<PdsLock>,
-	/// The form compiled as its package is linked from it, `None` where that is
-	/// the compiler's own PDS.
-	pages: Option<Pds>,
+	/// The form this compiles to beside the process holding the directory,
+	/// `None` where there was none as it began.
+	apart: Option<ApartCompile>,
+}
+
+/// The form in memory a package compiles to where another process holds the
+/// directory its compiler writes, until this process takes it over
+/// ([`PackageLoader::apart_pds`]).
+#[cfg(feature = "compile")]
+#[derive(Debug, Clone)]
+pub struct ApartCompile {
+	/// The form as the compiler writes it.
+	pub(super) form: Pds,
+	/// The form as the package is linked from it: one refusing what its pages
+	/// write, and the directory's once it is taken over.
+	pub(super) pages: Pds,
+	/// When `pages` becomes the directory's.
+	pub(super) takeover: PdsTakeover,
 }
 
 /// What a compile of a package found before writing any of it
@@ -122,7 +137,7 @@ impl SourceCompile {
 			entry,
 			cache,
 			lock: None,
-			pages: None,
+			apart: None,
 		}
 	}
 
@@ -133,12 +148,44 @@ impl SourceCompile {
 		self
 	}
 
-	/// Link the package compiled through `pages`, the same form as the compiler
-	/// writes: one refusing what its pages write, where it goes as this process
-	/// ends ([`PackageLoader::refusing_pds`]).
-	pub fn with_pages(mut self, pages: Option<Pds>) -> Self {
-		self.pages = pages;
+	/// Compile to `apart` until this process takes the directory over, which
+	/// the first [`compile_changed`](Self::compile_changed) to hold it does.
+	pub fn with_apart(mut self, apart: ApartCompile) -> Self {
+		self.apart = Some(apart);
 		self
+	}
+
+	/// The form this compiles to beside the process holding the directory,
+	/// `None` where it compiles into the directory.
+	fn apart(&self) -> Option<&ApartCompile> {
+		self.apart
+			.as_ref()
+			.filter(|apart| !apart.takeover.is_taken())
+	}
+
+	/// Whether this compiles to a form of its own, which keeps nothing its
+	/// pages write.
+	pub fn is_apart(&self) -> bool { self.apart().is_some() }
+
+	/// The form this compiles to is the directory's from now on, which holds
+	/// what its sources compile to. Called holding the directory.
+	pub(super) fn take_over(&self) {
+		if let Some(apart) = self.apart() {
+			apart.takeover.take();
+		}
+	}
+
+	/// Whether the sources compile, writing nothing.
+	#[cfg(feature = "std")]
+	pub(super) async fn compiles(&self) -> bool {
+		self.compiler
+			.dry()
+			.compile_current(&self.source, &self.entry)
+			.await
+			.inspect_err(|err| {
+				debug!("`{}` does not compile: {err}", self.entry)
+			})
+			.is_ok()
 	}
 
 	/// Whether the compiled form is what the sources compile to, read without
@@ -149,7 +196,8 @@ impl SourceCompile {
 	/// Errors with a [`PdsHeld`] where it is not and another process serves
 	/// the package.
 	pub async fn prepare(&self) -> Result<PreparedCompile> {
-		let Some(lock) = &self.lock else {
+		// nobody else writes the form of a process apart
+		let Some(lock) = self.lock.as_ref().filter(|_| !self.is_apart()) else {
 			return PreparedCompile::Due(None).xok();
 		};
 		match self
@@ -187,9 +235,11 @@ impl SourceCompile {
 		match prepared {
 			PreparedCompile::Current(report) => report.xok(),
 			PreparedCompile::Due(_writer) => {
-				self.compiler
-					.compile_current(&self.source, &self.entry)
-					.await
+				let compiler = match self.apart() {
+					Some(apart) => self.compiler.over(apart.form.clone()),
+					None => self.compiler.clone(),
+				};
+				compiler.compile_current(&self.source, &self.entry).await
 			}
 		}
 	}
@@ -221,7 +271,10 @@ impl SourceCompile {
 		report: CompileReport,
 	) -> Result<LinkedPackage> {
 		let name = report.package.name.clone();
-		let pages = self.pages.as_ref().unwrap_or(self.compiler.pds());
+		let pages = match &self.apart {
+			Some(apart) => &apart.pages,
+			None => self.compiler.pds(),
+		};
 		LinkedPackage::open(
 			self.compiler
 				.over(pages.clone())

@@ -9,9 +9,11 @@ use beet_net::prelude::*;
 /// A page it serves is edited and its sources followed for as long as it
 /// runs, so another process is refused as a second writer rather than taking
 /// turns with it. One starting to serve a package already served follows it,
-/// showing what it saves and taking no edit, and claims it once the first ends. A process that serves
-/// nothing, ie a verb, holds a package for each write alone
-/// ([`SourceCompile::compile`]).
+/// showing what it saves and taking no edit, and claims it once the first ends.
+/// Where its sources had changed it compiled them for itself instead
+/// ([`SourceCompile::is_apart`]), and takes no edit until it has both claimed
+/// the package and compiled into it. A process that serves nothing, ie a verb,
+/// holds a package for each write alone ([`SourceCompile::compile`]).
 #[derive(Debug, Default, Resource)]
 pub struct ServedPackages {
 	claims: Vec<PdsServing>,
@@ -40,31 +42,40 @@ impl ServedPackages {
 			return;
 		}
 		// a package is claimed once it is there to claim
-		let locks = compiles
+		let shared = compiles
 			.iter()
-			.filter_map(|compile| compile.lock.clone())
+			.filter_map(|compile| {
+				(compile.lock.clone()?, compile.clone()).xsome()
+			})
 			.collect::<Vec<_>>();
-		if is_serving && locks.is_empty() {
+		if is_serving && shared.is_empty() {
 			return;
 		}
 		served.claiming = is_serving;
 		served.claims.clear();
-		for lock in locks.into_iter().filter(|_| is_serving) {
+		for (lock, compile) in shared.into_iter().filter(|_| is_serving) {
 			commands.queue(move |world: &mut World| {
 				world.run_async_local(async move |world: AsyncWorld| {
-					Self::claim(&world, lock).await
+					Self::claim(&world, lock, &compile).await?;
+					Self::take_over(&world, &compile).await;
+					OK
 				});
 			});
 		}
 	}
 
-	/// Claim the package of `lock`, waiting for another process serving it to
-	/// end for as long as this one serves.
-	async fn claim(world: &AsyncWorld, lock: PdsLock) -> Result {
+	/// Claim the package of `compile`, whose place is `lock`, waiting for
+	/// another process serving it to end for as long as this one serves.
+	async fn claim(
+		world: &AsyncWorld,
+		lock: PdsLock,
+		compile: &SourceCompile,
+	) -> Result {
 		let mut follows = false;
 		loop {
 			let claim = lock.serve().await?;
 			let claimed = claim.is_some();
+			let is_apart = compile.is_apart();
 			let done = world
 				.with(move |world: &mut World| {
 					let mut served = world.resource_mut::<Self>();
@@ -72,9 +83,12 @@ impl ServedPackages {
 						return true;
 					}
 					served.claims.extend(claim);
-					if claimed && follows {
+					if claimed && follows && !is_apart {
 						SceneDocument::release_refusals(world);
-						// what changed as nobody served it
+					}
+					if claimed && (follows || is_apart) {
+						// what changed as nobody served it, which one apart
+						// compiles into the package
 						PackageWatchPlugin::sources_changed(world);
 					}
 					claimed
@@ -98,5 +112,41 @@ impl ServedPackages {
 			// nothing to settle: the other process ends when it ends
 			AsyncSpawner::idle(time_ext::sleep(Self::FOLLOW)).await;
 		}
+	}
+
+	/// See that the package of `compile`, claimed, is taken over where this
+	/// process ran on a form of its own: tried again once its sources compile,
+	/// for as long as it serves, since nothing else may watch them.
+	async fn take_over(world: &AsyncWorld, compile: &SourceCompile) {
+		while compile.is_apart() {
+			AsyncSpawner::idle(time_ext::sleep(Self::FOLLOW)).await;
+			let is_due = world
+				.with(|world: &mut World| {
+					world
+						.resource::<Self>()
+						.claiming
+						.then(|| PackageWatchPlugin::is_settled(world))
+				})
+				.await;
+			match is_due {
+				None => return,
+				Some(true)
+					if compile.is_apart() && compile.compiles().await =>
+				{
+					world.with(PackageWatchPlugin::sources_changed).await;
+				}
+				Some(_) => {}
+			}
+		}
+	}
+
+	/// This process took a package over from its own form: what was refused
+	/// until then says so, and each record shown is read from what the package
+	/// keeps.
+	pub(super) fn taken_over(world: &mut World) {
+		info!("this process has taken its package over, and keeps its edits");
+		SceneDocument::release_refusals(world);
+		#[cfg(feature = "records")]
+		SpaceVerbs::read_again(world);
 	}
 }

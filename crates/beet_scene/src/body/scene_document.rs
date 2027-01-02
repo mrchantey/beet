@@ -76,8 +76,9 @@ impl core::fmt::Display for EditRefusal {
 		match self {
 			Self::Held(held) if held.is_apart => write!(
 				f,
-				"this process started beside another{}, so it keeps no edit: \
-				 edit it there, or start this one again once that has ended",
+				"this process started beside another{}, so it keeps no edit \
+				 until that has ended and its sources compile: edit it there, \
+				 or make it again then",
 				held.holder
 			),
 			Self::Held(held) => write!(

@@ -424,7 +424,8 @@ impl SourceCompile {
 	/// Errors where the compiled form does not read.
 	#[cfg(feature = "std")]
 	async fn has_moved(&self, linked: &LinkedPackage) -> Result<bool> {
-		if self.lock.is_none() {
+		// one apart has its own form to read, which no other writes
+		if self.lock.is_none() || self.is_apart() {
 			return false.xok();
 		}
 		let (root, entry) =
@@ -441,6 +442,10 @@ impl SourceCompile {
 	/// than dry first to learn whether to take it. Beside a process serving
 	/// the package it is refused where there is something to write, as
 	/// [`compile`](Self::compile) is.
+	///
+	/// One [apart](Self::is_apart) compiles to its own form while another
+	/// process holds the directory, and takes the directory over once it can
+	/// hold it and the sources compile there.
 	async fn compile_changed(&self) -> Result<CompileReport> {
 		let _writer = match &self.lock {
 			None => None,
@@ -451,9 +456,12 @@ impl SourceCompile {
 				writer => Some(writer?),
 			},
 		};
-		self.compiler
+		let report = self
+			.compiler
 			.compile_current(&self.source, &self.entry)
-			.await
+			.await?;
+		self.take_over();
+		report.xok()
 	}
 }
 
@@ -512,6 +520,8 @@ async fn reload_package(
 					world.get::<LinkedPackage>(root).cloned()
 				})
 				.await;
+			#[cfg(feature = "std")]
+			let was_apart = source.is_apart();
 			match linked {
 				Some(linked) => match source.compile_changed().await {
 					// the process serving the package compiles it, and the
@@ -530,6 +540,10 @@ async fn reload_package(
 					compiled => {
 						let report = compiled?;
 						CompileLeft::mark(world, root, false).await;
+						#[cfg(feature = "std")]
+						if was_apart && !source.is_apart() {
+							world.with(ServedPackages::taken_over).await;
+						}
 						if report.package.name
 							!= linked.package().package().name
 						{

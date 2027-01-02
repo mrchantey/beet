@@ -462,7 +462,8 @@ pub fn resolve_package_store(
 ///   [`SourceCompile`] that compiles it again as a source changes. A form its
 ///   sources still compile to is opened as it is, beside any other process,
 ///   and one they do not is written once another's write has ended, or beside
-///   a process serving the package compiled in memory ([`held_pds`]);
+///   a process serving the package compiled in memory ([`apart_pds`]), until
+///   that one ends and this one takes the package over;
 /// - a source store it only reads (a bucket, an http mount, a browser's replica
 ///   of one) holds the compiled form its publisher wrote beside the sources,
 ///   read without fetching a source ([`open_compiled`]), and compiles only
@@ -546,24 +547,21 @@ impl EntryLink {
 								(Some(shared), Some(prepared))
 							}
 							Some(Err(err)) => {
-								let (pds, pages) = match PdsHeld::of(&err) {
-									Some(held) => {
-										let (pds, pages) = held_pds(
-											store,
-											entry,
-											held.clone(),
+								let compile = match PdsHeld::of(&err) {
+									Some(held) => shared.with_apart(
+										apart_pds(store, entry, held.clone())
+											.await?,
+									),
+									None => {
+										compile(
+											read_only_pds(store, err)?,
+											None,
 										)
-										.await?;
-										(pds, Some(pages))
+										.await
 									}
-									None => (read_only_pds(store, err)?, None),
 								};
 								(
-									Some(
-										compile(pds, None)
-											.await
-											.with_pages(pages),
-									),
+									Some(compile),
 									Some(PreparedCompile::Due(None)),
 								)
 							}
@@ -739,21 +737,21 @@ pub async fn compile_pds(store: &BlobStore) -> Result<(Pds, Option<PdsLock>)> {
 	}
 }
 
-/// The PDS in memory the package of `entry` compiles to where its sources
+/// The form in memory the package of `entry` compiles to where its sources
 /// moved from the `.beet/pds/` of `store`, which the process `held` names
-/// serves from, and the same as its pages have it. Nothing in it outlives this
-/// process, so whatever a page writes there, an edit or a person's record, is
-/// refused.
+/// serves from. Nothing in it outlives this process, so whatever a page writes
+/// there, an edit or a person's record, is refused until this process serves
+/// the package from the `.beet/pds/` instead ([`ServedPackages`]).
 ///
 /// ## Errors
 /// Errors with `held` where the package holds edits saved from a page:
 /// compiled past them, it would show the package without them.
 #[cfg(feature = "compile")]
-async fn held_pds(
+async fn apart_pds(
 	store: &BlobStore,
 	entry: &FwdPath,
 	held: PdsHeld,
-) -> Result<(Pds, Pds)> {
+) -> Result<ApartCompile> {
 	let entry = FwdPath::new(entry.file_name().unwrap_or_default())?;
 	// a package that never compiled has no edits to lose
 	if let Some(name) = CompiledEntries::read(store, &entry).await?
@@ -767,16 +765,12 @@ async fn held_pds(
 	}
 	warn!(
 		"`{}` is open in another process{}, so this one compiled it for itself \
-		 and takes no edit in its own pages until it is started again",
+		 and takes no edit in its own pages until that one has ended and it \
+		 has taken the package over",
 		store.describe(),
 		held.holder
 	);
-	let form = BlobStore::temp();
-	(
-		PackageLoader::local_pds(&form),
-		PackageLoader::refusing_pds(&form, held),
-	)
-		.xok()
+	PackageLoader::apart_pds(store, held).await
 }
 
 /// The PDS in memory a `store` this process may only read compiles to, where
@@ -2239,7 +2233,7 @@ mod test {
 
 	/// A process running on a form of its own, beside the one serving its
 	/// package, refuses an edit and says so, and goes on refusing once the
-	/// other has ended.
+	/// other has ended where it serves nothing, so takes nothing over.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn a_form_of_its_own_keeps_no_edit_unsaid() {
@@ -2331,6 +2325,258 @@ mod test {
 				}
 			}
 		}
+	}
+
+	/// A page of a [`launched_apart`] process open in an editor, and the store
+	/// its people's records are kept in.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	struct ApartPage {
+		host: Entity,
+		records: TableStore,
+	}
+
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	impl ApartPage {
+		const NOTE: &str = "org.example.note";
+
+		fn open(world: &mut World, root: Entity) -> Self {
+			let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+			let prefab = linked
+				.held(world, &DocPath::from(fwd_path!("main.bsx")))
+				.unwrap()
+				.unwrap();
+			let host = world.spawn(ChildOf(root)).id();
+			SceneDocument::open(world, host, &prefab).unwrap();
+			let records = world
+				.query::<&TableStore>()
+				.iter(world)
+				.find(|store| store.provider().id() == PdsTableStore::ID)
+				.expect("the package keeps its people's records")
+				.clone();
+			Self { host, records }
+		}
+
+		/// Retypes `from` as `to` and lets the edit be written, answering why it
+		/// was not where it was refused.
+		async fn retype(
+			&self,
+			world: &mut World,
+			from: &str,
+			to: &str,
+		) -> Option<String> {
+			let value = DefId::of::<Value>();
+			let mut document = world.get_mut::<Record>(self.host).unwrap();
+			let key = {
+				let entities = SceneEntities::of(&document.value).unwrap();
+				entities
+					.keys()
+					.unwrap()
+					.into_iter()
+					.find(|key| {
+						entities.component(key.clone(), &value)
+							== Some(&Value::from(from))
+					})
+					.unwrap()
+			};
+			SceneEntities::of_mut(&mut document.value)
+				.unwrap()
+				.insert_component(key, &value, to)
+				.unwrap();
+			RecordSync::settle(world);
+			run_for(world, Duration::from_millis(300)).await;
+			let scene = world.get::<SceneDocument>(self.host).unwrap();
+			scene.is_written().xpect_true();
+			scene.refusal().map(ToString::to_string)
+		}
+
+		/// Saves a person's record at `key`.
+		async fn save(&self, key: &str) -> Result {
+			let note = Row::from_json_form(value!({
+				"$type": Self::NOTE,
+				"text": "saved"
+			}))?;
+			self.records
+				.put(Self::NOTE, StoredRow::new(key, note)?, Precondition::Any)
+				.await
+		}
+	}
+
+	/// The entry of `package` as a process started now shows it, so what is on
+	/// disk.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	async fn on_disk(package: &SharedPackage) -> String {
+		let (mut world, root) = package.launch().await.unwrap();
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		linked
+			.loader()
+			.pds()
+			.describe()
+			.xpect_contains(package.dir.path().as_str());
+		let shown = linked
+			.held(&mut world, &DocPath::from(fwd_path!("main.bsx")))
+			.unwrap()
+			.unwrap();
+		format!("{:?}", shown.body().to_value().unwrap())
+	}
+
+	/// A server running on a form of its own takes the package over once the
+	/// other has ended: refused until then, what its pages write after is on
+	/// disk, through the pages and stores it had open.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_form_of_its_own_takes_its_package_over() {
+		let package = SharedPackage::new();
+		let (mut world, root, other) = launched_apart(&package).await;
+		let page = ApartPage::open(&mut world, root);
+		test_server::serve_pages(&mut world, "http").await;
+		page.retype(&mut world, "two", "early")
+			.await
+			.unwrap()
+			.xpect_contains("keeps no edit until");
+		page.save("early").await.xpect_err();
+
+		other.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		world
+			.run_async_local_then(async move |world| {
+				PackageWatchPlugin::settle(&world).await
+			})
+			.await;
+		// what was refused still says so, no longer that it is refused
+		world
+			.get::<SceneDocument>(page.host)
+			.unwrap()
+			.refusal()
+			.unwrap()
+			.to_string()
+			.xpect_contains("has ended since, so make it again");
+		page.retype(&mut world, "two", "typed").await.xpect_none();
+		page.save("late").await.unwrap();
+		drop(world);
+
+		on_disk(&package)
+			.await
+			.xpect_contains("moved")
+			.xpect_contains("typed")
+			.xnot()
+			.xpect_contains("early");
+		let files = ReadDir::files_recursive(&package.dir)
+			.unwrap()
+			.iter()
+			.map(|path| path.to_string_lossy().to_string())
+			.filter(|path| path.contains(ApartPage::NOTE))
+			.collect::<Vec<_>>();
+		files.iter().any(|path| path.contains("late")).xpect_true();
+		files
+			.iter()
+			.any(|path| path.contains("early"))
+			.xpect_false();
+	}
+
+	/// A takeover keeps what the other saved and compiles what its sources
+	/// became meanwhile, unheard where nothing watches them.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_takeover_keeps_what_was_saved_and_changed_meanwhile() {
+		let package = SharedPackage::new();
+		let (mut world, root, other) = launched_apart(&package).await;
+		test_server::serve_pages(&mut world, "http").await;
+		// the other process's page saves an edit of the form it serves
+		let store = package.store();
+		let path = fwd_path!("main.bsx");
+		let name = CompiledEntries::read(&store, &path).await.unwrap().unwrap();
+		let theirs = LinkedPackage::open(
+			PackageLoader::new(
+				PackageLoader::local_pds(&store)
+					.package_space(name.as_str())
+					.unwrap(),
+			),
+			&name,
+			&PackageVariant::Branch(BranchName::MAIN),
+		)
+		.await
+		.unwrap();
+		let parsers = DocParsers::of(&world);
+		let saved = parsers
+			.body(&MediaBytes::new_bsx(
+				"<Router><PackageSpaceStore/><i>one</i><b>theirs</b></Router>",
+			))
+			.unwrap();
+		world
+			.run_async_local_then(async move |_| {
+				theirs.write_patches(&parsers, &path, &saved).await
+			})
+			.await
+			.unwrap();
+		fs_ext::write(
+			package.dir.join("main.bsx"),
+			"<Router><PackageSpaceStore/><i>later</i><b>two</b></Router>",
+		)
+		.unwrap();
+
+		other.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		world
+			.run_async_local_then(async move |world| {
+				PackageWatchPlugin::settle(&world).await
+			})
+			.await;
+		let root = world
+			.query_filtered::<Entity, With<SourceCompile>>()
+			.single(&world)
+			.unwrap_or(root);
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let shown = linked
+			.held(&mut world, &DocPath::from(fwd_path!("main.bsx")))
+			.unwrap()
+			.unwrap();
+		format!("{:?}", shown.body().to_value().unwrap())
+			.xpect_contains("later")
+			.xpect_contains("theirs");
+		drop(world);
+		on_disk(&package)
+			.await
+			.xpect_contains("later")
+			.xpect_contains("theirs");
+	}
+
+	/// A server whose sources do not compile as the other ends goes on refusing,
+	/// and takes the package over once they do.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_takeover_waits_for_sources_that_compile() {
+		let package = SharedPackage::new();
+		let (mut world, root, other) = launched_apart(&package).await;
+		let page = ApartPage::open(&mut world, root);
+		test_server::serve_pages(&mut world, "http").await;
+		let main = package.dir.join("main.bsx");
+		let whole = fs_ext::read_to_string(&main).unwrap();
+		fs_ext::write(&main, "<Router><i>").unwrap();
+		RaisedErrors::record(&mut world);
+
+		other.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		run_for(&mut world, Duration::from_millis(1500)).await;
+		page.retype(&mut world, "two", "early")
+			.await
+			.unwrap()
+			.xpect_contains("keeps no edit until");
+		page.save("early").await.xpect_err();
+		// said once, however often it is tried again
+		RaisedErrors::take_one().xpect_contains("is never closed");
+		run_for(&mut world, Duration::from_millis(1500)).await;
+		RaisedErrors::take().xpect_empty();
+
+		fs_ext::write(&main, whole).unwrap();
+		let mut saved = page.save("late").await;
+		while saved.is_err() {
+			run_for(&mut world, Duration::from_millis(100)).await;
+			saved = page.save("late").await;
+		}
+		RaisedErrors::take().xpect_empty();
+		page.retype(&mut world, "two", "typed").await.xpect_none();
+		drop(world);
+		on_disk(&package).await.xpect_contains("typed");
 	}
 
 	/// A package launched from the records a folder keeps is used as any
@@ -2438,7 +2684,7 @@ mod test {
 		let store = test_package::store(&[("main.bsx", "<Router/>")]).await;
 		let entry = fwd_path!("main.bsx");
 		let held = || {
-			held_pds(&store, &entry, PdsHeld {
+			apart_pds(&store, &entry, PdsHeld {
 				root: ".beet/pds".into(),
 				holder: " (pid 7)".into(),
 				is_apart: false,
