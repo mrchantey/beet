@@ -1073,9 +1073,7 @@ mod test {
 	fn refuses_a_file_declaring_no_issue() {
 		tree([IssueDocument::empty(file("a"))])
 			.faults("a")
-			.xpect_eq(
-				"declares no `[Issue]`, or declares one in a header with no closing `+++`",
-			);
+			.xpect_eq("declares no `[Issue]`");
 	}
 
 	#[beet_core::test]

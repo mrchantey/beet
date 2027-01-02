@@ -21,9 +21,7 @@ pub enum IssueFault {
 		reason: SmolStr,
 	},
 	/// It is no issue, though every document in the tree is one.
-	#[error(
-		"declares no `[Issue]`, or declares one in a header with no closing `+++`"
-	)]
+	#[error("declares no `[Issue]`")]
 	NoIssue,
 	/// Its assignee's document is no actor's.
 	#[error("`assignee` names {assignee}, which is no actor")]

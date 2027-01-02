@@ -196,14 +196,14 @@ mod test {
 		.xpect_contains(
 			"issues/entries.md:5:1: `Issue` has no field `asignee`",
 		);
-		mistakes(&[(
+		refusal(&[(
 			"issues/entries.md",
 			"+++\ntitle = \"Entries\"\n\n[Issue]\n\nDone.",
 		)])
 		.await
-		.xpect_eq(vec![
-			"issues/entries.md declares no `[Issue]`, or declares one in a header with no closing `+++`".to_string(),
-		]);
+		.xpect_contains(
+			"issues/entries.md:1:1: the frontmatter this `+++` opens is never closed",
+		);
 	}
 
 	#[beet_core::test]
@@ -340,8 +340,8 @@ mod test {
 		])
 		.await
 		.xpect_eq(vec![
-			"issues/chat.md declares no `[Issue]`, or declares one in a header with no closing `+++`".to_string(),
-			"issues/mistyped.md declares no `[Issue]`, or declares one in a header with no closing `+++`".to_string(),
+			"issues/chat.md declares no `[Issue]`".to_string(),
+			"issues/mistyped.md declares no `[Issue]`".to_string(),
 		]);
 	}
 
@@ -393,7 +393,7 @@ mod test {
 		.await
 		.xpect_eq(vec![(
 			DiagnosticKind::PackageCheck,
-			"issues/index.md declares no `[Issue]`, or declares one in a header with no closing `+++`".to_string(),
+			"issues/index.md declares no `[Issue]`".to_string(),
 		)]);
 	}
 
@@ -410,7 +410,7 @@ mod test {
 		.await
 		.xpect_eq(vec![(
 			DiagnosticKind::PackageCheck,
-			"routes/contest/chat.md declares no `[Issue]`, or declares one in a header with no closing `+++`".to_string(),
+			"routes/contest/chat.md declares no `[Issue]`".to_string(),
 		)]);
 	}
 

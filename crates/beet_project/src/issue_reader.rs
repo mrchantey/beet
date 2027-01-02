@@ -515,9 +515,9 @@ mod test {
 		])
 		.await;
 		for path in ["chat.md", "mistyped.md", "cake.png"] {
-			project.faults(&format!("issues/{path}")).xpect_eq(
-				"declares no `[Issue]`, or declares one in a header with no closing `+++`",
-			);
+			project
+				.faults(&format!("issues/{path}"))
+				.xpect_eq("declares no `[Issue]`");
 		}
 		project.named("issues/chat.md").title().xpect_eq("Chat");
 	}
