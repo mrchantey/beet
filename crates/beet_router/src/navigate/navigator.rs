@@ -1,7 +1,9 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_ui::prelude::CarriedText;
 use beet_ui::prelude::ColorSchemeParams;
+use beet_ui::prelude::SurfaceRefs;
 
 const DEFAULT_HOME: &str = "about:blank";
 
@@ -158,11 +160,13 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 /// Show `page` on `navigator`'s surface if `load_id`, the load that built
 /// it, is still the navigator's newest, answering whether it was shown.
 /// Otherwise the user has navigated on since, and the page is thrown away
-/// so it never covers the page they asked for last.
+/// so it never covers the page they asked for last. A page loaded again keeps
+/// what is being typed in it ([`CarriedText`]).
 fn show_if_newest(
 	world: &mut World,
 	navigator: Entity,
 	load_id: LoadId,
+	cause: LoadCause,
 	page: impl Into<SurfacePage>,
 ) -> bool {
 	let page = page.into();
@@ -171,6 +175,13 @@ fn show_if_newest(
 		.is_none_or(|nav| nav.newest_load == load_id)
 	{
 		true => {
+			if cause == LoadCause::Reload
+				&& let Some(outgoing) = PageHost::of(world, navigator)
+					.and_then(|host| world.get::<SurfaceRefs>(host))
+					.map(SurfaceRefs::page)
+			{
+				CarriedText::carry(world, outgoing, page.page);
+			}
 			bind_or_reclaim(world, navigator, page);
 			true
 		}
@@ -511,7 +522,7 @@ impl Navigator {
 						world,
 						MediaBytes::new(MediaType::Text, Vec::new()),
 					)?;
-					show_if_newest(world, navigator, load_id, page).xok()
+					show_if_newest(world, navigator, load_id, cause, page).xok()
 				})
 				.await?;
 			if !bound {
@@ -534,14 +545,15 @@ impl Navigator {
 					.world()
 					.with(move |world| -> Result<bool> {
 						let page = parse_page(world, bytes)?;
-						show_if_newest(world, navigator, load_id, page).xok()
+						show_if_newest(world, navigator, load_id, cause, page)
+							.xok()
 					})
 					.await?
 					.then_some(url)
 			}
 			NavigatorTransport::InWorld { router } => {
 				Self::follow_in_world(
-					&entity, load_id, router, user_agent, url, accepts,
+					&entity, load_id, cause, router, user_agent, url, accepts,
 				)
 				.await?
 			}
@@ -576,6 +588,7 @@ impl Navigator {
 	async fn follow_in_world(
 		entity: &AsyncEntity,
 		load_id: LoadId,
+		cause: LoadCause,
 		router: Entity,
 		user_agent: SmolStr,
 		url: Url,
@@ -634,14 +647,15 @@ impl Navigator {
 				DomHost::load(&url)?;
 				return Ok(None);
 			}
-			let location =
-				match Self::build_and_bind(entity, load_id, router, request)
-					.await?
-				{
-					Built::Bound => return Some(url).xok(),
-					Built::Stale => return Ok(None),
-					Built::Redirect(location) => location,
-				};
+			let location = match Self::build_and_bind(
+				entity, load_id, cause, router, request,
+			)
+			.await?
+			{
+				Built::Bound => return Some(url).xok(),
+				Built::Stale => return Ok(None),
+				Built::Redirect(location) => location,
+			};
 			// the router redirects within its own url space
 			let location = mount
 				.as_ref()
@@ -678,6 +692,7 @@ impl Navigator {
 	async fn build_and_bind(
 		entity: &AsyncEntity,
 		load_id: LoadId,
+		cause: LoadCause,
 		router: Entity,
 		request: Request,
 	) -> Result<Built> {
@@ -702,7 +717,7 @@ impl Navigator {
 					Ok(LiveNavigation::Page(page)) => world
 						.with(move |world| {
 							match show_if_newest(
-								world, navigator, load_id, page,
+								world, navigator, load_id, cause, page,
 							) {
 								true => Built::Bound,
 								false => Built::Stale,

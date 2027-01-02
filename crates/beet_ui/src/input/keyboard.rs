@@ -399,9 +399,12 @@ pub(crate) fn write_focus_input(
 		if !matches!(*value, Value::Int(_) | Value::Uint(_) | Value::Float(_)) {
 			let multiline =
 				element.is_some_and(|element| element.tag() == "textarea");
-			apply_text_edits(value, edits, multiline);
+			if apply_text_edits(value, edits, multiline) {
+				commands.entity(entity).try_insert(TypedIn);
+			}
 			continue;
 		}
+		commands.entity(entity).try_insert(TypedIn);
 		match apply_number_edits(value, draft.cloned(), edits) {
 			Some(draft) => {
 				commands.entity(entity).try_insert(draft);
@@ -416,13 +419,14 @@ pub(crate) fn write_focus_input(
 
 /// Apply text `edits` to a focused [`Value`] through change-detection bypass, so a
 /// non-text sink or no-op never dirties `Changed`; flags `Changed` once if an edit
-/// actually landed. A paste keeps its line breaks where the field is `multiline`
-/// and has spaces for them where it is not, so no two words run together.
+/// actually landed, answering whether one did. A paste keeps its line breaks where
+/// the field is `multiline` and has spaces for them where it is not, so no two
+/// words run together.
 fn apply_text_edits(
 	mut value: Mut<Value>,
 	edits: Vec<KeyEdit>,
 	multiline: bool,
-) {
+) -> bool {
 	let bypass = value.bypass_change_detection();
 	let changed = edits.into_iter().fold(false, |changed, edit| {
 		let did_edit = bypass
@@ -434,6 +438,7 @@ fn apply_text_edits(
 	if changed {
 		value.set_changed();
 	}
+	changed
 }
 
 /// Apply `edits` to the number a focused field holds, returning what is typed

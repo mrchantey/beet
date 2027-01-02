@@ -1,6 +1,7 @@
 //! [`LiveValue`]: what a served control holds, read off the DOM and written
 //! into the world.
 use super::*;
+use crate::prelude::TypedIn;
 use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -131,6 +132,7 @@ impl LiveValue {
 					.unwrap_or(false)
 				{
 					value.set_changed();
+					world.entity_mut(entity).insert(TypedIn);
 				}
 			}
 		}

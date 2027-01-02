@@ -1014,6 +1014,53 @@ mod test {
 			.xpect_false();
 	}
 
+	/// A page built again for a change to its package keeps what its user was
+	/// typing and where, which a navigation to it does not.
+	#[beet_core::test]
+	async fn a_reload_keeps_what_is_typed() {
+		let mut app = nav_app();
+		let router = prefab_router(&mut app, NOTES);
+		let host = spawn_surface(&mut app, router, "notes");
+		drive_until(&mut app, host, "each surface").await;
+		let typed_in = element_in(&mut app, host, "input");
+		app.world_mut().entity_mut(typed_in).insert((
+			Value::str("half a th"),
+			TypedIn,
+			Focus,
+		));
+		let text_of = |app: &App, input: Entity| {
+			app.world().get::<Value>(input).map(Value::to_string)
+		};
+
+		app.world_mut()
+			.entity_mut(host)
+			.run_async_local(Navigator::reload);
+		drive_while(&mut app, 200, |app| {
+			app.update();
+			app.world().get_entity(typed_in).is_ok()
+		})
+		.await;
+		let reloaded = element_in(&mut app, host, "input");
+		(reloaded == typed_in).xpect_false();
+		text_of(&app, reloaded).xpect_eq(Some("half a th".to_string()));
+		app.world()
+			.entity(reloaded)
+			.contains::<Focus>()
+			.xpect_true();
+
+		navigate(&mut app, host, "notes");
+		drive_while(&mut app, 200, |app| {
+			app.update();
+			app.world().get_entity(reloaded).is_ok()
+		})
+		.await;
+		app.update();
+		let visited = element_in(&mut app, host, "input");
+		text_of(&app, visited)
+			.unwrap_or_default()
+			.xpect_eq(String::new());
+	}
+
 	/// A host despawning while its page builds leaves no page behind.
 	#[beet_core::test]
 	async fn a_host_gone_mid_build_leaves_no_page() {

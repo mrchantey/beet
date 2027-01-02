@@ -78,6 +78,7 @@ impl Plugin for ThreadUiPlugin {
 			.add_observer(read_older_answered)
 			.add_observer(draw_whole)
 			.add_observer(input::stop_on_dismiss)
+			.add_observer(input::carry_edit)
 			// what `beet check` says of a page's thread
 			.install(PageCheck(thread_check::check_page_threads));
 		// a tab's thread, over the channel to its server
