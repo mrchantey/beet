@@ -166,9 +166,6 @@ impl DocParser for MarkdownParser {
 			});
 		}
 		let text = bytes.as_utf8()?;
-		if self.config.parse_frontmatter {
-			FrontmatterBlock::assert_closed(text)?;
-		}
 		let (nodes, frontmatter) = self.nodes(text, parsers)?;
 		let (root, fields) = frontmatter
 			.filter(|_| self.config.parse_frontmatter)

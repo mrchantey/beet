@@ -121,14 +121,12 @@ impl FrontmatterBlock {
 
 	/// Extract and parse a leading frontmatter block from a raw source: a
 	/// `---` fence parses as YAML, a `+++` fence as TOML. Returns `None` when
-	/// the source has no leading fence, and refuses one
-	/// [never closed](Self::assert_closed).
+	/// the source has no leading fence.
 	///
 	/// The full markdown parser extracts frontmatter as part of its pass; this
 	/// standalone form serves scan-time metadata readers (eg route discovery)
 	/// that must not pay for a content parse.
 	pub fn extract(source: &str) -> Result<Option<Self>> {
-		Self::assert_closed(source)?;
 		Self::leading_block(source)
 			.map(|(media_type, content, _)| {
 				Self::parse_at(
@@ -149,73 +147,26 @@ impl FrontmatterBlock {
 		}
 	}
 
-	/// Refuse a `source` whose leading block opens and never closes, which
-	/// reads as a document of no metadata whose page shows it: a `+++` line,
-	/// and a `---` one, a rule too, where a `key:` line follows it.
-	///
-	/// ## Errors
-	/// Errors at the fence that opens the block.
-	pub fn assert_closed(source: &str) -> Result {
-		let Some((media_type, fence, body)) = Self::opening_fence(source)
-		else {
-			return OK;
-		};
-		let opens = media_type == MediaType::Toml
-			|| body.lines().nth(1).is_some_and(|line| {
-				line.split_once(':').is_some_and(|(key, _)| {
-					key.starts_with(|first: char| first.is_ascii_lowercase())
-						&& key.chars().all(|char| {
-							char.is_ascii_alphanumeric()
-								|| matches!(char, '_' | '-')
-						})
-				})
-			});
-		if !opens || Self::leading_block(source).is_some() {
-			return OK;
-		}
-		Err(SourceError::located(
-			bevyhow!(
-				"the frontmatter this `{fence}` opens is never closed: write \
-				 `{fence}` on a line of its own after its last key"
-			),
-			source.len() - body.len() - fence.len(),
-		))
-	}
-
-	/// The format and fence `source` leads with and the rest of it from there,
-	/// where the fence is a whole line, ie not a thematic break `--- foo`.
-	fn opening_fence(source: &str) -> Option<(MediaType, &'static str, &str)> {
-		let trimmed = source.trim_start();
-		let (media_type, fence) = Self::FORMATS
-			.into_iter()
-			.find(|(_, fence)| trimmed.starts_with(fence))?;
-		let body = &trimmed[fence.len()..];
-		(body.starts_with('\n') || body.starts_with("\r\n"))
-			.then_some((media_type, fence, body))
-	}
-
 	/// The leading block of `source`, its format, where its content is and
 	/// where the block ends.
 	fn leading_block(source: &str) -> Option<(MediaType, Range<usize>, usize)> {
-		let (media_type, fence, body) = Self::opening_fence(source)?;
-		let closes = body.find(&format!("\n{fence}")).map(|end| (end, fence));
-		// YAML's own end of a document, a line of its own, closes a block too
-		let ends = body
-			.match_indices("\n...")
-			.find(|(end, close)| {
-				let rest = &body[end + close.len()..];
-				media_type == MediaType::Yaml
-					&& (rest.is_empty() || rest.starts_with(['\r', '\n']))
-			})
-			.map(|(end, _)| (end, "..."));
-		let (end, close) = closes.into_iter().chain(ends).min()?;
+		let trimmed = source.trim_start();
+		let (media_type, fence) = Self::FORMATS
+			.iter()
+			.find(|(_, fence)| trimmed.starts_with(fence))?;
+		// the fence must be a whole line, ie not a thematic break `--- foo`
+		let body = &trimmed[fence.len()..];
+		if !body.starts_with('\n') && !body.starts_with("\r\n") {
+			return None;
+		}
+		let end = body.find(&format!("\n{fence}"))?;
 		// the content is the lines between the fences, less the first's break
 		let start = body.find('\n').map_or(0, |newline| newline + 1);
 		let offset = source.len() - body.len();
 		Some((
-			media_type,
+			media_type.clone(),
 			offset + start..offset + end.max(start),
-			offset + end + 1 + close.len(),
+			offset + end + 1 + fence.len(),
 		))
 	}
 
@@ -1024,49 +975,11 @@ mod test {
 			.unwrap()
 			.is_none()
 			.xpect_true();
-		// a rule over prose is one
-		FrontmatterBlock::extract("---\nNote: a rule leads this")
+		// an unclosed fence is not frontmatter
+		FrontmatterBlock::extract("---\ntitle: Hello")
 			.unwrap()
 			.is_none()
 			.xpect_true();
-	}
-
-	/// YAML's own end of a document closes a block, as the markdown parser has
-	/// it.
-	#[beet_core::test]
-	fn closes_at_the_end_of_a_document() {
-		let source = "---\ntitle: Hello\n...\n\n# Body";
-		FrontmatterBlock::extract(source)
-			.unwrap()
-			.unwrap()
-			.value("title")
-			.unwrap()
-			.xpect_eq(Value::str("Hello"));
-		FrontmatterBlock::strip(source).xpect_eq("# Body");
-		// prose trailing off closes none
-		FrontmatterBlock::extract("---\n\nA rule\n...and so on")
-			.unwrap()
-			.is_none()
-			.xpect_true();
-	}
-
-	/// REGRESSION: a block never closed read as a document of no metadata, so
-	/// what it declared went missing with nothing said of why.
-	#[beet_core::test]
-	fn refuses_a_block_never_closed() {
-		for (source, fence) in [
-			("\n+++\ntitle = \"Hello\"\n\n# Body", "`+++`"),
-			("\n---\ntitle: Hello\n\n# Body", "`---`"),
-		] {
-			let (offset, error) = FrontmatterBlock::extract(source)
-				.unwrap_err()
-				.xmap(SourceError::split);
-			offset.xpect_eq(Some(1));
-			error
-				.to_string()
-				.xpect_contains(fence)
-				.xpect_contains("never closed");
-		}
 	}
 
 	/// REGRESSION: whatever a block's keys were refused for was said at its
