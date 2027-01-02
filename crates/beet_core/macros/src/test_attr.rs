@@ -216,8 +216,37 @@ pub(crate) fn impl_test_attr(
 			}
 		}
 	};
+	// On stable (no `custom_test_frameworks`) a `#[beet::test]` case emits only
+	// its inventory registration; the default libtest harness never collects it,
+	// so a consumer must set `harness = false` and call `test_main!()`. For an
+	// external consumer (the macro resolves its path to `beet`, so `is_internal`
+	// is false) emit a `#[test]` sentinel that fails under the default harness
+	// and names the setup it needs; under `harness = false` it is never
+	// collected, so a correctly configured consumer never sees it. `#[should_panic]`
+	// is dropped, since its own panic would satisfy it; the rest are kept.
 	#[cfg(not(feature = "custom_test_frameworks"))]
-	let libtest_fn = quote! {};
+	let libtest_fn = if pkg_ext::is_internal() {
+		quote! {}
+	} else {
+		let guard_attrs = func_attrs
+			.iter()
+			.filter(|attr| !attr.path().is_ident("should_panic"));
+		quote! {
+			#[test]
+			#[allow(dead_code)]
+			#(#guard_attrs)*
+			fn #ident() {
+				::core::panic!(
+					"a `#[beet::test]` case registered but the default test \
+					 harness never ran it. Beet tests need a `harness = false` \
+					 target that calls `beet::test_main!()`: add `harness = false` \
+					 to the target (eg `[[bin]]`, `[lib]` or `[[test]]`), put \
+					 `fn main` behind `#[cfg(not(test))]`, and call \
+					 `beet::test_main!()`. See the beet_core testing docs."
+				);
+			}
+		}
+	};
 
 	Ok(quote! {
 		#run_fn
