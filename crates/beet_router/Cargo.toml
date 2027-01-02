@@ -41,6 +41,8 @@ std = [
 	# the std surface (scene routes, render negotiation, stores) is
 	# serde-saturated, mirroring beet_net's `std → serde`
 	"serde",
+	# render negotiation answers a scalar (a `String` as itself) as plain text
+	"beet_core/serde_plain",
 	"dep:beet_ui",
 	# the worklet a page reads its microphone by, one of the files every router answers
 	"dep:beet_av",

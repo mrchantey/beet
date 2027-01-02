@@ -895,11 +895,8 @@ mod test {
 		let mut exchange = async |path: &str| {
 			world.entity_mut(router).exchange(Request::get(path)).await
 		};
-		exchange("users/42")
-			.await
-			.unwrap_str()
-			.await
-			.xpect_eq("\"42\"");
+		// the captured param echoes as plain text, the string as itself
+		exchange("users/42").await.unwrap_str().await.xpect_eq("42");
 		let collision = exchange("users/42?id=99").await;
 		collision.status().xpect_eq(StatusCode::BAD_REQUEST);
 		collision

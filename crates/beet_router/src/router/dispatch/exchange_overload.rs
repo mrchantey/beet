@@ -129,8 +129,19 @@ where
 					.xok();
 				}
 			};
-			let bytes = MediaType::serialize_accepts(&accept, &self)?;
-			Response::ok().with_media(bytes).xok()
+			match MediaType::serialize_accepts_prefer_text(&accept, &self) {
+				Ok(bytes) => Response::ok().with_media(bytes).xok(),
+				// a type asked for by name is answered with a reason, never
+				// an empty body
+				Err(err) => HttpError::new(
+					StatusCode::NOT_ACCEPTABLE,
+					format!(
+						"cannot serialize the response to any accepted media type: {err}"
+					),
+				)
+				.into_response()
+				.xok(),
+			}
 		})
 	}
 }
@@ -183,5 +194,45 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("SHOUT");
+	}
+
+	/// Answers with a plain `String`, a typed handler whose output rides the
+	/// `Serialize` blanket into a response.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Greet(_cx: ActionContext<RequestParts>) -> String {
+		"hello world".to_string()
+	}
+
+	/// A `String` output answers as plain text as itself, not JSON-quoted, both
+	/// with no `Accept` (the default a command sends) and when `text/plain` is
+	/// asked for by name. Regression for the own-program migration's
+	/// content-negotiation wall: a command showed the string with quotes, and a
+	/// named `text/plain` request came back with nothing.
+	#[beet_core::test]
+	async fn string_output_is_plain_text() {
+		// no Accept: the string as itself, no quotes
+		(AsyncPlugin, RouterPlugin)
+			.into_world()
+			.spawn((Router::with_defaults(), children![route::exchange(
+				"greet", Greet
+			)]))
+			.exchange(Request::get("greet"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq("hello world");
+		// text/plain asked for by name: the string, never nothing
+		(AsyncPlugin, RouterPlugin)
+			.into_world()
+			.spawn((Router::with_defaults(), children![route::exchange(
+				"greet", Greet
+			)]))
+			.exchange(Request::get("greet").with_accept(MediaType::Text))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq("hello world");
 	}
 }
