@@ -179,16 +179,22 @@ mod test {
 	/// seen by that poll or wake the waker it stored, never neither.
 	#[crate::test]
 	fn cross_thread_signal_never_lost() {
-		for _ in 0..20_000 {
-			let (send, recv) = OnceValue::oneshot();
-			let barrier = Arc::new(Barrier::new(2));
-			let signaler = {
-				let barrier = barrier.clone();
-				std::thread::spawn(move || {
+		let barrier = Arc::new(Barrier::new(2));
+		let (senders, to_signal) = std::sync::mpsc::channel::<OnceValue<()>>();
+		// one thread for every round, a race costing less than a thread
+		let signaler = {
+			let barrier = barrier.clone();
+			std::thread::spawn(move || {
+				for send in to_signal {
 					barrier.wait();
 					send.signal(());
-				})
-			};
+					barrier.wait();
+				}
+			})
+		};
+		for _ in 0..20_000 {
+			let (send, recv) = OnceValue::oneshot();
+			senders.send(send).unwrap();
 			let flag = Arc::new(FlagWaker(AtomicBool::new(false)));
 			let waker = Waker::from(flag.clone());
 			let mut fut = core::pin::pin!(recv.wait());
@@ -197,8 +203,11 @@ mod test {
 				.as_mut()
 				.poll(&mut Context::from_waker(&waker))
 				.is_ready();
-			signaler.join().unwrap();
+			// signaled
+			barrier.wait();
 			(ready || flag.0.load(Ordering::SeqCst)).xpect_true();
 		}
+		drop(senders);
+		signaler.join().unwrap();
 	}
 }

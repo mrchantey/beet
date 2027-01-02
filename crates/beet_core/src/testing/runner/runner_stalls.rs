@@ -93,6 +93,18 @@ impl RunnerStalls {
 		held
 	}
 
+	/// How long `test` has held the thread since the last
+	/// [`take_frame`](Self::take_frame).
+	pub fn held_this_frame(&self, test: &str) -> Duration {
+		self.0
+			.lock()
+			.unwrap()
+			.frame
+			.get(test)
+			.copied()
+			.unwrap_or_default()
+	}
+
 	/// Every test's hold since the last call, clearing them.
 	pub fn take_frame(&self) -> FrameHolds {
 		let holds = core::mem::take(&mut self.0.lock().unwrap().frame);

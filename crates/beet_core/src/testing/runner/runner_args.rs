@@ -17,7 +17,7 @@ pub struct TestRunnerConfig {
 	pub watch: bool,
 	/// Do not log test cases or file outcomes as they complete.
 	pub no_incremental: bool,
-	/// Log the name of individual test cases, not files
+	/// Log the name of individual test cases and how long each took, not files
 	pub log_cases: bool,
 	/// Log each test name before running it.
 	pub log_runs: bool,
@@ -183,6 +183,16 @@ impl TestRunnerConfig {
 
 	/// Timeout per test.
 	pub fn timeout(&self) -> Duration { Duration::from_millis(self.timeout_ms) }
+
+	/// The timeout of one test, its own where `params` sets one.
+	pub(crate) fn timeout_of(
+		&self,
+		params: Option<&TestCaseParams>,
+	) -> Duration {
+		params
+			.and_then(|params| params.timeout)
+			.unwrap_or_else(|| self.timeout())
+	}
 
 	/// Whether `test` passes the filter, the last rule matching its name or
 	/// its source file deciding, so excluding a name drops it from a file

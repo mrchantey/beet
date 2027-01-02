@@ -155,16 +155,7 @@ pub(crate) fn trigger_timeouts(
 	let frame = stalls.take_frame();
 	for (entity, mut test, running, parent, test_params) in query.iter_mut() {
 		let config = configs.get(parent.0)?;
-		// Check per-test timeout first, then fall back to suite timeout
-		let timeout = if let Some(test_params) = test_params {
-			if let Some(timeout) = test_params.timeout {
-				timeout
-			} else {
-				config.timeout()
-			}
-		} else {
-			config.timeout()
-		};
+		let timeout = config.timeout_of(test_params);
 
 		let share = frame.own_share(test.name.as_slice(), time.delta());
 		test.tick(share);

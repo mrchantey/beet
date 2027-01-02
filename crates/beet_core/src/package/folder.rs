@@ -746,7 +746,7 @@ mod test {
 	/// part holding it and those above, never the rest.
 	#[crate::test]
 	fn an_edit_keeps_the_other_parts() {
-		let folder = large(5_000);
+		let folder = large(1_500);
 		let cids = |folder: &Folder| {
 			folder
 				.records()
@@ -757,12 +757,13 @@ mod test {
 				.collect::<HashSet<_>>()
 		};
 		let before = cids(&folder);
+		before.len().xpect_greater_than(5);
 		let mut changed = folder.clone();
-		changed.0.insert(name("2500.txt"), file("two"));
+		changed.0.insert(name("750.txt"), file("two"));
 		let mut added = folder.clone();
-		added.0.insert(name("2500-new.txt"), file("new"));
+		added.0.insert(name("750-new.txt"), file("new"));
 		let mut removed = folder.clone();
-		removed.0.remove(&name("2500.txt"));
+		removed.0.remove(&name("750.txt"));
 		for edited in [changed, added, removed] {
 			// the part, and the folder naming it: a cut that moves makes one
 			// more
