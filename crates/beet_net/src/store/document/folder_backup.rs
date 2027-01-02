@@ -1498,7 +1498,12 @@ mod test {
 	/// A group's backups on a server: an account signed in before a runtime
 	/// asked for their space goes on where it was and begins none, signing in
 	/// again moves them, and nobody but an admin reads them there.
-	#[cfg(feature = "atproto")]
+	#[cfg(all(
+		feature = "pds_host",
+		feature = "server",
+		feature = "ureq",
+		not(target_arch = "wasm32")
+	))]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_groups_backups_are_its_admins() {
 		let did = |did: &str| Did::parse(did).unwrap();

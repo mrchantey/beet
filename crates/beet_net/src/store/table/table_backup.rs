@@ -436,6 +436,7 @@ impl TableBackup {
 
 	/// Know of no restore from this backup, one cut short included: these
 	/// tables have since had all of another.
+	#[cfg(feature = "postcard")]
 	pub(crate) async fn end_restoring(&self) -> Result {
 		match self.is_restoring().await? {
 			true => self.change_mark(|mark| mark.is_restoring = false).await,
@@ -449,6 +450,7 @@ impl TableBackup {
 	/// ## Errors
 	/// Errors with a [`BackupUnrelated`] where it is another store's, and with
 	/// a [`RecordConflict`] where another run replaced it meanwhile.
+	#[cfg(feature = "postcard")]
 	pub(crate) async fn retire(&self) -> Result<Option<AtUri>> {
 		let folders = FolderStore::new(self.pds.clone());
 		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
