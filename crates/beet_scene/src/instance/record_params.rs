@@ -611,19 +611,66 @@ mod test {
 			.xpect_contains("names no record");
 	}
 
-	/// A url laid over a record the package keeps, not the user's, is marked
-	/// with a warning rather than panicking the task, the server carrying on.
+	/// The compile refuses a url laid over a record the package keeps, naming
+	/// the element and the collection, so it never reaches a running page.
+	///
+	/// REGRESSION: it compiled without a word, then each such url raised a
+	/// panicked task from the seed once for each request.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn the_compile_refuses_a_url_over_a_package_record() {
+		let device = Device::default();
+		let entry = logo_entry(false)
+			.replace(r#"key="tid">"#, r#"key="tid" owner="package">"#);
+		unsettled_with(
+			&[("main.bsx", &entry)],
+			(UserTableStore, device.0.clone()),
+			|_| {},
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("org.beet.beetmania.logo")
+		.xpect_contains("the package keeps");
+	}
+
+	/// A url over a record the package keeps that no compile checked, ie a
+	/// `RecordParams` spawned into a running page rather than written in a
+	/// document the compile refuses, is marked with a warning rather than
+	/// panicking the task, the server carrying on.
 	///
 	/// REGRESSION: the seed raised this as a panicked task, once for each
 	/// request, leaving the reader their page and the author a filling log.
 	#[beet_core::test(timeout_ms = 30_000)]
-	async fn a_url_over_a_package_record_is_marked_not_panicked() {
+	async fn an_unchecked_url_over_a_package_record_is_marked_not_panicked() {
 		let device = Device::default();
-		let entry = logo_entry(false)
-			.replace(r#"key="tid">"#, r#"key="tid" owner="package">"#);
+		// the package collection alone, no url over it, so the compile takes it
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.logo" key="tid" owner="package">
+		<StringField name="hue" default="red"/>
+		<I64Field name="size" default=3/>
+	</Collection>
+</main>"#;
 		let mut world =
-			boot_at(&entry, &format!("design={SAVED}&hue=green"), &device)
-				.await;
+			boot_at(entry, &format!("design={SAVED}&hue=green"), &device).await;
+		// under the page, so it resolves the package's collection as the
+		// compiled tree would, then a url no compile saw over a kept record
+		let page = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.find(|(_, element)| element.tag() == "main")
+			.unwrap()
+			.0;
+		let mut record_params = RecordParams::default();
+		record_params.select = Some("design".into());
+		world.spawn((
+			ChildOf(page),
+			Record {
+				id: Some(design(SAVED)),
+				..default()
+			},
+			record_params,
+		));
+		settle(&mut world).await;
 		fault(&mut world).xpect_eq(Some(RecordParamsFaultKind::Package));
 		RaisedErrors::take()
 			.xfmt_debug()

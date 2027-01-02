@@ -218,6 +218,39 @@ impl PackageCompiler {
 				);
 			}
 		}
+		// a `RecordParams` lays the url over the record its entity shows, which
+		// only a record the user owns may carry. One laid over a record the
+		// package keeps reads nothing, so it is refused here, by the element
+		// and the collection (tested over the real compiler in
+		// `instance::record_params`, since a `RecordParamsSite` lands only on a
+		// world that registers `Record` with its stored data, as `RecordPlugin`
+		// does and this check's own stripped test world does not)
+		let kept: BTreeSet<&Nsid> = collections
+			.0
+			.iter()
+			.filter(|decl| decl.owner == Owner::Package)
+			.map(|decl| &decl.name)
+			.collect();
+		for document in documents {
+			let Some(sites) = document.record.try_get::<RecordParamsSites>()?
+			else {
+				continue;
+			};
+			for site in sites.0.iter().filter(|site| {
+				matches!(&site.shape, RecordParamsShape::Collection(nsid) if kept.contains(nsid))
+			}) {
+				let RecordParamsShape::Collection(nsid) = &site.shape else {
+					continue;
+				};
+				bevybail!(
+					"`{}` lays a `RecordParams` url over `{nsid}` at `{}`, a \
+					 collection the package keeps, never the user's, so no url \
+					 may lay over it",
+					document.path,
+					site.key.as_str()
+				);
+			}
+		}
 		let mut warnings = Vec::new();
 		for (def, _) in scenes.schema_defs.offered() {
 			Self::check_authority("schema", def.as_str(), authorities)?;
