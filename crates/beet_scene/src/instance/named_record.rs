@@ -40,21 +40,15 @@ impl PackageCollections {
 	/// ## Errors
 	/// Errors when no package is linked above it, or a seed does not read.
 	pub async fn of(entity: &AsyncEntity) -> Result<Self> {
+		// asked on every request for a page, so its queries are kept
 		let (records, linked, space, tables) = entity
-			.with_state::<(
-				RecordsQuery,
-				LinkedPackageQuery,
-				PackageSpaceQuery,
-				PackageTableStoreQuery,
-			), _>(|entity, (records, linked, spaces, tables)| {
-				(
-					records.of(entity),
-					linked.get(entity),
-					spaces.get(entity),
-					tables.designated(entity),
-				)
+			.with(|mut entity| {
+				let id = entity.id();
+				entity.world_scope(|world| {
+					world.run_system_cached_with(Self::parts_of, id)
+				})
 			})
-			.await?;
+			.await??;
 		let linked = linked?;
 		let records = match records {
 			Some(records) => records,
@@ -94,6 +88,28 @@ impl PackageCollections {
 			package,
 		}
 		.xok()
+	}
+
+	/// What `entity` reads records from: the records and package above it, that
+	/// package's space and the table store it designates.
+	fn parts_of(
+		In(entity): In<Entity>,
+		records: RecordsQuery,
+		linked: LinkedPackageQuery,
+		spaces: PackageSpaceQuery,
+		tables: PackageTableStoreQuery,
+	) -> (
+		Option<Records>,
+		Result<LinkedPackage>,
+		Result<Pds>,
+		Option<Result<TableStore>>,
+	) {
+		(
+			records.of(entity),
+			linked.get(entity),
+			spaces.get(entity),
+			tables.designated(entity),
+		)
 	}
 
 	/// The space `group` keeps the package in, where its moderators know its
