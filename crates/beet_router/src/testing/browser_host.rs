@@ -1164,6 +1164,17 @@ impl SurfaceHost for BrowserHost {
 		.to_string()
 	}
 
+	async fn focused_name(&mut self) -> Option<String> {
+		self.evaluate(
+			"(() => { const el = document.activeElement; return !el || el === document.body ? null : (el.name || el.textContent.trim()); })()",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.ok()
+		.map(str::to_string)
+	}
+
 	async fn stored(&self, path: &str) -> SeedDocument {
 		ExampleStore::document(&self.store, path).await
 	}

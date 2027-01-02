@@ -1,6 +1,6 @@
 //! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
-//! [`ResetRecord`] and [`ExportRecord`] with the observation
-//! [`RecordDeleted`], its undo, [`RestoreRecord`] with the observations
+//! [`ResetRecord`] and [`ExportRecord`] with the observations
+//! [`RecordCreated`] and [`RecordDeleted`], its undo, [`RestoreRecord`] with the observations
 //! [`RecordRestored`] and [`RecordNotRestored`], a listed row's, [`OpenRecord`],
 //! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`],
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
@@ -46,6 +46,18 @@ pub struct CreateRecord {
 pub struct DeleteRecord {
 	/// The record's entity, or one under it.
 	pub entity: Entity,
+}
+
+/// A named record was created by `entity`'s asking ([`CreateRecord`]), before
+/// its lists show it.
+#[derive(Debug, Clone, Event)]
+pub struct RecordCreated {
+	/// The entity that asked, which may be gone since.
+	pub entity: Entity,
+	/// The record's collection.
+	pub collection: Nsid,
+	/// The record's key.
+	pub key: Rkey,
 }
 
 /// A named record was deleted by `entity`'s asking ([`DeleteRecord`]),

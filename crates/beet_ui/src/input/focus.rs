@@ -74,6 +74,43 @@ pub struct RequestFocus {
 	pub entity: Entity,
 }
 
+/// On what the focus was moved to for its user rather than by them: the key that
+/// moved it may be held still, which a terminal says only by pressing it again, so
+/// a press of it activates nothing until it has been let go a while.
+#[derive(Debug, Clone, Component)]
+pub(crate) struct FocusArrival {
+	/// When it arrived, or was last pressed in vain since.
+	since: Instant,
+	/// Whether the press now down was in vain, so its release is too.
+	is_taken: bool,
+}
+
+impl FocusArrival {
+	/// Longer than a keyboard waits before it repeats a key held.
+	const PAUSE: Duration = Duration::from_millis(600);
+
+	/// Move the focus to `entity` for its user.
+	pub fn send(commands: &mut Commands, entity: Entity) {
+		commands.entity(entity).try_insert(Self {
+			since: Instant::now(),
+			is_taken: false,
+		});
+		commands.trigger(RequestFocus { entity });
+	}
+
+	/// Whether an activation's press, else its release, is in vain.
+	pub fn takes(&mut self, pressed: bool) -> bool {
+		if !pressed {
+			return core::mem::take(&mut self.is_taken);
+		}
+		self.is_taken = self.since.elapsed() < Self::PAUSE;
+		if self.is_taken {
+			self.since = Instant::now();
+		}
+		self.is_taken
+	}
+}
+
 /// Where the next step of focus starts while nothing on the surface is
 /// focused, ie the element a user left, so stepping goes on past it rather
 /// than from the top. Gone once anything is focused.
@@ -201,6 +238,7 @@ impl Plugin for FocusPlugin {
 			.register_type::<Focusable>()
 			.register_type::<FocusStart>()
 			.register_type::<NoTextEntry>()
+			.register_type::<super::FocusMoves>()
 			.register_type::<ClearOnSubmit>()
 			.add_observer(infer_focusable)
 			.add_observer(clear_focus_start)
@@ -218,6 +256,14 @@ impl Plugin for FocusPlugin {
 				app.add_systems(PostUpdate, sync_focus_state);
 			}
 		}
+		// ahead of both, so what takes a gone focus is painted with it too
+		#[cfg(feature = "serde")]
+		app.add_message::<RequestFrame>().add_systems(
+			PostParseTree,
+			(super::FocusPlace::follow, super::FocusPlace::hold)
+				.chain()
+				.before(sync_focus_state),
+		);
 		// `clear_on_submit` reads the `Submit` event, which lives in the
 		// `template`-gated form widgets.
 		#[cfg(feature = "template")]
@@ -398,7 +444,7 @@ cfg_if! {
 		/// The resolved layouts a focus walk prunes by, and the views whose
 		/// children are not laid out while their subject is here.
 		#[cfg(feature = "serde")]
-		type LayoutQuery<'w, 's> = (
+		pub(super) type LayoutQuery<'w, 's> = (
 			Query<'w, 's, &'static crate::style::LayoutStyle>,
 			Query<'w, 's, (), With<crate::prelude::SubjectRef>>,
 			crate::render::layout::LayoutNodeQuery<'w, 's>,
@@ -424,7 +470,10 @@ cfg_if! {
 		/// Whether `entity` is removed from layout (`display: none`, ie a
 		/// `hidden` element), taking its subtree with it.
 		#[cfg(feature = "serde")]
-		fn is_removed(layouts: &LayoutQuery, entity: Entity) -> bool {
+		pub(super) fn is_removed(
+			layouts: &LayoutQuery,
+			entity: Entity,
+		) -> bool {
 			layouts.0.get(entity).is_ok_and(|layout| {
 				layout.display == crate::style::Display::None
 			})
@@ -438,9 +487,14 @@ cfg_if! {
 	} else {
 		/// Without the style pipeline nothing resolves a display.
 		#[cfg(feature = "serde")]
-		type LayoutQuery<'w, 's> = ();
+		pub(super) type LayoutQuery<'w, 's> = ();
 		#[cfg(feature = "serde")]
-		fn is_removed(_layouts: &LayoutQuery, _entity: Entity) -> bool { false }
+		pub(super) fn is_removed(
+			_layouts: &LayoutQuery,
+			_entity: Entity,
+		) -> bool {
+			false
+		}
 		#[cfg(feature = "serde")]
 		fn shown_in(
 			_entity: Entity,

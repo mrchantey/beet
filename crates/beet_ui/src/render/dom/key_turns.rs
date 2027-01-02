@@ -37,13 +37,27 @@ impl DomKeyTurns {
 	pub fn listen(target: &web_sys::Element) -> Self {
 		let turns = Rc::<KeyTurns>::default();
 		let held = turns.clone();
+		// what the last key was pressed at
+		let pressed_at = RefCell::new(None::<web_sys::EventTarget>);
 		let holds = HtmlEventHandler::new_capture(
 			"keydown",
 			target.clone(),
 			move |ev: web_sys::Event| {
-				if let Ok(key) = ev.dyn_into::<web_sys::KeyboardEvent>()
-					&& held.is_waited(&key)
+				let Ok(key) = ev.dyn_into::<web_sys::KeyboardEvent>() else {
+					return;
+				};
+				if !key.repeat() {
+					pressed_at.replace(key.target());
+				} else if matches!(key.key().as_str(), "Enter" | " ")
+					&& *pressed_at.borrow() != key.target()
 				{
+					// a key still held as the focus moves activates nothing
+					// more, ie a row removed then the next one's button
+					key.prevent_default();
+					key.stop_immediate_propagation();
+					return;
+				}
+				if held.is_waited(&key) {
 					key.prevent_default();
 					key.stop_immediate_propagation();
 					held.wait(key);

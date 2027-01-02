@@ -345,6 +345,18 @@ impl<S: PaintedSurface> EntryHost<S> {
 	}
 }
 
+/// The text `root` shows, its parts as they are read.
+fn text_of(
+	root: Entity,
+	tree: &RenderTreeQuery,
+	values: &Query<(Entity, &Value), Without<Element>>,
+) -> String {
+	tree.iter_descendants_inclusive_depth_first(root)
+		.filter_map(|entity| values.get(entity).ok())
+		.map(|(_, value)| value.to_string())
+		.collect()
+}
+
 impl<S: PaintedSurface> SurfaceHost for EntryHost<S> {
 	type Focus = Entity;
 	const KIND: SurfaceKind = S::KIND;
@@ -389,19 +401,41 @@ impl<S: PaintedSurface> SurfaceHost for EntryHost<S> {
 	}
 
 	async fn activate(&mut self, text: &str) {
+		// the value reading `text`, else the control, whose text may be parted
+		// by a binding
 		let shown = self
 			.app
 			.world_mut()
-			.query::<(Entity, &Value)>()
-			.iter(self.app.world())
-			.find(|(_, value)| value.as_str().ok() == Some(text))
-			.map(|(entity, _)| entity)
+			.run_system_once_with(
+				|In(text): In<String>,
+				 values: Query<(Entity, &Value), Without<Element>>,
+				 focusables: Query<Entity, With<Focusable>>,
+				 tree: RenderTreeQuery| {
+					values
+						.iter()
+						.find(|(_, value)| value.as_str().ok() == Some(&*text))
+						.map(|(entity, _)| entity)
+						.or_else(|| {
+							focusables.iter().find(|entity| {
+								text_of(*entity, &tree, &values).contains(&text)
+							})
+						})
+				},
+				text.to_string(),
+			)
+			.unwrap()
 			.unwrap_or_else(|| panic!("nothing shows {text:?}"));
 		let pointer = self.host;
-		self.app
-			.world_mut()
-			.entity_mut(shown)
-			.trigger(PointerUp::new(pointer));
+		let world = self.app.world_mut();
+		// a press focuses what it lands on, which no script does
+		let focused = world.query_filtered_once::<Entity, With<Focus>>();
+		world.entity_mut(shown).trigger(PointerDown::new(pointer));
+		world.flush();
+		for entity in focused {
+			world.entity_mut(entity).insert(Focus);
+		}
+		world.flush();
+		world.entity_mut(shown).trigger(PointerUp::new(pointer));
 		self.settle(8);
 	}
 
@@ -598,6 +632,35 @@ impl<S: PaintedSurface> SurfaceHost for EntryHost<S> {
 			)
 			.unwrap()
 			.expect("nothing focused on the page shown")
+	}
+
+	async fn focused_name(&mut self) -> Option<String> {
+		// a frame first, so a poll of it sees the world move
+		AsyncRunner::step(&mut self.app).await;
+		self.app
+			.world_mut()
+			.run_system_once_with(
+				|surface: In<Entity>,
+				 focused: Query<Entity, With<Focus>>,
+				 surfaces: SurfaceQuery,
+				 tree: RenderTreeQuery,
+				 values: Query<(Entity, &Value), Without<Element>>,
+				 elements: ElementQuery| {
+					let entity = focused.iter().find(|entity| {
+						surfaces.surface_of(*entity) == Some(*surface)
+					})?;
+					let name = elements
+						.get(entity)
+						.map(|element| element.attribute_string("name"))
+						.unwrap_or_default();
+					if !name.is_empty() {
+						return Some(name);
+					}
+					text_of(entity, &tree, &values).trim().to_string().xsome()
+				},
+				self.host,
+			)
+			.unwrap()
 	}
 
 	async fn stored(&self, path: &str) -> SeedDocument {

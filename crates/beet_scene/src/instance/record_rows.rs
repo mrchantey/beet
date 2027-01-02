@@ -1474,10 +1474,16 @@ impl RecordRows {
 							key,
 						)
 						.await?;
+						let asker = entity.id();
 						entity
 							.world()
 							.with(move |world: &mut World| {
 								Self::empty_field(world, field);
+								world.trigger(RecordCreated {
+									entity: asker,
+									collection: collection.clone(),
+									key: key.clone(),
+								});
 								if let Some(list) = list.filter(|list| {
 									world.get::<ContentRows>(*list).is_none()
 								}) {

@@ -1,0 +1,16 @@
+<!-- a user's chores worked by the keyboard alone: each row typed in and removed,
+     one added by a button below, and a part of the page drawn in place of
+     another, as a sign in form is of whoever signed out -->
+<main>
+	<h1>Chores</h1>
+	<div {Record{value:{is_out:false}}}>
+		<Show when=$record:is_out>
+			<template><label>Your handle <input class="input input-outlined" name="handle"/></label></template>
+			<template slot="fallback"><button bx:event:click="target.set_field('is_out', true)">Sign out</button></template>
+		</Show>
+	</div>
+	<ul bx:for="$collection:org.beet.beetmania.chore">
+		<li>chore: <input class="input input-outlined" name="title" value=$record:title/><button bx:event:click="target.delete_record()">Remove {$record:title}</button></li>
+	</ul>
+	<button bx:event:click="target.create_record('org.beet.beetmania.chore', {title: ''})">Add a chore</button>
+</main>

@@ -213,7 +213,10 @@ impl Plugin for ControlsPlugin {
 		);
 		// a list of records' row labels and its delete's undo
 		#[cfg(feature = "scene")]
-		app.install_types::<super::record_list::RecordListPlugin>();
+		app.install_types::<(
+			super::record_list::RecordListPlugin,
+			super::record_focus::RecordFocusPlugin,
+		)>();
 	}
 }
 

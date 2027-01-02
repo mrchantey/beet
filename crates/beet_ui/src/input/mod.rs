@@ -20,6 +20,14 @@ mod finger;
 pub use finger::*;
 mod focus;
 pub use focus::*;
+#[cfg(feature = "serde")]
+mod focus_place;
+#[cfg(feature = "serde")]
+pub use focus_place::AddsRowsTo;
+#[cfg(feature = "serde")]
+pub use focus_place::FocusMoves;
+#[cfg(feature = "serde")]
+pub(crate) use focus_place::*;
 mod follows_links;
 pub use follows_links::*;
 #[cfg(feature = "serde")]

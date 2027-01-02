@@ -156,6 +156,29 @@ pub trait SurfaceHost {
 	}
 	/// The element holding the keyboard focus.
 	async fn focused(&mut self) -> Self::Focus;
+	/// The form name or else the text of what holds the keyboard focus, the
+	/// same on every surface, `None` where nothing on the page does.
+	async fn focused_name(&mut self) -> Option<String>;
+	/// Wait until what holds the keyboard focus is named `name`, as
+	/// [`focused_name`](Self::focused_name) names it.
+	async fn wait_for_focus(&mut self, name: &str) {
+		let mut last = None;
+		poll_ext::poll_async_with(
+			async || {
+				last = self.focused_name().await;
+				Ok(match last.as_deref() == Some(name) {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(10),
+			Duration::from_millis(50),
+		)
+		.await
+		.unwrap_or_else(|err| {
+			panic!("the focus never reached {name:?}, last {last:?}: {err}")
+		})
+	}
 	/// The seed at `path` as the published store holds it: the store a
 	/// terminal runs over, or the one a browser's page is served from, which
 	/// its edits never reach.

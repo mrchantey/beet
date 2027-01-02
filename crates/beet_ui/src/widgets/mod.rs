@@ -101,6 +101,8 @@ mod request_prompt;
 // a list of records' widgets, `beet_scene`'s `RecordRows`
 mod record_action;
 #[cfg(feature = "scene")]
+mod record_focus;
+#[cfg(feature = "scene")]
 mod record_list;
 #[cfg(feature = "scene")]
 mod save_place_told;

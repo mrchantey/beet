@@ -37,6 +37,7 @@ const SEEDED: &[&str] = &[
 	"counters.bsx",
 	"Counter.bsx",
 	"todos.bsx",
+	"chores.bsx",
 	"theme.bsx",
 	"profile.bsx",
 	"draft.bsx",
@@ -52,6 +53,7 @@ const SEEDED: &[&str] = &[
 	"stickers/square.json",
 	"scripts/sticker.js",
 	"seeds/todos.json",
+	"seeds/chores.json",
 	"templates/Shell.bsx",
 ];
 /// The user's records, every table in one file of the device's store.
@@ -139,6 +141,69 @@ async fn an_emptied_collection_stays_empty(mut host: impl SurfaceHost) {
 	host.click_text("Add water").await;
 	host.wait_for("water done false").await;
 	host.shows("plant done").await.xpect_false();
+	host.close().await;
+}
+
+/// The keyboard is never dropped to nowhere. A row removed from under it gives it
+/// to the same button of the next, and undoing that gives it back. A row somebody
+/// else removes takes it only from who was on it, and from who was typing to no
+/// field or button of another. A row added by a press is where its user types
+/// next, what is drawn in place of a part has it after that part, and the last row
+/// leaves it with what adds one.
+async fn the_keyboard_keeps_its_place(mut host: impl SurfaceHost) {
+	host.goto("/chores").await;
+	host.wait_for("Remove mulch").await;
+
+	// a row of their own
+	host.click_text("Remove prune").await;
+	host.wait_for_absence("Remove prune").await;
+	host.wait_for_focus("Remove mulch").await;
+	host.click_text("Undo").await;
+	host.wait_for("Remove prune").await;
+	host.wait_for_focus("Remove prune").await;
+
+	// somebody else's, from beside them
+	host.activate("Remove weed").await;
+	host.wait_for_absence("Remove weed").await;
+	host.focused_name()
+		.await
+		.xpect_eq(Some("Remove prune".into()));
+	// and the row they were typing in
+	host.click_control("prune").await;
+	host.type_text(" it").await;
+	host.activate("Remove prune it").await;
+	host.wait_for_absence("Remove prune").await;
+	host.wait_for_focus("chore: Remove mulch").await;
+	host.type_text("more").await;
+	host.shows("mulchmore").await.xpect_false();
+
+	// a part drawn in place of another
+	host.click_text("Sign out").await;
+	host.wait_for_focus("handle").await;
+
+	// one added by a press of their own
+	host.click_text("Add a chore").await;
+	host.wait_for_focus("title").await;
+	host.type_text("water").await;
+	host.wait_for("Remove water").await;
+	// and one they never asked for
+	host.click_text("Remove mulch").await;
+	host.wait_for_focus("Remove water").await;
+	host.activate("Add a chore").await;
+	host.wait_for_count("chore: ", 2).await;
+	host.focused_name()
+		.await
+		.xpect_eq(Some("Remove water".into()));
+
+	// the last of them leaves it with what adds one
+	host.reload().await;
+	host.wait_for("Remove water").await;
+	host.click_text("Remove water").await;
+	host.wait_for_absence("Remove water").await;
+	host.wait_for_focus("Remove").await;
+	host.click_text("Remove").await;
+	host.wait_for_absence("chore: ").await;
+	host.wait_for_focus("Add a chore").await;
 	host.close().await;
 }
 
@@ -649,6 +714,7 @@ on_every_surface!(
 	two_counters_hold_two_counts,
 	todos_are_created_ticked_and_listed,
 	an_emptied_collection_stays_empty,
+	the_keyboard_keeps_its_place,
 	a_users_theme_patch_repaints_the_page,
 	a_reset_space_shows_the_seed_again,
 	todos_sync_between_devices,

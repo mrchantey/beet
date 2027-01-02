@@ -264,13 +264,20 @@ impl crate::style::AsCssRule for NoCss {
 /// navigates, with no wiring of its own.
 ///
 /// An [`EditableCell`] is typed in rather than activated: the key ends its
-/// line, as [`CellEditPlugin`] has it.
+/// line, as [`CellEditPlugin`] has it. Nor is one the focus was just moved to
+/// for its user, whose key is likely the one still held ([`FocusArrival`]).
 pub(super) fn activate_on_edge(
 	ev: On<IntentEdge>,
 	cells: Query<(), With<EditableCell>>,
+	mut arrivals: Query<&mut FocusArrival>,
 	mut commands: Commands,
 ) {
-	if !ev.is::<Activate>() || cells.contains(ev.entity) {
+	if !ev.is::<Activate>()
+		|| cells.contains(ev.entity)
+		|| arrivals
+			.get_mut(ev.entity)
+			.is_ok_and(|mut arrival| arrival.takes(ev.pressed))
+	{
 		return;
 	}
 	let mut target = commands.entity(ev.entity);
