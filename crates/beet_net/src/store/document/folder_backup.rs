@@ -10,6 +10,13 @@ use beet_core::prelude::*;
 /// ([`TableDocStore::sweep`]), so only the store the latest backup is of ever
 /// removes any, and a folder backed up nowhere keeps them all.
 ///
+/// None is made where somebody the folder refuses would read it
+/// ([`BackupReaders`]), which is asked before each: the runtime says so as the
+/// folder opens, as [`BackupNowVerb`] and `beet check` do. One made earlier
+/// still restores a lost store where the folder asks for one, and stays where it is until
+/// [`BackupRemoveVerb`] removes it. So a folder asking for no backup has this
+/// too, where it has a space one may be in.
+///
 /// A store opened empty where the folder has a backup, ie on the machine
 /// taking a lost one's place, begins from it, before anything reads or writes
 /// there.
@@ -17,6 +24,7 @@ use beet_core::prelude::*;
 pub struct FolderBackup {
 	backup: TableBackup,
 	documents: TableDocStore,
+	readers: BackupReaders,
 	every: Duration,
 }
 
@@ -28,48 +36,49 @@ impl FolderBackup {
 	const RETRY: Duration = Duration::from_secs(60 * 60);
 
 	/// The backup of `folder`, whose documents are `documents`: `None` where
-	/// it asks for none, and where this runtime has no space of the package's
-	/// to write to.
+	/// this runtime has no space of the package's to write to.
 	pub(super) async fn new(
 		entity: &AsyncEntity,
 		folder: &DocFolder,
 		documents: &TableDocStore,
 	) -> Result<Option<Self>> {
-		if folder.backup.is_zero() || documents.tables().is_records_only() {
+		if documents.tables().is_records_only() {
 			return Ok(None);
 		}
-		let found = entity
+		let asked = folder.clone();
+		let (name, readers) = entity
 			.with_state::<(AncestorQuery<&LinkedRepo>, PdsQuery), _>(
-				|entity, (repos, accounts)| {
-					repos.get(entity).ok().map(|repo| {
-						let account = accounts.declared(entity)?;
-						repo.writable_space(account.as_ref())
-							.map(|space| (space, repo.name().clone()))
-					})
+				move |entity, (repos, accounts)| -> Result<_> {
+					(
+						repos.get(entity).ok().map(|repo| repo.name().clone()),
+						BackupReaders::of(entity, &asked, &repos, &accounts)?,
+					)
+						.xok()
 				},
 			)
-			.await?
-			.transpose()?;
-		let Some((space, name)) = found else {
-			// a tree no package compiled to
-			return Ok(None);
-		};
-		let Some(space) = space.filter(Pds::keeps_spaces) else {
-			warn!(
-				"the folder `{}` of `{name}` is not backed up: nothing here \
-				 may write to the package's space, ie an `<AtprotoAccount/>` \
-				 above it",
-				folder.path
-			);
+			.await??;
+		let Some(readers) = readers else {
+			// a tree no package compiled to has no space to want
+			if let Some(name) = name
+				&& !folder.backup.is_zero()
+			{
+				warn!(
+					"the folder `{}` of `{name}` is not backed up: nothing \
+					 here may write to the package's space, ie an \
+					 `<AtprotoAccount/>` above it",
+					folder.path
+				);
+			}
 			return Ok(None);
 		};
 		Self {
 			backup: TableBackup::of_documents(
 				documents,
-				space,
-				BackupOf::new(name, folder.path.clone()),
+				readers.space().clone(),
+				readers.folder().clone(),
 			),
 			documents: documents.clone(),
+			readers,
 			every: folder.backup,
 		}
 		.xsome()
@@ -78,6 +87,9 @@ impl FolderBackup {
 
 	/// The folder backed up.
 	pub fn folder(&self) -> &BackupOf { self.backup.folder() }
+
+	/// Whether the folder asks to be backed up.
+	pub(super) fn is_kept(&self) -> bool { self.readers.is_kept() }
 
 	/// Whether a [`begin`](Self::begin) of an earlier run was cut short.
 	pub(super) async fn is_beginning(&self) -> Result<bool> {
@@ -123,9 +135,11 @@ impl FolderBackup {
 	/// then remove the blobs no document of it has named for a week.
 	///
 	/// ## Errors
-	/// Errors as [`TableBackup::run`] does, having removed nothing. A backup
-	/// stands whether or not the sweep after it does.
+	/// Errors as [`BackupReaders::check`] does, having sent nothing, and as
+	/// [`TableBackup::run`] does, having removed nothing. A backup stands
+	/// whether or not the sweep after it does.
 	pub async fn run(&self) -> Result<TableBackupReport> {
+		self.readers.check().await?;
 		self.backup.pds().create_package_space().await?;
 		let report = self.backup.run().await?;
 		self.warn_missing(&report.missing);
@@ -162,9 +176,26 @@ impl FolderBackup {
 		);
 	}
 
-	/// Back the folder up each time it is due, until dropped.
-	pub(super) async fn keep(self) {
-		let mut wait = self.due().await;
+	/// Say where somebody the folder refuses would read a backup of it,
+	/// answering whether they would. Where that cannot be told, the backup
+	/// it fails says so.
+	pub(super) async fn warn_refused(&self) -> bool {
+		match self.readers.check().await {
+			Err(err) if err.downcast_ref::<BackupRefused>().is_some() => {
+				warn!("{err}");
+				true
+			}
+			_ => false,
+		}
+	}
+
+	/// Back the folder up each time it is due, until dropped, the first
+	/// waited for whole where one was just `refused`.
+	pub(super) async fn keep(self, refused: bool) {
+		let mut wait = match refused {
+			true => self.every,
+			false => self.due().await,
+		};
 		loop {
 			// no work of its own, so nothing settling waits it out
 			AsyncSpawner::idle(time_ext::sleep(wait)).await;
@@ -175,6 +206,10 @@ impl FolderBackup {
 				}
 				// another process of the runtime's was first
 				Err(err) if RecordConflict::of(&err).is_some() => self.every,
+				Err(err) if err.downcast_ref::<BackupRefused>().is_some() => {
+					warn!("{err}");
+					self.every
+				}
 				Err(err) => {
 					warn!(
 						"the folder `{}` was not backed up, its last backup \
@@ -278,18 +313,20 @@ impl FrozenCopy {
 /// ```sh
 /// beet backup/now                     # back every folder up now
 /// beet backup/adopt --folder=threads  # give up a backup of another store
+/// beet backup/remove --folder=threads # remove the backup of a folder
 /// ```
 #[template]
 pub fn BackupVerbs() -> impl Bundle {
 	children![
 		(PathPartial::new("now"), BackupNowVerb),
 		(PathPartial::new("adopt"), BackupAdoptVerb),
+		(PathPartial::new("remove"), BackupRemoveVerb),
 	]
 }
 
 /// Back up each folder with a store of its own, or the one named, answering
-/// what each sent. One that is not open fails this once the rest are backed
-/// up.
+/// what each sent. One that is not open, or whose backup somebody it refuses
+/// would read ([`BackupReaders`]), fails this once the rest are backed up.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -300,10 +337,17 @@ pub async fn BackupNowVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let mut lines = Vec::new();
-	let (backups, shut) = FolderBackup::declared(&cx.caller, folder).await?;
+	let (backups, mut shut) =
+		FolderBackup::declared(&cx.caller, folder, true).await?;
 	for backup in backups {
-		let report = backup.run().await?;
 		let path = &backup.folder().path;
+		let report = match backup.run().await {
+			Err(err) if err.downcast_ref::<BackupRefused>().is_some() => {
+				shut.push(format!("{path}: {err}"));
+				continue;
+			}
+			report => report?,
+		};
 		lines.push(match report.is_unchanged {
 			true => format!("{path}: unchanged"),
 			false => format!(
@@ -335,7 +379,7 @@ pub async fn BackupAdoptVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let (backups, shut) =
-		FolderBackup::declared(&cx.caller, Some(folder.clone())).await?;
+		FolderBackup::declared(&cx.caller, Some(folder.clone()), false).await?;
 	if !shut.is_empty() {
 		bevybail!("{}", shut.join("\n"));
 	}
@@ -348,12 +392,47 @@ pub async fn BackupAdoptVerb(
 	.xok()
 }
 
+/// Remove the backup of a folder from its package's space, with every file and
+/// blob nothing else there keeps, refused where the folder's store lacks what
+/// it holds: its store is as it was, and a release made
+/// with `--freeze` keeps its copy. A folder asking for a backup is given
+/// another when one is next due, so the one removed for good is that of a
+/// folder that says `backup="0s"`, or that somebody it refuses would read
+/// ([`BackupReaders`]).
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn BackupRemoveVerb(
+	/// The folder.
+	#[param]
+	folder: FwdPath,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let (backups, shut) =
+		FolderBackup::declared(&cx.caller, Some(folder.clone()), false).await?;
+	if !shut.is_empty() {
+		bevybail!("{}", shut.join("\n"));
+	}
+	let mut lines = Vec::new();
+	for backup in backups {
+		lines.push(match backup.backup.remove().await? {
+			Some(removed) => {
+				format!("removed the backup of `{folder}` at `{removed}`")
+			}
+			None => format!("`{folder}` has no backup to remove"),
+		});
+	}
+	Response::ok_text(lines.join("\n")).xok()
+}
+
 impl FolderBackup {
 	/// The backups of the package `verb` is of, or the one of `folder`, once
-	/// each has opened, and a line for each of them that could not be.
+	/// each has opened, and a line for each of them that could not be: of
+	/// those asking to be backed up alone where `is_kept`.
 	async fn declared(
 		verb: &AsyncEntity,
 		folder: Option<FwdPath>,
+		is_kept: bool,
 	) -> Result<(Vec<Self>, Vec<String>)> {
 		// every folder has opened, or could not be, once this answers
 		DocStoreQuery::resolve(verb).await?;
@@ -377,7 +456,11 @@ impl FolderBackup {
 							"{}: could not be opened: {reason}",
 							declared.path
 						)),
-						_ => found.extend(backup.cloned()),
+						_ => found.extend(
+							backup
+								.filter(|backup| !is_kept || backup.is_kept())
+								.cloned(),
+						),
 					}
 				}
 				(found, shut)
@@ -410,8 +493,31 @@ mod test {
 	/// backed up `every` so often.
 	async fn package(
 		pds: &Pds,
-		machine: &TableStore,
+		machine: &(TableStore, BlobStore),
 		every: Duration,
+	) -> (World, Entity) {
+		package_of(pds, machine, DocFolder {
+			path: fwd_path!("threads"),
+			backup: every,
+			..default()
+		})
+		.await
+	}
+
+	/// A folder read by `read`, backed up daily.
+	fn read_by(read: &str) -> DocFolder {
+		DocFolder {
+			path: fwd_path!("threads"),
+			read: Some(read.into()),
+			..default()
+		}
+	}
+
+	/// [`package`], its `folder` kept on `machine`.
+	async fn package_of(
+		pds: &Pds,
+		machine: &(TableStore, BlobStore),
+		folder: DocFolder,
 	) -> (World, Entity) {
 		let authored = DocStore::new(TableDocStore::temp());
 		authored.create(&SEED, words("hello")).await.unwrap();
@@ -427,20 +533,44 @@ mod test {
 				authored,
 			))
 			.id();
-		let tables = world
-			.spawn((ChildOf(root), machine.clone(), BlobStore::temp()))
-			.id();
+		let tables = world.spawn((ChildOf(root), machine.clone())).id();
 		world.spawn((ChildOf(root), DocFolder {
-			path: fwd_path!("threads"),
 			store: Some(tables),
 			partition: DocPartition::Child,
-			backup: every,
-			..default()
+			..folder
 		}));
 		(world, root)
 	}
 
-	fn machine() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+	/// The repo of a group whose package space is read by its members.
+	async fn of_group(repo: &BlobStore) -> Pds {
+		let pds = local_in(repo.clone());
+		pds.group_members(pds.did())
+			.unwrap()
+			.create_space()
+			.await
+			.unwrap();
+		pds
+	}
+
+	/// Whether `repo` holds `text` anywhere.
+	async fn holds(repo: &BlobStore, text: &str) -> bool {
+		for path in repo.list().await.unwrap() {
+			let bytes = repo.get(&path).await.unwrap();
+			if String::from_utf8_lossy(&bytes).contains(text) {
+				return true;
+			}
+		}
+		false
+	}
+
+	/// The tables and files a machine keeps, empty.
+	fn machine() -> (TableStore, BlobStore) {
+		(
+			TableStore::new(InMemoryTableStore::new()),
+			BlobStore::temp(),
+		)
+	}
 
 	/// This runtime's own store, as a source directory keeps it.
 	fn local() -> Pds { local_in(BlobStore::temp()) }
@@ -552,7 +682,7 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("threads: could not be opened");
-		TableDocStore::new(lost, DocBlobs::Store(BlobStore::temp()))
+		TableDocStore::new(lost.0, DocBlobs::Store(BlobStore::temp()))
 			.xmap(DocStore::new)
 			.root()
 			.wants_seed()
@@ -756,6 +886,7 @@ mod test {
 			.xpect_eq("threads: unchanged");
 		// each run sweeps what the folder's documents no longer name
 		first
+			.0
 			.partition(DocKey::partition("lobby").unwrap())
 			.unwrap()
 			.tables()
@@ -774,7 +905,7 @@ mod test {
 		let other = machine();
 		DocStore::new(
 			TableDocStore::new(
-				other.clone(),
+				other.0.clone(),
 				DocBlobs::Store(BlobStore::temp()),
 			)
 			.with_partition(DocPartition::Child),
@@ -794,6 +925,154 @@ mod test {
 			.await
 			.unwrap();
 		answer(&mut world, now, "now").await.unwrap();
+	}
+
+	/// A folder whose package's space lets in whom it refuses is sent nowhere,
+	/// and backing it up says what to write, which then backs it up.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_backup_waits_for_its_authors_word() {
+		let repo = BlobStore::temp();
+		let (pds, machine) = (of_group(&repo).await, machine());
+		let (mut world, root) =
+			package_of(&pds, &machine, read_by("nobody")).await;
+		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		answer(&mut world, now, "now")
+			.await
+			.unwrap_err()
+			.to_string()
+			.as_str()
+			.xpect_contains("`threads` is not backed up")
+			.xpect_contains("whoever holds `member`")
+			.xpect_contains(r#"backup_read="members""#);
+		backed_up(&pds, 1).await.xpect_false();
+		holds(&repo, "hello").await.xpect_false();
+
+		let (mut world, root) = package_of(&pds, &machine, DocFolder {
+			backup_read: Some("members".into()),
+			..read_by("nobody")
+		})
+		.await;
+		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		answer(&mut world, now, "now").await.unwrap();
+		backed_up(&pds, 1).await.xpect_true();
+	}
+
+	/// The runtime says a folder goes without a backup as it opens, and names
+	/// one made earlier though the folder wants none.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_runtime_says_so_as_it_opens() {
+		let (pds, machine) = (of_group(&BlobStore::temp()).await, machine());
+		let opening = async |folder: DocFolder| {
+			let log = TestLog::new();
+			// a path no test logged beside this one has
+			let (mut world, root) = package_of(&pds, &machine, DocFolder {
+				path: fwd_path!("porch"),
+				..folder
+			})
+			.await;
+			let verb = world.spawn((ChildOf(root), BackupNowVerb)).id();
+			// what the folder's opening asks is settled after it
+			answer(&mut world, verb, "now").await.ok();
+			TemplatePending::settle_owned(&mut world).await;
+			log.text()
+		};
+		opening(read_by("members"))
+			.await
+			.as_str()
+			.xnot()
+			.xpect_contains("`porch`");
+		opening(read_by("nobody"))
+			.await
+			.as_str()
+			.xpect_contains("WARN")
+			.xpect_contains("`porch` is not backed up")
+			.xpect_contains("An earlier one is there");
+		opening(DocFolder {
+			backup: default(),
+			..read_by("nobody")
+		})
+		.await
+		.xpect_contains("an earlier backup of the folder `porch`");
+	}
+
+	/// A backup made before its folder refused whoever reads it still restores
+	/// a lost store, and is there until an operator removes it, whether or
+	/// not the folder asks for another.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn an_earlier_backup_restores_and_is_removed() {
+		let repo = BlobStore::temp();
+		let pds = of_group(&repo).await;
+		let first = machine();
+		let (mut world, root) =
+			package_of(&pds, &first, read_by("members")).await;
+		let documents = world
+			.run_async_local_then(async move |world: AsyncWorld| {
+				DocStoreQuery::resolve(&world.entity(root)).await
+			})
+			.await
+			.unwrap();
+		// one in its row, and one too long for it
+		for path in [POST, fwd_path!("threads/lobby/posts/2.md")] {
+			let text = match path == POST {
+				true => "a periwinkle".into(),
+				false => "foxglove ".repeat(20_000),
+			};
+			documents.create(&path, words(text)).await.unwrap();
+		}
+		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		answer(&mut world, now, "now").await.unwrap();
+		holds(&repo, "a periwinkle").await.xpect_true();
+		holds(&repo, "foxglove").await.xpect_true();
+
+		let second = machine();
+		let (mut world, root) =
+			package_of(&pds, &second, read_by("nobody")).await;
+		world
+			.run_async_local_then(async move |world: AsyncWorld| {
+				DocStoreQuery::resolve(&world.entity(root))
+					.await?
+					.get::<Words>(&POST)
+					.await
+			})
+			.await
+			.unwrap()
+			.xpect_some();
+		let now = world.spawn((ChildOf(root), BackupNowVerb)).id();
+		answer(&mut world, now, "now")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("An earlier one is there");
+
+		// a store that may lack what it holds removes nothing
+		let (mut world, root) = package_of(&pds, &machine(), DocFolder {
+			backup: default(),
+			..read_by("nobody")
+		})
+		.await;
+		let remove = world.spawn((ChildOf(root), BackupRemoveVerb)).id();
+		answer(&mut world, remove, "remove?folder=threads")
+			.await
+			.unwrap_err()
+			.downcast_ref::<BackupUnrelated>()
+			.xpect_some();
+
+		let (mut world, root) = package_of(&pds, &second, DocFolder {
+			backup: default(),
+			..read_by("nobody")
+		})
+		.await;
+		let remove = world.spawn((ChildOf(root), BackupRemoveVerb)).id();
+		answer(&mut world, remove, "remove?folder=threads")
+			.await
+			.unwrap()
+			.xpect_contains("removed the backup of `threads`");
+		holds(&repo, "a periwinkle").await.xpect_false();
+		holds(&repo, "foxglove").await.xpect_false();
+		answer(&mut world, remove, "remove?folder=threads")
+			.await
+			.unwrap()
+			.xpect_contains("no backup to remove");
 	}
 
 	/// What `verb` answers a request for `path`.

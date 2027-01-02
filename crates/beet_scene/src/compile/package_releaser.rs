@@ -448,6 +448,57 @@ impl PackageReleaser {
 		frozen.xok()
 	}
 
+	/// Who reads the copies of folders a release of `package` keeps, a line
+	/// for a person, nothing where it keeps none: whoever the package's space
+	/// lets in, whatever the folder's own `read` says, and once it
+	/// `is_published` anyone.
+	///
+	/// ## Errors
+	/// Errors where the package has no space this account names.
+	pub async fn describe_copy_readers(
+		&self,
+		package: &PackageName,
+		is_published: bool,
+	) -> Result<String> {
+		if self.frozen_folders.is_empty() {
+			return String::new().xok();
+		}
+		let folders = self
+			.frozen_folders
+			.iter()
+			.map(|path| format!("`{path}`"))
+			.collect::<Vec<_>>()
+			.join(", ");
+		if is_published {
+			return format!(
+				"its copy of {folders} is public with it: anyone reads it\n"
+			)
+			.xok();
+		}
+		let space = self.pds.package_space(package.as_str())?;
+		// the release is made, so what cannot be told of it fails nothing
+		let readers = match space.package_readers().await {
+			Ok(readers) if readers.is_empty() => {
+				format!("{} alone", space.did())
+			}
+			Ok(readers) => {
+				format!(
+					"{} and {}",
+					space.did(),
+					PackageReader::name_all(&readers)
+				)
+			}
+			Err(err) => {
+				format!("whoever the package's space lets in, unread: {err}")
+			}
+		};
+		format!(
+			"its copy of {folders} is read by {readers}, and by anyone once \
+			 the release is published\n"
+		)
+		.xok()
+	}
+
 	/// Create `frozen` as a release in its space, at the version `basis`
 	/// requires, then converge `latest`. A declared prerelease is never the
 	/// newest release, so one already released with this content is found
