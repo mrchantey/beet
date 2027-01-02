@@ -98,7 +98,8 @@ pub struct BootstrapConfig {
 	/// IndexedDB; every other launch reads its own directly.
 	// the browser default is `entry_build::default_replica`
 	pub replica: Option<StoreUri>,
-	/// Follow each change to the entry's files as it runs.
+	/// Follow each change to the entry's files as it runs, rather than go on
+	/// with the files it starts with.
 	pub watch: bool,
 	/// The page this launch boots in was served by its package's source
 	/// launch, which writes a file of the package its author commits from

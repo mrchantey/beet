@@ -27,6 +27,9 @@ pub struct CompileReport {
 	pub unchanged: Vec<StrongRef>,
 	/// The blobs uploaded.
 	pub uploaded: Vec<Cid>,
+	/// The package's files that are not as its last compile read them, one
+	/// added or gone among them, sorted: every file at its first.
+	pub changed: Vec<FwdPath>,
 	/// The files packaged though the package's ignore rules leave them out,
 	/// a declared runtime's build and what a derivation made: what a
 	/// checkout of the commit does not hold.
@@ -40,6 +43,13 @@ pub struct CompileReport {
 }
 
 impl CompileReport {
+	/// How many files of this and its dependencies are not as the last compile
+	/// read them ([`changed`](Self::changed)).
+	pub fn changes(&self) -> usize {
+		self.changed.len()
+			+ self.dependencies.iter().map(Self::changes).sum::<usize>()
+	}
+
 	/// Whether what this and its dependencies compiled to was already there,
 	/// every record and blob, so nothing was written or, dry, would be.
 	pub fn is_unchanged(&self) -> bool {
@@ -388,6 +398,7 @@ impl SpaceWriter {
 		branch_record: StrongRef,
 		package_record: StrongRef,
 		source_commit: Option<SourceCommit>,
+		changed: Vec<FwdPath>,
 		ignored: Vec<FwdPath>,
 		unkept: Vec<FwdPath>,
 		dependencies: Vec<CompileReport>,
@@ -401,6 +412,7 @@ impl SpaceWriter {
 			written: self.written,
 			unchanged: self.unchanged,
 			uploaded: self.uploaded,
+			changed,
 			ignored,
 			unkept,
 			dependencies,

@@ -91,7 +91,7 @@ fn adopt_source(
 					let (_, bytes) = figure
 						.with_state::<PackageFilesQuery, Result<Blob>>(
 							move |entity, packages| {
-								packages.resolve(entity, &src)
+								packages.read_as_held(entity, &src)
 							},
 						)
 						.await??

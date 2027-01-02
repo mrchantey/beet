@@ -47,6 +47,8 @@ pub struct PackageFiles {
 	/// Each dependency's exported names and files, by the prefix its
 	/// documents are named by.
 	dependencies: Arc<BTreeMap<PackageName, (ExportedNames, BlobStore)>>,
+	/// The files as the package runs on them, `None` where it follows them.
+	held: Option<HeldFiles>,
 }
 
 impl PackageFiles {
@@ -65,7 +67,14 @@ impl PackageFiles {
 			root: None,
 			claims: true,
 			dependencies: default(),
+			held: None,
 		}
+	}
+
+	/// Run on the files as `held` has them rather than follow them.
+	pub fn with_held(mut self, held: HeldFiles) -> Self {
+		self.held = Some(held);
+		self
 	}
 
 	/// Files a tree no entry loaded reads, belonging to no package wherever
@@ -96,6 +105,7 @@ impl PackageFiles {
 		Self {
 			store,
 			dependencies: default(),
+			held: None,
 			..self.clone()
 		}
 	}
@@ -168,6 +178,33 @@ impl PackageFiles {
 		store.blob(file).xok()
 	}
 
+	/// The file `document` names as the package runs on it, to read and never
+	/// to write: as it was taken up where the package holds its files
+	/// ([`HeldFiles`]), else the file itself ([`resolve`](Self::resolve)).
+	///
+	/// ## Errors
+	/// Errors as [`resolve`](Self::resolve) does.
+	pub fn read_as_held(&self, document: &DocPath) -> Result<Blob> {
+		let blob = self.resolve(document)?;
+		self.as_held(&blob).unwrap_or(blob).xok()
+	}
+
+	/// The file `blob` is of the package, as it was taken up, `None` where it
+	/// is no file of it or is not held.
+	pub fn as_held(&self, blob: &Blob) -> Option<Blob> {
+		let held = self.held.as_ref()?;
+		let subfolder = self.store.subfolder();
+		let full = blob.store().subfolder().join(blob.path());
+		if blob.store().root_key() != self.store.root_key() {
+			return None;
+		}
+		match subfolder.is_empty() {
+			true => Some(full),
+			false => full.strip_prefix(&subfolder),
+		}
+		.and_then(|path| held.blob(&path))
+	}
+
 	/// The path of `blob` in the package, its path in its own store when that
 	/// store is elsewhere: the inverse of [`resolve`](Self::resolve).
 	pub fn path_of(&self, blob: &Blob) -> FwdPath {
@@ -200,6 +237,19 @@ impl PackageFilesQuery<'_, '_> {
 	/// Errors when nothing above `entity` holds a store.
 	pub fn resolve(&self, entity: Entity, document: &DocPath) -> Result<Blob> {
 		self.get(entity)?.resolve(document)
+	}
+
+	/// The file `document` names for `entity` as its package runs on it, to
+	/// read ([`PackageFiles::read_as_held`]).
+	///
+	/// ## Errors
+	/// Errors when nothing above `entity` holds a store.
+	pub fn read_as_held(
+		&self,
+		entity: Entity,
+		document: &DocPath,
+	) -> Result<Blob> {
+		self.get(entity)?.read_as_held(document)
 	}
 
 	/// The package of `entity`.

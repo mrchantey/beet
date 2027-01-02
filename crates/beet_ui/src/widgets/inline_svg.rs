@@ -89,7 +89,7 @@ impl InlineSvgSource {
 					let (blob, bytes) = entity
 						.with_state::<PackageFilesQuery, Result<Blob>>(
 							move |entity, packages| {
-								packages.resolve(entity, &src)
+								packages.read_as_held(entity, &src)
 							},
 						)
 						.await??

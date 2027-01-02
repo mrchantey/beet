@@ -58,6 +58,7 @@ pub use native::*;
 #[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 mod native {
 	use crate::prelude::*;
+	use crate::store::blob::own_writes::OwnWrites;
 	use beet_core::exports::notify::EventKind;
 	use beet_core::prelude::*;
 
@@ -205,6 +206,7 @@ mod native {
 				EventKind::Remove(_) => BlobEventKind::Removed,
 				_ => BlobEventKind::Changed,
 			};
+			let outside = !OwnWrites::global().is_own(&path_event.path);
 			for (base_dir, base) in watchers.bases_covering(&path_event.path) {
 				// the base itself, made or gone, is no object of it
 				let Some(rel) = path_event
@@ -214,7 +216,7 @@ mod native {
 				else {
 					continue;
 				};
-				bus.send(BlobEvent::new(base, rel, kind));
+				bus.send(BlobEvent::new(base, rel, kind).with_outside(outside));
 			}
 		}
 	}
@@ -404,6 +406,8 @@ mod native {
 
 			let captured = captured.get();
 			let event = captured.first().unwrap();
+			// written by no store of this process
+			event.outside.xpect_true();
 			// base-relative path (NOT watcher-relative): `sub/style.css`
 			event.path.to_string().xpect_eq("sub/style.css");
 			// keyed to the base store (the scoped store's `base()` agrees with a

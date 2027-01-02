@@ -90,7 +90,7 @@ impl ReadScript {
 		let path = src.clone();
 		let source = entity
 			.with_state::<PackageFilesQuery, Result<Blob>>(
-				move |entity, packages| packages.resolve(entity, &path),
+				move |entity, packages| packages.read_as_held(entity, &path),
 			)
 			.await??
 			.get()

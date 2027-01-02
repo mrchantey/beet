@@ -181,6 +181,24 @@ pub(crate) async fn ServeBlobsHandler(
 			if tree && let Some(response) = read_tree(&store, &path).await? {
 				return Ok(response);
 			}
+			// a package holding its files is served as it runs, but through a
+			// mount that also writes them, which answers what was written
+			let held = match write {
+				true => None,
+				false => {
+					let blob = store.blob(path.clone());
+					cx.caller
+						.with_state::<AncestorQuery<&PackageFiles>, _>(
+							move |entity, files| {
+								files.get(entity).ok()?.as_held(&blob)
+							},
+						)
+						.await?
+				}
+			};
+			let (store, path) = held
+				.map(|blob| (blob.store().clone(), blob.path().clone()))
+				.unwrap_or((store, path));
 			let response = read_blob(
 				&store,
 				&path,

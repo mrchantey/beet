@@ -153,7 +153,7 @@ impl SeedQuery<'_, '_> {
 		let named = document.clone();
 		let source = post
 			.with_state::<PackageFilesQuery, _>(move |entity, packages| {
-				packages.resolve(entity, &named)
+				packages.read_as_held(entity, &named)
 			})
 			.await??
 			.get_completed()

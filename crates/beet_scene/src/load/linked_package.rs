@@ -237,10 +237,22 @@ impl SourceCompile {
 		)
 	}
 
-	/// Whether `event` changed one of the sources: a path of the source
-	/// directory that is not hidden, its `.beet/` compiled form among them.
-	pub fn source_changed(&self, event: &BlobEvent) -> bool {
-		self.source.shows_change(event)
+	/// The source `event` changed, by its path in the package, `None` for one
+	/// that changed none: a path of the source directory that is not hidden, its
+	/// `.beet/` compiled form among them.
+	pub fn source_path(&self, event: &BlobEvent) -> Option<FwdPath> {
+		if !self.source.shows_change(event) {
+			return None;
+		}
+		let path = event.root_relative_path();
+		let (root, _) =
+			PackageCompiler::package_root(&self.source, &self.entry);
+		let folder = root.subfolder();
+		match folder.is_empty() {
+			true => Some(path),
+			// beside the package, ie a path dependency's
+			false => path.strip_prefix(&folder).or(Some(path)),
+		}
 	}
 }
 
@@ -747,6 +759,19 @@ impl LinkedPackage {
 			.values()
 			.map(|dependency| &dependency.linked)
 			.find(|linked| &linked.key() == key)
+	}
+
+	/// Hold this package's files in `held` as its records have them, but one
+	/// kept as Automerge, which is people's own writing and read as it stands.
+	pub fn hold_files(&self, held: &HeldFiles) {
+		held.take_up(
+			self.loader.package_store(&self.package),
+			self.package
+				.files()
+				.blobs()
+				.filter(|(_, blob)| blob.mime_type != MediaType::Automerge)
+				.map(|(path, _)| path.clone()),
+		);
 	}
 
 	/// `files` with each direct dependency's mounted beneath its prefix, read

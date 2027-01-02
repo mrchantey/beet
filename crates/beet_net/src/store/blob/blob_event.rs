@@ -19,6 +19,10 @@ pub struct BlobEvent {
 	pub store: BlobStore,
 	/// What happened to the object.
 	pub kind: BlobEventKind,
+	/// Whether something other than this process made the change, ie an
+	/// editor or a `git pull`, where a directory's watcher heard of it. A
+	/// store with no watcher to tell says nothing of who did.
+	pub outside: bool,
 }
 
 /// The kind of change a [`BlobEvent`] describes.
@@ -37,7 +41,19 @@ pub enum BlobEventKind {
 impl BlobEvent {
 	/// Create a new [`BlobEvent`].
 	pub fn new(store: BlobStore, path: FwdPath, kind: BlobEventKind) -> Self {
-		Self { path, store, kind }
+		Self {
+			path,
+			store,
+			kind,
+			outside: false,
+		}
+	}
+
+	/// Set whether something other than this process made the change
+	/// ([`outside`](Self::outside)).
+	pub fn with_outside(mut self, outside: bool) -> Self {
+		self.outside = outside;
+		self
 	}
 
 	/// The event's location relative to its `root_key`, ie

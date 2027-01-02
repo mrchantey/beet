@@ -88,10 +88,12 @@ mod store_backend;
 pub use store_backend::*;
 // the package a runtime runs from, the singleton it enforces, and the files
 // every `DocPath` under a package resolves in.
+mod held_files;
 mod own_package_query;
 mod package_files;
 mod package_store;
 mod source_directory;
+pub use held_files::*;
 pub use own_package_query::*;
 pub use package_files::*;
 pub use package_store::*;

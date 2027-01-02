@@ -29,7 +29,8 @@ Flags
   --package           The package to run, ie `at://<did>/<name>`.
   --package-cid       The one release of the package to run, by its cid.
   --replica           A local store to keep edits in, ie `fs:edits`.
-  --watch             Follow each change to the entry's files as it runs.
+  --watch             Follow each change to the entry's files as it runs, rather
+                      than go on with the files it starts with.
   --server            Which of the entry's servers to start, ie `cli,http`.
   --path              The route a terminal or an ssh session opens at.
   --host              The address to listen on, ie `0.0.0.0` for any machine.

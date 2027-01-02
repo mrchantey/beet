@@ -139,6 +139,26 @@ impl FsStore {
 		async_ext::unblock(move || file.commit()).await?.xok()
 	}
 
+	/// `write` made on the file at `path`, then known for this process's own by
+	/// what watches the directory.
+	async fn noted<T>(
+		path: AbsPath,
+		write: impl Future<Output = Result<T>>,
+	) -> Result<T> {
+		let written = write.await?;
+		cfg_if! {
+			if #[cfg(all(feature = "fs", not(target_arch = "wasm32")))] {
+				async_ext::unblock(move || {
+					super::own_writes::OwnWrites::global().note(&path)
+				})
+				.await;
+			} else {
+				let _ = path;
+			}
+		}
+		written.xok()
+	}
+
 	/// Whether the file at `path` is an object, not one on its way into place.
 	fn is_landed(path: &std::path::Path) -> bool {
 		!path.to_string_lossy().ends_with(fs_ext::REPLACING_SUFFIX)
@@ -357,11 +377,11 @@ impl BlobProvider for FsStore {
 	/// new, never a torn write.
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let path = self.resolve_path(path);
-		Box::pin(async move {
+		Box::pin(Self::noted(path.clone(), async move {
 			async_ext::unblock(move || fs_ext::write_replacing(path, &body))
 				.await?;
 			().xok()
-		})
+		}))
 	}
 
 	/// Written a part at a time beside whatever is at `path` and renamed over
@@ -375,7 +395,11 @@ impl BlobProvider for FsStore {
 			if #[cfg(target_arch = "wasm32")] {
 				Self::FILES.insert_from(self, path, source)
 			} else {
-				Box::pin(Self::write_from(self.resolve_path(path), source))
+				let path = self.resolve_path(path);
+				Box::pin(Self::noted(
+					path.clone(),
+					Self::write_from(path, source),
+				))
 			}
 		}
 	}
@@ -389,7 +413,7 @@ impl BlobProvider for FsStore {
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		let path = path.clone();
-		Box::pin(async move {
+		Box::pin(Self::noted(self.resolve_path(&path), async move {
 			let Some(from) = source.store().local_path(source.path()) else {
 				return source.move_into(&this, &path).await;
 			};
@@ -410,7 +434,7 @@ impl BlobProvider for FsStore {
 				Err(err) => Err(Self::missing(source.path(), err)),
 				Ok(()) => Ok(()),
 			}
-		})
+		}))
 	}
 
 	/// Written beside whatever is at `path` as it arrives and renamed over
@@ -428,7 +452,8 @@ impl BlobProvider for FsStore {
 					this.insert(&path, body.into_bytes().await?).await
 				})
 			} else {
-				Box::pin(Self::write_body(self.resolve_path(path), body))
+				let path = self.resolve_path(path);
+				Box::pin(Self::noted(path.clone(), Self::write_body(path, body)))
 			}
 		}
 	}
@@ -535,7 +560,9 @@ impl BlobProvider for FsStore {
 
 	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
 		let path = self.resolve_path(path);
-		Box::pin(async move { fs_ext::remove_async(path).await?.xok() })
+		Box::pin(Self::noted(path.clone(), async move {
+			fs_ext::remove_async(path).await?.xok()
+		}))
 	}
 
 	fn conditional_writes(&self) -> bool { true }
@@ -575,14 +602,12 @@ impl BlobProvider for FsStore {
 	) -> SendBoxedFuture<Result<BlobVersion>> {
 		let rel = path.clone();
 		let path = self.resolve_path(path);
-		Box::pin(Self::conditional(
-			path,
-			rel,
-			condition,
-			move |path, _existed| {
+		Box::pin(Self::noted(
+			path.clone(),
+			Self::conditional(path, rel, condition, move |path, _existed| {
 				fs_ext::write_replacing(path, &body)?;
 				BlobVersion::of(&body).xok()
-			},
+			}),
 		))
 	}
 
@@ -593,12 +618,15 @@ impl BlobProvider for FsStore {
 	) -> SendBoxedFuture<Result> {
 		let rel = path.clone();
 		let path = self.resolve_path(path);
-		Box::pin(Self::conditional(path, rel, condition, |path, existed| {
-			if existed {
-				fs_ext::remove(path)?;
-			}
-			Ok(())
-		}))
+		Box::pin(Self::noted(
+			path.clone(),
+			Self::conditional(path, rel, condition, |path, existed| {
+				if existed {
+					fs_ext::remove(path)?;
+				}
+				Ok(())
+			}),
+		))
 	}
 
 	/// Digested in chunks on the blocking pool, so a stat of a multi-gigabyte

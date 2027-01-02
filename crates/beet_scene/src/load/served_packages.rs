@@ -32,6 +32,10 @@ impl ServedPackages {
 	pub(super) fn follow_servers(
 		serves: ServesPages,
 		compiles: Query<&SourceCompile>,
+		held: Query<
+			(Entity, &SourceCompile),
+			(With<HeldFiles>, Without<WatchDir>),
+		>,
 		mut served: ResMut<Self>,
 		mut commands: Commands,
 	) {
@@ -49,6 +53,15 @@ impl ServedPackages {
 		}
 		served.claiming = is_serving;
 		served.claims.clear();
+		// one going on with the files it started with hears of every change to
+		// them, its folders alone being watched otherwise
+		for (root, compile) in held.iter().filter(|_| is_serving) {
+			if let Some(watch) =
+				WatchDir::for_entry(&compile.source, compile.entry.as_str())
+			{
+				commands.entity(root).insert(watch);
+			}
+		}
 		for lock in locks.into_iter().filter(|_| is_serving) {
 			commands.queue(move |world: &mut World| {
 				world.run_async_local(async move |world: AsyncWorld| {

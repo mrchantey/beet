@@ -24,6 +24,12 @@
 //!
 //! A runtime without the compiler runs the second stage alone, which is how a
 //! deployed runtime following a record someone else compiles stays current.
+//! Started without `--watch`, a package holds its files ([`HeldFiles`]): what
+//! this process saves is compiled as above, while a source changed by anything
+//! else waits, said once ([`FilesWaiting`]) and taken up by the next launch. A
+//! compile reads every source, so an edit saved here takes up with it whatever
+//! else was waiting, and the log names those.
+//!
 //! A burst of changes folds into one reload, and a change landing mid reload
 //! drives exactly one more once it has finished.
 //!
@@ -80,15 +86,17 @@ impl PackageWatchPlugin {
 
 impl PackageWatchPlugin {
 	/// Latch a change to the sources of every package compiled here, as a
-	/// change to one of their files does.
+	/// change to one of their files does. One holding its files reads its
+	/// record again alone, unless what this process saved is still to compile.
 	#[cfg(all(feature = "compile", feature = "std"))]
 	pub(super) fn sources_changed(world: &mut World) {
-		for root in world
-			.query_filtered::<Entity, With<SourceCompile>>()
+		for (root, compile) in world
+			.query_filtered::<(Entity, Has<HeldFiles>, Has<CompileLeft>), With<SourceCompile>>()
 			.iter(world)
+			.map(|(root, holds, left)| (root, !holds || left))
 			.collect::<Vec<_>>()
 		{
-			PackageChanged::latch(world, root, true);
+			PackageChanged::latch(world, root, compile.into());
 		}
 	}
 
@@ -111,14 +119,14 @@ impl PackageWatchPlugin {
 		for (root, compile, linked) in compiles {
 			let change = match &linked {
 				Some(linked) => compile.change(linked).await,
-				None => PackageChanged { compile: false }.xsome().xok(),
+				None => PackageChanged::default().xsome().xok(),
 			};
 			match change {
 				Ok(None) => {}
-				Ok(Some(PackageChanged { compile })) => {
+				Ok(Some(change)) => {
 					world
 						.with(move |world: &mut World| {
-							PackageChanged::latch(world, root, compile)
+							PackageChanged::latch(world, root, change)
 						})
 						.await
 				}
@@ -141,7 +149,7 @@ impl PackageWatchPlugin {
 			(With<LinkedPackage>, With<Activation>),
 		>, _>(|roots| roots.get(entity).ok());
 		if let Some(root) = root {
-			PackageChanged::latch(world, root, false);
+			PackageChanged::latch(world, root, default());
 		}
 	}
 }
@@ -225,10 +233,22 @@ impl ReloadFailure {
 
 /// Latched on a root whose package may have changed, a burst of changes
 /// folding into one reload.
-#[derive(Debug, Default, Component)]
+#[derive(Debug, Default, Clone, Component)]
 struct PackageChanged {
 	/// Whether a source changed, so the package compiles before it relinks.
 	compile: bool,
+	/// The sources that did, where a change says which.
+	sources: BTreeSet<FwdPath>,
+}
+
+impl From<bool> for PackageChanged {
+	/// A change to no source in particular, compiling where `compile`.
+	fn from(compile: bool) -> Self {
+		Self {
+			compile,
+			..default()
+		}
+	}
 }
 
 /// The package reloads of a world and the editors' writes that overtake them.
@@ -260,7 +280,8 @@ impl PackageReloading {
 /// Observer: latch [`PackageChanged`] on every entry root whose package the
 /// change concerns, a source of a package compiled here or the record one
 /// was read from, and for one still loading any change to its store but what
-/// its own compile writes.
+/// its own compile writes. A source something else changed waits where the
+/// package holds its files ([`HeldFiles`]).
 fn latch_package_changes(
 	ev: On<BlobEvent>,
 	mut roots: Query<(
@@ -271,14 +292,40 @@ fn latch_package_changes(
 		Option<&BlobStore>,
 		Has<PackageLoading>,
 	)>,
-	#[cfg(feature = "compile")] compiles: Query<&SourceCompile>,
+	#[cfg(feature = "compile")] compiles: Query<(
+		&SourceCompile,
+		Has<HeldFiles>,
+	)>,
+	#[cfg(feature = "compile")] parsers: Option<Res<DocParsers>>,
 	mut commands: Commands,
 ) {
 	for (entity, linked, activation, latched, store, loading) in
 		roots.iter_mut()
 	{
 		#[cfg(feature = "compile")]
-		let compile = compiles.get(entity).ok();
+		let (compile, holds) = compiles.get(entity).ok().unzip();
+		#[cfg(feature = "compile")]
+		if ev.outside
+			&& holds.unwrap_or_default()
+			&& let Some(path) =
+				compile.and_then(|compile| compile.source_path(ev.event()))
+		{
+			// a database beside the package is written as it runs, and is
+			// none of its files
+			let is_file = linked.is_none_or(|linked| {
+				linked.package().files().0.contains_key(&path)
+			}) || path.media_type().is_some_and(|media| {
+				parsers
+					.as_ref()
+					.is_some_and(|parsers| parsers.reads(&media))
+			});
+			if is_file {
+				commands.queue(move |world: &mut World| {
+					FilesWaiting::hear(world, entity, path)
+				});
+			}
+			continue;
+		}
 		#[cfg(feature = "compile")]
 		let compiled_here = compile.is_some();
 		#[cfg(not(feature = "compile"))]
@@ -290,11 +337,11 @@ fn latch_package_changes(
 					&& (!compiled_here || store.shows_change(ev.event()))
 			});
 		#[cfg(feature = "compile")]
-		let compile = loading
-			|| compile
-				.is_some_and(|compile| compile.source_changed(ev.event()));
+		let source = compile.and_then(|compile| compile.source_path(ev.event()));
+		#[cfg(feature = "compile")]
+		let compile = loading || source.is_some();
 		#[cfg(not(feature = "compile"))]
-		let compile = false;
+		let (compile, source) = (false, None::<FwdPath>);
 		// a page's root carries its package too, and never reloads
 		let record = activation.is_some()
 			&& linked.is_some_and(|linked| {
@@ -304,9 +351,15 @@ fn latch_package_changes(
 			continue;
 		}
 		match latched {
-			Some(mut latched) => latched.compile |= compile,
+			Some(mut latched) => {
+				latched.compile |= compile;
+				latched.sources.extend(source);
+			}
 			None => {
-				commands.entity(entity).insert(PackageChanged { compile });
+				commands.entity(entity).insert(PackageChanged {
+					compile,
+					sources: source.into_iter().collect(),
+				});
 			}
 		}
 	}
@@ -338,12 +391,14 @@ fn reload_changed_packages(world: &mut World) {
 		};
 		world.resource_mut::<PackageReloading>().running += 1;
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
-			let reloaded = reload_package(&world, root, changed.compile).await;
-			let retry = PackageChanged::moved_mid_compile(&reloaded);
+			let reloaded = reload_package(&world, root, &changed).await;
+			let retry =
+				PackageChanged::moved_mid_compile(&reloaded).then_some(changed);
+			let retries = retry.is_some();
 			world
 				.with(move |world: &mut World| -> Result {
 					PackageChanged::reloaded(world, root, retry);
-					if retry {
+					if retries {
 						return Ok(());
 					}
 					ReloadFailure::settle(world, root, &reloaded);
@@ -355,16 +410,19 @@ fn reload_changed_packages(world: &mut World) {
 }
 
 impl PackageChanged {
-	/// Latch a change on `root`, where it still is, compiling before it
-	/// relinks where `compile` or a change already latched asks.
-	fn latch(world: &mut World, root: Entity, compile: bool) {
+	/// Latch `change` on `root`, where it still is, compiling before it
+	/// relinks where it or one already latched asks.
+	fn latch(world: &mut World, root: Entity, change: Self) {
 		let Ok(mut root) = world.get_entity_mut(root) else {
 			return;
 		};
 		match root.get_mut::<Self>() {
-			Some(mut latched) => latched.compile |= compile,
+			Some(mut latched) => {
+				latched.compile |= change.compile;
+				latched.sources.extend(change.sources);
+			}
 			None => {
-				root.insert(Self { compile });
+				root.insert(change);
 			}
 		}
 	}
@@ -386,11 +444,11 @@ impl PackageChanged {
 		false
 	}
 
-	/// A reload of `root` ended, latching it to compile again where `retry`.
-	fn reloaded(world: &mut World, root: Entity, retry: bool) {
+	/// A reload of `root` ended, latching the change it is to `retry`.
+	fn reloaded(world: &mut World, root: Entity, retry: Option<Self>) {
 		world.resource_mut::<PackageReloading>().running -= 1;
-		if retry {
-			Self::latch(world, root, true);
+		if let Some(change) = retry {
+			Self::latch(world, root, change);
 		}
 	}
 }
@@ -411,7 +469,9 @@ impl LinkedPackage {
 		root: Entity,
 		compile: bool,
 	) -> Result {
-		reload_package(world, root, compile).await.map(|_| ())
+		reload_package(world, root, &compile.into())
+			.await
+			.map(|_| ())
 	}
 }
 
@@ -435,12 +495,12 @@ impl SourceCompile {
 			PackageCompiler::package_root(&self.source, &self.entry);
 		let named = CompiledEntries::read(&root, &entry).await?;
 		if named.is_some_and(|name| name != linked.package().package().name) {
-			return PackageChanged { compile: true }.xsome().xok();
+			return PackageChanged::from(true).xsome().xok();
 		}
 		linked
 			.reread()
 			.await?
-			.map(|_| PackageChanged { compile: false })
+			.map(|_| PackageChanged::default())
 			.xok()
 	}
 
@@ -498,17 +558,154 @@ impl CompileLeft {
 	}
 }
 
+/// On the root of a package holding its files ([`HeldFiles`]) as something
+/// else changes its sources: says so once they are left alone, and no more
+/// until they change again.
+#[cfg(feature = "compile")]
+#[derive(Debug, Default, Component)]
+struct FilesWaiting {
+	/// The sources heard to have changed.
+	heard: BTreeSet<FwdPath>,
+	/// How many changes were heard.
+	changes: usize,
+	/// Whether what changed is being looked at.
+	looking: bool,
+	/// What was last said, `None` where nothing waits.
+	said: Option<FilesSaid>,
+}
+
+/// What was said of files that wait.
+#[cfg(feature = "compile")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FilesSaid {
+	/// How many wait.
+	count: usize,
+	/// The package record they compile to, `None` where they do not.
+	compiled: Option<Cid>,
+}
+
+#[cfg(feature = "compile")]
+impl FilesWaiting {
+	/// How long the files are left alone before they are spoken of, so a
+	/// `git pull` or a round of saves is one line.
+	const QUIET: Duration =
+		Duration::from_millis(if cfg!(test) { 100 } else { 1000 });
+
+	/// Something else changed the source at `path` of the package at `root`.
+	fn hear(world: &mut World, root: Entity, path: FwdPath) {
+		let Ok(mut entity) = world.get_entity_mut(root) else {
+			return;
+		};
+		if !entity.contains::<Self>() {
+			entity.insert(Self::default());
+		}
+		let mut waiting = entity.get_mut::<Self>().unwrap();
+		waiting.heard.insert(path);
+		waiting.changes += 1;
+		if !core::mem::replace(&mut waiting.looking, true) {
+			world.run_async_local(async move |world: AsyncWorld| {
+				Self::look(&world, root).await;
+			});
+		}
+	}
+
+	/// Say what of the package at `root` waits, once it is left alone.
+	async fn look(world: &AsyncWorld, root: Entity) {
+		let changes = async || {
+			world
+				.with(move |world: &mut World| {
+					let changes = world.get::<Self>(root)?.changes;
+					// what is being read may be what waits
+					let is_read = PackageWatchPlugin::is_settled(world)
+						&& world.get::<PackageLoading>(root).is_none();
+					Some((changes, is_read))
+				})
+				.await
+		};
+		loop {
+			let Some((before, _)) = changes().await else {
+				return;
+			};
+			AsyncSpawner::idle(time_ext::sleep(Self::QUIET)).await;
+			if changes().await != Some((before, true)) {
+				continue;
+			}
+			let Some(source) = world
+				.with(move |world: &mut World| {
+					world.get::<SourceCompile>(root).cloned()
+				})
+				.await
+			else {
+				return;
+			};
+			let waiting = source
+				.compiler
+				.dry()
+				.compile_current(&source.source, &source.entry)
+				.await;
+			// one saved here meanwhile may have taken them up
+			if changes().await == Some((before, true)) {
+				world
+					.with(move |world: &mut World| {
+						if let Some(mut entity) = world.get_mut::<Self>(root) {
+							entity.say(waiting);
+						}
+					})
+					.await;
+				return;
+			}
+		}
+	}
+
+	/// Say how many files wait and what takes them up, as `waiting`, a dry
+	/// compile, finds them, or as they were heard of where they do not compile.
+	fn say(&mut self, waiting: Result<CompileReport>) {
+		self.looking = false;
+		let heard = core::mem::take(&mut self.heard);
+		let (count, compiled, problem) = match waiting {
+			Ok(report) => (
+				report.changes(),
+				Some(report.package_record.cid.clone()),
+				String::new(),
+			),
+			Err(err) => (
+				heard.len(),
+				None,
+				format!(
+					" They do not compile as they stand: {}",
+					BevyhowError::unlocated(&err.to_string())
+				),
+			),
+		};
+		let said = (count > 0).then_some(FilesSaid { count, compiled });
+		if said.is_none() || (problem.is_empty() && said == self.said) {
+			self.said = said;
+			return;
+		}
+		self.said = said;
+		let files = match count {
+			1 => "1 file of this package has".to_string(),
+			count => format!("{count} files of this package have"),
+		};
+		warn!(
+			"{files} changed since it was started, which goes on as it was. \
+			 Start it again to take them up, or with `--watch` to take up each \
+			 change as it is saved.{problem}"
+		);
+	}
+}
+
 /// See [`LinkedPackage::reload`], answering the entry's root after it.
 async fn reload_package(
 	world: &AsyncWorld,
 	root: Entity,
-	compile: bool,
+	changed: &PackageChanged,
 ) -> Result<Entity> {
 	// the package as compiled under another name than it is linked by
 	#[cfg_attr(not(feature = "compile"), allow(unused_mut))]
 	let mut renamed = None;
 	#[cfg(feature = "compile")]
-	if compile || CompileLeft::is_marked(world, root).await {
+	if changed.compile || CompileLeft::is_marked(world, root).await {
 		let source = world
 			.with(move |world: &mut World| {
 				world.get::<SourceCompile>(root).cloned()
@@ -538,6 +735,7 @@ async fn reload_package(
 					compiled => {
 						let report = compiled?;
 						CompileLeft::mark(world, root, false).await;
+						name_taken_up(world, root, changed, &report).await;
 						if report.package.name
 							!= linked.package().package().name
 						{
@@ -554,7 +752,7 @@ async fn reload_package(
 		}
 	}
 	#[cfg(not(feature = "compile"))]
-	let _ = compile;
+	let _ = changed;
 	match PackageReload::read(world, root, renamed).await? {
 		Some(reload) => {
 			world
@@ -562,6 +760,42 @@ async fn reload_package(
 				.await
 		}
 		None => Ok(root),
+	}
+}
+
+/// Name each file the compile of `report` took up beside what `changed` saved,
+/// where the package at `root` holds its files: one that was waiting, and now
+/// shows with no launch.
+#[cfg(feature = "compile")]
+async fn name_taken_up(
+	world: &AsyncWorld,
+	root: Entity,
+	changed: &PackageChanged,
+	report: &CompileReport,
+) {
+	let holds = world
+		.with(move |world: &mut World| {
+			let holds = world.get::<HeldFiles>(root).is_some();
+			if let Some(mut waiting) = world.get_mut::<FilesWaiting>(root)
+				&& holds
+			{
+				waiting.heard.clear();
+				waiting.said = None;
+			}
+			holds
+		})
+		.await;
+	let others = report
+		.changed
+		.iter()
+		.filter(|path| !changed.sources.contains(*path))
+		.map(|path| format!("`{path}`"))
+		.collect::<Vec<_>>();
+	if holds && !others.is_empty() {
+		warn!(
+			"an edit saved here took up what else had changed in this package: {}",
+			others.join(", ")
+		);
 	}
 }
 
@@ -791,12 +1025,14 @@ impl PackageReload {
 		// what its scene shows: read again once the write has landed
 		if PackageReloading::writes(world) != writes {
 			// a rename is known only to the compile that made it
-			PackageChanged::latch(world, root, former != relinked.key());
+			let compile = former != relinked.key();
+			PackageChanged::latch(world, root, compile.into());
 			return Ok(root);
 		}
 		let sites = targets.iter().map(|(site, _)| *site).collect();
 		if Self::land_edits(world, &relinked, &former, &sites) {
-			PackageChanged::latch(world, root, former != relinked.key());
+			let compile = former != relinked.key();
+			PackageChanged::latch(world, root, compile.into());
 			return Ok(root);
 		}
 		// one batch, so what the relinked package and the reloaded
@@ -804,6 +1040,9 @@ impl PackageReload {
 		// settles once as it ends rather than once a page
 		let root = WorldBatch::scoped(world, |world| -> Result<Entity> {
 			relinked.land_version(world, root);
+			if let Some(held) = world.get::<HeldFiles>(root) {
+				relinked.hold_files(held);
+			}
 			world.entity_mut(root).insert(relinked);
 			let mut root = root;
 			for (site, key) in targets {
@@ -956,6 +1195,7 @@ fn outermost(world: &World, site: Entity, sites: &HashSet<Entity>) -> bool {
 
 #[cfg(all(test, feature = "records", feature = "compile", feature = "bsx"))]
 mod test {
+	use super::FilesWaiting;
 	use super::PackageChanged;
 	use super::PackageReload;
 	use super::PackageReloading;
@@ -1001,6 +1241,19 @@ mod test {
 		memory: InMemoryBlobStore,
 		launch: impl Bundle,
 	) -> (World, Entity) {
+		let (mut world, root) =
+			launch_from(BlobStore::new(memory.clone()), launch).await;
+		world.spawn(memory);
+		settle(&mut world).await;
+		(world, root)
+	}
+
+	/// The entry `main.bsx` of `source` compiled and built onto a root
+	/// carrying `launch` in a fresh world, which hears of no write to it.
+	async fn launch_from(
+		source: BlobStore,
+		launch: impl Bundle,
+	) -> (World, Entity) {
 		let mut world =
 			(AsyncPlugin, RecordPlugin, StorePlugin, SceneStorePlugin)
 				.into_world();
@@ -1008,13 +1261,12 @@ mod test {
 			.resource::<AppTypeRegistry>()
 			.write()
 			.register::<Uses>();
-		let source = BlobStore::new(memory.clone());
 		let compile = SourceCompile::new(
 			PackageCompiler::new(
 				DocParsers::of(&world).clone(),
 				PackageLoader::local_pds(&source),
 			),
-			source.clone(),
+			source,
 			fwd_path!("main.bsx"),
 			BlobCache::new(BlobStore::temp()),
 		);
@@ -1025,9 +1277,107 @@ mod test {
 			})
 			.await
 			.unwrap();
-		world.spawn(memory);
 		settle(&mut world).await;
 		(world, root)
+	}
+
+	/// A package holding its files goes on as it was while something else
+	/// changes them, says so once until they change again, and an edit this
+	/// process saves takes them all up.
+	#[beet_core::test]
+	async fn held_files_wait() {
+		let dir = TempDir::new().unwrap();
+		let source = BlobStore::new(FsStore::new(dir.path().clone()));
+		let write = |path: &str, text: &str| {
+			fs_ext::write(dir.join(path), text).unwrap()
+		};
+		write(
+			"main.bsx",
+			r#"<main><Instance document="Card.bsx"/></main>"#,
+		);
+		write("Card.bsx", "<i>one</i>");
+		let (mut world, root) =
+			launch_from(source.clone(), (Launched, HeldFiles::default())).await;
+		let changed = |world: &mut World, path: &str, outside: bool| {
+			world.trigger(
+				BlobEvent::new(
+					source.clone(),
+					FwdPath::new(path).unwrap(),
+					BlobEventKind::Changed,
+				)
+				.with_outside(outside),
+			);
+			world.flush();
+		};
+		// what was last said, once the files are left alone
+		let said = async |world: &mut World| {
+			world
+				.run_async_local_then(async move |world| {
+					poll_ext::poll_async(async || {
+						let said = world
+							.with(move |world: &mut World| {
+								world
+									.get::<FilesWaiting>(root)
+									.filter(|waiting| !waiting.looking)
+									.map(|waiting| waiting.said.clone())
+							})
+							.await;
+						Ok(match said {
+							Some(said) => ControlFlow::Break(said),
+							None => ControlFlow::Continue(()),
+						})
+					})
+					.await
+				})
+				.await
+				.unwrap()
+				.map(|said| said.count)
+		};
+
+		// one change by hand, then the same bytes again, then another
+		write("Card.bsx", "<i>two</i>");
+		changed(&mut world, "Card.bsx", true);
+		said(&mut world).await.xpect_eq(Some(1));
+		write(
+			"main.bsx",
+			r#"<main><b>new</b><Instance document="Card.bsx"/></main>"#,
+		);
+		changed(&mut world, "Card.bsx", true);
+		said(&mut world).await.xpect_eq(Some(2));
+		PackageWatchPlugin::is_settled(&mut world).xpect_true();
+		outline(&world, root).xpect_eq("<main><i>one</i></main>");
+
+		// rows written beside the package are none of its files
+		changed(&mut world, "data/rows.db", true);
+		world
+			.get::<FilesWaiting>(root)
+			.unwrap()
+			.looking
+			.xpect_false();
+
+		// put back, nothing waits
+		write("Card.bsx", "<i>one</i>");
+		write(
+			"main.bsx",
+			r#"<main><Instance document="Card.bsx"/></main>"#,
+		);
+		changed(&mut world, "Card.bsx", true);
+		said(&mut world).await.xpect_none();
+
+		// one saved here brings what waits with it
+		write("Card.bsx", "<i>three</i>");
+		changed(&mut world, "Card.bsx", true);
+		said(&mut world).await.xpect_eq(Some(1));
+		write("Other.bsx", "<p>saved</p>");
+		changed(&mut world, "Other.bsx", false);
+		settle(&mut world).await;
+		outline(&world, root).xpect_eq("<main><i>three</i></main>");
+		world
+			.get::<FilesWaiting>(root)
+			.unwrap()
+			.said
+			.is_none()
+			.xpect_true();
 	}
 
 	/// A reload refused because a source was written mid-compile latches its
@@ -1046,7 +1396,7 @@ mod test {
 		PackageChanged::moved_mid_compile::<()>(&Err(bevyhow!("no such file")))
 			.xpect_false();
 		world.resource_mut::<PackageReloading>().running += 1;
-		PackageChanged::reloaded(&mut world, root, true);
+		PackageChanged::reloaded(&mut world, root, Some(true.into()));
 		world
 			.get::<PackageChanged>(root)
 			.unwrap()

@@ -176,6 +176,8 @@ Open `http://127.0.0.1:8080` and add an entry. Where something else uses the por
 
 While you change the page, start it with `beet --server=http --watch` instead, or an edit shows only once you start it again. Load the page again to see it, or write `<ClientIoRoute/>` beside `<ServeRecords/>` and a page left open loads itself.
 
+Without `--watch` the server goes on with the files it started with, whatever you change beside it, so nobody using the list meets a half-made edit. It says how many files have changed, and that they wait. What people save in the meantime is not a file of yours and shows at once. The one exception is an edit made in a page of the running server, ie to a page's own text: the server reads every file again to show it, and takes your other changes up with it, naming each in its log.
+
 The same list can be read from a terminal, the server running or not:
 
 ```sh

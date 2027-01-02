@@ -44,7 +44,7 @@ pub fn CodeSnippet(
 		let target = snippet.id();
 		let (blob, bytes) = snippet
 			.with_state::<PackageFilesQuery, Result<Blob>>(
-				move |entity, packages| packages.resolve(entity, &src),
+				move |entity, packages| packages.read_as_held(entity, &src),
 			)
 			.await??
 			.get_completed()

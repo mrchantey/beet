@@ -10,6 +10,8 @@ mod blob_store;
 #[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 mod file_digests;
 mod known_blob_refs;
+#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+mod own_writes;
 // the store-agnostic mirror, over the provider trait's `list_stats`.
 mod blob_sync;
 // two blob stores compared object for object, read only

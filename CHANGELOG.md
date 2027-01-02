@@ -54,6 +54,12 @@ Made on the nightly of 31 December or an earlier one, a project that keeps recor
 | A store kept its rows at the package's root, among its files | Give it a folder of its own, ie `<FsStore path=".records" {JsonTableStore}/>` | refused as it loads and not touched: move its `.json` files into that folder |
 | A record made over the records route could leave out a required field | Send the field. It is refused without | records already saved are read as they are |
 
+**While it runs**
+
+| what it was | what to write now | what you saved |
+| --- | --- | --- |
+| A page or a script changed beside a running server showed at once, and brought every other changed file with it | Start it with `--watch`. Without it the server goes on with the files it started with, and says how many wait | shown at once as before |
+
 **Who may read what**
 
 | what it was | what to write now | what you saved |

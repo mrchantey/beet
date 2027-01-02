@@ -27,6 +27,7 @@
 //! in.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 #[cfg(feature = "dag_cbor")]
 use sha2::Digest;
 #[cfg(feature = "dag_cbor")]
@@ -500,6 +501,21 @@ impl FileIndex {
 	/// The blob of the file at `path`.
 	pub fn blob(&self, path: &FwdPath) -> Option<&BlobRef> {
 		self.0.get(path).map(|file| &file.blob)
+	}
+
+	/// Every path whose file differs from `previous`'s, one added or gone
+	/// among them, sorted.
+	pub fn changed_since(&self, previous: &Self) -> Vec<FwdPath> {
+		self.paths()
+			.chain(previous.paths())
+			.filter(|path| {
+				self.blob(path).map(|blob| &blob.cid)
+					!= previous.blob(path).map(|blob| &blob.cid)
+			})
+			.cloned()
+			.collect::<BTreeSet<_>>()
+			.into_iter()
+			.collect()
 	}
 
 	/// The scene the document at `path` compiled to.

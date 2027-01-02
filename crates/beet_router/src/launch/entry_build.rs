@@ -907,9 +907,18 @@ async fn load_onto(
 	load_secrets(&linked, &resolved.package_store).await;
 	let files =
 		linked.mount(PackageFiles::of_entry(&resolved.package_store, &entry));
+	let held = linked.clone();
 	world
 		.with(move |world: &mut World| {
-			world.entity_mut(root).insert(files);
+			let mut root = world.entity_mut(root);
+			let files = match root.get::<HeldFiles>() {
+				Some(holds) => {
+					held.hold_files(holds);
+					files.with_held(holds.clone())
+				}
+				None => files,
+			};
+			root.insert(files);
 		})
 		.await;
 	linked
@@ -958,7 +967,9 @@ pub async fn open_user(world: &AsyncWorld) -> Result<bool> {
 /// (`--watch`) the entry's directory watched ([`WatchDir`]), so an edit
 /// there, or to its compiled form, is the store's [`BlobEvent`] and the
 /// package follows it. A package with no source directory to watch, a
-/// record's or a bucket's, watches nothing. A watched launch is the dev loop,
+/// record's or a bucket's, watches nothing. Without it a package run from its
+/// source directory goes on with the files it starts with ([`HeldFiles`]). A
+/// watched launch is the dev loop,
 /// so once its entry settles it logs the render diagnostics a reload would,
 /// and is loud from its first load rather than its first edit. An unwatched one
 /// from a source directory, in a runtime with every default feature, still
@@ -979,6 +990,7 @@ pub async fn load_launch(
 		watch.then(|| resolved.entry()).flatten().and_then(|entry| {
 			WatchDir::for_entry(&resolved.package_store, entry.as_str())
 		});
+	let holds = !watch && resolved.entry().is_some();
 	// the watch reports it otherwise, and a deployed or a small runtime leaves
 	// types out on purpose
 	if !watch
@@ -1010,7 +1022,11 @@ pub async fn load_launch(
 		world,
 		resolved,
 		cache,
-		(PackageStore, OnSpawn::insert_option(watch_dir)),
+		(
+			PackageStore,
+			OnSpawn::insert_option(watch_dir),
+			OnSpawn::insert_option(holds.then(HeldFiles::default)),
+		),
 	)
 	.await;
 	if !command.is_empty() {
@@ -1646,6 +1662,98 @@ mod test {
 		let (pds, has_route) = linked_from(&world, root, "second");
 		pds.xpect_contains(package.dir.as_str());
 		has_route.xpect_true();
+	}
+
+	/// A launch without `--watch` goes on serving a file as it was while
+	/// something else changes it, on a mount and within a page, and one with it
+	/// serves the change.
+	#[cfg(all(
+		feature = "compile",
+		feature = "markdown",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn an_unwatched_launch_serves_what_it_started_with() {
+		for watch in [false, true] {
+			let package = SharedPackage::new();
+			for folder in ["routes", "assets"] {
+				fs_ext::create_dir_all(package.dir.join(folder)).unwrap();
+			}
+			let write = |path: &str, text: &str| {
+				fs_ext::write(package.dir.join(path), text).unwrap();
+			};
+			write(
+				"main.bsx",
+				r#"<Router><RoutesFolder src="routes"/><Route path="assets" {AssetsFolder{src:"assets"}}/><Route path="logo" {FixedPage}><InlineSvg src="assets/logo.svg"/></Route></Router>"#,
+			);
+			let svg = |title: &str| {
+				format!(
+					r#"<svg xmlns="http://www.w3.org/2000/svg"><title>{title}</title></svg>"#
+				)
+			};
+			write("routes/about.md", "about first");
+			write("assets/logo.svg", &svg("first"));
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let resolved =
+				ResolvedEntry::source(package.store(), fwd_path!("main.bsx"));
+			world
+				.run_async_local_then(async move |world| {
+					load_launch(
+						&world,
+						&resolved,
+						BlobCache::new(BlobStore::temp()),
+						watch,
+						&[],
+					)
+					.await
+				})
+				.await
+				.unwrap();
+			write("routes/about.md", "about second");
+			write("assets/logo.svg", &svg("second"));
+			for path in ["routes/about.md", "assets/logo.svg"] {
+				world.trigger(
+					BlobEvent::new(
+						package.store(),
+						FwdPath::new(path).unwrap(),
+						BlobEventKind::Changed,
+					)
+					.with_outside(true),
+				);
+			}
+			world.flush();
+			world
+				.run_async_local_then(async move |world| {
+					PackageWatchPlugin::settle(&world).await
+				})
+				.await;
+			let (now, other) = match watch {
+				true => ("second", "first"),
+				false => ("first", "second"),
+			};
+			// one that reloaded its entry stands on a fresh root
+			let root = world
+				.query_filtered::<Entity, With<LinkedPackage>>()
+				.single(&world)
+				.unwrap();
+			for path in ["/about", "/assets/logo.svg", "/logo"] {
+				world
+					.entity_mut(root)
+					.exchange_str(
+						Request::get(path).with_header::<header::Accept>(vec![
+							MediaType::Html,
+						]),
+					)
+					.await
+					.xpect_contains(now)
+					.xnot()
+					.xpect_contains(other);
+			}
+			// and once it serves it hears of every file, to say which wait
+			test_server::serve_pages(&mut world, "http").await;
+			until_claimed(&mut world, true).await;
+			world.get::<WatchDir>(root).xpect_some();
+		}
 	}
 
 	/// What a launch opened stays whole while another process compiles the

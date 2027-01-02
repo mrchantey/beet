@@ -915,6 +915,8 @@ impl PackageCompiler {
 			)
 			.await?;
 
+			let changed = source.files.changed_since(previous_branch.files());
+
 			// what this package exports, every name over its own files
 			let types = parsers.types().clone();
 			{
@@ -1305,6 +1307,7 @@ impl PackageCompiler {
 					branch_ref,
 					package_ref,
 					source_commit,
+					changed,
 					source.ignored,
 					unkept,
 					dependency_reports,
