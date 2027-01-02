@@ -67,10 +67,11 @@ impl UnsavedNotice {
 		reasons: Query<&NewestUnsavedReason>,
 		notices: Query<(Entity, &UnsavedNotice, Has<Folded>)>,
 		parts: Query<(Entity, &UnsavedNoticePart, &ChildOf, Option<&Children>)>,
+		drafts: AncestorQuery<&Draft>,
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 		mut commands: Commands,
 	) {
-		let counts = Self::counts(&holders, &surfaces);
+		let counts = Self::counts(&holders, &surfaces, &drafts);
 		// a notice for each surface with unsaved marks, drawn once
 		for surface in counts.keys() {
 			if !notices
@@ -88,10 +89,8 @@ impl UnsavedNotice {
 					.try_remove::<NewestUnsavedReason>();
 				continue;
 			};
-			let reason = reasons
-				.get(notice.surface)
-				.map(|held| held.0.as_str())
-				.unwrap_or("this is not saved yet");
+			let reason =
+				reasons.get(notice.surface).ok().map(|held| held.0.as_str());
 			Self::fill(entity, count, folded, reason, &parts, &mut nodes);
 		}
 	}
@@ -102,9 +101,15 @@ impl UnsavedNotice {
 	fn counts(
 		holders: &Query<(Entity, &Record), With<UnsavedRecord>>,
 		surfaces: &SurfaceQuery,
+		drafts: &AncestorQuery<&Draft>,
 	) -> HashMap<Entity, usize> {
 		let mut per_surface: HashMap<Entity, HashSet<RecordKey>> = default();
 		for (entity, record) in holders.iter() {
+			// a draft holds its edit on purpose, no unsaved save until one is
+			// tried and fails, so it is left out while the draft still holds it
+			if drafts.get_entity(entity).is_ok() {
+				continue;
+			}
 			if let Some(surface) = surfaces.surface_of(entity) {
 				let key = match record.id.clone() {
 					Some(id) => RecordKey::Placed(id),
@@ -151,7 +156,7 @@ impl UnsavedNotice {
 		notice: Entity,
 		count: usize,
 		folded: bool,
-		reason: &str,
+		reason: Option<&str>,
 		parts: &Query<(
 			Entity,
 			&UnsavedNoticePart,
@@ -165,7 +170,10 @@ impl UnsavedNotice {
 				"1 unsaved edit".to_string()
 			}
 			UnsavedNoticePart::Count => format!("{count} unsaved edits"),
-			UnsavedNoticePart::Reason => format!("Not saved: {reason}"),
+			UnsavedNoticePart::Reason => match reason {
+				Some(reason) => format!("Not saved: {reason}"),
+				None => "Not saved".to_string(),
+			},
 			UnsavedNoticePart::Fold if folded => "Show".to_string(),
 			UnsavedNoticePart::Fold => "Hide".to_string(),
 		};
@@ -295,12 +303,17 @@ mod test {
 		});
 		world.flush();
 
-		// it shows, with the count and why the newest failed
-		shown(&mut world)
+		// it shows, with both the count and why the newest failed
+		let texts = shown(&mut world);
+		texts
+			.iter()
+			.any(|text| text.contains("1 unsaved edit"))
+			.xpect_true();
+		texts
 			.iter()
 			.any(|text| {
-				text.contains("1 unsaved edit")
-					|| text.contains("can't be read just now")
+				text.contains("Not saved: ")
+					&& text.contains("can't be read just now")
 			})
 			.xpect_true();
 
@@ -321,6 +334,29 @@ mod test {
 
 		// a write lands, the mark goes, and so does the notice
 		world.entity_mut(holder).remove::<UnsavedRecord>();
+		shown(&mut world)
+			.iter()
+			.any(|text| text.contains("unsaved edit"))
+			.xpect_false();
+	}
+
+	/// A draft holds its edit on purpose, so a record it holds raises no notice
+	/// though it is marked unsaved, until a save is tried and fails.
+	#[beet_core::test]
+	fn a_draft_holding_an_edit_raises_no_notice() {
+		let mut world =
+			(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin).into_world();
+		let surface = world.spawn_empty().id();
+		let page = world.spawn(SurfaceRef(surface)).id();
+		let draft = world.spawn((ChildOf(page), Draft)).id();
+		let collection = nsid!("com.example.todo");
+		let key = Rkey::parse("3lf2a7kq3xc2a").unwrap();
+		// the draft holds an edit of the record, marked unsaved as a draft's is
+		world.spawn((
+			ChildOf(draft),
+			Record::named(collection, key),
+			UnsavedRecord,
+		));
 		shown(&mut world)
 			.iter()
 			.any(|text| text.contains("unsaved edit"))
