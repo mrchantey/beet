@@ -819,7 +819,11 @@ struct RecordWriting {
 impl RecordWrites {
 	/// Send every edit made so far, answering whether each write has landed,
 	/// or failed.
-	#[cfg(all(feature = "records", feature = "std", not(target_arch = "wasm32")))]
+	#[cfg(all(
+		feature = "records",
+		feature = "std",
+		not(target_arch = "wasm32")
+	))]
 	pub(crate) fn have_landed(world: &mut World) -> bool {
 		LayeredRecord::store_edits(world);
 		world.resource::<Self>().writing.is_empty()

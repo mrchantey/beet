@@ -248,6 +248,9 @@ impl SceneEditorRoot {
 			}
 			None => SceneDocument::open(world, host, &prefab)?,
 		}
+		// a reload replacing this editor left its refusal held off every entity,
+		// where the editor built in its place says what was not kept
+		SceneDocument::adopt_refusal(world, host);
 		world
 			.entity_mut(host)
 			.insert(SceneSelection(target.entity.clone()));
@@ -627,6 +630,38 @@ mod test {
 	async fn a_number_typed_for_what_a_reload_removes_is_told() {
 		let (mut world, _, source) = typing_a_number(12).await;
 		rewrite(&mut world, &source, "<main><h1>Garden</h1></main>").await;
+		counts(&mut world).xpect_empty();
+		test_ext::render_charcell(&mut world).xpect_contains("not kept");
+	}
+
+	/// A number typed for an entity a reload removes is still said to be lost
+	/// when that same reload replaces the entry holding the editor: the editor
+	/// is built again, and what was not kept is said in the new one.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_dropped_edit_is_told_when_the_entry_reloads_too() {
+		let (mut world, _, source) = typing_a_number(12).await;
+		// the page drops the edited entity, and the entry's own source changes
+		// in the same reload, so the `<SceneEditor/>` is despawned and rebuilt
+		source
+			.insert(
+				&test_ext::PAGE_PATH,
+				"<main><h1>Garden</h1></main>".to_string(),
+			)
+			.await
+			.unwrap();
+		source
+			.insert(
+				&fwd_path!("main.bsx"),
+				r#"<div><h2>Tools</h2><Instance document="./page"/><SceneEditor/></div>"#
+					.to_string(),
+			)
+			.await
+			.unwrap();
+		for _ in 0..3 {
+			test_ext::settle(&mut world).await;
+		}
+		// the editor's route re-lands its target on the rebuilt editor
+		test_ext::open(&mut world, test_ext::PAGE_PATH.as_str()).await;
 		counts(&mut world).xpect_empty();
 		test_ext::render_charcell(&mut world).xpect_contains("not kept");
 	}

@@ -100,6 +100,52 @@ impl core::fmt::Display for EditRefusal {
 	}
 }
 
+/// Process-wide: why a package did not keep the last edit to each of its
+/// documents, keyed by package and path, set as an edit is refused
+/// ([`write_scene_documents`]) and taken by the editor opened on that document
+/// next ([`SceneDocument::adopt_refusal`]). The editor keeps each refusal on the
+/// open document's own host, which a reload replacing the editor despawns, the
+/// package's activation root with it; held here off every entity, a refusal
+/// still reaches the editor built again, where one kept on either would be lost.
+#[derive(Debug, Default, Resource)]
+pub struct RefusedEdits(HashMap<(PackageKey, FwdPath), EditRefusal>);
+
+impl RefusedEdits {
+	/// Record `refusal` as why the edit to `path` of `package` was not kept.
+	#[cfg(feature = "records")]
+	fn record(
+		world: &mut World,
+		package: PackageKey,
+		path: FwdPath,
+		refusal: EditRefusal,
+	) {
+		world
+			.get_resource_or_insert_with(Self::default)
+			.0
+			.insert((package, path), refusal);
+	}
+
+	/// Clear any refusal held for `path` of `package`, an edit to it landing.
+	#[cfg(feature = "records")]
+	fn clear(world: &mut World, package: &PackageKey, path: &FwdPath) {
+		if let Some(mut refused) = world.get_resource_mut::<Self>() {
+			refused.0.remove(&(package.clone(), path.clone()));
+		}
+	}
+
+	/// Take the refusal held for `path` of `package`, where one is.
+	fn take(
+		world: &mut World,
+		package: &PackageKey,
+		path: &FwdPath,
+	) -> Option<EditRefusal> {
+		world
+			.get_resource_mut::<Self>()?
+			.0
+			.remove(&(package.clone(), path.clone()))
+	}
+}
+
 /// The scene of the document at [`path`](Self::path) as an editable
 /// [`Record`] every live instance of it follows, landed by
 /// [`open`](Self::open) beside the [`Record`] and its [`DocumentSchema`]
@@ -187,6 +233,27 @@ impl SceneDocument {
 	/// this process claims the package.
 	pub fn refusal(&self) -> Option<&EditRefusal> { self.refusal.as_ref() }
 
+	/// Take the refusal held for the document open on `host`, where one is, onto
+	/// that document unless it already says why an edit was not kept. The editor
+	/// keeps each refusal on the open document's own host, which a reload
+	/// replacing the editor despawns; held off every entity ([`RefusedEdits`]),
+	/// it reaches the editor built again.
+	pub fn adopt_refusal(world: &mut World, host: Entity) {
+		let Some((package, path)) = world
+			.get::<Self>(host)
+			.map(|scene| (scene.package.clone(), scene.path.clone()))
+		else {
+			return;
+		};
+		let Some(refusal) = RefusedEdits::take(world, &package, &path) else {
+			return;
+		};
+		let mut scene = world.get_mut::<Self>(host).unwrap();
+		if scene.refusal.is_none() {
+			scene.refusal = Some(refusal);
+		}
+	}
+
 	/// [`open`](Self::open) the document `previous` held again, ie on the newer
 	/// scene its last edit found: still saying why a refused edit is gone, and
 	/// with a merged one to undo.
@@ -227,6 +294,14 @@ impl SceneDocument {
 		for mut scene in world.query::<&mut Self>().iter_mut(world) {
 			if matches!(scene.refusal, Some(EditRefusal::Held(_))) {
 				scene.refusal = Some(EditRefusal::Released);
+			}
+		}
+		// the same for those held for an editor yet to be built
+		if let Some(mut refused) = world.get_resource_mut::<RefusedEdits>() {
+			for refusal in refused.0.values_mut() {
+				if matches!(refusal, EditRefusal::Held(_)) {
+					*refusal = EditRefusal::Released;
+				}
 			}
 		}
 	}
@@ -555,6 +630,7 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 		scene.writing = true;
 		let edited = scene.cid.clone();
 		let sent = scene.synced.clone();
+		let package_key = scene.package.clone();
 		let (base, seen) = scene.kept.clone();
 		// a reload already reading may read what this replaces
 		PackageReloading::overtake(world);
@@ -572,6 +648,20 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 			let shown = written.as_ref().ok().cloned();
 			let refusal = written.as_ref().err().and_then(PdsHeld::of).cloned();
 			let is_refused = refusal.is_some();
+			// why the package did not keep the edit, held off every entity so
+			// the editor built again after a reload still says so
+			let package_refusal = refusal
+				.as_ref()
+				.map(|held| EditRefusal::Held(held.clone()))
+				.or_else(|| {
+					shown
+						.as_ref()
+						.filter(|written| !written.dropped.is_empty())
+						.map(|written| {
+							EditRefusal::Moved(written.dropped.clone())
+						})
+				});
+			let refusal_path = path.clone();
 			world
 				.with(move |world: &mut World| -> Result {
 					if let Some(mut scene) =
@@ -614,6 +704,22 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 					// relinked, so the package lists the patches
 					if world.get_entity(host).is_ok() {
 						PackageWatchPlugin::changed_above(world, host);
+					}
+					// held off every entity, which a reload replacing the editor
+					// and the package's activation root does not lose, for the
+					// editor built in their place to adopt
+					match &package_refusal {
+						Some(refusal) => RefusedEdits::record(
+							world,
+							package_key.clone(),
+							refusal_path.clone(),
+							refusal.clone(),
+						),
+						None => RefusedEdits::clear(
+							world,
+							&package_key,
+							&refusal_path,
+						),
 					}
 					OK
 				})
