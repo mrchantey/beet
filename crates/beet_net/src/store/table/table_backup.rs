@@ -80,7 +80,7 @@ pub struct TableBackup {
 	blobs: Option<BlobStore>,
 	/// The repo the folder was backed up to before, which a blob its store has
 	/// lost since is copied from.
-	#[set_with(unwrap_option)]
+	#[set_with(into)]
 	earlier: Option<Pds>,
 	/// The tables whose secondary indexes a [`restore`](Self::restore) keeps,
 	/// see [`BackedUpTables::indexed`].
@@ -829,12 +829,8 @@ impl TableBackup {
 		let Some(earlier) = &self.earlier else {
 			return Ok(None);
 		};
-		match earlier.has_blob(blob).await {
-			Ok(true) => {}
-			Ok(false) => return Ok(None),
-			// none there is this account's to copy
-			Err(err) if Pds::is_unallowed(&err) => return Ok(None),
-			Err(err) => return Err(err),
+		if !earlier.has_blob(blob).await? {
+			return Ok(None);
 		}
 		self.pds.copy_blob(earlier, blob).await?;
 		report.sent_blobs += 1;

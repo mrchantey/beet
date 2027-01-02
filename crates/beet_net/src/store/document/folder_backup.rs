@@ -321,6 +321,7 @@ impl FolderBackup {
 	/// Back the folder up to the space of its own, then remove the earlier
 	/// backup in its package's.
 	async fn back_up(&self) -> Result<FolderBackupReport> {
+		let mut backup = self.backup.clone();
 		let (has_earlier, left) = match Self::is_in(&self.earlier).await {
 			// an account let use its backups' space alone backs up there
 			Err(err) if Pds::is_unallowed(&err) => {
@@ -333,6 +334,7 @@ impl FolderBackup {
 				if !self.backup.is_begun().await? {
 					warn!("{left}");
 				}
+				backup = backup.with_earlier(None::<Pds>);
 				(false, Some(left))
 			}
 			has_earlier => (has_earlier?, None),
@@ -342,7 +344,7 @@ impl FolderBackup {
 			self.earlier.assert_own().await?;
 		}
 		let mut report = FolderBackupReport {
-			tables: self.backup.run().await?,
+			tables: backup.run().await?,
 			refused: None,
 			left,
 		};
@@ -462,7 +464,7 @@ impl FolderBackup {
 		}
 		warn!(
 			"the backup of the folder `{}` is without {} blobs its documents \
-			 name and no store holds: {}",
+			 name and no store this account may read holds: {}",
 			self.folder().path,
 			missing.len(),
 			missing
