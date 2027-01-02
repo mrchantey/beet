@@ -278,7 +278,10 @@ mod test {
 			])
 			.await;
 		page.status.xpect_eq(StatusCode::UNAUTHORIZED);
-		page.text.xpect_contains(r#"role="alert""#);
+		// a page's title is the first a screen reader says of it
+		page.text
+			.xpect_contains(r#"role="alert""#)
+			.xpect_contains("<title>no account here signs in");
 		served.mail.sent().len().xpect_eq(1);
 		other
 			.post(PdsVisitor::RESET, "send", &[("email", EMAIL)])
@@ -396,6 +399,7 @@ mod test {
 						.await
 						.text
 						.xpect_contains("Only type its password on this page")
+						.xpect_contains("<title>Sign in")
 						.xnot()
 						.xpect_contains("You are signed in here as");
 					let next = visitor
@@ -410,6 +414,7 @@ mod test {
 						.open(&next)
 						.await
 						.text
+						.xpect_contains("<title>Allow ")
 						.xpect_contains("It asks to:")
 						.xpect_contains("know who you are")
 						.xpect_contains("ada.pds.example");
@@ -429,6 +434,14 @@ mod test {
 						])
 						.await;
 					allowed.status.xpect_eq(StatusCode::SEE_OTHER);
+					// gone back to, the page says what to do as a page does
+					let lapsed = visitor.open(&page).await;
+					lapsed.status.xpect_eq(StatusCode::BAD_REQUEST);
+					lapsed
+						.text
+						.xpect_contains("<title>the app&apos;s request has lapsed")
+						.xpect_contains("<h1>This page can&apos;t be shown</h1>")
+						.xpect_contains(PdsVisitor::ACCOUNT);
 					allowed.location.xok()
 				})
 			})

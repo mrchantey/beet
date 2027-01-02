@@ -186,7 +186,7 @@ impl AccountPage {
 
 	pub async fn render(
 		visitor: &PdsVisitor,
-		message: PdsNotice,
+		message: &PdsNotice,
 	) -> Result<impl Bundle + use<>> {
 		// one just ended by the form is no longer signed in
 		let visit = match &visitor.visit {
@@ -202,7 +202,7 @@ impl AccountPage {
 		let host = visitor.host.name().to_string();
 		let (settings, sign_in) = match visit {
 			Some(visit) => {
-				(Some(Self::settings(visitor, visit, &message).await?), None)
+				(Some(Self::settings(visitor, visit, message).await?), None)
 			}
 			None => (None, Some(sign_in_form(visitor, Self::PATH, None)?)),
 		};
@@ -220,7 +220,7 @@ impl AccountPage {
 		let elsewhere = (acting.is_empty()
 			&& visitor.host.options().groups.is_some())
 		.then(|| member_elsewhere(visitor, Self::PATH));
-		let message = notice(&message);
+		let message = notice(message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
 				<h1>"Your account at "{host}</h1>

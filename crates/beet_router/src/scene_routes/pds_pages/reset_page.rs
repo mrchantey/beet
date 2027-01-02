@@ -42,7 +42,7 @@ impl ResetPage {
 
 	pub fn render(
 		visitor: &PdsVisitor,
-		message: PdsNotice,
+		message: &PdsNotice,
 	) -> Result<impl Bundle + use<>> {
 		let hidden = [("request_uri", visitor.request_uri())];
 		let form = match (visitor.host.sends_mail(), message.asks(Self::CHOOSE))
@@ -76,7 +76,7 @@ impl ResetPage {
 			}
 		});
 		let sign_in = visitor.onward()?;
-		let message = notice(&message);
+		let message = notice(message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
 				<h1>"Choose a new password"</h1>

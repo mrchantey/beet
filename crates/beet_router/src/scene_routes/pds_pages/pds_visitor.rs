@@ -4,6 +4,7 @@ use super::authorize_page::AuthorizePage;
 use super::create_page::CreatePage;
 use super::group_page::GroupPage;
 use super::reset_page::ResetPage;
+use super::widgets::*;
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
@@ -151,10 +152,12 @@ impl PdsVisitor {
 				}
 			},
 		};
-		match visitor.render(&route, page, notice, status).await {
-			Ok(response) => visitor.finish(&route, response).await,
-			Err(err) => Self::refusal(err),
-		}
+		let response = match visitor.render(&route, page, notice, status).await
+		{
+			Ok(response) => response,
+			Err(err) => visitor.render_refusal(&route, err).await?,
+		};
+		visitor.finish(&route, response).await
 	}
 
 	/// Send whoever comes back from their own host on to where they were.
@@ -187,7 +190,43 @@ impl PdsVisitor {
 		.await
 	}
 
-	/// A page that is no more than what went wrong.
+	/// A page that can't be shown, ie an app's whose sign in lapsed as the
+	/// person went back to it: what went wrong, and the way to their account.
+	async fn render_refusal(
+		&self,
+		route: &AsyncEntity,
+		err: BevyError,
+	) -> Result<Response> {
+		let Some(refusal) = PdsRefusal::of(&err) else {
+			return Err(err);
+		};
+		let notice = PdsNotice {
+			failed: true,
+			..PdsNotice::new(refusal.message.clone())
+		};
+		let message = super::widgets::notice(&notice);
+		let page = rsx! {
+			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
+				<h1>"This page can't be shown"</h1>
+				{message}
+				<p><a href=Self::ACCOUNT>"Your account"</a></p>
+			</div></main>
+		};
+		self.show(route, &refusal.message, page, refusal.status)
+			.await
+	}
+
+	/// `title` after what went wrong, where something did: a page's title is
+	/// the first a screen reader says of it, and a page sent again with the
+	/// same one sounds as though nothing happened.
+	fn titled(title: &str, notice: &PdsNotice) -> String {
+		match notice.failed {
+			true => format!("{} · {title}", notice.text),
+			false => title.into(),
+		}
+	}
+
+	/// What is told of a request that is no page's, in no more than words.
 	fn refusal(err: BevyError) -> Result<Response> {
 		match PdsRefusal::of(&err) {
 			Some(refusal) => {
@@ -229,27 +268,32 @@ impl PdsVisitor {
 		notice: PdsNotice,
 		status: StatusCode,
 	) -> Result<Response> {
+		let titled = |title: &str| Self::titled(title, &notice);
 		match page {
 			PdsPageKind::Authorize => {
-				let page = AuthorizePage::render(self, notice).await?;
-				self.show(route, "Sign in", page, status).await
+				let (title, page) =
+					AuthorizePage::render(self, &notice).await?;
+				self.show(route, &titled(&title), page, status).await
 			}
 			PdsPageKind::Create => {
-				let page = CreatePage::render(self, notice).await?;
-				self.show(route, "Create an account", page, status).await
+				let page = CreatePage::render(self, &notice).await?;
+				self.show(route, &titled("Create an account"), page, status)
+					.await
 			}
 			PdsPageKind::Group => {
-				let page = GroupPage::render(self, notice).await?;
-				self.show(route, "Make a group", page, status).await
+				let page = GroupPage::render(self, &notice).await?;
+				self.show(route, &titled("Make a group"), page, status)
+					.await
 			}
 			PdsPageKind::Reset => {
-				let page = ResetPage::render(self, notice)?;
-				self.show(route, "Choose a new password", page, status)
+				let page = ResetPage::render(self, &notice)?;
+				self.show(route, &titled("Choose a new password"), page, status)
 					.await
 			}
 			PdsPageKind::Account | PdsPageKind::Returned => {
-				let page = AccountPage::render(self, notice).await?;
-				self.show(route, "Your account", page, status).await
+				let page = AccountPage::render(self, &notice).await?;
+				self.show(route, &titled("Your account"), page, status)
+					.await
 			}
 		}
 	}

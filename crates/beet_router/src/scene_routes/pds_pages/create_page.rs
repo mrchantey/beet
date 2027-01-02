@@ -54,7 +54,7 @@ impl CreatePage {
 
 	pub async fn render(
 		visitor: &PdsVisitor,
-		message: PdsNotice,
+		message: &PdsNotice,
 	) -> Result<impl Bundle + use<>> {
 		if let Some(uri) = visitor.request_uri() {
 			visitor.host.meet_app(uri, None).await?;
@@ -113,7 +113,7 @@ impl CreatePage {
 		};
 		let sign_in = visitor.onward()?;
 		let group = group_link(visitor)?;
-		let message = notice(&message);
+		let message = notice(message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
 				<h1>"Create an account"</h1>

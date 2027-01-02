@@ -166,19 +166,22 @@ impl AuthorizePage {
 		}
 	}
 
+	/// The page and its title, which tells the one asking who somebody is from
+	/// the one asking whether the app may be let in.
 	pub async fn render(
 		visitor: &PdsVisitor,
-		message: PdsNotice,
-	) -> Result<impl Bundle + use<>> {
+		message: &PdsNotice,
+	) -> Result<(String, impl Bundle + use<>)> {
 		let request = Self::request(visitor).await?;
 		let expected = Self::expected(visitor, &request).await;
 		let (name, place) = request.describe();
-		let group = match Self::group(visitor, expected.as_ref()).await? {
-			Some(group) => {
-				Some(Self::render_group(visitor, &request, &group).await?)
-			}
-			None => None,
-		};
+		let (is_member, group) =
+			match Self::group(visitor, expected.as_ref()).await? {
+				Some(group) => Self::render_group(visitor, &request, &group)
+					.await?
+					.xmap(|(is_member, group)| (is_member, Some(group))),
+				None => (false, None),
+			};
 		let ready = Self::ready(visitor, &request, expected.as_ref());
 		let (consent, sign_in) = match ready {
 			_ if group.is_some() => (None, None),
@@ -225,8 +228,12 @@ impl AuthorizePage {
 				)
 			}
 		};
-		let message = notice(&message);
-		rsx! {
+		let message = notice(message);
+		let title = match is_member || consent.is_some() {
+			true => format!("Allow {name}?"),
+			false => "Sign in".into(),
+		};
+		let page = rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
 				<h1>"Sign in to "{name.to_string()}</h1>
 				<p>"The app is at "<strong>{place.to_string()}</strong>"."</p>
@@ -235,8 +242,8 @@ impl AuthorizePage {
 				{consent}
 				{sign_in}
 			</div></main>
-		}
-		.xok()
+		};
+		(title, page).xok()
 	}
 
 	/// Who is signed in here, where the app asked for someone else, ie one who
@@ -270,12 +277,12 @@ impl AuthorizePage {
 	}
 
 	/// The page where the app is to act as `group`: what it asks, for a
-	/// member who is here, else how to show that one is.
+	/// member who is here, else how to show that one is, and whether one is.
 	async fn render_group(
 		visitor: &PdsVisitor,
 		request: &AppRequest,
 		group: &Did,
-	) -> Result<impl Bundle + use<>> {
+	) -> Result<(bool, impl Bundle + use<>)> {
 		let member = Self::member(visitor, request, group).await?;
 		let (consent, sign_in) = match &member {
 			Some((person, _)) => {
@@ -313,11 +320,11 @@ impl AuthorizePage {
 				(None, Some(words))
 			}
 		};
-		rsx! {
+		(member.is_some(), rsx! {
 			{consent}
 			{sign_in}
-		}
-		.xok()
+		})
+			.xok()
 	}
 
 	async fn consent(
