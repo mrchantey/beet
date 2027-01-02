@@ -123,6 +123,10 @@ pub enum DiagnosticKind {
 	/// A collection granting a verb to a `role:` the package's account has
 	/// none of, so nobody holds it by that.
 	UnknownRole,
+	/// A folder with a store of its own that is not backed up, or an earlier
+	/// backup of one, since the package's space would let in somebody the
+	/// folder refuses ([`BackupReaders`](beet_net::prelude::BackupReaders)).
+	RefusedBackup,
 	/// What a check a plugin adds found wrong with the package
 	/// ([`PackageCheck`]).
 	PackageCheck,
@@ -175,7 +179,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// package serves, short of what the warning names. A release that would
 /// break from the one before it is a warning, since it is the author's to
 /// make, and so is a grant to a role the package's account lacks, since the
-/// role may yet be made. What a plugin's own check finds is an error.
+/// role may yet be made, and a folder that is not backed up for who would read
+/// it, since the folder serves. What a plugin's own check finds is an error.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -215,6 +220,8 @@ pub struct RenderDiagnostics {
 	pub breaking_release: DiagnosticSeverity,
 	/// A grant to a role the package's account lacks. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub unknown_role: DiagnosticSeverity,
+	/// A folder not backed up, for who would read it. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub refused_backup: DiagnosticSeverity,
 	/// What a plugin's check found. Default [`Error`](DiagnosticSeverity::Error).
 	pub package_check: DiagnosticSeverity,
 	/// What a plugin's check says of a page. Default [`Warn`](DiagnosticSeverity::Warn).
@@ -242,6 +249,7 @@ impl Default for RenderDiagnostics {
 			compile_warning: DiagnosticSeverity::Warn,
 			breaking_release: DiagnosticSeverity::Warn,
 			unknown_role: DiagnosticSeverity::Warn,
+			refused_backup: DiagnosticSeverity::Warn,
 			package_check: DiagnosticSeverity::Error,
 			page_check: DiagnosticSeverity::Warn,
 		}
@@ -270,6 +278,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::BreakingRelease => self.breaking_release,
 			DiagnosticKind::UnknownRole => self.unknown_role,
+			DiagnosticKind::RefusedBackup => self.refused_backup,
 			DiagnosticKind::PackageCheck => self.package_check,
 			DiagnosticKind::PageCheck => self.page_check,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,

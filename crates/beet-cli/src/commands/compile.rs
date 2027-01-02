@@ -113,7 +113,8 @@ pub async fn Release(
 	#[param]
 	branch: Option<BranchName>,
 	/// A folder with a store of its own whose latest backup the release
-	/// keeps, ie `--freeze=threads`, any other left out.
+	/// keeps, ie `--freeze=threads`, any other left out. Whoever reads the
+	/// package's space reads the copy, whatever the folder says.
 	#[param]
 	freeze: Vec<FwdPath>,
 	/// Whose package it is.
@@ -123,12 +124,12 @@ pub async fn Release(
 	let run =
 		CompileRun::of_account(&cx, &package, &account, branch, false).await?;
 	let compiled = run.compile().await?;
-	let released = run
-		.releaser()
-		.with_frozen_folders(freeze)
-		.release(&compiled.package_record)
+	let releaser = run.releaser().with_frozen_folders(freeze);
+	let released = releaser.release(&compiled.package_record).await?;
+	let copies = releaser
+		.describe_copy_readers(&released.package.name, false)
 		.await?;
-	format!("{compiled}\n{released}").xok()
+	format!("{compiled}\n{released}{copies}").xok()
 }
 
 /// Releases a package's branch, then copies the release to the account's
@@ -149,7 +150,8 @@ pub async fn Publish(
 	#[param]
 	branch: Option<BranchName>,
 	/// A folder with a store of its own whose latest backup is
-	/// published with it, ie `--freeze=threads`, any other left out.
+	/// published with it, ie `--freeze=threads`, any other left out. Anyone
+	/// reads the copy, whatever the folder says.
 	#[param]
 	freeze: Vec<FwdPath>,
 	/// Write the account's home record naming this package, replacing one
@@ -169,7 +171,10 @@ pub async fn Publish(
 	let releaser = run.releaser().with_frozen_folders(freeze);
 	let released = releaser.release(&compiled.package_record).await?;
 	let published = releaser.publish(&released.record, as_home).await?;
-	format!("{compiled}\n{released}{published}").xok()
+	let copies = releaser
+		.describe_copy_readers(&released.package.name, true)
+		.await?;
+	format!("{compiled}\n{released}{published}{copies}").xok()
 }
 
 /// Deletes a package's releases older than its newest `--keep`, and the

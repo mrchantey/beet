@@ -103,7 +103,11 @@ pub use request::*;
 pub use requester::*;
 pub use route_in_flight::*;
 mod http_error;
+#[cfg(test)]
+mod test_log;
 pub use http_error::*;
+#[cfg(test)]
+pub(crate) use test_log::*;
 mod fwd_path_ext;
 mod param_query;
 pub use param_query::*;

@@ -61,9 +61,7 @@ impl SpaceMembers {
 	/// These members, taken from the package's own list where `collections`
 	/// declares one ([`PackageMember`]).
 	pub fn with_collections(mut self, collections: &Collections) -> Self {
-		self.is_listed = collections
-			.get(&PackageMember::COLLECTION)
-			.is_some_and(CollectionDecl::is_package_kept);
+		self.is_listed = collections.list_members();
 		self
 	}
 

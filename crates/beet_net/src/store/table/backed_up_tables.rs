@@ -68,6 +68,9 @@ impl BackedUpTables {
 		let Some(found) = Self::read(&folders, folder).await? else {
 			return Ok(None);
 		};
+		if BackupOf::is_going(&found.body) {
+			return Ok(None);
+		}
 		Self {
 			pds: pds.clone(),
 			taken: found.body.get::<Provenance>()?.created.xsome(),
@@ -89,7 +92,8 @@ impl BackedUpTables {
 		.xok()
 	}
 
-	/// The record of `folder`'s backup and its tree.
+	/// The record of `folder`'s backup and its tree, one
+	/// [`is_going`](BackupOf::is_going) included.
 	pub(super) async fn read(
 		folders: &FolderStore,
 		folder: &BackupOf,

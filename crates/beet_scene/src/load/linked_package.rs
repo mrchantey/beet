@@ -583,7 +583,7 @@ impl LinkedPackage {
 	/// folders a release keeps.
 	///
 	/// ## Errors
-	/// Errors when those copies do not read.
+	/// Errors when those copies or the package's collections do not read.
 	pub fn repo(&self) -> Result<LinkedRepo> {
 		LinkedRepo::new(
 			self.loader.pds().clone(),
@@ -593,6 +593,13 @@ impl LinkedPackage {
 			self.package
 				.body()
 				.try_get::<FrozenFolders>()?
+				.unwrap_or_default(),
+		)
+		.with_collections(
+			&self
+				.package
+				.body()
+				.try_get::<Collections>()?
 				.unwrap_or_default(),
 		)
 		.xok()
@@ -1714,8 +1721,47 @@ mod test {
 				.await
 				.unwrap();
 		};
+		// one removed as its release is written leaves none
+		let releases = async || {
+			space
+				.list_records(&ReleaseRecord::COLLECTION)
+				.await
+				.unwrap()
+				.into_iter()
+				.map(|entry| (entry.uri, entry.cid))
+				.collect::<Vec<_>>()
+		};
+		let before = releases().await;
+		back_up("gone").await;
+		let (gated, gate) = pds.gated(ReleaseRecord::COLLECTION);
+		let racing = PackageReleaser::new(default(), gated)
+			.with_frozen_folders([fwd_path!("threads")]);
+		let package = package.strong_ref();
+		let version = async {
+			racing
+				.release(&package)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("was removed as it was released");
+		};
+		beet_core::exports::futures_lite::future::zip(version, async {
+			gate.arrived().await;
+			let backup = folders
+				.read(
+					&BackupRecord::COLLECTION,
+					&BackupOf::new(name(), fwd_path!("threads")).rkey(),
+				)
+				.await
+				.unwrap()
+				.unwrap();
+			folders.remove::<BackupRecord>(&backup).await.unwrap();
+			gate.open();
+		})
+		.await;
+		releases().await.xpect_eq(before);
 		back_up("then").await;
-		let release = freezing.release(&package.strong_ref()).await.unwrap();
+		let release = freezing.release(&package).await.unwrap();
 		freezing.publish(&release.record, false).await.unwrap();
 		back_up("since").await;
 		let public = pds.public().unwrap();
@@ -1761,7 +1807,7 @@ mod test {
 		// the package's own files are in every release
 		releaser
 			.with_frozen_folders([fwd_path!("main.bsx")])
-			.release(&package.strong_ref())
+			.release(&package)
 			.await
 			.unwrap_err()
 			.to_string()

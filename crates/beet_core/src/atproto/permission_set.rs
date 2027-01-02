@@ -159,11 +159,96 @@ impl PermissionSet {
 			.collect::<Vec<_>>()
 			.join(" ")
 	}
+
+	/// Whether `permissions` let whoever holds them, acting as the group
+	/// `space` is of, read what the group keeps there. One that cannot be told is taken to, so what
+	/// turns on nobody reading errs to saying somebody does.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let group = Did::parse("did:web:garden.example").unwrap();
+	/// let space = SpaceRef::package(group, "todos").unwrap();
+	/// // one naming no action holds every one
+	/// PermissionSet::reads(&[GroupPolicy::RELEASE.into()], &space).xpect_true();
+	/// PermissionSet::reads(&RoleRecord::member().permissions, &space).xpect_false();
+	/// ```
+	pub fn reads(permissions: &[SmolStr], space: &SpaceRef) -> bool {
+		Self::expand(&permissions.join(" "))
+			.split(' ')
+			.filter_map(|permission| permission.strip_prefix("space"))
+			.any(|permission| {
+				let (head, params) =
+					permission.split_once('?').unwrap_or((permission, ""));
+				let values = |name: &str| {
+					params
+						.split('&')
+						.filter_map(|param| param.split_once('='))
+						.filter(|(param, _)| *param == name)
+						.map(|(_, value)| value)
+						.collect::<Vec<_>>()
+				};
+				let names = |name: &str, wanted: &[&str]| {
+					let values = values(name);
+					values.is_empty()
+						|| values.iter().any(|value| {
+							*value == "*" || wanted.contains(value)
+						})
+				};
+				let of_type = match head.strip_prefix(':') {
+					Some(named) => {
+						["*", space.r#type.as_str()].contains(&named)
+					}
+					None => names("spaceType", &[space.r#type.as_str()]),
+				};
+				// an escaped one is not read here
+				permission.contains('%')
+					|| (of_type
+						&& names("authority", &[
+							"self",
+							space.authority.as_str(),
+						]) && names("skey", &[space.key.as_str()])
+						// its own repo there is the group's
+						&& names("action", &["read", "read_self"]))
+			})
+	}
 }
 
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+
+	/// A permission reads the spaces it names, by the actions it names.
+	#[crate::test]
+	fn reads_what_it_names() {
+		let group = Did::parse("did:web:garden.example").unwrap();
+		let space = SpaceRef::package(group, "todos").unwrap();
+		let reads = |permission: &str| {
+			PermissionSet::reads(&[permission.into()], &space)
+		};
+		for reading in [
+			"space:*",
+			"space:*?collection=*",
+			"space:org.beet.space.package?action=update&action=read",
+			"space:org.beet.space.package?action=create&action=read_self",
+			"space?spaceType=org.beet.space.package",
+			"space:org.beet.space.package?skey=todos&authority=self",
+			"space:org.beet.space.package?authority=did:web:garden.example",
+			"space:org%2Ebeet.space.package",
+		] {
+			reads(reading).xpect_true();
+		}
+		for other in [
+			"repo:*",
+			"space:org.beet.space.package?skey=notes",
+			"space:org.beet.space.package?action=create&action=update",
+			"space:org.beet.space.package?authority=did:web:other.example",
+			"space:org.beet.space.home",
+			PermissionSet::Moderate.scope(),
+			PermissionSet::ManageAdmin.scope(),
+		] {
+			reads(other).xpect_false();
+		}
+	}
 
 	/// A set's permission as a scope spells it, one string for each method
 	/// of an `rpc` one.

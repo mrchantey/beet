@@ -220,8 +220,15 @@ impl PdsProvider for GatedPds {
 		rkey: Rkey,
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
-		self.provider()
-			.delete_record(collection, rkey, precondition)
+		let this = self.clone();
+		Box::pin(async move {
+			if collection == this.collection {
+				this.gate.pass().await;
+			}
+			this.provider()
+				.delete_record(collection, rkey, precondition)
+				.await
+		})
 	}
 
 	fn list_records(

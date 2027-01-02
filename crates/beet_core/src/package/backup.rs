@@ -39,6 +39,12 @@ impl BackupOf {
 	pub fn rkey(&self) -> Rkey {
 		Rkey::digest(&format!("{}/{}", self.package, self.path))
 	}
+
+	/// Whether a backup's record, its components `body`, is one whose removal
+	/// is part way through, so no backup: it says no more when it was taken.
+	pub fn is_going(body: &EntityBodyRecord) -> bool {
+		!body.contains(&Provenance::DEF)
+	}
 }
 
 /// `org.beet.core#frozenFolders`, on a release: each folder with a store of

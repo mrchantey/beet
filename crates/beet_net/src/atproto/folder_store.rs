@@ -853,6 +853,82 @@ impl FolderStore {
 		swapped.xok()
 	}
 
+	/// Delete the `T` `record`, where it is as it was read, with every folder
+	/// of its tree, and each its edits dropped, that no other record reaches,
+	/// their blobs going with them. One that another keeps, ie a release that
+	/// froze it, stays whole.
+	///
+	/// The record goes last, listing what is deleted until it is, so one cut
+	/// short is finished by another, as far as a record lists folders
+	/// (`MAX_LISTED`).
+	///
+	/// ## Errors
+	/// A [`RecordConflict`] where the record moved.
+	pub async fn remove<T: EntityCollection>(
+		&self,
+		record: &TreeRecord,
+	) -> Result {
+		let mut body = record.body.clone();
+		let rkey = record.record.uri.rkey();
+		let mut listed = body
+			.try_get::<DroppedFolders>()?
+			.unwrap_or_default()
+			.folders
+			.into_iter()
+			.collect::<HashSet<_>>();
+		if let Some(root) = &record.tree.root {
+			listed.extend(
+				self.records_of(root)
+					.await?
+					.iter()
+					.map(|folder| folder.cid()),
+			);
+		}
+		// it reaches nothing from here on, and lists what it did
+		body.remove(&RootFolder::DEF);
+		let mut latest = record.record.cid.clone();
+		let mut hold = async |listed: &HashSet<Cid>, blobs: Vec<BlobRef>| {
+			body.insert(&DroppedFolders {
+				folders: listed
+					.iter()
+					.take(Self::MAX_LISTED)
+					.cloned()
+					.collect(),
+				blobs,
+			})?;
+			latest = self
+				.pds
+				.put_record_if(
+					&T::COLLECTION,
+					Rkeyed::new(rkey.clone(), AtprotoValue::from(body.clone())),
+					Precondition::Matches(latest.clone()),
+				)
+				.await?
+				.cid;
+			OK
+		};
+		hold(&listed, Vec::new()).await?;
+		loop {
+			let folders = listed.iter().cloned().collect::<Vec<_>>();
+			let retiring = self.retirable(&folders, None).await?;
+			if retiring.deleted.is_empty() {
+				break;
+			}
+			// one a record comes to name as it goes is put back whole
+			hold(&listed, retiring.blobs.clone()).await?;
+			// one written meanwhile is another's, whose record is to name it
+			listed.retain(|cid| retiring.kept.contains(cid));
+			self.retire(retiring).await?;
+		}
+		self.pds
+			.delete_record_if(
+				&T::COLLECTION,
+				rkey,
+				Precondition::Matches(latest),
+			)
+			.await
+	}
+
 	/// Write again each of `records` no longer here.
 	async fn restore(&self, records: &[Rkeyed<AtprotoValue>]) -> Result {
 		async_ext::try_join_all_bounded(
