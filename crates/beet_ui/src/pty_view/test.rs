@@ -28,7 +28,8 @@ impl Bench {
 	/// Thirty columns by five rows of the panel's face.
 	const PANEL: UVec2 = UVec2::new(300, 100);
 
-	/// A session of `size` keeping `history` rows.
+	/// A session of `size` keeping `history` rows. The terminal has room for 40
+	/// by 8, so leaves one of that as it is.
 	fn new(size: PtySize, history: usize) -> Self {
 		let mut surfaces = TwoSurfaces::new(UVec2::new(40, 8), Self::PANEL);
 		surfaces
@@ -242,11 +243,12 @@ async fn one_types_and_one_watches() {
 	let (terminal, panel) = (bench.host.host, bench.panel);
 	let (_, on_terminal) = bench.open(terminal).await;
 	let (_, on_panel) = bench.open(panel).await;
-	bench.sizes().await.xpect_empty();
+	// sized by the first while it was the only one
+	bench.sizes().await.xpect_eq(vec!["40x8".to_string()]);
 
 	bench.click(terminal).await;
 	bench.holder().xpect_eq(Some(on_terminal));
-	bench.sizes().await.xpect_eq(vec!["40x8".to_string()]);
+	bench.sizes().await.xpect_empty();
 	bench.letter(terminal, "a").await;
 	bench.print("\x1b[6n").await;
 	// what the watching surface does is its own
@@ -277,7 +279,7 @@ async fn one_types_and_one_watches() {
 /// unseen, and one opened while another watched missed nothing.
 #[beet_core::test]
 async fn names_the_rows_nobody_saw() {
-	let mut bench = Bench::new(size(20, 4), 10);
+	let mut bench = Bench::new(size(40, 8), 10);
 	let surface = bench.host.host;
 	let (page, _) = bench.open(surface).await;
 	bench.print("$ ").await;
@@ -288,7 +290,7 @@ async fn names_the_rows_nobody_saw() {
 	let (_, view) = bench.open(surface).await;
 	bench.rows(view)[..3]
 		.join(", ")
-		.xpect_eq("row 37, row 38, row 39");
+		.xpect_eq("row 33, row 34, row 35");
 	let shown = bench.screen();
 	bench.rows(view).xpect_eq(shown);
 	// row 0 was printed on the prompt's line, which was seen
@@ -298,15 +300,15 @@ async fn names_the_rows_nobody_saw() {
 		.unwrap()
 		.rows()
 		.clone()
-		.xpect_eq(1..27);
+		.xpect_eq(1..23);
 	bench
 		.host
 		.frame_plain()
 		.replace('\n', " ")
-		.xpect_contains("Rows 2 to 27 are");
+		.xpect_contains("Rows 2 to 23 are");
 	// and what is kept is there to scroll to
 	bench.wheel(surface, 9).await;
-	bench.rows(view)[0].clone().xpect_eq("row 27");
+	bench.rows(view)[0].clone().xpect_eq("row 23");
 
 	let panel = bench.panel;
 	let (_, watching) = bench.open(panel).await;
@@ -317,8 +319,8 @@ async fn names_the_rows_nobody_saw() {
 /// over a program covering the screen says so once it is uncovered.
 #[beet_core::test]
 async fn names_them_once_uncovered() {
-	let mut bench = Bench::new(size(20, 4), 10);
-	let (terminal, panel) = (bench.host.host, bench.panel);
+	let mut bench = Bench::new(size(40, 8), 10);
+	let terminal = bench.host.host;
 	let (page, _) = bench.open(terminal).await;
 	bench.print(&numbered(0..20)).await;
 	bench.wheel(terminal, 1).await;
@@ -328,7 +330,7 @@ async fn names_them_once_uncovered() {
 	bench.print(&numbered(24..40)).await;
 	bench.print("\x1b[?1049h\x1b[Hbeets").await;
 
-	let (_, view) = bench.open(panel).await;
+	let (_, view) = bench.open(terminal).await;
 	bench.world().get::<PtyRowsGone>(view).xpect_none();
 	bench.print("\x1b[?1049l").await;
 	bench
@@ -337,7 +339,7 @@ async fn names_them_once_uncovered() {
 		.unwrap()
 		.rows()
 		.clone()
-		.xpect_eq(21..27);
+		.xpect_eq(21..23);
 }
 
 /// REGRESSION: a view scrolled back was told rows were gone as its terminal
@@ -348,6 +350,9 @@ async fn a_new_width_leaves_a_view_on_its_line() {
 	let mut bench = Bench::new(size(20, 4), 100);
 	let (terminal, session) = (bench.host.host, bench.session);
 	let (_, view) = bench.open(terminal).await;
+	PtySession::apply_size(&mut bench.world().entity_mut(session), size(20, 4))
+		.unwrap();
+	bench.settle().await;
 	// each line two rows of twenty
 	let line = |number: u32| format!("line {number:02}, thirty characters 30");
 	let lines = (0..20)
@@ -387,7 +392,7 @@ async fn a_trackpad_scrolls_by_its_pixels() {
 		bench.surfaces.wheel(panel, MouseScrollUnit::Pixel, y);
 	};
 	// a row of the panel's face is twenty pixels
-	for (pixels, first) in [(15., "row 37"), (15., "row 36"), (-30., "row 37")]
+	for (pixels, first) in [(15., "row 36"), (15., "row 35"), (-30., "row 36")]
 	{
 		turn(&mut bench, pixels);
 		bench.settle().await;
@@ -406,23 +411,23 @@ async fn a_trackpad_scrolls_by_its_pixels() {
 /// history lets them go, the present is reached or something is typed.
 #[beet_core::test]
 async fn keeps_its_place_in_history() {
-	let mut bench = Bench::new(size(20, 4), 10);
+	let mut bench = Bench::new(size(40, 8), 10);
 	let (terminal, panel) = (bench.host.host, bench.panel);
 	let (_, scrolled) = bench.open(terminal).await;
 	let (_, following) = bench.open(panel).await;
 	bench.print(&numbered(0..20)).await;
 	bench.wheel(terminal, 2).await;
-	bench.rows(scrolled)[0].clone().xpect_eq("row 11");
+	bench.rows(scrolled)[0].clone().xpect_eq("row 7");
 	bench.print(&numbered(20..23)).await;
-	bench.rows(scrolled)[0].clone().xpect_eq("row 11");
-	bench.rows(following)[0].clone().xpect_eq("row 20");
+	bench.rows(scrolled)[0].clone().xpect_eq("row 7");
+	bench.rows(following)[0].clone().xpect_eq("row 16");
 	bench.typed().await.xpect_eq("");
 
 	// a program covering the screen covers it in every view, for a while
 	bench.print("\x1b[?1049h\x1b[Hbeets").await;
 	bench.rows(scrolled)[0].clone().xpect_eq("beets");
 	bench.print("\x1b[?1049l").await;
-	bench.rows(scrolled)[0].clone().xpect_eq("row 11");
+	bench.rows(scrolled)[0].clone().xpect_eq("row 7");
 
 	// passed by history it is told, and follows the present
 	bench.print(&numbered(23..30)).await;
@@ -432,8 +437,8 @@ async fn keeps_its_place_in_history() {
 		.unwrap()
 		.rows()
 		.clone()
-		.xpect_eq(11..17);
-	bench.rows(scrolled)[0].clone().xpect_eq("row 27");
+		.xpect_eq(7..13);
+	bench.rows(scrolled)[0].clone().xpect_eq("row 23");
 	bench.world().get::<PtyRowsGone>(following).xpect_none();
 
 	// a page at a time by the keys, and back by typing

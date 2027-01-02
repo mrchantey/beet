@@ -27,7 +27,10 @@ impl Plugin for PtyViewPlugin {
 			.add_systems(
 				Update,
 				(
-					(pty_terminal::take_offered_sizes, pty_terminal::read_logs)
+					(
+						pty_terminal::take_offered_sizes.in_set(TakeSizesSet),
+						pty_terminal::read_logs,
+					)
 						.chain()
 						.before(FeedEmulatorsSet),
 					(
@@ -44,3 +47,8 @@ impl Plugin for PtyViewPlugin {
 		pty_view_input::install_pty_bindings(app.world_mut());
 	}
 }
+
+/// [`Update`] set where each session takes the size it was offered
+/// ([`OfferedSize`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub(crate) struct TakeSizesSet;

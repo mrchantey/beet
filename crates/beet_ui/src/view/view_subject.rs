@@ -1,5 +1,5 @@
 //! How a view keeps up with its subject: finding it by its key, saying when it
-//! went, and offering it the size of the view holding its lease.
+//! went, and offering it the size of the view sizing it.
 use super::*;
 use crate::prelude::*;
 use crate::render::*;
@@ -131,17 +131,20 @@ pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
 	);
 }
 
-/// Offers a subject what the view holding its lease has room for.
+/// Offers a subject what the view sizing it has room for.
 #[derive(SystemParam)]
 pub(crate) struct SizeOffers<'w, 's> {
 	offered:
 		Query<'w, 's, (&'static mut OfferedSize, &'static mut OfferedScale)>,
+	frames: MessageWriter<'w, RequestFrame>,
 	commands: Commands<'w, 's>,
 }
 
 impl SizeOffers<'_, '_> {
-	/// Offers `subject` the `size` and `scale`, telling only of what changed. A
-	/// view with no room, ie one hidden, leaves its subject as it was.
+	/// Offers `subject` the `size` and `scale`, telling only of what changed and
+	/// asking for the update that takes it, this one's layout coming after
+	/// whatever runs the subject. A view with no room, ie one hidden, leaves its
+	/// subject as it was.
 	pub fn offer(&mut self, subject: Entity, size: UVec2, scale: f32) {
 		if size.cmpeq(UVec2::ZERO).any() {
 			return;
@@ -149,26 +152,29 @@ impl SizeOffers<'_, '_> {
 		let (size, scale) = (OfferedSize(size), OfferedScale(scale));
 		match self.offered.get_mut(subject) {
 			Ok((mut held, mut held_scale)) => {
-				held.set_if_neq(size);
-				held_scale.set_if_neq(scale);
+				if !(held.set_if_neq(size) | held_scale.set_if_neq(scale)) {
+					return;
+				}
 			}
 			Err(_) => {
 				self.commands.entity(subject).try_insert((size, scale));
 			}
 		}
+		self.frames.write(RequestFrame);
 	}
 }
 
-/// ECS system: offer each subject the size the box of the view holding its
-/// lease has room for and its scale, where it holds content to be sized by.
+/// ECS system: offer each subject the size the box of the view sizing it
+/// ([`SizingViews`]) has room for and its scale, where it holds content to be
+/// sized by.
 pub(super) fn offer_sizes(
-	holders: Populated<(Entity, &LeaseHolderOf)>,
+	sizing: SizingViews,
 	mut offers: SizeOffers,
 	charcell: LayoutNodeQuery,
 	surfaces: SurfaceContexts,
 	surface_of: SurfaceQuery,
 ) {
-	for (view, lease) in holders.iter() {
+	for (view, subject) in sizing.iter() {
 		let Some(surface) = surface_of
 			.surface_of(view)
 			.and_then(|root| surfaces.get(root))
@@ -186,6 +192,6 @@ pub(super) fn offer_sizes(
 		let size = unit.to_subject(flow.size().max(IVec2::ZERO).as_uvec2());
 		// down it, a cell being as tall as the text it holds
 		let css_px = Vec2::splat(surface.metrics.size.y.per_px);
-		offers.offer(lease.subject(), size, unit.scale(css_px).y);
+		offers.offer(subject, size, unit.scale(css_px).y);
 	}
 }

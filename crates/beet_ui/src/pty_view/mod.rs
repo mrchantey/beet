@@ -33,9 +33,9 @@
 //!
 //! # What is a view's own
 //!
-//! The view holding the lease types to the program and gives it its size, see
-//! the [`View`] docs. What a view does that no other sees is in its
-//! [`PtyViewState`]:
+//! The view holding the lease types to the program and gives it its size, the
+//! only view giving it one while none does, see the [`View`] docs. What a view
+//! does that no other sees is in its [`PtyViewState`]:
 //!
 //! - **Its place in the history.** The wheel scrolls it, and in the view
 //!   holding the lease `Shift` with `PageUp`, `PageDown`, `Home` and `End`

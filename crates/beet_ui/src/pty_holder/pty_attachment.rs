@@ -346,6 +346,7 @@ impl PtyAttachment {
 					.spawn((
 						ChildOf(surface),
 						View::new(Rkey::from(*key)),
+						RemoteViewRoom::default(),
 						AttachedView {
 							told,
 							replica,
@@ -574,12 +575,14 @@ impl PtyAttachment {
 				if let Some(mut attached) = entity.get_mut::<AttachedView>() {
 					attached.take = None;
 				}
-				entity.remove::<(LeaseHolderOf, Focus)>();
+				match is_leased {
+					true => entity.remove::<(LeaseHolderOf, Focus)>(),
+					false => entity.insert(RemoteViewRoom(None)),
+				};
 			}
-			// of a lease lost meanwhile, which it is being told
-			AttachedOp::Offer(size) if is_leased => {
+			AttachedOp::Offer(size) => {
 				let size = UVec2::new(size.cols().into(), size.rows().into());
-				world.get_entity_mut(session)?.insert(OfferedSize(size));
+				entity.insert(RemoteViewRoom(Some(size)));
 			}
 			AttachedOp::SetFocus(true) if is_leased => {
 				entity.insert(Focus::default());
@@ -587,7 +590,8 @@ impl PtyAttachment {
 			AttachedOp::SetFocus(false) => {
 				entity.remove::<Focus>();
 			}
-			AttachedOp::Offer(_) | AttachedOp::SetFocus(_) => {}
+			// of a lease lost meanwhile, which it is being told
+			AttachedOp::SetFocus(_) => {}
 			AttachedOp::Ask { ask, what } => {
 				let answer = match what {
 					AttachedAsk::Resize(size) => PtySession::apply_size(
@@ -665,6 +669,30 @@ impl PtyAttachment {
 				view.told
 					.try_send(AttachedEvent::LeaseElsewhere(is_elsewhere))
 					.ok();
+			}
+		}
+	}
+
+	/// System: each session is offered the room of the attachment sizing it
+	/// ([`SizingViews`]), as a view here offers that of its box.
+	pub(super) fn offer_rooms(
+		sizing: SizingViews,
+		rooms: Query<&RemoteViewRoom>,
+		mut offered: Query<&mut OfferedSize>,
+		mut commands: Commands,
+	) {
+		for (view, session) in sizing.iter() {
+			let Ok(RemoteViewRoom(Some(room))) = rooms.get(view) else {
+				continue;
+			};
+			let room = OfferedSize(*room);
+			match offered.get_mut(session) {
+				Ok(mut offered) => {
+					offered.set_if_neq(room);
+				}
+				Err(_) => {
+					commands.entity(session).try_insert(room);
+				}
 			}
 		}
 	}

@@ -987,24 +987,26 @@ fn tell_views(
 	}
 }
 
-/// System: offers each subject of cells how many the box of the view holding
-/// its lease has room for, none while the view is hidden.
+/// System: offers each subject of cells how many the box of the view sizing it
+/// ([`SizingViews`]) has room for, none while the view is hidden.
 fn offer_dom_sizes(
-	holders: Query<(&DomView, &LeaseHolderOf)>,
+	sizing: SizingViews,
+	views: Query<&DomView>,
 	subjects: Query<(), With<CellGrid>>,
 	mut offers: SizeOffers,
 ) {
 	/// What of a cell a box may lack and still fit it, by rounding alone.
 	const ROUNDED: f32 = 0.02;
-	for (painted, lease) in holders.iter() {
+	for (view, subject) in sizing.iter() {
+		let Ok(painted) = views.get(view) else {
+			continue;
+		};
 		let nodes = &painted.0;
-		if subjects.contains(lease.subject())
-			&& nodes.cell.cmpgt(Vec2::ZERO).all()
-		{
+		if subjects.contains(subject) && nodes.cell.cmpgt(Vec2::ZERO).all() {
 			let size = (nodes.told.content.get() / nodes.cell + ROUNDED)
 				.floor()
 				.as_uvec2();
-			offers.offer(lease.subject(), size, nodes.cell.y.recip());
+			offers.offer(subject, size, nodes.cell.y.recip());
 		}
 	}
 }
@@ -1323,16 +1325,15 @@ mod test {
 		page.typed().xpect_eq("日本x\ny");
 	}
 
-	/// The subject is offered what of the view's box its cells fit into, as
-	/// the box changes, and nothing while another holds the lease.
+	/// The subject is offered what of the only view's box its cells fit into, as
+	/// the box changes, with no lease taken.
 	#[beet_core::test(browser)]
 	async fn offers_the_cells_its_box_holds() {
 		const STYLE: &str =
 			"font: 20px monospace; padding: 5px; height: 100px;";
 		let mut page = Page::new(&format!("{STYLE} width: 240px")).await;
 		let echo = page.echo;
-		page.world().get::<OfferedSize>(echo).xpect_none();
-		page.take();
+		page.world().get::<LeaseHolder>(echo).xpect_none();
 		let row = page.painted(".row").get_bounding_client_rect().height();
 		let first = page.world().get::<OfferedSize>(echo).unwrap().0;
 		(first.x > 10 && first.x < 30).xpect_true();

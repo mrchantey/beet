@@ -30,7 +30,9 @@ pub struct PtyReplica {
 	takes: u64,
 	/// The take what is typed here is typed by.
 	typed_by: PtyTypedBy,
-	offered: Option<PtySize>,
+	/// The size the holder was last told a view here has room for, or that none
+	/// has, `None` where what it then made of that is not known.
+	offered: Option<Option<PtySize>>,
 	is_focused: bool,
 	seen: u64,
 }
@@ -117,7 +119,7 @@ impl PtyReplica {
 			is_leased: false,
 			resumes: false,
 			takes: 0,
-			offered: None,
+			offered: Some(None),
 			is_focused: false,
 			seen,
 		}
@@ -158,7 +160,7 @@ impl PtyReplica {
 	fn begin_again(&mut self, is_leased: bool) {
 		self.resumes = self.is_leased;
 		self.is_leased = false;
-		self.offered = None;
+		self.offered = Some(None);
 		self.is_focused = false;
 		self.seen = 0;
 		self.type_by(is_leased);
@@ -848,18 +850,23 @@ pub(super) fn tell_rewrapped_rows(
 }
 
 /// System: the holder is told as the lease of each replica, the size the view
-/// with it has room for, that view's focus and what has been seen change here.
+/// sizing it here has room for, the focus of the one with the lease and what has
+/// been seen change here.
 pub(super) fn tell_holder(
 	mut replicas: Query<(
+		Entity,
 		&mut PtyReplica,
 		&PtyUnseen,
 		&TerminalEmulator,
 		Option<&LeaseHolder>,
 		Option<&OfferedSize>,
 	)>,
+	sizing: SizingViews,
 	focused: Query<(), With<Focus>>,
 ) -> Result {
-	for (mut replica, unseen, emulator, lease, offered) in replicas.iter_mut() {
+	for (entity, mut replica, unseen, emulator, lease, offered) in
+		replicas.iter_mut()
+	{
 		let is_leased = lease.is_some();
 		if is_leased != replica.is_leased {
 			replica.is_leased = is_leased;
@@ -878,14 +885,21 @@ pub(super) fn tell_holder(
 		}
 		replica.resumes = false;
 		replica.type_by(is_leased);
-		if let Some(lease) = lease {
-			let offered = offered.map(OfferedSize::pty_size).transpose()?;
-			if let Some(size) = offered
-				&& replica.offered != Some(size)
-			{
-				replica.offered = Some(size);
-				replica.say(AttachedOp::Offer(size));
+		let room = sizing
+			.of(entity)
+			.and(offered)
+			.map(OfferedSize::pty_size)
+			.transpose()?;
+		if replica.offered != Some(room) {
+			match room {
+				Some(size) => replica.say(AttachedOp::Offer(size)),
+				// with the lease it would be taken for giving that up
+				None if !is_leased => replica.say(AttachedOp::GiveUpLease),
+				None => {}
 			}
+			replica.offered = Some(room);
+		}
+		if let Some(lease) = lease {
 			let is_focused = focused.contains(lease.view());
 			if is_focused != replica.is_focused {
 				replica.is_focused = is_focused;

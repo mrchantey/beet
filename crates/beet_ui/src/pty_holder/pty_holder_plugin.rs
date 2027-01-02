@@ -27,8 +27,15 @@ impl Plugin for PtyReplicaPlugin {
 				(
 					pty_replica::tell_holder.after(FeedEmulatorsSet),
 					PtyReplica::forget_lost,
+					// taken in this same update, as what holds the session may
+					// have no other until it is next told something
 					(
 						PtyAttachment::leave_with_connection,
+						PtyAttachment::offer_rooms,
+					)
+						.chain()
+						.before(TakeSizesSet),
+					(
 						PtyAttachment::tell_lease_elsewhere,
 						PtyAttachment::give_terminals,
 					)

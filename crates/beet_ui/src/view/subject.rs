@@ -43,10 +43,11 @@ impl SubjectOwner {
 #[reflect(Component, Default)]
 pub struct PrivateSubject;
 
-/// The size the box of the view holding a [`Subject`]'s lease has room for,
-/// in cells where the subject gives a [`CellGrid`](crate::prelude::CellGrid)
-/// and in pixels where it gives a [`PixelFrame`](crate::prelude::PixelFrame).
-/// The last one offered stands while nobody holds the lease.
+/// The size the box of the view sizing a [`Subject`]
+/// ([`SizingViews`](crate::prelude::SizingViews)) has room for, in cells where
+/// the subject gives a [`CellGrid`](crate::prelude::CellGrid) and in pixels
+/// where it gives a [`PixelFrame`](crate::prelude::PixelFrame).
+/// The last one offered stands while none does.
 ///
 /// A box as tall as its content offers that content's own height back, so a
 /// view whose layout is to size its subject is given a height.

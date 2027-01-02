@@ -9,7 +9,7 @@
 //!     view -->|SubjectRef, while both are here| subject
 //!     subject -->|cells or a frame| paint[painted in the view's box, on any surface]
 //!     view -->|LeaseHolderOf, one view at a time| holds[the lease]
-//!     holds -->|its box, OfferedSize| subject
+//!     holds -->|its box, or the only view's, OfferedSize| subject
 //!     holds -->|its keys, pointer and pastes, SubjectInput| subject
 //! ```
 //!
@@ -22,9 +22,9 @@
 //! - [`SubjectOwner`], who may type into it, resize it and end it.
 //! - [`CellGrid`] or [`PixelFrame`], what its views show, written by whatever
 //!   runs it.
-//! - [`OfferedSize`], written by the view holding its lease: the size its
-//!   box has room for, in cells or in pixels. A subject takes the offer by
-//!   writing content of that size, in its own time or never.
+//! - [`OfferedSize`], written by the view sizing it ([`SizingViews`]): the
+//!   size its box has room for, in cells or in pixels. A subject takes the
+//!   offer by writing content of that size, in its own time or never.
 //! - [`OfferedScale`], written beside it: how large a css pixel is there, for
 //!   a subject drawing at a scale of its own.
 //!
@@ -86,6 +86,9 @@
 //! same callers. Taking it moves it from the view that held it. Every other
 //! view watches: it shows what the subject gives, clipped to its box or
 //! scrolled in it, and sends nothing.
+//!
+//! The view holding it sizes the subject. While none does the only view there
+//! is sizes it all the same, and of several none, until one is typed into.
 //!
 //! Watching asks nobody: a view shows whatever subject its key names, but for
 //! a [`PrivateSubject`], which it shows only while the subject's owner is at

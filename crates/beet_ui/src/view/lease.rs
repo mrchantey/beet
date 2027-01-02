@@ -5,6 +5,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bevy::math::UVec2;
 
 /// Who is at a surface, as its server proved it: the [`Caller`] every control
 /// on its page asks as. A surface with none has an anonymous caller at it.
@@ -46,6 +47,59 @@ impl LeaseHolder {
 /// Not reflected, so no document or script writes one.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 pub struct LeaseElsewhere;
+
+/// On a [`View`] standing for those another runtime shows its subject in: the
+/// size the one sizing it there has room for, `None` while none there does.
+///
+/// Not reflected, so no document or script writes one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct RemoteViewRoom(pub Option<UVec2>);
+
+/// Which view sizes each subject ([`OfferedSize`]): the one holding its lease,
+/// else the only one showing it, whose owner needs to type nothing for it to
+/// follow its box. Of several with no lease among them none does, so that
+/// whoever types first decides.
+#[derive(SystemParam)]
+pub struct SizingViews<'w, 's> {
+	subjects: Query<
+		'w,
+		's,
+		(Entity, &'static SubjectRefs, Option<&'static LeaseHolder>),
+	>,
+	rooms: Query<'w, 's, &'static RemoteViewRoom>,
+	leases: LeaseQuery<'w, 's>,
+}
+
+impl SizingViews<'_, '_> {
+	/// Each view sizing a subject, and that subject.
+	pub fn iter(&self) -> impl Iterator<Item = (Entity, Entity)> {
+		self.subjects.iter().filter_map(|(subject, views, holder)| {
+			(self.sizing(views, holder)?, subject).xsome()
+		})
+	}
+
+	/// The view sizing `subject`.
+	pub fn of(&self, subject: Entity) -> Option<Entity> {
+		let (_, views, holder) = self.subjects.get(subject).ok()?;
+		self.sizing(views, holder)
+	}
+
+	fn sizing(
+		&self,
+		views: &SubjectRefs,
+		holder: Option<&LeaseHolder>,
+	) -> Option<Entity> {
+		if let Some(holder) = holder {
+			return holder.view().xsome();
+		}
+		// one standing for a runtime that shows its subject nowhere is no view
+		let mut shown = views
+			.iter()
+			.filter(|view| self.rooms.get(*view) != Ok(&RemoteViewRoom(None)));
+		let view = shown.next()?;
+		(shown.next().is_none() && self.leases.stands(view)).then_some(view)
+	}
+}
 
 /// Takes, gives up and acts on the lease of the subject a view shows, the one
 /// place its owner is checked.

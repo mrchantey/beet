@@ -4,7 +4,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Shows subjects in views: finds each view its subject, keeps the lease its
-/// owner's and offers the subject the size of the view holding it.
+/// owner's and offers the subject the size of the view sizing it.
 ///
 /// Every surface has it, by [`SurfaceLayoutPlugin`](crate::prelude::SurfaceLayoutPlugin).
 #[derive(Default)]
@@ -12,7 +12,8 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
 	fn build(&self, app: &mut App) {
-		app.register_type::<Subject>()
+		app.add_message::<RequestFrame>()
+			.register_type::<Subject>()
 			.register_type::<PrivateSubject>()
 			.register_type::<OfferedSize>()
 			.register_type::<OfferedScale>()

@@ -440,6 +440,127 @@ async fn one_runtime_types_at_a_time() {
 		.await;
 }
 
+/// The only view of a session sizes it with no lease taken, whichever runtime
+/// it is in, ie one started again after a crash. Where two show it the one typed
+/// into does, and until then it stays as it was.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn an_only_view_sizes_the_session() {
+	let mut bench = Bench::new();
+	for index in 0..2 {
+		bench.follow(index, bench.held.clone()).await;
+	}
+	bench
+		.until("here", |bench| {
+			bench.runtimes.iter_mut().all(|app| session(app).is_some())
+		})
+		.await;
+	// what each runtime's layout would offer
+	let has_room = |bench: &mut Bench, index: usize, cols: u32, rows: u32| {
+		let replica = session(&mut bench.runtimes[index]).unwrap();
+		bench.runtimes[index]
+			.world_mut()
+			.entity_mut(replica)
+			.insert(OfferedSize(UVec2::new(cols, rows)));
+	};
+	let size = |bench: &mut Bench| {
+		let held = session(&mut bench.holder).unwrap();
+		let size = *bench.holder.world().get::<PtySize>(held).unwrap();
+		(size.cols(), size.rows())
+	};
+	// what the holder was told each has room for, in no order
+	let rooms = |bench: &mut Bench| {
+		let world = bench.holder.world_mut();
+		let mut rooms = world
+			.query::<&RemoteViewRoom>()
+			.iter(world)
+			.filter_map(|room| room.0)
+			.map(|room| room.x)
+			.collect::<Vec<_>>();
+		rooms.sort();
+		rooms
+	};
+
+	let first = bench.view(0, ada());
+	has_room(&mut bench, 0, 30, 6);
+	bench.until("sized", |bench| size(bench) == (30, 6)).await;
+	bench.is_leased().xpect_false();
+	// one cut off says so again
+	bench.cut();
+	bench
+		.until("let go of", |bench| rooms(bench).is_empty())
+		.await;
+	bench
+		.until("told again", |bench| rooms(bench) == [30])
+		.await;
+
+	// open in a second place
+	let second = bench.view(1, ada());
+	has_room(&mut bench, 1, 40, 8);
+	bench.until("told", |bench| rooms(bench) == [30, 40]).await;
+	bench.step().await;
+	size(&mut bench).xpect_eq((30, 6));
+	// which is then the only one
+	let close = |bench: &mut Bench, index: usize, view: Entity| {
+		bench.runtimes[index].world_mut().entity_mut(view).despawn();
+	};
+	close(&mut bench, 0, first);
+	bench.until("sized", |bench| size(bench) == (40, 8)).await;
+
+	// typed into, it decides, and leaves it so as it stops
+	let first = bench.view(0, ada());
+	bench.take(0, first);
+	bench.until("sized", |bench| size(bench) == (30, 6)).await;
+	bench.runtimes[0]
+		.world_mut()
+		.entity_mut(first)
+		.remove::<LeaseHolderOf>();
+	bench.until("free", |bench| !bench.is_leased()).await;
+	for _ in 0..8 {
+		bench.step().await;
+	}
+	rooms(&mut bench).xpect_eq(vec![30, 40]);
+	size(&mut bench).xpect_eq((30, 6));
+
+	// one closed as it is typed into takes its room with it
+	bench.take(0, first);
+	bench.until("leased", |bench| bench.is_leased()).await;
+	close(&mut bench, 0, first);
+	bench.until("sized", |bench| size(bench) == (40, 8)).await;
+	rooms(&mut bench).xpect_eq(vec![40]);
+	close(&mut bench, 1, second);
+	bench
+		.until("let go of", |bench| rooms(bench).is_empty())
+		.await;
+	size(&mut bench).xpect_eq((40, 8));
+}
+
+/// REGRESSION: what a runtime has room for was taken an update after the one
+/// that heard of it, and a holder rests until it is next told something, so each
+/// size came as the one after it was offered.
+#[beet_core::test]
+fn takes_a_room_as_it_is_told() {
+	let mut bench = Bench::new();
+	let held = session(&mut bench.holder).unwrap();
+	let key = Rkey::from(*bench.held.key);
+	bench.holder.update();
+	let world = bench.holder.world_mut();
+	let surface = world
+		.spawn((SurfaceCaller(ada()), SurfaceRef::self_referential()))
+		.id();
+	let view = world.spawn((ChildOf(surface), View::new(key))).id();
+	for (cols, rows) in [(30, 6), (40, 8)] {
+		bench
+			.holder
+			.world_mut()
+			.entity_mut(view)
+			.insert(RemoteViewRoom(Some(UVec2::new(cols, rows))));
+		bench.holder.update();
+		let size = bench.holder.world().get::<PtySize>(held).unwrap();
+		UVec2::new(size.cols().into(), size.rows().into())
+			.xpect_eq(UVec2::new(cols, rows));
+	}
+}
+
 /// What a view typed says the lease it was typed by: passed on only once
 /// another runtime's view has it, it is refused, and what its view types as it
 /// takes the lease back is not.

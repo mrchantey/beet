@@ -276,9 +276,12 @@ pub enum AttachedOp {
 		/// another took meanwhile is left to them.
 		resumes: bool,
 	},
-	/// Give its lease up.
+	/// Give its lease up, or where it has none the size it offered, no view
+	/// here sizing the session any longer.
 	GiveUpLease,
-	/// The size the view holding the lease has room for.
+	/// The size the view sizing it here ([`SizingViews`]) has room for, taken
+	/// where it has the lease, or where nobody does and no other attachment
+	/// offers one.
 	Offer(PtySize),
 	/// Whether the view holding the lease has focus.
 	SetFocus(bool),

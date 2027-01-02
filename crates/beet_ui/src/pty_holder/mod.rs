@@ -23,6 +23,9 @@
 //!   was held before. A runtime whose view does not hold it is told that
 //!   another's does ([`LeaseElsewhere`]). What a view types says which take of
 //!   the lease it was typed by, and is refused once another has it.
+//! - **The same view sizes it**, and while none types, the only one showing it
+//!   wherever that is: each runtime says what its own has room for
+//!   ([`RemoteViewRoom`]), and where two do nobody's is taken.
 //! - **A connection cut is taken up again** where it was: the entries since, or
 //!   the terminal as it stands where they are no longer kept, the lease where
 //!   nobody took it meanwhile and each size or end not answered yet. What was

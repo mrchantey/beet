@@ -656,8 +656,58 @@ fn focus_stays_where_a_subject_went() {
 	desk.typed().xpect_eq("");
 }
 
+/// The only view of a subject sizes it with no lease taken, ie by a page opened
+/// again on what ran on. A second sizes nothing until it is typed into or is the
+/// one left, and one whose owner is elsewhere never does.
+#[beet_core::test]
+fn an_only_view_sizes_its_subject() {
+	let mut desk = Desk::new();
+	let echo = desk.echo;
+	let [terminal, panel] = desk.surfaces();
+	let offered = |desk: &mut Desk| {
+		desk.world().get::<OfferedSize>(echo).map(|size| size.0)
+	};
+	desk.world()
+		.entity_mut(terminal)
+		.insert(SurfaceCaller(Caller::Anonymous));
+	let page = desk.open(terminal, PANES);
+	offered(&mut desk).xpect_none();
+	desk.world()
+		.entity_mut(terminal)
+		.insert(SurfaceCaller(Caller::Package));
+	desk.settle();
+	offered(&mut desk).xpect_eq(Some(UVec2::new(25, 3)));
+	desk.holder_of(echo).xpect_none();
+
+	desk.open(panel, PANES);
+	offered(&mut desk).xpect_eq(Some(UVec2::new(25, 3)));
+	desk.world().entity_mut(page).despawn();
+	desk.settle();
+	offered(&mut desk).xpect_eq(Some(UVec2::new(12, 3)));
+	desk.holder_of(echo).xpect_none();
+}
+
+/// REGRESSION: a runner at rest told a subject the size it was offered only at
+/// the next key, so a terminal kept the rows of a window made smaller.
+#[beet_core::test]
+fn a_size_offered_asks_for_a_frame() {
+	let mut desk = Desk::new();
+	let echo = desk.echo;
+	desk.open(desk.host.host, PANES);
+	let asked = |desk: &mut Desk| {
+		let world = desk.world();
+		world.resource_mut::<Messages<RequestFrame>>().clear();
+		world.run_schedule(PostParseTree);
+		!world.resource::<Messages<RequestFrame>>().is_empty()
+	};
+	asked(&mut desk).xpect_false();
+	// as its box was before the window changed
+	desk.world().get_mut::<OfferedSize>(echo).unwrap().0 = UVec2::new(40, 8);
+	asked(&mut desk).xpect_true();
+}
+
 /// The box of the view holding the lease is offered in the subject's own
-/// units, and a view without it offers nothing.
+/// units, and one beside it without the lease offers nothing.
 #[beet_core::test]
 fn offers_the_leasing_box() {
 	let mut desk = Desk::new();
@@ -666,7 +716,6 @@ fn offers_the_leasing_box() {
 	}
 	let (echo, pattern) = (desk.echo, desk.pattern);
 	let [terminal, panel] = desk.surfaces();
-	desk.world().get::<OfferedSize>(echo).xpect_none();
 	let offered = |desk: &mut Desk, subject| {
 		desk.world().get::<OfferedSize>(subject).unwrap().0
 	};
@@ -858,7 +907,7 @@ fn draws_frames_on_a_terminal_with_graphics() {
 }
 
 /// A view larger than its pane is clipped by the pane on a terminal too, its
-/// cells and its frame alike.
+/// cells and its frame alike, watched by one who cannot size what it shows.
 #[beet_core::test]
 fn a_terminal_clips_as_the_pane_does() {
 	let mut desk = Desk::new();
@@ -873,9 +922,10 @@ fn a_terminal_clips_as_the_pane_does() {
 				.with_value(Height, Length::Px(100.)),
 		]);
 	let (surface, echo) = (desk.host.host, desk.echo);
-	desk.world()
-		.entity_mut(surface)
-		.insert(KittyGraphicsSupport { enabled: true });
+	desk.world().entity_mut(surface).insert((
+		KittyGraphicsSupport { enabled: true },
+		SurfaceCaller(Caller::Anonymous),
+	));
 	desk.world().get_mut::<EchoSubject>(echo).unwrap().typed =
 		"abcdefghijklmnopqrstuvwxyz".repeat(3);
 	desk.open(surface, PANES);
