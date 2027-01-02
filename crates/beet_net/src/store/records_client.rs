@@ -5,6 +5,8 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 #[cfg(feature = "atproto")]
 use bevy::platform::sync::Mutex;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering;
 
 /// A visitor's runtime's way to its package's records, the package's layer
 /// of its [`Records`]: a runtime holding none of the package's runtime keys,
@@ -51,6 +53,11 @@ pub struct RecordsClient {
 	known: Arc<RwLock<KnownRecords>>,
 	/// The name its runtime joined the server's changes under.
 	client: Arc<RwLock<Option<SmolStr>>>,
+	/// Whether its records are read as anyone reads them, its account having
+	/// been asked for no reading of them.
+	reads_as_anyone: bool,
+	/// Whether its account is here no more ([`OriginRecords::forget`]).
+	is_forgotten: Arc<AtomicBool>,
 }
 
 /// What a package's server answered beside its records, which a page asks
@@ -215,14 +222,34 @@ impl OriginRecords {
 	/// The client the package's verbs are sent through anonymously.
 	pub fn client(&self) -> &RecordsClient { &self.client }
 
-	/// Forget each account's store, its session over or another's, so the
-	/// next call goes through the account as it is now.
+	/// Forget `account`'s store and client, its session over or another's, so
+	/// the next call goes through the account as it is now. What still holds
+	/// them lists no more, a list under way ending at the page it is on, while
+	/// an edit on its way lands.
 	#[cfg(feature = "atproto")]
-	pub(crate) fn forget_accounts(&self) {
-		self.accounts
+	pub fn forget(&self, account: &Did) {
+		if let Some((_, client)) = self
+			.accounts
 			.lock()
 			.unwrap_or_else(|err| err.into_inner())
-			.clear();
+			.remove(account)
+		{
+			client.is_forgotten.store(true, Ordering::Relaxed);
+		}
+	}
+
+	/// Observer: [`forget`](Self::forget) the account of a [`Pds`] that goes,
+	/// or gives way to another.
+	#[cfg(feature = "atproto")]
+	pub(crate) fn account_gone(
+		ev: On<Discard<Pds>>,
+		accounts: Query<&Pds>,
+		origin: Option<Res<Self>>,
+	) -> Result {
+		if let Some(origin) = origin {
+			origin.forget(accounts.get(ev.entity)?.did());
+		}
+		OK
 	}
 
 	/// The records service the origin names, `None` where it names none.
@@ -248,15 +275,16 @@ impl OriginRecords {
 			.unwrap_or_else(|err| err.into_inner())
 			.entry(account.did().clone())
 			.or_insert_with(|| {
+				let reads = RecordsClient::LIST_RECORDS;
 				let client = RecordsClient {
 					client: self.client.client.clone(),
+					reads_as_anyone: !account
+						.proxies_call(service, reads.as_str()),
 					..RecordsClient::through(account.clone(), service.clone())
 				};
-				let reads = RecordsClient::LIST_RECORDS;
-				let store = match account.proxies_call(service, reads.as_str())
-				{
-					true => TableStore::new(client.clone()),
-					false => self.store.clone(),
+				let store = match client.reads_as_anyone {
+					true => self.store.clone(),
+					false => TableStore::new(client.clone()),
 				};
 				(store, client)
 			})
@@ -354,6 +382,8 @@ impl RecordsClient {
 			package: None,
 			known: default(),
 			client: default(),
+			reads_as_anyone: false,
+			is_forgotten: default(),
 		}
 		.xok()
 	}
@@ -415,6 +445,8 @@ impl RecordsClient {
 			package: None,
 			known: default(),
 			client: default(),
+			reads_as_anyone: false,
+			is_forgotten: default(),
 		}
 	}
 
@@ -432,6 +464,8 @@ impl RecordsClient {
 			package: None,
 			known: default(),
 			client: default(),
+			reads_as_anyone: false,
+			is_forgotten: default(),
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
 				Box::pin(async move {
@@ -682,6 +716,30 @@ impl RecordsClient {
 			.unwrap_or(Caller::Anonymous)
 	}
 
+	/// Who the package's server knows a read of `collection` by: this client's
+	/// [`caller`](Self::caller), or nobody where its account was asked for no
+	/// reading of the package's records.
+	pub fn reader(&self, collection: &Nsid) -> Caller {
+		match self.reads_as_anyone {
+			true => Caller::Anonymous,
+			false => self.caller(collection),
+		}
+	}
+
+	/// Check that the account read as is still here.
+	///
+	/// ## Errors
+	/// Errors where it is not ([`OriginRecords::forget`]).
+	fn check_here(&self) -> Result {
+		if self.is_forgotten.load(Ordering::Relaxed) {
+			bevybail!(
+				"{} is asked for no more, the account gone from here",
+				self.describe
+			);
+		}
+		OK
+	}
+
 	fn known_records(
 		&self,
 	) -> bevy::platform::sync::RwLockWriteGuard<'_, KnownRecords> {
@@ -695,7 +753,8 @@ impl RecordsClient {
 	/// `None`, asked now where it has not been.
 	///
 	/// ## Errors
-	/// Errors as [`get`](Self::get) and [`page`](Self::page) do.
+	/// Errors as [`get`](Self::get) and [`page`](Self::page) do, and where it
+	/// would ask for an account that is here no more.
 	pub async fn known(
 		&self,
 		collection: &Nsid,
@@ -721,6 +780,7 @@ impl RecordsClient {
 		if let Some(known) = known() {
 			return Ok(known);
 		}
+		self.check_here()?;
 		match key {
 			Some(key) => {
 				self.get(collection, key).await?;
@@ -997,6 +1057,8 @@ impl TableProvider for RecordsClient {
 			};
 			let mut rows = Vec::new();
 			loop {
+				// its account may go between one page and the next
+				this.check_here()?;
 				let page = this.page(&collection, cursor.as_ref()).await?;
 				for record in page.records {
 					let key = TableKey::from(record.key.as_str());
@@ -1140,7 +1202,48 @@ mod test {
 			let (store, client) = origin.account(&account);
 			client.account().xpect_eq(Some(&did()));
 			store.same(origin.store()).xpect_eq(!reads);
-			origin.forget_accounts();
+			client.reads_as_anyone.xpect_eq(!reads);
+			origin.forget(&did());
 		}
+	}
+
+	/// An account its package's server refuses holds nothing there, which is
+	/// its answer and no failure.
+	#[beet_core::test]
+	async fn an_account_refused_holds_nothing() {
+		let tasks = nsid!("org.beet.beetmania.task");
+		let refusal = GrantRefusal {
+			collection: tasks.clone(),
+			key: Rkey::SELF,
+			verb: RecordVerb::Read,
+			field: None,
+			caller: Caller::Account(did()),
+			kind: GrantRefusalKind::NotHeld {
+				holders: vec![Grantee::Members],
+			},
+		};
+		let client = RecordsClient {
+			account: Some(did()),
+			..RecordsClient::new("records:test", move |_| {
+				let refusal = RecordsClient::refusal(&refusal);
+				Box::pin(async move { refusal })
+			})
+		};
+		let mut decl = CollectionDecl::table(
+			tasks.clone(),
+			RecordKeyKind::Tid,
+			ValueSchema::Any,
+		)
+		.with_grant(RecordVerb::Read, [Grantee::Members])
+		.with_grant(RecordVerb::Create, [Grantee::Members]);
+		decl.owner = Owner::Package;
+		Records::user(TableStore::new(InMemoryTableStore::new()))
+			.with_package(TableStore::new(client.clone()))
+			.with_package_client(client)
+			.with_collections(&Collections(vec![decl]))
+			.user_holds(&tasks, None, RecordVerb::Create, None)
+			.await
+			.unwrap()
+			.xpect_false();
 	}
 }

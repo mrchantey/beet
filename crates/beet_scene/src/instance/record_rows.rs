@@ -367,6 +367,13 @@ impl RecordRows {
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let listed = Self::list_rows(&entity, generation).await;
+				// the later listing answers for itself, maybe for another user
+				if listed.is_err()
+					&& entity.get(|last: &RowsListed| *last).await.ok()
+						!= Some(generation)
+				{
+					return OK;
+				}
 				if listed.is_err() {
 					Self::drop_anothers(&entity, generation).await?;
 				}

@@ -8,6 +8,8 @@ use crate::testing::ServedRuntime;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 const TASK: Nsid = nsid!("org.beet.beetmania.task");
 const DIARY: Nsid = nsid!("org.beet.beetmania.diary");
@@ -103,12 +105,26 @@ impl Reader {
 
 	/// Sign out, and wait for the runtime to have joined as nobody.
 	async fn sign_out(&mut self) {
+		self.leave();
+		settle(&mut self.world).await;
+		self.joins().await;
+	}
+
+	/// Sign out, nothing of it having run yet.
+	fn leave(&mut self) {
 		let mut user = self.world.global_mut();
 		user.remove::<Pds>();
 		user.insert(UserAccount::default());
 		user.trigger(|entity| UserAccountChanged { entity });
-		settle(&mut self.world).await;
-		self.joins().await;
+	}
+
+	/// Tell this runtime that `collection` changed, nothing of it having run
+	/// yet.
+	fn tell(&mut self, collection: Nsid) {
+		let told = self.world.spawn_empty().id();
+		self.world
+			.entity_mut(told)
+			.trigger_target(CollectionChange::new(collection));
 	}
 
 	/// Run this reader's runtime until `is_done`.
@@ -419,6 +435,218 @@ async fn a_native_runtime_tells_its_members() {
 	)
 	.await;
 	members_suite(&runtime.url, &runtime.service, [&ada, &ben]).await;
+}
+
+/// A page signed out of asks its origin for nothing that nobody signed out may
+/// read, whatever has it read again before it lets go of what it showed: the
+/// account going, and a change told as it goes.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_signed_out_asks_for_nothing_refused() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = ServedRuntime::spawn(
+		document(&[TASK]),
+		&store,
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	// shown to whoever is signed in, with a button to who may add to it
+	let document = DOCUMENT.replace(
+		"{list}",
+		"<Show when=$entity:UserAccount/UserAccount.did><template>\
+		<ul {RecordRows{collection:\"org.beet.beetmania.task\"}}>\
+		<template><li>{$record:title}</li></template>\
+		<li><button {HeldVerb{verb:RecordVerb::Create}}>Add</button></li>\
+		</ul></template></Show>",
+	);
+	let mut world =
+		open_page_at(&document, &runtime.url, &runtime.service, |_| {}).await;
+	// what the page asks its origin as nobody, an account's calls going
+	// through its own server, but the patches, which anyone reads
+	let asked = Store::<Vec<String>>::default();
+	let origin = RecordsClient::new("records:origin", move |request| {
+		let is_patches = request.get_param("collection")
+			== Some(PatchRecord::COLLECTION.as_str());
+		let answer = match is_patches {
+			true => Response::with_json(&RecordsPage {
+				records: default(),
+				cursor: None,
+				member: None,
+			}),
+			false => {
+				asked.push(request.url().to_string());
+				Response::from_status(StatusCode::FORBIDDEN).xok()
+			}
+		};
+		Box::pin(async move { answer })
+	});
+	world.insert_resource(
+		OriginRecords::new(origin).with_service(runtime.service.clone()),
+	);
+	sign_in(&mut world, &ada).await;
+	let mut page = Reader {
+		world,
+		told: default(),
+	};
+	page.write(TASK, "plant the beans").await;
+	page.shows(&["plant the beans"]).await;
+	asked.get().xpect_empty();
+
+	page.leave();
+	page.tell(TASK);
+	page.shows(&[]).await;
+	page.world.query_once::<&RecordRows>().xpect_empty();
+	asked.get().xpect_empty();
+}
+
+/// What stands before a runtime, noting who reads its tasks.
+struct Front {
+	url: String,
+	service: SmolStr,
+	/// Who asked for the tasks, each time.
+	asked: Arc<Mutex<Vec<Did>>>,
+	/// Whose reading of the tasks waits, then to be told there are more.
+	held: Arc<Mutex<Option<Did>>>,
+}
+
+impl Front {
+	async fn spawn(runtime: &ServedRuntime, resolver: DidResolver) -> Self {
+		let asked = Arc::<Mutex<Vec<Did>>>::default();
+		let held = Arc::<Mutex<Option<Did>>>::default();
+		// named once it is served
+		let named = Arc::<Mutex<SmolStr>>::default();
+		let router = runtime.router.clone();
+		let noted = (asked.clone(), held.clone(), named.clone());
+		let url = HttpServer::spawn_test(exchange_ext::handler_async(
+			move |request: Request| {
+				let (asked, held, named) = noted.clone();
+				let (router, resolver) = (router.clone(), resolver.clone());
+				async move {
+					let is_reading =
+						request.url().path().last().is_some_and(|method| {
+							*method == RecordsClient::LIST_RECORDS.as_str()
+						}) && request.get_param("collection")
+							== Some(TASK.as_str());
+					if !is_reading {
+						return router.exchange(request).await;
+					}
+					let token = request
+						.headers()
+						.first_raw("authorization")
+						.and_then(|value| value.strip_prefix("Bearer "))
+						.expect("the tasks are asked for by nobody")
+						.to_string();
+					let service = named.lock().unwrap().clone();
+					let caller = ServiceAuth::verify(
+						&token,
+						&service,
+						&RecordsClient::LIST_RECORDS,
+						&resolver,
+						Timestamp::now(),
+					)
+					.await
+					.unwrap()
+					.iss;
+					asked.lock().unwrap().push(caller.clone());
+					let is_held =
+						|| held.lock().unwrap().as_ref() == Some(&caller);
+					if !is_held() {
+						return router.exchange(request).await;
+					}
+					while is_held() {
+						time_ext::sleep_millis(5).await;
+					}
+					Response::with_json(&RecordsPage {
+						records: default(),
+						cursor: Some(Rkey::parse("3lf2a7kq3xc2a").unwrap()),
+						member: None,
+					})
+					.unwrap()
+				}
+			},
+		))
+		.await
+		.replace("127.0.0.1", "localhost");
+		let homepage = Url::parse(&url).unwrap();
+		let service = RecordsClient::service(homepage.authority().unwrap());
+		*named.lock().unwrap() = service.clone();
+		runtime
+			.world
+			.with(move |world: &mut World| {
+				world.resource_mut::<RuntimeConfig>().homepage = Some(homepage);
+			})
+			.await;
+		Self {
+			url,
+			service,
+			asked,
+			held,
+		}
+	}
+
+	/// How many times `account` asked for the tasks.
+	fn asked_by(&self, account: &Pds) -> usize {
+		self.asked
+			.lock()
+			.unwrap()
+			.iter()
+			.filter(|caller| *caller == account.did())
+			.count()
+	}
+
+	/// Have whoever `account` is wait for the tasks, `None` nobody.
+	fn hold(&self, account: Option<&Pds>) {
+		*self.held.lock().unwrap() = account.map(|held| held.did().clone());
+	}
+}
+
+/// One person signs out of a page and another signs in to it: nothing is read
+/// from then on as who was there, whether told of just before, at the same
+/// moment, or under way with more of its list to ask for.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_changing_hands_reads_as_who_is_there() {
+	let served = ServedPds::spawn().await;
+	let [ada, ben] = people(&served).await;
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = ServedRuntime::spawn(
+		document(&[TASK]),
+		&store,
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	let front = Front::spawn(&runtime, served.plc.resolver()).await;
+	let mut page =
+		Reader::open(&front.url, &front.service, &[TASK], Some(&ada)).await;
+	page.write(TASK, "plant the beans").await;
+	page.shows(&["plant the beans"]).await;
+	front.asked_by(&ada).xpect_greater_than(0);
+
+	// told just before, and in the same moment
+	let asked = front.asked_by(&ada);
+	page.tell(TASK);
+	page.leave();
+	sign_in(&mut page.world, &ben).await;
+	page.tell(TASK);
+	page.shows(&["plant the beans"]).await;
+	front.asked_by(&ben).xpect_greater_than(0);
+	front.asked_by(&ada).xpect_eq(asked);
+
+	// under way, with more to ask for
+	let asked = front.asked_by(&ben);
+	front.hold(Some(&ben));
+	page.tell(TASK);
+	while front.asked_by(&ben) == asked {
+		page.world.update_local();
+		time_ext::sleep_millis(5).await;
+	}
+	page.leave();
+	front.hold(None);
+	sign_in(&mut page.world, &ada).await;
+	page.shows(&["plant the beans"]).await;
+	front.asked_by(&ben).xpect_eq(asked + 1);
 }
 
 /// A native runtime tells nobody of a record they may not read.

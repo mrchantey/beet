@@ -450,6 +450,13 @@ impl NamedRecords {
 				})
 				.await?;
 		}
+		// what was found here may be another user's by now
+		if !entity
+			.with_world(move |world, entity| reading.is_latest(world, entity))
+			.await?
+		{
+			return OK;
+		}
 		let read = async {
 			let default = fields.clone()?.default_value();
 			let stored = resolved.records.stored(&id).await?;
