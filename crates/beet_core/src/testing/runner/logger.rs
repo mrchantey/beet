@@ -51,7 +51,12 @@ pub(super) fn log_case_outcomes(
 			if outcome.is_skip() && !config.log_skipped {
 				continue;
 			}
-			test_heading_log(&outcome.ansi_str(color), &test).xprint_display();
+			let time = TermStyle::new()
+				.dimmed()
+				.or_plain(color)
+				.paint(time_ext::pretty_print_duration(test.elapsed()));
+			let heading = test_heading_log(&outcome.ansi_str(color), &test);
+			format!("{heading} {time}").xprint_display();
 		}
 	}
 	Ok(())
@@ -168,7 +173,7 @@ pub(super) fn log_suite_outcome(
 		(&TestRunnerConfig, &SuiteOutcome, &Children),
 		Added<SuiteOutcome>,
 	>,
-	tests: Query<(&Test, &TestOutcome)>,
+	tests: Query<(&Test, &TestOutcome, Option<&TestCaseParams>)>,
 ) -> Result {
 	for (config, outcome, children) in requests {
 		if config.quiet {
@@ -178,7 +183,7 @@ pub(super) fn log_suite_outcome(
 
 		let mut out = Vec::new();
 		if outcome.num_fail() != 0 {
-			for (test, case_outcome) in
+			for (test, case_outcome, _) in
 				children.iter().filter_map(|child| tests.get(child).ok())
 			{
 				if let TestOutcome::Fail(fail) = case_outcome {
@@ -212,11 +217,41 @@ pub(super) fn log_suite_outcome(
 			);
 			out.push(String::new());
 		}
+		let slow = children
+			.iter()
+			.filter_map(|child| tests.get(child).ok())
+			.filter(|(_, outcome, _)| **outcome == TestOutcome::Pass)
+			.filter_map(|(test, _, params)| {
+				slow_test(test, config.timeout_of(params))
+			})
+			.collect::<Vec<_>>();
+		if !slow.is_empty() {
+			out.push(
+				TermStyle::yellow()
+					.or_plain(color)
+					.paint("Passed in over half their time limit:"),
+			);
+			out.extend(slow);
+			out.push(String::new());
+		}
 		out.push(run_stats(outcome, config));
 		crate::cross_log!("\n{}\n", out.join("\n"));
 	}
 
 	Ok(())
+}
+
+/// The line naming a passing test that a machine half as fast would fail,
+/// having run for more than half its `timeout`.
+fn slow_test(test: &Test, timeout: Duration) -> Option<String> {
+	(test.elapsed() > timeout / 2).then(|| {
+		format!(
+			"- {}, {} of {}",
+			test.short_file_and_name(),
+			time_ext::pretty_print_duration(test.elapsed()),
+			time_ext::pretty_print_duration(timeout),
+		)
+	})
 }
 
 fn test_stats(outcome: &SuiteOutcome, color: bool) -> String {
@@ -438,9 +473,19 @@ mod tests {
 		app.run();
 	}
 
+	/// A test is slow by its own limit.
+	#[crate::test]
+	fn names_a_slow_test() {
+		let mut test = Test::new(test_ext::new_auto_desc());
+		test.tick(Duration::from_secs(3));
+		slow_test(&test, Duration::from_secs(5))
+			.unwrap()
+			.xpect_contains("3.000 s of 5.000 s");
+		slow_test(&test, Duration::from_secs(6)).xpect_none();
+	}
+
 	#[crate::test]
 	fn works_sync() {
-		// panic!("foo");
 		run_tests(vec![
 			test_ext::new_auto(|| Ok(())),
 			test_ext::new_auto(|| Ok(())).with_should_panic(),
