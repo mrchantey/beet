@@ -137,6 +137,9 @@ pub enum RecordParamsFaultKind {
 	Malformed,
 	/// The selection names no record of the user's.
 	Missing,
+	/// The url is laid over a record the package keeps, not the user's, which
+	/// no url may lay over.
+	Package,
 }
 
 impl RecordParamsFaultKind {
@@ -145,6 +148,7 @@ impl RecordParamsFaultKind {
 		match self {
 			Self::Malformed => "malformed",
 			Self::Missing => "missing",
+			Self::Package => "package",
 		}
 	}
 
@@ -153,6 +157,7 @@ impl RecordParamsFaultKind {
 		ClassName::new_static(match self {
 			Self::Malformed => "record-params-malformed",
 			Self::Missing => "record-params-missing",
+			Self::Package => "record-params-package",
 		})
 	}
 }
