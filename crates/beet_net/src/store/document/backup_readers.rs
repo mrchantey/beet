@@ -89,8 +89,8 @@ impl core::fmt::Display for BackupRefused {
 		match self.fate {
 			RefusedBackupFate::Moved => write!(
 				f,
-				": `{earlier}`, which the folder's next backup moves out of \
-				 that space, at once with `beet backup/now`"
+				": `{earlier}`, which the folder's next backup is to move out \
+				 of that space, at once with `beet backup/now`"
 			)?,
 			_ => write!(
 				f,
@@ -158,7 +158,16 @@ impl core::fmt::Display for BackupSpaceRefused {
 			". `{}` may not use that space yet: {}. Sign it in again with \
 			 `beet atproto/login`, a group by one of its admins",
 			self.space.authority, self.reason
-		)
+		)?;
+		match self.goes_on {
+			true => Ok(()),
+			false => {
+				write!(
+					f,
+					", or write `backup=\"0s\"` for none made or restored"
+				)
+			}
+		}
 	}
 }
 

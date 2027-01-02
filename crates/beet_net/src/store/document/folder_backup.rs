@@ -49,7 +49,7 @@ pub struct FolderBackupReport {
 	pub tables: TableBackupReport,
 	/// Why it is in the package's space still, `None` where it is not.
 	pub refused: Option<BackupSpaceRefused>,
-	/// Why the earlier one there is not removed, `None` where there is none.
+	/// Why an earlier one there is not removed, `None` where there is none.
 	pub left: Option<String>,
 }
 
@@ -301,7 +301,18 @@ impl FolderBackup {
 	/// Back the folder up to the space of its own, then remove the earlier
 	/// backup in its package's.
 	async fn back_up(&self) -> Result<FolderBackupReport> {
-		let has_earlier = Self::is_in(&self.earlier).await?;
+		let (has_earlier, left) = match Self::is_in(&self.earlier).await {
+			// an account let use its backups' space alone backs up there
+			Err(err) if Pds::is_unallowed(&err) => {
+				let left = format!(
+					"whether the folder `{}` has an earlier backup in its \
+					 package's space cannot be told: {err}",
+					self.folder().path
+				);
+				(false, Some(left))
+			}
+			has_earlier => (has_earlier?, None),
+		};
 		// what another store made there is no more this one's to replace here
 		if has_earlier && !Self::is_in(&self.backup).await? {
 			self.earlier.assert_own().await?;
@@ -309,7 +320,7 @@ impl FolderBackup {
 		let mut report = FolderBackupReport {
 			tables: self.backup.run().await?,
 			refused: None,
-			left: None,
+			left,
 		};
 		if has_earlier {
 			let path = &self.folder().path;
@@ -359,15 +370,19 @@ impl FolderBackup {
 	/// Give up each backup the folder has ([`TableBackup::adopt`]), answering
 	/// what refused the account that in the space of their own, if anything.
 	async fn adopt(&self) -> Result<Option<BackupSpaceRefused>> {
-		let mut refused = None;
-		for backup in [&self.earlier, &self.backup] {
-			match Self::is_in(backup).await {
-				Ok(true) => backup.adopt().await?,
-				Ok(false) => {}
-				Err(err) => refused = self.space_refused(err).await?.xsome(),
-			}
+		match Self::is_in(&self.earlier).await {
+			Ok(true) => self.earlier.adopt().await?,
+			Ok(false) => {}
+			// none there is this account's to replace
+			Err(err) if Pds::is_unallowed(&err) => {}
+			Err(err) => return Err(err),
 		}
-		refused.xok()
+		match Self::is_in(&self.backup).await {
+			Ok(true) => self.backup.adopt().await?.xmap(|_| None),
+			Ok(false) => None,
+			Err(err) => self.space_refused(err).await?.xsome(),
+		}
+		.xok()
 	}
 
 	/// Remove each backup the folder has ([`TableBackup::remove`]), a line for
@@ -613,7 +628,9 @@ pub async fn BackupNowVerb(
 			report => report?,
 		};
 		let tables = &report.tables;
-		lines.push(match tables.is_unchanged {
+		// one that sent again what the repo lost is no news of nothing
+		let is_unchanged = tables.is_unchanged && tables.sent_bytes == 0;
+		lines.push(match is_unchanged {
 			true => format!("{path}: unchanged"),
 			false => format!(
 				"{path}: {} rows, {} files and {} blobs sent, {} bytes",
@@ -1405,7 +1422,10 @@ mod test {
 		back_up(&mut world, root)
 			.await
 			.unwrap()
-			.xpect_eq("threads: unchanged");
+			.as_str()
+			.xpect_contains("1 blobs sent")
+			.xnot()
+			.xpect_contains("is not removed");
 		holds(&repo, "foxglove").await.xpect_eq((true, false));
 		holds(&repo, "a periwinkle").await.xpect_eq((true, false));
 		let (_world, _, documents, _) =

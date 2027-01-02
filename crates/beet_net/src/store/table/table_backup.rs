@@ -167,11 +167,11 @@ impl BackupMark {
 	}
 
 	/// Know the backup by `root`, now its record names it, and by what another
-	/// run began since to name next.
+	/// run began since to name next, or ended.
 	fn end(&mut self, root: Option<&Cid>, missing: &[Cid]) {
 		match self.roots.iter().position(|known| Some(known) == root) {
 			Some(begun) => drop(self.roots.drain(..begun)),
-			None => self.roots = root.cloned().into_iter().collect(),
+			None => self.roots.extend(root.cloned()),
 		}
 		self.missing = missing.to_vec();
 	}
@@ -1338,6 +1338,19 @@ mod test {
 			.unwrap()
 			.roots
 			.xpect_eq(vec![first.clone().unwrap(), root("second").unwrap()]);
+
+		// nor is one that ended before this one forgotten
+		let second = root("second");
+		for ended in [&second, &first] {
+			back.change_mark(|mark| mark.end(ended.as_ref(), &[]))
+				.await
+				.unwrap();
+		}
+		back.marked()
+			.await
+			.unwrap()
+			.roots
+			.xpect_eq(vec![second.unwrap(), first.unwrap()]);
 	}
 
 	/// A blob the repo lost is named by the restore and by every backup of

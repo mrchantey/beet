@@ -320,10 +320,10 @@ repo. An NSID resolves through its authority alone, never a parent domain, so
 the social stack's `<AtprotoLexiconBlock/>` declares `_lexicon.beet.org`, for
 the analytics tables `_lexicon.net.beet.org` and for the space types
 `org.beet.space.package`, `org.beet.space.backup` and `org.beet.space.home`
-`_lexicon.space.beet.org`, each naming `beet.org`. `social/publish` converges the lexicons before the
-blog's records, and `social/probe` resolves each as a stranger does. A change
-to them is rehearsed on `examples/beetmania` first, under
-`org.beet.beetmania.*`.
+`_lexicon.space.beet.org`, each naming `beet.org`. `social/publish` converges
+the lexicons before the blog's records, and `social/probe` resolves each as a
+stranger does. A change to them is rehearsed on `examples/beetmania` first,
+under `org.beet.beetmania.*`.
 
 A PDS draws its consent from the lexicon of every space type a sign in names
 and refuses one it cannot read, so a new space type is published before
