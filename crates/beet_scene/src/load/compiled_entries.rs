@@ -34,6 +34,25 @@ impl CompiledEntries {
 			.xok()
 	}
 
+	/// The package each entry of `source` but `entry` last compiled to, where
+	/// that entry is still there.
+	///
+	/// ## Errors
+	/// Errors when the store does not answer.
+	#[cfg(feature = "compile")]
+	pub(crate) async fn others(
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> Result<Vec<PackageName>> {
+		let mut others = Vec::new();
+		for other in source.with_subfolder(Self::FOLDER).list().await? {
+			if &other != entry && source.exists(&other).await? {
+				others.extend(Self::read(source, &other).await?);
+			}
+		}
+		others.xok()
+	}
+
 	/// Whether `source` keeps that `entry` compiled to `package`.
 	#[cfg(feature = "compile")]
 	pub(crate) async fn holds(

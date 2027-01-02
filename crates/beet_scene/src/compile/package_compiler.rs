@@ -134,6 +134,8 @@ struct CompiledPackages {
 	/// The folders of each repo it compiled into, by its account and scope, so
 	/// the next compile reads those that changed.
 	folders: HashMap<(Did, RepoScope), FolderStore>,
+	/// The name each entry last compiled under.
+	started: HashMap<PackageEntry, PackageName>,
 }
 
 /// One package's compiled documents, by path and source cid, each reused
@@ -351,6 +353,10 @@ impl PackageCompiler {
 					.unkept
 					.push(CompiledEntries::FOLDER.join(&root_entry));
 			}
+			// one that is current is all a launch compiles
+			if report.is_unchanged() {
+				self.tell_former(&root, &root_entry, &mut report).await;
+			}
 			return report.xok();
 		}
 		match CompiledEntries::record(&root, &root_entry, &report.package.name)
@@ -366,7 +372,27 @@ impl PackageCompiler {
 			}
 			kept => kept?,
 		}
+		self.tell_former(&root, &root_entry, &mut report).await;
 		report.xok()
+	}
+
+	/// Tell the author of the package `report` compiled what its folder keeps
+	/// under other names ([`FormerPackage`]), as it starts under its own and
+	/// not at each save after.
+	async fn tell_former(
+		&self,
+		root: &BlobStore,
+		root_entry: &FwdPath,
+		report: &mut CompileReport,
+	) {
+		let started = self.compiled.lock().unwrap().started.insert(
+			PackageEntry::new(root, root_entry),
+			report.package.name.clone(),
+		);
+		if started.as_ref() != Some(&report.package.name) {
+			report.former =
+				FormerPackage::tell(&self.pds, root, root_entry, report).await;
+		}
 	}
 
 	/// [`compile`](Self::compile), again where a compile of the same branch

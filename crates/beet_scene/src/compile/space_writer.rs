@@ -35,6 +35,10 @@ pub struct CompileReport {
 	/// written, ie what the directory last synced: none of a compile that
 	/// wrote them.
 	pub unkept: Vec<FwdPath>,
+	/// What its folder keeps under names no entry there has any more, where
+	/// the package itself keeps nothing: of its first compile under its name
+	/// alone, by each [`PackageCompiler`].
+	pub former: Vec<FormerPackage>,
 	/// Each path dependency's own compile.
 	pub dependencies: Vec<CompileReport>,
 }
@@ -47,6 +51,14 @@ impl CompileReport {
 			&& self.uploaded.is_empty()
 			&& self.unkept.is_empty()
 			&& self.dependencies.iter().all(Self::is_unchanged)
+	}
+
+	/// Add the name of the package compiled and of each it depends on by path.
+	pub(super) fn push_names(&self, names: &mut Vec<PackageName>) {
+		names.push(self.package.name.clone());
+		for dependency in &self.dependencies {
+			dependency.push_names(names);
+		}
 	}
 }
 
@@ -403,6 +415,7 @@ impl SpaceWriter {
 			uploaded: self.uploaded,
 			ignored,
 			unkept,
+			former: Vec::new(),
 			dependencies,
 		}
 	}
