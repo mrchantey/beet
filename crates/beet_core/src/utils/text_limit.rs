@@ -152,11 +152,13 @@ impl TextLength {
 		}
 	}
 
-	/// The last grapheme of `text`, what a backspace removes, empty where it
-	/// is.
-	pub fn last_grapheme(text: &str) -> &str {
+	/// Each grapheme of `text`, what a caret steps over, beside the byte it
+	/// starts at.
+	pub fn grapheme_indices(
+		text: &str,
+	) -> impl DoubleEndedIterator<Item = (usize, &str)> {
 		use unicode_segmentation::UnicodeSegmentation;
-		text.graphemes(true).next_back().unwrap_or_default()
+		text.grapheme_indices(true)
 	}
 }
 

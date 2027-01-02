@@ -1,6 +1,8 @@
 //! Scroll-into-view: when [`Focus`] lands on an element, its nearest scrollable
 //! ancestor scrolls the minimum needed to reveal it, and on a surface that
-//! [reveals its claims](RevealClaims) so does what its controls activate.
+//! [reveals its claims](RevealClaims) so does what its controls activate. A key
+//! typed in a field, or moving its [`TextCaret`], reveals it again, the caret
+//! alone where the field is larger than what shows it.
 //!
 //! The browser behavior Tab traversal depends on. Without it a page taller than
 //! the terminal leaves the typist editing a control below the fold, which is the
@@ -24,10 +26,11 @@ pub struct RevealClaims;
 /// ECS system: scroll a newly focused element, and the elements newly claiming
 /// a control of a [`RevealClaims`] surface, into their scrollport.
 ///
-/// Gated on `Added<Focus>`, so a settled focus never re-scrolls: someone who has
-/// deliberately scrolled away from their focused field keeps their position, and
-/// only a focus *move* pulls the view back. A page bound to its surface counts as
-/// one, its focus and claims having landed while it was built, on no surface.
+/// Gated on `Added<Focus>` and on a key moving its caret, so a settled focus
+/// never re-scrolls: someone who has deliberately scrolled away from their
+/// focused field keeps their position, and only a focus *move* or typing on
+/// pulls the view back. A page bound to its surface counts as a move, its focus
+/// and claims having landed while it was built, on no surface.
 ///
 /// Runs after [`layout_nodes`](super::layout_nodes), whose fresh
 /// [`LayoutRect`](super::LayoutRect)s it reads, and before
@@ -36,6 +39,7 @@ pub struct RevealClaims;
 pub(crate) fn scroll_into_view(
 	held: Query<(Entity, Has<Focus>), Or<(With<Focus>, With<Claims>)>>,
 	focused: Query<(), Added<Focus>>,
+	typed: Query<(), Changed<TextCaret>>,
 	claimed: Query<(), Added<Claims>>,
 	bound: Query<(), Added<SurfaceRef>>,
 	revealing: Query<(), With<RevealClaims>>,
@@ -46,7 +50,11 @@ pub(crate) fn scroll_into_view(
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
 	mut params: ParamSet<(LayoutNodeQuery, Query<&mut ScrollPosition>)>,
 ) {
-	if focused.is_empty() && claimed.is_empty() && bound.is_empty() {
+	if focused.is_empty()
+		&& typed.is_empty()
+		&& claimed.is_empty()
+		&& bound.is_empty()
+	{
 		return;
 	}
 	// resolve each element against its own surface's geometry, joining those of
@@ -59,7 +67,9 @@ pub(crate) fn scroll_into_view(
 			&& tree
 				.iter_ancestors_inclusive(entity)
 				.any(|ancestor| bound.contains(ancestor));
-		let is_focus = has_focus && (is_bound || focused.contains(entity));
+		let is_typed = has_focus && typed.contains(entity);
+		let is_focus =
+			has_focus && (is_bound || is_typed || focused.contains(entity));
 		if !is_focus && !is_bound && !claimed.contains(entity) {
 			continue;
 		}
@@ -79,7 +89,22 @@ pub(crate) fn scroll_into_view(
 		else {
 			continue;
 		};
-		let rect = focus_node.layout_rect();
+		let mut rect = focus_node.layout_rect();
+		if is_typed
+			&& let Ok(container) = nodes.unresolved_node(container)
+			&& let Some(caret) = place_caret(
+				&focus_node,
+				BoxModel::from_node(&focus_node, surface).content_rect(rect),
+				surface,
+			) {
+			let size = shown_window(&container, &nodes, surface).size();
+			if rect.width() > size.x {
+				(rect.min.x, rect.max.x) = (caret.rect.min.x, caret.rect.max.x);
+			}
+			if rect.height() > size.y {
+				(rect.min.y, rect.max.y) = (caret.rect.min.y, caret.rect.max.y);
+			}
+		}
 		revealed
 			.entry(container)
 			.and_modify(|(was_focus, joined, _)| {

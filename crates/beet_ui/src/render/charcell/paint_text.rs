@@ -14,7 +14,7 @@ use bevy::math::UVec2;
 ///
 /// Sets the lines of the node's [`own_text`]; a no-op when it has none.
 ///
-/// A focused text control also paints an insertion [`CARET`] past its value.
+/// A focused text field also paints its caret ([`paint_caret`]).
 pub(super) fn paint_text(
 	node: &LayoutNode,
 	content_rect: IRect,
@@ -22,17 +22,13 @@ pub(super) fn paint_text(
 	buffer: &mut impl AsBuffer,
 	clip: Clip,
 ) -> Result {
-	// a focused text control shows where the next character lands.
-	let caret = node.takes_caret();
+	let mut visual = node.visual_style().clone();
 	let Some((setting, lines)) = place_own_text(node, content_rect, surface)
 	else {
 		// nothing typed: the caret alone, in the cell [`measure_text`] reserves
-		if caret {
-			paint_caret(node, content_rect, content_rect.min, buffer, clip);
-		}
+		paint_caret(node, content_rect, surface, &visual, buffer, clip);
 		return Ok(());
 	};
-	let mut visual = node.visual_style().clone();
 	let entity = node.entity;
 	// font-size scaling: the block font paints its own multi-row glyphs and
 	// returns; fullwidth falls through to the normal path, where its glyphs lay
@@ -71,9 +67,6 @@ pub(super) fn paint_text(
 	let undecorated =
 		visual.clone().with_decoration_line(DecorationLine::DEFAULT);
 	let width = content_rect.width().max(0) as u32;
-	// the caret follows the last painted line's glyphs: the edit model is
-	// append-only, so the insertion point is always the end of the value.
-	let mut caret_pos = None;
 	for (rect, line) in &lines {
 		let IVec2 { x, y } = rect.min;
 		let aligned = align_line(line, width, visual.text_align);
@@ -108,36 +101,70 @@ pub(super) fn paint_text(
 				buffer.set_link(UVec2::new(col, y.max(0) as u32), link);
 			}
 		}
-		if caret {
-			caret_pos = Some(IVec2::new(x + glyph_width as i32, y));
-		}
 	}
 	// painted last, so the caret is never overwritten by its own line
-	if let Some(pos) = caret_pos {
-		paint_caret(node, content_rect, pos, buffer, clip);
-	}
+	paint_caret(node, content_rect, surface, &visual, buffer, clip);
 	Ok(())
 }
 
-/// Paint the [`CARET`] at `pos`, unless the value has already filled the box and
-/// left no cell for it: a typed character is worth more than the caret.
+/// Paints where the next letter typed in a focused text field `node` lands, in
+/// the `visual` of its text: a [`CARET`] past the last letter, else the letter
+/// it goes before as a terminal's own block cursor shows it ([`under_caret`]),
+/// so the caret takes no column of the text.
 fn paint_caret(
 	node: &LayoutNode,
 	content_rect: IRect,
-	pos: IVec2,
+	surface: SurfaceContext,
+	visual: &VisualStyle,
 	buffer: &mut impl AsBuffer,
 	clip: Clip,
 ) {
-	if pos.x >= content_rect.max.x {
+	let Some(PlacedCaret { rect, at_end }) =
+		place_caret(node, content_rect, surface)
+	else {
+		return;
+	};
+	let pos = rect.min;
+	// below what a box of fewer rows than its text shows
+	if pos.x >= content_rect.max.x || pos.y >= content_rect.max.y {
 		return;
 	}
-	buffer.write_text(
-		pos,
-		CARET,
-		node.visual_style().clone(),
-		node.entity,
-		clip,
-	);
+	if at_end {
+		buffer.write_text(pos, CARET, visual.clone(), node.entity, clip);
+		return;
+	}
+	// the glyph already painted there, as a run of spaces paints as one
+	let letter = clip
+		.cell(pos)
+		.and_then(|pos| buffer.get(pos)?.symbol.clone())
+		.unwrap_or_else(|| " ".into());
+	let style = under_caret(visual, pos, buffer);
+	buffer.write_text(pos, &letter, style, node.entity, clip);
+}
+
+/// The `style` of the letter at `pos` with a caret before it: its color and the
+/// one beneath it swapped, or underlined where either is the terminal's own,
+/// which no cell can name.
+fn under_caret(
+	style: &VisualStyle,
+	pos: IVec2,
+	buffer: &impl AsBuffer,
+) -> VisualStyle {
+	let beneath = style.background.or_else(|| {
+		buffer
+			.get(pos.max(IVec2::ZERO).as_uvec2())?
+			.style
+			.background
+	});
+	match (style.foreground, beneath) {
+		(Some(foreground), Some(background)) => style
+			.clone()
+			.with_foreground(background)
+			.with_background(foreground),
+		_ => style
+			.clone()
+			.with_decoration_line(DecorationLine::underline()),
+	}
 }
 
 /// Paint an inline formatting context into `content_rect`, flowing the
@@ -186,13 +213,11 @@ pub(super) fn paint_inline_flow(
 			}
 			let avail = (content_rect.max.x - x).max(0) as usize;
 			let text = truncate_to_width(&span.text, avail);
-			buffer.write_text(
-				IVec2::new(x, y),
-				text,
-				span.style.clone(),
-				span.entity,
-				clip,
-			);
+			let style = match span.is_under_caret {
+				true => under_caret(&span.style, IVec2::new(x, y), buffer),
+				false => span.style.clone(),
+			};
+			buffer.write_text(IVec2::new(x, y), text, style, span.entity, clip);
 			let span_width = text_ext::display_width(text) as i32;
 			// wrap the painted columns in this run's OSC-8 link (stdout only)
 			if let Some(link) = &span.link {

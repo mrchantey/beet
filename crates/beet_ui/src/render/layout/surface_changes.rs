@@ -88,6 +88,7 @@ pub struct SurfaceChanges<'w, 's> {
 			Changed<KittyImage>,
 			Changed<CellDrawing>,
 			Changed<CellEdit>,
+			Changed<TextCaret>,
 			Changed<IntrinsicAspect>,
 			Changed<ScrollPosition>,
 			Changed<PixelFrame>,
@@ -157,6 +158,7 @@ pub struct SurfaceChanges<'w, 's> {
 		RemovedComponents<'w, 's, PixelFrame>,
 		RemovedComponents<'w, 's, CellGrid>,
 		RemovedComponents<'w, 's, SubjectRef>,
+		RemovedComponents<'w, 's, TextCaret>,
 	),
 	unmarked: (
 		RemovedComponents<'w, 's, RecordFailure>,
@@ -182,7 +184,7 @@ pub(crate) fn surfaces_changed(mut changes: SurfaceChanges) -> bool {
 	// every reader drained, or a removal would outlive the frame it is read in
 	let removed = [
 		any_removed!(changes.removed, 0 1 2 3 4 5 6 7 8 9),
-		any_removed!(changes.undrawn, 0 1 2 3 4 5 6 7 8 9 10),
+		any_removed!(changes.undrawn, 0 1 2 3 4 5 6 7 8 9 10 11),
 		any_removed!(changes.unmarked, 0 1 2 3 4),
 		#[cfg(feature = "keyboard")]
 		(changes.unfocused.read().count() > 0),

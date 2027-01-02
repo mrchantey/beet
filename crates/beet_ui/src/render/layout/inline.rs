@@ -32,6 +32,8 @@ pub(crate) struct InlineRun {
 	link: Option<SmolStr>,
 	/// Whether it is a node's own [`Marker`], ie a bullet or a checkbox.
 	is_marker: bool,
+	/// Whether it is the letter a caret stands before.
+	is_under_caret: bool,
 }
 
 /// A styled segment of a single flowed line, ready to paint.
@@ -40,6 +42,8 @@ pub(crate) struct InlineSpan {
 	pub style: VisualStyle,
 	pub entity: Entity,
 	pub link: Option<SmolStr>,
+	/// Whether it is the letter a caret stands before.
+	pub is_under_caret: bool,
 }
 
 /// The rectangle each span of an inline formatting context's text takes,
@@ -227,6 +231,7 @@ fn collect_runs_inner(
 			entity: node.entity,
 			link: link.map(SmolStr::from),
 			is_marker: true,
+			is_under_caret: false,
 		});
 	}
 	// a marker input's value is its state, which its marker already paints
@@ -239,9 +244,11 @@ fn collect_runs_inner(
 				entity: node.entity,
 				link: link.map(SmolStr::from),
 				is_marker: false,
+				is_under_caret: false,
 			});
 		}
 	}
+	let first = runs.len();
 	// in-flow only: an out-of-flow descendant (an open `<select>`'s dropdown
 	// panel, a tooltip) paints as its own positioned box, so flowing its text
 	// into this container's run would both duplicate it and wreck the line.
@@ -249,14 +256,64 @@ fn collect_runs_inner(
 		collect_runs_inner(&child, query, link, runs);
 	}
 	if node.is_cell_typed_in() {
-		runs.push(InlineRun {
-			text: CARET.into(),
-			style: node.visual_style().clone(),
-			entity: node.entity,
-			link: None,
-			is_marker: false,
-		});
+		let typed = inline_text(&runs[first..]);
+		place_run_caret(node, node.caret_offset(&typed), first, runs);
 	}
+}
+
+/// Places the caret of the table cell `node` in `runs`, whose text it is from
+/// the run `first` on, `offset` bytes into it: the letter after it a run of its
+/// own, and past the text a cell either way, the [`CARET`]'s at the end, so
+/// moving it sets the text no differently.
+fn place_run_caret(
+	node: &LayoutNode,
+	mut offset: usize,
+	first: usize,
+	runs: &mut Vec<InlineRun>,
+) {
+	let mut index = first;
+	while let Some(run) = runs.get(index)
+		&& offset >= run.text.len()
+	{
+		offset -= run.text.len();
+		index += 1;
+	}
+	let at_end = index == runs.len();
+	if !at_end {
+		let run = runs.remove(index);
+		let (before, rest) = run.text.split_at(offset);
+		let letter = TextLength::grapheme_indices(rest)
+			.next()
+			.map(|(_, letter)| letter)
+			.unwrap_or_default();
+		let split = [
+			(before, false),
+			(letter, true),
+			(&rest[letter.len()..], false),
+		]
+		.into_iter()
+		.filter(|(text, _)| !text.is_empty())
+		.map(|(text, is_under_caret)| InlineRun {
+			text: text.into(),
+			style: run.style.clone(),
+			entity: run.entity,
+			link: run.link.clone(),
+			is_marker: run.is_marker,
+			is_under_caret,
+		});
+		runs.splice(index..index, split);
+	}
+	runs.push(InlineRun {
+		text: match at_end {
+			true => CARET.into(),
+			false => NO_BREAK_SPACE.into(),
+		},
+		style: node.visual_style().clone(),
+		entity: node.entity,
+		link: None,
+		is_marker: false,
+		is_under_caret: false,
+	});
 }
 
 /// Concatenate run texts into the raw string the block font renders.
@@ -506,6 +563,7 @@ fn group_spans(line: &[(char, usize)], runs: &[InlineRun]) -> Vec<InlineSpan> {
 				style: runs[idx].style.clone(),
 				entity: runs[idx].entity,
 				link: runs[idx].link.clone(),
+				is_under_caret: runs[idx].is_under_caret,
 			});
 			last_idx = Some(idx);
 		}
@@ -556,6 +614,7 @@ mod tests {
 			entity: Entity::PLACEHOLDER,
 			link: None,
 			is_marker: false,
+			is_under_caret: false,
 		}
 	}
 
@@ -675,6 +734,7 @@ mod tests {
 			entity: Entity::PLACEHOLDER,
 			link: None,
 			is_marker: false,
+			is_under_caret: false,
 		}];
 		let lines = flow_inline(&runs, 40, WORDS);
 		// one line, two spans: "plain " (default) and "fancy" (italic)

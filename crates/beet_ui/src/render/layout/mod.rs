@@ -15,6 +15,7 @@ use super::surface::*;
 // the terminal's images, which the engine measures as boxes
 use super::charcell::CellBounds;
 mod box_model;
+mod caret;
 mod decorate;
 mod flex;
 mod font;
@@ -43,6 +44,7 @@ mod text;
 pub mod text_ext;
 
 pub(crate) use box_model::*;
+pub(crate) use caret::*;
 pub use decorate::*;
 pub(crate) use flex::*;
 pub use font::FontScale;

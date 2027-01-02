@@ -38,6 +38,7 @@ pub(crate) struct LayoutNode<'a> {
 	subject: Option<ViewContent<'a>>,
 	focused: bool,
 	typing: bool,
+	caret: Option<&'a TextCaret>,
 }
 
 /// Whether a control's value is nothing typed: a null, or an empty string.
@@ -99,15 +100,25 @@ impl LayoutNode<'_> {
 	/// in the same frame focus moves, with no cascade round trip.
 	pub fn is_focused(&self) -> bool { self.focused }
 
-	/// Whether a caret paints past this node's text, a text control holding
-	/// focus. A `<select>` or checkbox takes none, its [`Marker`] being state to
-	/// read rather than text to type.
-	pub fn takes_caret(&self) -> bool {
-		self.is_focused() && self.is_control() && self.marker().is_none()
+	/// Whether this is a control whose value is the text typed in it. A
+	/// `<select>` or checkbox is none, its [`Marker`] being state to read rather
+	/// than text to type.
+	pub fn is_text_field(&self) -> bool {
+		self.is_control() && self.marker().is_none()
 	}
 
-	/// Whether this is a table cell being typed in, whose caret follows its
-	/// text.
+	/// Whether a caret paints in this node's text, a text field holding focus.
+	pub fn takes_caret(&self) -> bool {
+		self.is_focused() && self.is_text_field()
+	}
+
+	/// The bytes of `text`, what this node shows, before its caret.
+	pub fn caret_offset(&self, text: &str) -> usize {
+		self.caret.copied().unwrap_or_default().offset_in(text)
+	}
+
+	/// Whether this is a table cell being typed in, whose caret is in the text
+	/// it flows.
 	pub fn is_cell_typed_in(&self) -> bool { self.typing }
 
 	pub fn intrinsic_size(&self) -> UVec2 { self.intrinsic_size.0 }
@@ -529,6 +540,7 @@ pub(crate) struct LayoutNodeQuery<'w, 's> {
 	#[cfg(feature = "keyboard")]
 	drafts: Query<'w, 's, &'static NumberDraft>,
 	cells: Query<'w, 's, (), With<CellEdit>>,
+	carets: Query<'w, 's, &'static TextCaret>,
 	elements: ElementQuery<'w, 's>,
 }
 
@@ -635,6 +647,7 @@ impl LayoutNodeQuery<'_, '_> {
 			}),
 			focused: self.is_focused(entity),
 			typing: self.cells.contains(entity),
+			caret: self.carets.get(entity).ok(),
 		})
 	}
 }

@@ -840,13 +840,14 @@ mod test {
 		let scrolled_x = max_offset(&mut host, |offset| offset.x);
 		(scrolled_x > 0).xpect_true();
 
-		// the arrows now belong to the caret: neither moves the page sideways.
+		// the arrows now belong to the caret: one at the end of the text leaves
+		// the page, and one that moves it brings the page back to it.
 		host.send_input(b"\x1b[C");
 		host.step();
 		max_offset(&mut host, |offset| offset.x).xpect_eq(scrolled_x);
 		host.send_input(b"\x1b[D");
 		host.step();
-		max_offset(&mut host, |offset| offset.x).xpect_eq(scrolled_x);
+		(max_offset(&mut host, |offset| offset.x) < scrolled_x).xpect_true();
 
 		// ...but the vertical arrows still scroll, so the form stays readable.
 		let scrolled_y = max_offset(&mut host, |offset| offset.y);

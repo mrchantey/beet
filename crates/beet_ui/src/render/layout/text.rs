@@ -16,12 +16,12 @@ use super::to_fullwidth;
 /// Wraps the text to `max_width` columns and returns `(max_line_width, line_count)`.
 /// An empty text node with no generated [`Marker`] reserves nothing, so a node
 /// whose bound value is empty hugs its padding/border rather than gaining a
-/// phantom content line. An empty **control** instead reserves a single caret
-/// cell: a field with nothing typed is still the thing the user clicks into, and
-/// a zero-sized box cannot be hit or focused, so the empty `<input>` a generated
-/// form emits for a fresh row would be unreachable. A `<select>` keeps its row
-/// through its marker: the empty value is submission state, but the marker label
-/// is what paints.
+/// phantom content line. A **text field** always holds a cell for its caret past
+/// its text, focused or not, so focus never reflows it: a field with nothing
+/// typed is still the thing the user clicks into, and a zero-sized box cannot be
+/// hit or focused, so the empty `<input>` a generated form emits for a fresh row
+/// would be unreachable. A `<select>` keeps its row through its marker: the
+/// empty value is submission state, but the marker label is what paints.
 pub(crate) fn measure_text(
 	node: &LayoutNode,
 	max_width: u32,
@@ -31,15 +31,21 @@ pub(crate) fn measure_text(
 		.value()
 		.map(|value| value.to_string())
 		.unwrap_or_default();
+	let caret = match node.is_text_field() {
+		true => {
+			TextSetting::of(node.visual_style(), surface).extent(UVec2::ONE)
+		}
+		false => UVec2::ZERO,
+	};
 	if value.is_empty() && node.marker().is_none() {
-		return match node.is_control() {
-			true => {
-				TextSetting::of(node.visual_style(), surface).extent(UVec2::ONE)
-			}
-			false => UVec2::ZERO,
-		};
+		return caret;
 	}
+	let max_width = match max_width {
+		u32::MAX => u32::MAX,
+		max_width => max_width.saturating_sub(caret.x).max(caret.x),
+	};
 	measure_scaled(node.visual_style(), &value, max_width, surface)
+		+ UVec2::new(caret.x, 0)
 }
 
 /// How text at one style sets on a surface: the terminal's glyph scaling, or
@@ -285,7 +291,7 @@ mod tests {
 	/// what the user clicks into, and a zero-sized box can be neither hit nor
 	/// focused, so it measures the one caret cell a value would fill, whether
 	/// it holds no value or an empty one, and a one-line value is the same
-	/// single row. Regression for the live TUI, where the blank `<input>` a
+	/// single row, the caret's cell past it. Regression for the live TUI, where the blank `<input>` a
 	/// generated form emits for a freshly appended row could not be reached at
 	/// all, so a new list item could never be named.
 	#[beet_core::test]
@@ -309,7 +315,7 @@ mod tests {
 		};
 		size(None).xpect_eq(UVec2::ONE);
 		size(Some("")).xpect_eq(UVec2::ONE);
-		size(Some("hi")).xpect_eq(UVec2::new(2, 1));
+		size(Some("hi")).xpect_eq(UVec2::new(3, 1));
 	}
 
 	/// A **control**'s null is nothing typed rather than the word "null", while a

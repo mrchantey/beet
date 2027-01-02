@@ -288,7 +288,8 @@ fn control_key(byte: u8) -> Option<KeyPress> {
 		KeyPress::new(key, KeyModifier::CTRL)
 	};
 	match byte {
-		0x08 => KeyPress::unmodified(KeyCode::Backspace),
+		// a terminal sends DEL for Backspace alone
+		0x08 => KeyPress::new(KeyCode::Backspace, KeyModifier::CTRL),
 		b'\t' => {
 			KeyPress::with_char(KeyCode::Tab, KeyModifier::empty(), Some('\t'))
 		}
