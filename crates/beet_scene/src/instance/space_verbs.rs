@@ -213,6 +213,14 @@ impl SpaceVerbs {
 							if has_runtime {
 								let report = records.sync_runtime().await?;
 								debug!("synced with the runtime: {report:?}");
+								// refused before as much as now
+								refused.extend(
+									records
+										.runtime_sync()?
+										.kept()
+										.await?
+										.refused,
+								);
 							}
 						}
 						#[cfg(feature = "json")]
@@ -332,12 +340,7 @@ impl SpaceVerbs {
 			return OK;
 		};
 		KeptRecords::tell_host(&tables, records, standing).await?;
-		KeptRecords::tell(
-			&tables,
-			records,
-			synced.map(|report| KeptRecords::reasons(&report)),
-		)
-		.await
+		KeptRecords::tell(&tables, records, synced.map(|_| ())).await
 	}
 
 	/// Say where the user's `records` are now, and where a move of them was
@@ -357,10 +360,7 @@ impl SpaceVerbs {
 		}
 		// the runtime has them, and what is left of this follows as the page
 		// next syncs
-		let synced = records
-			.sync_runtime()
-			.await
-			.map(|report| KeptRecords::reasons(&report));
+		let synced = records.sync_runtime().await.map(|_| ());
 		if let Err(err) = LateRecords::raise(&tables, records).await {
 			debug!("what the runtime before changed late is unknown: {err}");
 		}

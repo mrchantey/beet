@@ -2288,6 +2288,75 @@ async fn a_page_moves_its_users_records() {
 	phone.query_once::<&LateRecords>().is_empty().xpect_true();
 }
 
+/// A record too large for the runtime is said to be on its device alone.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_says_a_record_is_too_large_to_send() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let runtimes = moving_runtimes(&served).await;
+	let mut phone = open_page(MOVING, &runtimes[0].1).await;
+	sign_in(&mut phone, &ada).await;
+	let large = "x".repeat(RuntimeRecords::MAX_RECORD + 1);
+	create(&mut phone, &large).await;
+	kept(&mut phone).refused.len().xpect_eq(1);
+}
+
+/// A page whose runtime, of a release declaring a field otherwise, refuses the
+/// one note its user made.
+async fn refused_page() -> (World, (ServedPds, TempDir, ServedRuntime)) {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		MOVING.replace(
+			"<BoolField name=\"done\"/>",
+			"<StringField name=\"done\"/>",
+		),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	let mut phone = open_page(MOVING, &runtime).await;
+	sign_in(&mut phone, &ada).await;
+	create(&mut phone, "plant").await;
+	kept(&mut phone).refused.len().xpect_eq(1);
+	(phone, (served, dir, runtime))
+}
+
+/// A page goes on saying that a record is on its device alone for as long as
+/// it is, though the syncs after the one it was refused in, a page's own and
+/// one following another change, say nothing new of it.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_goes_on_saying_what_is_on_its_device_alone() {
+	let (mut phone, _served) = refused_page().await;
+	for nudge in phone.query_once::<&RuntimeNudge>() {
+		nudge.nudge();
+	}
+	settle(&mut phone).await;
+	kept(&mut phone).refused.len().xpect_eq(1);
+	// refused as the first was, so there are two
+	create(&mut phone, "water").await;
+	kept(&mut phone).refused.len().xpect_eq(2);
+}
+
+/// Asking for a sync is answered with what is on the device alone, refused
+/// before it was asked for as much as in it.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_sync_asked_for_says_what_is_on_its_device_alone() {
+	let (mut phone, _served) = refused_page().await;
+	let entity = list(&mut phone);
+	let (event, outcome) = SyncSpace::new(entity);
+	phone.entity_mut(entity).trigger(|_| event);
+	settle(&mut phone).await;
+	outcome
+		.wait()
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("were not synced");
+}
+
 /// A user has the copy at their account removed from a page and no other made,
 /// by any device of theirs, and has them copied again.
 #[beet_core::test(timeout_ms = 120_000)]

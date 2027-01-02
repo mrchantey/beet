@@ -277,6 +277,9 @@ pub struct RuntimeKept {
 	pub is_uncopied: bool,
 	/// Why they can neither move nor be copied, `None` where they can.
 	pub immovable: Option<SmolStr>,
+	/// Each record the runtime refuses as this device has it, with why: on
+	/// this device alone for as long as it is among these.
+	pub refused: Vec<(SmolStr, TableKey, SmolStr)>,
 }
 
 impl TableStoreRow for RuntimeCursor {
@@ -634,8 +637,26 @@ impl RuntimeSync {
 			copied: cursor.copied.map(|copied| copied.copied),
 			is_uncopied: cursor.is_uncopied,
 			immovable: cursor.immovable,
+			refused: self.refused().await?,
 		}
 		.xok()
+	}
+
+	/// Each record the runtime refuses, whichever sync it was refused in.
+	async fn refused(&self) -> Result<Vec<(SmolStr, TableKey, SmolStr)>> {
+		self.local
+			.table::<RuntimeEdit>()
+			.scan_all(default())
+			.await?
+			.into_iter()
+			.filter(|edit| {
+				Self::is_kept(&self.collections, &edit.table, &edit.record)
+			})
+			.filter_map(|edit| {
+				Some((edit.table, edit.record, edit.refused?.reason))
+			})
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// Each records service besides the package's own this device has a use
@@ -1035,11 +1056,11 @@ impl RuntimeSync {
 		let (mut more, mut is_pulled) = (false, false);
 		let mut cuts = 0;
 		for _ in 0..Self::MOST_CALLS {
-			let (cursor, removed) = self
+			let (cursor, settled) = self
 				.retry
 				.run(|| async { self.send(!more, is_pulled).await })
 				.await?;
-			report.pulled.extend(removed);
+			report.extend(settled);
 			let reply = client
 				.sync_records(&RuntimeSyncRequest {
 					term: active.term,
@@ -1430,14 +1451,14 @@ impl RuntimeSync {
 
 	/// The call to make now: the last again where no answer came to it, else
 	/// one of what changed here since where `is_sending`, kept before it is
-	/// made, with the records found removed there as it was made. A device
-	/// given a seed, or new to a collection, asks what the runtime has before
-	/// it says what it holds, unless that `is_pulled`.
+	/// made, with the records found removed there as it was made and those too
+	/// large to send. A device given a seed, or new to a collection, asks what
+	/// the runtime has before it says what it holds, unless that `is_pulled`.
 	async fn send(
 		&self,
 		is_sending: bool,
 		is_pulled: bool,
-	) -> Result<(RuntimeCursor, Vec<(SmolStr, TableKey)>)> {
+	) -> Result<(RuntimeCursor, RuntimeSyncReport)> {
 		let cursors = self.local.table::<RuntimeCursor>();
 		let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
 		let precondition = match &held {
@@ -1448,9 +1469,9 @@ impl RuntimeSync {
 			Some((cursor, _)) => cursor,
 			None => RuntimeCursor::new(),
 		};
-		let mut removed = Vec::new();
+		let mut report = RuntimeSyncReport::default();
 		if !cursor.sent.is_empty() {
-			return (cursor, removed).xok();
+			return (cursor, report).xok();
 		}
 		let mut writes = self.begin(&mut cursor).await?;
 		let is_told = is_pulled
@@ -1462,7 +1483,7 @@ impl RuntimeSync {
 					.any(RuntimeEdit::is_mark));
 		if is_sending && is_told && writes.is_empty() {
 			let (sent, settled);
-			(sent, settled, removed) = self.changes().await?;
+			(sent, settled, report) = self.changes().await?;
 			if !sent.is_empty() {
 				cursor.number += 1;
 				cursor.sent = sent;
@@ -1473,11 +1494,11 @@ impl RuntimeSync {
 			&& cursor.sent.is_empty()
 			&& precondition != Precondition::Absent
 		{
-			return (cursor, removed).xok();
+			return (cursor, report).xok();
 		}
 		writes.push(cursors.put_write(cursor.clone(), precondition)?);
 		self.local.apply(writes).await?;
-		(cursor, removed).xok()
+		(cursor, report).xok()
 	}
 
 	/// Ask after each collection `cursor` has not before from the start, what
@@ -1538,14 +1559,15 @@ impl RuntimeSync {
 	}
 
 	/// The next of what changed here to send, the writes settling each mark
-	/// of a record that says nothing new, and each record removed here since
-	/// it was there.
+	/// of a record that says nothing new or is too large to send, and what
+	/// those did: each record removed here since it was there, and each
+	/// refused.
 	async fn changes(
 		&self,
-	) -> Result<(Vec<SentRecord>, Vec<TableWrite>, Vec<(SmolStr, TableKey)>)> {
+	) -> Result<(Vec<SentRecord>, Vec<TableWrite>, RuntimeSyncReport)> {
 		let edits = self.local.table::<RuntimeEdit>();
 		let (mut sent, mut settled) = (Vec::new(), Vec::new());
-		let mut removed = Vec::new();
+		let mut report = RuntimeSyncReport::default();
 		let mut refused = BTreeSet::new();
 		let mut bytes = 0;
 		for edit in self.edits_waiting().await? {
@@ -1562,7 +1584,9 @@ impl RuntimeSync {
 			}
 			let rows = self.rows(&edit.table, &edit.record).await?;
 			if self.is_removed_there(&edit, &rows).await? {
-				removed.push((edit.table.clone(), edit.record.clone()));
+				report
+					.pulled
+					.push((edit.table.clone(), edit.record.clone()));
 				settled.extend(self.writes(LocalRecord {
 					table: edit.table,
 					key: edit.record,
@@ -1598,10 +1622,17 @@ impl RuntimeSync {
 			let size = MediaType::Json.serialize(&change.change)?.len();
 			if size > RuntimeRecords::MAX_RECORD {
 				refused.insert(edit.table.clone());
-				let reason = RuntimeRecords::too_large(size).to_string();
+				let refusal = EditRefusal::new(
+					RuntimeRecords::too_large(size).to_string().trim(),
+				);
+				report.refused.push((
+					edit.table.clone(),
+					edit.record.clone(),
+					refusal.reason.clone(),
+				));
 				settled.push(edits.put_write(
 					RuntimeEdit {
-						refused: Some(EditRefusal::new(reason.trim())),
+						refused: Some(refusal),
 						..edit
 					},
 					mark,
@@ -1614,7 +1645,7 @@ impl RuntimeSync {
 			}
 			sent.push(change);
 		}
-		(sent, settled, removed).xok()
+		(sent, settled, report).xok()
 	}
 
 	/// Whether the record `edit` marks, held as its collection's seed gave it
@@ -2980,14 +3011,20 @@ mod test {
 		report.refused.len().xpect_eq(1);
 		report.refused[0].2.as_str().xpect_contains("more bytes");
 		runtime.held(second).await.xpect_none();
+		let refused = async || {
+			phone.0.runtime_sync().unwrap().kept().await.unwrap().refused
+		};
+		refused().await.xpect_eq(report.refused);
 		phone.0.stored(&id(second)).await.unwrap().xpect_some();
 		// asked again it says nothing new, and a full one may still remove
 		phone.sync().await.is_quiet().xpect_true();
+		refused().await.len().xpect_eq(1);
 		laptop.change(RecordOp::Delete).await;
 		laptop.sync().await.pushed.len().xpect_eq(1);
 		phone.sync().await.pushed.len().xpect_eq(1);
 		runtime.held(second).await.xpect_some();
 		phone.sync().await.is_quiet().xpect_true();
+		refused().await.xpect_empty();
 	}
 
 	/// The earlier write of a field both changed loses, though it is synced

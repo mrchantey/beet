@@ -98,7 +98,7 @@ impl RuntimeFollower {
 			}
 			let synced = Self::sync(&subject, &mut seen).await;
 			match &synced {
-				Ok((true, _)) => {
+				Ok(true) => {
 					RecordsChannel::announce();
 					entity.world().with(SpaceVerbs::read_again).await;
 				}
@@ -116,7 +116,7 @@ impl RuntimeFollower {
 				KeptRecords::tell(
 					&entity,
 					&package.records,
-					synced.map(|(_, refused)| refused),
+					synced.map(|_| ()),
 				)
 				.await
 				.ok();
@@ -176,16 +176,16 @@ impl RuntimeFollower {
 		})
 	}
 
-	/// Sync the records of `subject`'s package once, answering whether what is shown changed and why any record
-	/// is kept on this device alone, `seen` the place the device's copy had
-	/// come to when it was last shown.
+	/// Sync the records of `subject`'s package once, answering whether what is
+	/// shown changed, `seen` the place the device's copy had come to when it
+	/// was last shown.
 	async fn sync(
 		subject: &AsyncEntity,
 		seen: &mut Option<u64>,
-	) -> Result<(bool, Vec<SmolStr>)> {
+	) -> Result<bool> {
 		let records = PackageCollections::of(subject).await?.records;
 		if !records.is_runtime_synced() {
-			return (false, Vec::new()).xok();
+			return false.xok();
 		}
 		let report = match records.sync_runtime().await {
 			Ok(report) => report,
@@ -208,11 +208,7 @@ impl RuntimeFollower {
 			seen + report.pushed.len() as u64 != report.seq
 		});
 		*seen = Some(report.seq);
-		(
-			is_moved || !report.is_unchanged_here(),
-			KeptRecords::reasons(&report),
-		)
-			.xok()
+		(is_moved || !report.is_unchanged_here()).xok()
 	}
 }
 
@@ -452,32 +448,19 @@ impl KeptRecords {
 		Self::tell_host(entity, records, standing).await
 	}
 
-	/// Why any record of `report` is on this device alone, each reason once.
-	pub(crate) fn reasons(report: &RuntimeSyncReport) -> Vec<SmolStr> {
-		let mut reasons = report
-			.refused
-			.iter()
-			.map(|(_, _, reason)| reason.clone())
-			.collect::<Vec<_>>();
-		reasons.sort();
-		reasons.dedup();
-		reasons
-	}
-
-	/// Say how the last sync went, `synced` why any record was refused.
+	/// Say how the last sync went.
 	pub(crate) async fn tell(
 		entity: &AsyncEntity,
 		records: &Records,
-		synced: Result<Vec<SmolStr>>,
+		synced: Result,
 	) -> Result {
 		if !records.is_runtime_synced() {
 			return OK;
 		}
 		Self::change(entity, records, move |kept| match synced {
-			Ok(refused) => {
+			Ok(()) => {
 				kept.synced = Some(Timestamp::now());
 				kept.unreached = None;
-				kept.refused = refused;
 			}
 			// said of itself, since signing in again mends it
 			Err(err) if ServiceUngranted::of(&err).is_some() => {
@@ -534,6 +517,15 @@ impl KeptRecords {
 				told.copied = kept.copied;
 				told.is_uncopied = kept.is_uncopied;
 				told.immovable = kept.immovable;
+				// a refusal stands until its record is mended, long after the
+				// sync that met it
+				told.refused = kept
+					.refused
+					.into_iter()
+					.map(|(_, _, reason)| reason)
+					.collect::<BTreeSet<_>>()
+					.into_iter()
+					.collect();
 				told.ungranted_host = kept
 					.ungranted_host
 					.and_then(|service| RecordsClient::host_of(&service));
