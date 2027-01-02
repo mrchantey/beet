@@ -54,6 +54,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
 		super::RequestPromptPlugin<beet_scene::prelude::DeviceOffer>,
 		super::RequestPromptPlugin<beet_scene::prelude::LateRecords>,
+		super::RequestPromptPlugin<beet_scene::prelude::LostWork>,
 	)>();
 	#[cfg(feature = "records")]
 	app.install_types::<super::home_notice::HomeNoticePlugin>();

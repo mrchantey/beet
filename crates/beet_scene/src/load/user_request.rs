@@ -13,6 +13,10 @@ pub trait UserRequest: 'static + Send + Sync + Component {
 	const AGREE: &'static str;
 	/// The button declining it, in words.
 	const DECLINE: &'static str;
+	/// [`AGREE`](Self::AGREE), or as this one of its kind has it.
+	fn agree_words(&self) -> &'static str { Self::AGREE }
+	/// [`DECLINE`](Self::DECLINE), or as this one of its kind has it.
+	fn decline_words(&self) -> &'static str { Self::DECLINE }
 	/// The request as the user reads it.
 	fn summary(&self) -> String;
 	/// The user agreed: act on it, removing the request from `entity` once

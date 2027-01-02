@@ -226,7 +226,9 @@ impl AccountTables {
 		account: &TableStore,
 		is_signed_in: impl AsyncFn() -> bool,
 	) -> Result<bool> {
-		let synced = LayerSync::tables();
+		let mut synced = LayerSync::tables();
+		// but the words a sync replaced are the visitor's own
+		synced.retain(|table| *table != LostChange::table_name());
 		let mut is_moved = false;
 		let mut refusal = None;
 		let mut refused = HashSet::<SmolStr>::default();

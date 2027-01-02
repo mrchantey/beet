@@ -376,6 +376,9 @@ impl Plugin for RecordsPlugin {
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
+			.add_observer(LostWork::landed::<beet_net::prelude::UserTableStore>)
+			.add_observer(LostWork::landed::<beet_net::prelude::HomeTableStore>)
+			.add_observer(LostWork::landed::<beet_net::prelude::DeviceTablesOf>)
 			.register_type::<KeptRecords>()
 			.add_observer(
 				RuntimeFollower::landed::<beet_net::prelude::UserTableStore>,

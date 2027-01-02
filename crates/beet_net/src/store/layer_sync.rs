@@ -39,6 +39,10 @@ use core::sync::atomic::Ordering;
 /// merge lands here first, with what it merged from upstream as its base, so
 /// one cut off before it reached upstream merges nothing twice.
 ///
+/// What a merge lets go of a user's record, a field both changed or a removal
+/// undone, is kept here in the same write, until they put it back or let it
+/// go ([`LostChanges`]).
+///
 /// A space at a host that ignores `swapRecord` cannot refuse a write arriving
 /// between the read and the write ([`XrpcPds`]), so there the race is
 /// repaired: the sync reads the space's log ([`TableProvider::write_log`])
@@ -79,6 +83,8 @@ pub struct LayerSync {
 	/// Records of the tables synced that are no part of the layer, by table
 	/// and key.
 	left: BTreeSet<(SmolStr, TableKey)>,
+	/// Whether this device's value of a field both changed is taken.
+	is_local_later: bool,
 }
 
 /// What one [`LayerSync::sync`] did, each record by its table and key.
@@ -152,6 +158,7 @@ impl LayerSync {
 			upstream,
 			collections: default(),
 			left: default(),
+			is_local_later: true,
 		}
 	}
 
@@ -177,7 +184,11 @@ impl LayerSync {
 	pub fn tables() -> Vec<SmolStr> {
 		LayerRaces::tables()
 			.into_iter()
-			.chain([Self::BASE.into(), BegunRecord::table_name()])
+			.chain([
+				Self::BASE.into(),
+				BegunRecord::table_name(),
+				LostChange::table_name(),
+			])
 			.collect()
 	}
 
@@ -473,8 +484,16 @@ impl LayerSync {
 			&& Self::cids(local) == Self::cids(from)
 			&& (!is_new || is_seeded)
 		{
-			self.lay(races, table, key, upstream, local, [upstream, base])
-				.await?;
+			self.lay(
+				races,
+				table,
+				key,
+				upstream,
+				local,
+				[upstream, base],
+				default(),
+			)
+			.await?;
 			if upstream.is_none() && begun.is_some() {
 				self.forget_begun(table, key).await?;
 			}
@@ -491,12 +510,14 @@ impl LayerSync {
 		}
 		// both changed, and to the same content each may have moved a counter
 		// by as much
-		let merged = self.merge(table, key, from, local, upstream, true)?;
+		let merged =
+			self.merge(table, key, from, local, upstream, self.is_local_later)?;
 		let merged = merged.as_ref();
+		let lost = self.lost(table, key, from, [local, upstream], merged)?;
 		// one removed there has nothing in it to merge twice, so what both
 		// last had stays the base until this is there again
 		let synced = upstream.or(base);
-		self.lay(races, table, key, merged, local, [synced, base])
+		self.lay(races, table, key, merged, local, [synced, base], lost)
 			.await?;
 		let is_pushed = Self::cids(merged) != Self::cids(upstream);
 		if is_pushed || !is_same {
@@ -574,9 +595,33 @@ impl LayerSync {
 						};
 						merged = of(of(None)?.as_ref())?;
 					}
+					// kept before the answer, which lands elsewhere, and let
+					// go where that was not this device's to make
+					let lost = self.lost(
+						table,
+						key,
+						base.as_ref(),
+						[Some(&held), current],
+						merged.as_ref(),
+					)?;
+					let kept = LostChanges::new(self.local.clone());
+					let forgotten = lost
+						.iter()
+						.map(|lost| kept.forgotten(lost))
+						.collect::<Vec<_>>();
+					if !lost.is_empty() {
+						let lost = lost
+							.into_iter()
+							.map(|lost| kept.kept(lost))
+							.collect::<Result<Vec<_>>>()?;
+						self.local.apply(lost).await?;
+					}
 					let answered = races
 						.answer(&named, merged.as_ref(), read.as_ref())
 						.await;
+					if !matches!(answered, Ok(true)) && !forgotten.is_empty() {
+						self.local.apply(forgotten).await?;
+					}
 					match answered {
 						// another device's to answer, or its record moved
 						Err(err) if TableError::is_conflict(&err) => {
@@ -693,6 +738,34 @@ impl LayerSync {
 	/// The cid of `row`, `None` where it is absent.
 	fn cids(row: Option<&StoredRow>) -> Option<&Cid> { row.map(StoredRow::cid) }
 
+	/// What `merged` lets go of each of `sides`, this device's version and
+	/// upstream's, both changed since `base`.
+	fn lost(
+		&self,
+		table: &str,
+		key: &TableKey,
+		base: Option<&StoredRow>,
+		sides: [Option<&StoredRow>; 2],
+		merged: Option<&StoredRow>,
+	) -> Result<Vec<LostChange>> {
+		[true, false]
+			.into_iter()
+			.zip(sides)
+			.filter_map(|(is_here, side)| {
+				LostChange::of(
+					table,
+					key,
+					is_here,
+					self.collections.get(table),
+					base,
+					side,
+					merged,
+				)
+				.transpose()
+			})
+			.collect()
+	}
+
 	/// `local` and `upstream`, both changed since `base`, merged as the
 	/// type's docs say, the local value of a field both set where
 	/// `is_local_later`, `None` where nothing is left of it.
@@ -799,8 +872,13 @@ impl LayerSync {
 		row: Option<&StoredRow>,
 		local: Option<&StoredRow>,
 		[synced, base]: [Option<&StoredRow>; 2],
+		lost: Vec<LostChange>,
 	) -> Result {
-		let mut writes = Vec::new();
+		let kept = LostChanges::new(self.local.clone());
+		let mut writes = lost
+			.into_iter()
+			.map(|lost| kept.kept(lost))
+			.collect::<Result<Vec<_>>>()?;
 		if Self::cids(row) != Self::cids(local) {
 			writes.push(Self::write(table, key, row, local));
 		}
@@ -1641,6 +1719,258 @@ mod test {
 		racing.sync(laptop).await;
 		racing.sync(phone).await;
 		racing.settled().await.xpect_eq(changed);
+	}
+
+	/// Whichever side a field both changed is taken from, the other's words
+	/// are kept on the device that merged them, with whose they were, through
+	/// more syncs, until they are put back, which every device then has, or
+	/// let go.
+	#[beet_core::test]
+	async fn keeps_the_words_that_lost() {
+		for is_local_later in [true, false] {
+			for is_declared in [true, false] {
+				let upstream = store();
+				let (laptop, phone) = (store(), store());
+				let sync = async |device: &TableStore| {
+					let mut sync =
+						LayerSync::new(device.clone(), upstream.clone());
+					if is_declared {
+						sync = sync.with_collection(likes_decl());
+					}
+					sync.is_local_later = is_local_later;
+					sync.sync_all().await.unwrap();
+				};
+				let note = async |device: &TableStore, note: &str| {
+					like(device, value!({ "note": note, "title": "garden" }))
+						.await
+				};
+				let notes = async || {
+					let mut notes = Vec::new();
+					for device in [&laptop, &phone, &upstream] {
+						notes.push(
+							likes(device).await["note"]
+								.as_str()
+								.unwrap()
+								.to_string(),
+						);
+					}
+					notes
+				};
+				let (won, lost) = match is_local_later {
+					true => ("at nine", "at five"),
+					false => ("at five", "at nine"),
+				};
+				note(&laptop, "").await;
+				sync(&laptop).await;
+				sync(&phone).await;
+				note(&laptop, "at nine").await;
+				note(&phone, "at five").await;
+				sync(&phone).await;
+				sync(&laptop).await;
+				sync(&laptop).await;
+				sync(&phone).await;
+				notes().await.xpect_eq(vec![won; 3]);
+
+				LostChanges::new(phone.clone())
+					.list()
+					.await
+					.unwrap()
+					.xpect_empty();
+				let kept = LostChanges::new(laptop.clone());
+				let changes = kept.list().await.unwrap();
+				changes.len().xpect_eq(1);
+				changes[0].is_here.xpect_eq(!is_local_later);
+				changes[0]
+					.lost_fields()
+					.unwrap()
+					.xpect_eq(vec![("note".into(), Value::str(lost))]);
+
+				// let go, it can't be put back, and put back it is everywhere
+				kept.let_go(&changes[0]).await.unwrap();
+				kept.put_back(&changes[0]).await.unwrap();
+				notes().await.xpect_eq(vec![won; 3]);
+				let again = laptop.table::<LostChange>();
+				again.put(changes[0].clone()).await.unwrap();
+				kept.put_back(&changes[0]).await.unwrap();
+				kept.list().await.unwrap().xpect_empty();
+				sync(&laptop).await;
+				sync(&phone).await;
+				notes().await.xpect_eq(vec![lost; 3]);
+				LostChanges::new(phone.clone())
+					.list()
+					.await
+					.unwrap()
+					.xpect_empty();
+			}
+		}
+	}
+
+	/// Words written since the merge are kept in their turn as those that lost
+	/// are put back, and a record changed since is not removed again unseen.
+	#[beet_core::test]
+	async fn puts_back_over_no_later_words_unkept() {
+		let upstream = store();
+		let (laptop, phone) = (store(), store());
+		let sync = async |device: &TableStore| {
+			LayerSync::new(device.clone(), upstream.clone())
+				.sync_all()
+				.await
+				.unwrap();
+		};
+		let note = async |device: &TableStore, note: &str| {
+			like(device, value!({ "note": note })).await
+		};
+		note(&laptop, "").await;
+		sync(&laptop).await;
+		sync(&phone).await;
+		note(&laptop, "at nine").await;
+		note(&phone, "at five").await;
+		sync(&phone).await;
+		sync(&laptop).await;
+		// and the other device writes again before it is answered
+		sync(&phone).await;
+		note(&phone, "at six").await;
+		sync(&phone).await;
+		sync(&laptop).await;
+		likes(&laptop).await.xpect_eq(value!({ "note": "at six" }));
+
+		let kept = LostChanges::new(laptop.clone());
+		let lost = async || {
+			let mut lost = Vec::new();
+			for change in kept.list().await.unwrap() {
+				for (_, words) in change.lost_fields().unwrap() {
+					lost.push(words.to_string());
+				}
+			}
+			lost
+		};
+		lost().await.xpect_eq(vec!["at five"]);
+		kept.put_back(&kept.list().await.unwrap()[0]).await.unwrap();
+		likes(&laptop).await.xpect_eq(value!({ "note": "at five" }));
+		lost().await.xpect_eq(vec!["at six"]);
+		kept.put_back(&kept.list().await.unwrap()[0]).await.unwrap();
+		likes(&laptop).await.xpect_eq(value!({ "note": "at six" }));
+		lost().await.xpect_empty();
+
+		// a removal undone, and the record written again
+		sync(&laptop).await;
+		sync(&phone).await;
+		phone
+			.remove(LIKES, Rkey::SELF, Precondition::Any)
+			.await
+			.unwrap();
+		sync(&phone).await;
+		note(&laptop, "at seven").await;
+		sync(&laptop).await;
+		note(&laptop, "at eight").await;
+		let again =
+			async || kept.put_back(&kept.list().await.unwrap()[0]).await;
+		again()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("changed since");
+		likes(&laptop)
+			.await
+			.xpect_eq(value!({ "note": "at eight" }));
+		again().await.unwrap();
+		laptop
+			.get(LIKES, Rkey::SELF)
+			.await
+			.unwrap()
+			.is_none()
+			.xpect_true();
+		kept.list().await.unwrap().xpect_empty();
+	}
+
+	/// Two devices changing different fields, or both making one change, lose
+	/// nothing, and neither do two counts.
+	#[beet_core::test]
+	async fn keeps_nothing_where_nothing_lost() {
+		let upstream = store();
+		let (laptop, phone) = (store(), store());
+		let sync = async |device: &TableStore| {
+			LayerSync::new(device.clone(), upstream.clone())
+				.with_collection(likes_decl())
+				.sync_all()
+				.await
+				.unwrap();
+		};
+		like(&laptop, value!({ "count": 0, "note": "", "title": "" })).await;
+		sync(&laptop).await;
+		sync(&phone).await;
+		like(
+			&laptop,
+			value!({ "count": 1, "note": "one", "title": "same" }),
+		)
+		.await;
+		like(&phone, value!({ "count": 2, "note": "", "title": "same" })).await;
+		sync(&phone).await;
+		sync(&laptop).await;
+		likes(&laptop)
+			.await
+			.xpect_eq(value!({ "count": 3, "note": "one", "title": "same" }));
+		LostChanges::new(laptop).list().await.unwrap().xpect_empty();
+	}
+
+	/// A removal another device's change undid is kept where the two met, with
+	/// whose it was, and made again it is gone from every device.
+	#[beet_core::test]
+	async fn keeps_a_removal_that_was_undone() {
+		for is_removal_first in [true, false] {
+			let upstream = store();
+			let (laptop, phone) = (store(), store());
+			let sync = async |device: &TableStore| {
+				LayerSync::new(device.clone(), upstream.clone())
+					.sync_all()
+					.await
+					.unwrap();
+			};
+			like(&laptop, value!({ "note": "water" })).await;
+			sync(&laptop).await;
+			sync(&phone).await;
+			phone
+				.remove(LIKES, Rkey::SELF, Precondition::Any)
+				.await
+				.unwrap();
+			like(&laptop, value!({ "note": "water twice" })).await;
+			let (first, last) = match is_removal_first {
+				true => (&phone, &laptop),
+				false => (&laptop, &phone),
+			};
+			sync(first).await;
+			sync(last).await;
+			sync(first).await;
+			for device in [&laptop, &phone] {
+				likes(device)
+					.await
+					.xpect_eq(value!({ "note": "water twice" }));
+			}
+			LostChanges::new(first.clone())
+				.list()
+				.await
+				.unwrap()
+				.xpect_empty();
+			let kept = LostChanges::new(last.clone());
+			let changes = kept.list().await.unwrap();
+			changes.len().xpect_eq(1);
+			changes[0].lost_fields().unwrap().xpect_empty();
+			changes[0].record_value().unwrap()["note"]
+				.xpect_eq(Value::str("water twice"));
+			matches!(changes[0].change, LostEdit::Remove { .. }).xpect_true();
+			changes[0].is_here.xpect_eq(!is_removal_first);
+			kept.put_back(&changes[0]).await.unwrap();
+			sync(last).await;
+			sync(first).await;
+			for store in [&laptop, &phone, &upstream] {
+				store
+					.get(LIKES, Rkey::SELF)
+					.await
+					.unwrap()
+					.is_none()
+					.xpect_true();
+			}
+		}
 	}
 
 	/// Two devices offline each set one field of one plain record, and both

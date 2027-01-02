@@ -78,6 +78,9 @@ impl HomeSync {
 				);
 			}
 			HomeUnsynced::tell(entity, &report, synced.is_ok()).await?;
+			if report.is_pulled() {
+				LostWork::read(entity).await?;
+			}
 			match synced {
 				Ok(is_kept) => {
 					if let Some(offer) = offer.take() {
@@ -459,6 +462,53 @@ mod test {
 				.unwrap()
 				.xpect_eq(value!({ "scheme": "Light", "contrast": 1.0 }));
 		}
+	}
+
+	/// An old laptop opened again puts back the setting it changed in the
+	/// morning, over the phone's of the evening, which it keeps for its user
+	/// and shows nobody else.
+	#[beet_core::test]
+	async fn keeps_the_setting_an_old_device_replaced() {
+		let account = upstream();
+		let scheme = async |device: &Device| {
+			device.theme().await.unwrap()["scheme"].clone()
+		};
+		let lost = async |device: &Device| {
+			let mut lost = Vec::new();
+			for change in LostChanges::new(device.home()).list().await.unwrap()
+			{
+				lost.extend(change.lost_fields().unwrap());
+			}
+			lost
+		};
+		let laptop = Device::new(&upstream())
+			.await
+			.sign_in(ADA, Some(&account))
+			.await
+			.set(value!({ "scheme": "System" }))
+			.await;
+		let phone = Device::new(&upstream())
+			.await
+			.sign_in(ADA, Some(&account))
+			.await;
+
+		// morning, the laptop out of reach of the server, then closed
+		let laptop = laptop
+			.sign_in(ADA, None)
+			.await
+			.set(value!({ "scheme": "Dark" }))
+			.await;
+		// evening
+		let phone = phone.set(value!({ "scheme": "Light" })).await;
+		lost(&phone).await.xpect_empty();
+		// days later the laptop is opened, and nothing is pressed
+		let laptop = laptop.sign_in(ADA, Some(&account)).await;
+		scheme(&laptop).await.xpect_eq(Value::str("Dark"));
+		let kept = vec![("scheme".into(), Value::str("Light"))];
+		lost(&laptop).await.xpect_eq(kept);
+
+		let laptop = laptop.sign_out().await;
+		lost(&laptop).await.xpect_empty();
 	}
 
 	/// Signed in as a group, what a moderator sets stays on their device,

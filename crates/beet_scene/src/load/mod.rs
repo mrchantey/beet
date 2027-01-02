@@ -34,6 +34,8 @@ mod device_tables;
 mod draft_documents;
 #[cfg(feature = "records")]
 mod home_sync;
+#[cfg(feature = "records")]
+mod lost_work;
 mod linked_package;
 mod package_loader;
 #[cfg(feature = "json")]
@@ -62,6 +64,8 @@ pub(crate) use device_tables::*;
 pub use draft_documents::*;
 #[cfg(feature = "records")]
 pub use home_sync::*;
+#[cfg(feature = "records")]
+pub use lost_work::*;
 pub use linked_package::*;
 pub use package_loader::*;
 #[cfg(feature = "json")]

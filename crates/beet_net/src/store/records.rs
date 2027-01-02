@@ -2886,6 +2886,15 @@ impl Records {
 		store.apply(writes).await
 	}
 
+	/// What the [`sync`](Self::sync)s of the user's space let another device's
+	/// change win over, kept until they answer each.
+	///
+	/// ## Errors
+	/// Errors when no store keeps the user's space.
+	pub fn lost_changes(&self) -> Result<LostChanges> {
+		LostChanges::new(self.space_store()?.clone()).xok()
+	}
+
 	/// Sync the user's space on this device with the tables its package designates
 	/// [`SyncTableStore`], three ways ([`LayerSync`]): its patches, its
 	/// records of every collection of the user's, its seeds' marks and the upstream

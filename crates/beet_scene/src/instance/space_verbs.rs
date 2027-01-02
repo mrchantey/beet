@@ -322,6 +322,11 @@ impl SpaceVerbs {
 				.await;
 				// one that failed may have moved some of it
 				entity.world().with(Self::read_again).await;
+				if let Ok(Some(tables)) = Self::tables(&entity).await
+					&& let Err(err) = LostWork::read(&tables).await
+				{
+					debug!("what the sync let go of is unknown: {err}");
+				}
 				reply.signal(outcome);
 			});
 		});
@@ -566,6 +571,125 @@ mod test {
 		run(&mut second, ResetSpace::new).await.unwrap();
 		titles(&mut second).xpect_eq(vec!["plant"]);
 		count(&mut second).xpect_eq(0);
+	}
+
+	/// Both devices retitle one todo, and the title that lost is kept in the
+	/// space of the device that merged them, on no page and never upstream,
+	/// until the space is reset.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn keeps_the_words_a_sync_replaced_until_reset() {
+		let upstream = InMemoryTableStore::new();
+		let tables = Device::default();
+		let mut laptop = boot_synced(&tables, &upstream).await;
+		let mut phone = boot_synced(&Device::default(), &upstream).await;
+		let retitle = async |world: &mut World, title: &str| {
+			let row = world.query_once::<(Entity, &RecordRow)>()[0].0;
+			world
+				.get_mut::<Record>(row)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("title")], title)
+				.unwrap();
+			settle(world).await;
+		};
+		let lost = async |changes: &LostChanges| {
+			let mut lost = Vec::new();
+			for change in changes.list().await.unwrap() {
+				lost.extend(change.lost_fields().unwrap());
+			}
+			lost
+		};
+		retitle(&mut laptop, "plant at nine").await;
+		retitle(&mut phone, "plant at five").await;
+		run(&mut phone, SyncSpace::new).await.unwrap();
+		run(&mut laptop, SyncSpace::new).await.unwrap();
+		titles(&mut laptop).xpect_eq(vec!["plant at nine"]);
+
+		let list = laptop.query_once::<(Entity, &RecordRows)>()[0].0;
+		let (send, found) = OnceValue::<LostChanges>::oneshot();
+		laptop.entity_mut(list).run_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				let records = PackageCollections::of(&entity).await?.records;
+				send.signal(records.lost_changes()?);
+				OK
+			},
+		);
+		settle(&mut laptop).await;
+		let kept = found.wait().await;
+		lost(&kept)
+			.await
+			.xpect_eq(vec![("title".into(), Value::str("plant at five"))]);
+		lost(&LostChanges::new(TableStore::new(upstream.clone())))
+			.await
+			.xpect_empty();
+		run(&mut laptop, ResetSpace::new).await.unwrap();
+		lost(&kept).await.xpect_empty();
+	}
+
+	/// One device removes a todo the other changed, both
+	/// out of reach of each other. Whichever syncs first it is back on both
+	/// with the change, and each sync says all went well.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_removal_met_by_a_change_is_undone() {
+		for is_removal_first in [true, false] {
+			let upstream = InMemoryTableStore::new();
+			let mut laptop = boot_synced(&Device::default(), &upstream).await;
+			let mut phone = boot_synced(&Device::default(), &upstream).await;
+			trigger(&mut laptop, |entity| CreateRecord {
+				entity,
+				collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
+				value: value!({ "title": "water" }),
+				key: None,
+			})
+			.await;
+			let sync = async |world: &mut World| {
+				run(world, SyncSpace::new).await.unwrap()
+			};
+			sync(&mut laptop).await;
+			sync(&mut phone).await;
+			titles(&mut phone).xpect_eq(vec!["plant", "water"]);
+			let water = |world: &mut World| {
+				world
+					.query_once::<(Entity, &RecordRow, &Record)>()
+					.into_iter()
+					.find(|(.., record)| {
+						record.value["title"].as_str().unwrap() == "water"
+					})
+					.unwrap()
+					.0
+			};
+
+			let row = water(&mut phone);
+			phone
+				.entity_mut(row)
+				.trigger(|entity| DeleteRecord { entity });
+			settle(&mut phone).await;
+			titles(&mut phone).xpect_eq(vec!["plant"]);
+			let row = water(&mut laptop);
+			laptop
+				.get_mut::<Record>(row)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("title")], "water twice")
+				.unwrap();
+			settle(&mut laptop).await;
+
+			match is_removal_first {
+				true => {
+					sync(&mut phone).await;
+					sync(&mut laptop).await;
+					sync(&mut phone).await;
+				}
+				false => {
+					sync(&mut laptop).await;
+					sync(&mut phone).await;
+					sync(&mut laptop).await;
+				}
+			}
+			for world in [&mut laptop, &mut phone] {
+				titles(world).xpect_eq(vec!["plant", "water twice"]);
+			}
+		}
 	}
 
 	/// While a sync has what is shown read again, a page stores nothing of
@@ -894,21 +1018,21 @@ mod test {
 		.await
 		.unwrap();
 		// turns until `is_met`, a read being held meanwhile, so nothing settles
-		let turns = async |world: &mut World,
-		                   is_met: &dyn Fn(&mut World) -> bool| {
-			poll_ext::poll_result_with(
-				|| {
-					world.update_local();
-					is_met(world)
-						.then_some(())
-						.ok_or_else(|| bevyhow!("the held read is not reached"))
-				},
-				Duration::from_secs(60),
-				Duration::from_millis(1),
-			)
-			.await
-			.unwrap();
-		};
+		let turns =
+			async |world: &mut World, is_met: &dyn Fn(&mut World) -> bool| {
+				poll_ext::poll_result_with(
+					|| {
+						world.update_local();
+						is_met(world).then_some(()).ok_or_else(|| {
+							bevyhow!("the held read is not reached")
+						})
+					},
+					Duration::from_secs(60),
+					Duration::from_millis(1),
+				)
+				.await
+				.unwrap();
+			};
 		// the first read reaches the store and parks there
 		turns(&mut world, &|_| visitor.calls(TableOp::Get) > 0).await;
 
@@ -986,21 +1110,21 @@ mod test {
 					record.value["motto"].as_str().ok().map(str::to_string)
 				})
 		};
-		let turns = async |world: &mut World,
-		                   is_met: &dyn Fn(&mut World) -> bool| {
-			poll_ext::poll_result_with(
-				|| {
-					world.update_local();
-					is_met(world)
-						.then_some(())
-						.ok_or_else(|| bevyhow!("not met yet"))
-				},
-				Duration::from_secs(20),
-				Duration::from_millis(1),
-			)
-			.await
-			.unwrap();
-		};
+		let turns =
+			async |world: &mut World, is_met: &dyn Fn(&mut World) -> bool| {
+				poll_ext::poll_result_with(
+					|| {
+						world.update_local();
+						is_met(world)
+							.then_some(())
+							.ok_or_else(|| bevyhow!("not met yet"))
+					},
+					Duration::from_secs(20),
+					Duration::from_millis(1),
+				)
+				.await
+				.unwrap();
+			};
 
 		// saved signed out, then held on its way as they hang up
 		let first = world.spawn(ConnectedUser).id();

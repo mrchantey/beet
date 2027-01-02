@@ -1,13 +1,11 @@
 //! [`RequestPrompt`]: the box a runtime asks its user in, over the page.
-use super::toast::overlay_style;
 use crate::prelude::*;
-use crate::style::Length;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use core::marker::PhantomData;
 
-/// The prompt a `Request` is answered by, over the page on every surface its
-/// runtime shows, a terminal following each button as any link: what it asks,
+/// The prompt a `Request` is answered by, a [`Notice`] on every surface its
+/// runtime shows, so it covers no other, a terminal following each button as any link: what it asks,
 /// and a button for each answer ([`UserRequest`]). Gone once the request is.
 ///
 /// The runtime's own, drawn by no page, since what it asks about is the user's
@@ -16,6 +14,8 @@ use core::marker::PhantomData;
 pub struct RequestPrompt<Request: UserRequest> {
 	/// The entity carrying the request.
 	pub asking: Entity,
+	/// The surface it is shown on.
+	surface: Entity,
 	/// The request's type.
 	_marker: PhantomData<fn() -> Request>,
 }
@@ -47,40 +47,44 @@ impl<Request: UserRequest> RequestPrompt<Request> {
 	fn draw(commands: &mut Commands, surface: Entity, asking: Entity) {
 		commands.queue(move |world: &mut World| {
 			let is_drawn = world
-				.query_once::<(&Self, &ChildOf)>()
+				.query_once::<&Self>()
 				.into_iter()
-				.any(|(prompt, parent)| {
-					prompt.asking == asking && parent.parent() == surface
+				.any(|prompt| {
+					prompt.asking == asking && prompt.surface == surface
 				});
 			if is_drawn || world.get_entity(surface).is_err() {
 				return;
 			}
-			let Some(summary) = world
+			let Some((summary, agree, decline)) = world
 				.get_entity(asking)
 				.ok()
 				.and_then(|entity| entity.get::<Request>())
-				.map(UserRequest::summary)
+				.map(|request| {
+					(
+						request.summary(),
+						request.agree_words(),
+						request.decline_words(),
+					)
+				})
 			else {
 				return;
 			};
-			world.spawn((
-				ChildOf(surface),
+			let prompt = (
 				Self {
 					asking,
+					surface,
 					_marker: PhantomData,
 				},
-				overlay_style((
-					crate::style::properties::InsetLeft,
-					Length::Rem(1.),
-				)),
 				rsx! {
 					<div role="alertdialog" {Classes::new([ClassName::new_static(Request::CLASS)])}>
 						<p>{summary}</p>
-						<button type="button" {OnSpawn::observe(Self::agree)}>{Request::AGREE}</button>
-						" "<button type="button" {OnSpawn::observe(Self::decline)}>{Request::DECLINE}</button>
+						<button type="button" {OnSpawn::observe(Self::agree)}>{agree}</button>
+						" "<button type="button" {OnSpawn::observe(Self::decline)}>{decline}</button>
 					</div>
 				},
-			));
+			);
+			Notice::show(&mut world.commands(), surface, prompt);
+			world.flush();
 		});
 	}
 
@@ -218,5 +222,91 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		prompts(&mut world).xpect_eq(0);
 		authorizations.get(&to).await.unwrap().xpect_some();
+	}
+
+	/// The words a sync replaced are asked about on the page, still as it is
+	/// opened again, and put back they are shown and asked about no more.
+	#[beet_core::test]
+	async fn asks_about_the_words_that_lost() {
+		const THEME: Nsid = nsid!("org.beet.ui.theme");
+		const DID: &str = "did:plc:xfhml5eyathkdgloyiresv4d";
+		let tables = || TableStore::new(InMemoryTableStore::new());
+		let account = tables();
+		let (old, new) = (tables(), tables());
+		let open = async |home: &TableStore, account: Option<&TableStore>| {
+			let mut world = (
+				AsyncPlugin,
+				TemplatePlugin,
+				RecordPlugin,
+				BsxDefaultsPlugin,
+				StorePlugin,
+				SceneStorePlugin,
+			)
+				.into_world();
+			let surface = world.spawn_empty().id();
+			world.spawn(SurfaceRef(surface));
+			world.global_mut().insert((home.clone(), HomeTableStore));
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			if let Some(account) = account {
+				world.global_mut().insert((
+					Pds::new(EmulatorPds::temp()),
+					AccountHomeTables(account.clone()),
+				));
+			}
+			world.global_mut().insert(UserAccount {
+				did: Did::parse(DID).unwrap().xsome(),
+				..default()
+			});
+			world
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			world
+		};
+		let home = |world: &World| {
+			Records::user(tables())
+				.with_home(world.global().get::<TableStore>().unwrap().clone())
+		};
+		let set = async |world: &mut World, scheme: &str| {
+			home(world)
+				.put_home(&THEME, value!({ "scheme": scheme }))
+				.await
+				.unwrap();
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+		let asked = |world: &mut World| {
+			world
+				.query_once::<&Value>()
+				.into_iter()
+				.map(ToString::to_string)
+				.find(|words| words.contains("on two devices"))
+		};
+
+		set(&mut open(&old, Some(&account)).await, "System").await;
+		set(&mut open(&old, None).await, "Dark").await;
+		let mut phone = open(&new, Some(&account)).await;
+		set(&mut phone, "Light").await;
+		asked(&mut phone).xpect_none();
+
+		let said = asked(&mut open(&old, Some(&account)).await).unwrap();
+		said.as_str()
+			.xpect_contains("this from your other device was not")
+			.xpect_contains("scheme \"Light\"");
+		// closed unanswered, and opened again with no server to reach
+		asked(&mut open(&old, None).await).xpect_eq(Some(said));
+		let mut old = open(&old, Some(&account)).await;
+		let button = old
+			.query_once::<(&Value, &ChildOf)>()
+			.into_iter()
+			.find(|(value, _)| **value == Value::str("Put it back"))
+			.unwrap()
+			.1
+			.parent();
+		old.entity_mut(button).trigger(PointerUp::new(button));
+		old.flush();
+		AsyncRunner::settle_async_tasks(&mut old).await;
+		asked(&mut old).xpect_none();
+		home(&old).home(&THEME).await.unwrap().unwrap()["scheme"]
+			.xpect_eq(Value::str("Light"));
 	}
 }

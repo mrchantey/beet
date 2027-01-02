@@ -211,27 +211,8 @@ impl RecordOp {
 		is_later: bool,
 	) -> Result<Value> {
 		let grants = &decl.grants;
-		let default = decl.default_value().unwrap_or(Value::Map(default()));
-		// one neither had was begun by each from its default, a field either
-		// left out being no change to it
-		let is_begun = base.is_none();
-		let base = base.unwrap_or(&default);
-		let changed = |next: &Value| {
-			let mut set = Map::default();
-			Self::diff_fields(grants, base, next, "", &mut set);
-			let set = Value::Map(set);
-			let mut fields = grants.fields_set(&set);
-			fields.retain(|field| {
-				!is_begun
-					|| !matches!(
-						set.get_path(FieldPath::parse(field).as_slice()),
-						Some(Value::Null)
-					)
-			});
-			(set, fields)
-		};
-		let (set, fields) = changed(local);
-		let (_, elsewhere) = changed(upstream);
+		let (set, fields) = Self::changed(decl, base, local);
+		let (_, elsewhere) = Self::changed(decl, base, upstream);
 		let mut merged = upstream.clone();
 		for field in fields {
 			if !is_later && elsewhere.contains(&field) {
@@ -246,11 +227,77 @@ impl RecordOp {
 			}
 		}
 		let mut moves = Vec::new();
+		let default = decl.default_value().unwrap_or(Value::Map(default()));
+		let base = base.unwrap_or(&default);
 		Self::diff_counters(grants, base, local, &mut moves)?;
 		for op in moves {
 			op.make_on(&mut merged, grants)?;
 		}
 		merged.xok()
+	}
+
+	/// The fields of a record of `decl` that `side`, one of two versions
+	/// [merged](Self::merge) into `merged`, set since `base` and `merged` has
+	/// otherwise, by path. A counter loses nothing, and a field `side` cleared
+	/// is not told of.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let fields = ValueSchema::Struct(StructSchema::default());
+	/// let decl =
+	/// 	CollectionDecl::table(nsid!("org.example.note"), RecordKeyKind::Tid, fields);
+	/// let base = value!({ "title": "plant", "done": false });
+	/// let phone = value!({ "title": "plant at five", "done": true });
+	/// let merged = value!({ "title": "plant at nine", "done": true });
+	/// RecordOp::fields_lost(&decl, Some(&base), &phone, &merged)
+	/// 	.xpect_eq(vec!["title"]);
+	/// ```
+	pub fn fields_lost(
+		decl: &CollectionDecl,
+		base: Option<&Value>,
+		side: &Value,
+		merged: &Value,
+	) -> Vec<SmolStr> {
+		let (set, mut fields) = Self::changed(decl, base, side);
+		fields.retain(|field| {
+			let path = FieldPath::parse(field);
+			match set.get_path(path.as_slice()) {
+				None | Some(Value::Null) => false,
+				lost => merged.get_path(path.as_slice()) != lost,
+			}
+		});
+		fields
+	}
+
+	/// What `next`, a record of `decl`, sets since `base`, and each field of
+	/// it by path, a counter never among them.
+	fn changed(
+		decl: &CollectionDecl,
+		base: Option<&Value>,
+		next: &Value,
+	) -> (Value, Vec<SmolStr>) {
+		let default = decl.default_value().unwrap_or(Value::Map(default()));
+		// one neither had was begun by each from its default, a field either
+		// left out being no change to it
+		let is_begun = base.is_none();
+		let mut set = Map::default();
+		Self::diff_fields(
+			&decl.grants,
+			base.unwrap_or(&default),
+			next,
+			"",
+			&mut set,
+		);
+		let set = Value::Map(set);
+		let mut fields = decl.grants.fields_set(&set);
+		fields.retain(|field| {
+			!is_begun
+				|| !matches!(
+					set.get_path(FieldPath::parse(field).as_slice()),
+					Some(Value::Null)
+				)
+		});
+		(set, fields)
 	}
 
 	/// Into `set`, each field other than a counter that `next` changes from

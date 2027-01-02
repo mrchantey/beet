@@ -183,6 +183,10 @@ mod layer_sync;
 #[cfg(feature = "json")]
 pub use layer_sync::*;
 #[cfg(feature = "json")]
+mod lost_change;
+#[cfg(feature = "json")]
+pub use lost_change::*;
+#[cfg(feature = "json")]
 mod published_lexicons;
 #[cfg(feature = "json")]
 pub use published_lexicons::*;
