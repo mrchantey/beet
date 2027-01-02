@@ -28,7 +28,7 @@ sudo chown -R bugs:bugs /srv/bugs/bugs
 
 ## Run it as a service
 
-A service keeps the server running and brings it back after a reboot. Write this unit, which runs `beet` as `bugs`, reachable on your network, and confined to its own folder:
+A service keeps the server running and brings it back after a reboot. Write this unit, which runs `beet` as `bugs`, answering its own machine alone, and confined to its own folder:
 
 ```ini
 # /etc/systemd/system/bugs.service
@@ -41,7 +41,7 @@ Wants=network-online.target
 User=bugs
 Group=bugs
 WorkingDirectory=/srv/bugs/bugs
-ExecStart=/usr/local/bin/beet --server=http --host=0.0.0.0
+ExecStart=/usr/local/bin/beet --server=http
 Restart=on-failure
 ProtectSystem=strict
 ReadWritePaths=/srv/bugs/bugs
@@ -55,22 +55,17 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl enable --now bugs
 systemctl status bugs
+curl http://127.0.0.1:8080/
 ```
 
-`enable` is what brings it back after a reboot, and `--host=0.0.0.0` is what opens it beyond the machine itself. Without that flag the server answers its own machine alone. The status line names the address to open from another device on the network, ie `http://192.168.1.20:8080`. If a device waits and gets nothing, a firewall on the server is the usual reason. `ProtectSystem=strict` with one `ReadWritePaths` keeps the service able to write only its own folder.
+`enable` is what brings it back after a reboot, and the `curl` shows it answering on the machine itself. `ProtectSystem=strict` with one `ReadWritePaths` keeps the service able to write only its own folder. The server answers its own machine alone, so reaching it from another device is a deliberate next step, and which one depends on whether you want a password:
+
+- On a trusted home network, to let everyone on it read and change the list with no password, add `--host=0.0.0.0` to the `ExecStart` line and reload with `sudo systemctl daemon-reload && sudo systemctl restart bugs`. The status line then names the address to open from a phone, ie `http://192.168.1.20:8080`, and what they send is in the clear, which suits a home and not a cafe. If a device waits and gets nothing, a firewall on the server is the usual reason. [Share a list between devices](/docs/how-to/shared-list) is that setup in full.
+- To reach it from anywhere, or to let in only people you choose, leave it answering its own machine alone and put a reverse proxy in front, next.
 
 ## Put HTTPS and a password in front
 
-On an open network everyone who reaches the port can read and change the list, and what they send is in the clear. Put a reverse proxy in front to terminate TLS, and a shared password on it to let in only the people you give it to. Beet speaks plain http and needs nothing told to it, so long as the proxy passes the `Host` header and websockets through.
-
-First close the direct door, so the raw port stops facing the network the moment you start putting the proxy up. Take `--host=0.0.0.0` off the unit's `ExecStart` line, leaving `ExecStart=/usr/local/bin/beet --server=http`, and reload:
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl restart bugs
-```
-
-beet now answers its own machine alone, which is where the proxy reaches it. Until the proxy is up the list is unreachable from the network, which is the point.
+To reach the list from beyond a trusted home network, or to let in only people you choose, put a reverse proxy in front to terminate TLS, and a shared password on it. beet already answers its own machine alone, which is where the proxy reaches it, and needs nothing told to it so long as the proxy passes the `Host` header and websockets through. If you opened it to a network with `--host=0.0.0.0`, take that back off the `ExecStart` line and reload, so the proxy is the only door.
 
 Make a certificate on the spot, in a folder of its own, with your server's own address inside it so a browser opening it by address is satisfied. With no domain it is self-signed, so browsers warn once and you accept it; a certificate an authority signs needs a domain, which [how to host a PDS](/docs/how-to/host-a-pds) covers. The password line sets the shared password, which `openssl passwd` asks you to type.
 
