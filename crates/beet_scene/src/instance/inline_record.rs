@@ -2141,7 +2141,7 @@ pub(super) mod test {
 			drop(held);
 			settle(&mut world).await;
 			RaisedErrors::take();
-			let steps = world
+			let mut steps = world
 				.query_once::<(Entity, &LayeredRecord, &Record)>()
 				.into_iter()
 				.map(|(entity, _, record)| {
@@ -2153,6 +2153,8 @@ pub(super) mod test {
 					(entity == edited, field("count"), field("step"))
 				})
 				.collect::<Vec<_>>();
+			// the edit's own first, in whichever order the world lists them
+			steps.sort_by_key(|(is_edited, ..)| !is_edited);
 			match lands {
 				true => steps.xpect_eq(vec![(true, 4, 2)]),
 				false => steps.xpect_eq(vec![(true, 4, 1), (false, 3, 2)]),
