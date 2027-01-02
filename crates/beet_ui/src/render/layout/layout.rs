@@ -3,6 +3,7 @@
 //! Each node answers: *"Given the rect I've been granted, how do I distribute
 //! space to my children?"*
 use super::*;
+use crate::render::AUTO_GROW_VIEWPORT_HEIGHT;
 use crate::style::Display;
 use crate::style::Length;
 use crate::style::Position;
@@ -32,6 +33,7 @@ pub(crate) fn layout_nodes(
 		LayoutNodeQuery,
 		Query<&mut LayoutRect>,
 		Query<&mut InlineRects>,
+		Query<&IntrinsicSize>,
 	)>,
 	tree: LayoutTree,
 	surfaces: SurfaceContexts,
@@ -44,7 +46,15 @@ pub(crate) fn layout_nodes(
 		let viewport_rect =
 			IRect::new(0, 0, viewport_size.x as i32, viewport_size.y as i32);
 		let mut layout_rects = HashMap::<Entity, IRect>::new();
-		layout_rects.insert(root, viewport_rect);
+		// but is as tall as it measured where the viewport has no end, its last
+		// row being no place for a border
+		let mut root_rect = viewport_rect;
+		if viewport_size.y >= AUTO_GROW_VIEWPORT_HEIGHT
+			&& let Ok(size) = params.p3().get(root)
+		{
+			root_rect.max.y = size.0.y as i32;
+		}
+		layout_rects.insert(root, root_rect);
 		// The scroll port bounding each node's own box, narrowed as the walk
 		// descends into clipping containers (see `child_port`). Nothing clips
 		// above the root, so its port is the whole screen.
