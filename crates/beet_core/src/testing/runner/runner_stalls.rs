@@ -4,7 +4,7 @@
 //! local tasks, so a test that blocks in one poll (CPU bound work never taken
 //! off the executor, a blocking call) starves every other test in flight.
 //! A test's timeout clock is charged only its own share of each frame: the
-//! frame's delta less the time other tests held the thread in it. A timeout
+//! frame's length less the time other tests held the thread in it. A timeout
 //! that still lands names every stall in its window.
 use crate::prelude::*;
 use bevy::platform::sync::Arc;
@@ -28,12 +28,28 @@ pub(crate) struct RunnerStall {
 #[derive(Debug, Default, Clone, Resource)]
 pub(crate) struct RunnerStalls(Arc<Mutex<StallLog>>);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct StallLog {
 	/// Holds past [`RunnerStalls::THRESHOLD`], by when they ended.
 	stalls: Vec<(Instant, RunnerStall)>,
 	/// Every hold since the last [`RunnerStalls::take_frame`], by test.
 	frame: HashMap<String, Duration>,
+	/// When that last was, on `clock`.
+	frame_start: Option<Duration>,
+	/// Started with the suite, so one run within a test is not charged for
+	/// what is beside that test, on whatever thread it is read.
+	clock: OwnClock,
+}
+
+impl Default for StallLog {
+	fn default() -> Self {
+		Self {
+			stalls: default(),
+			frame: default(),
+			frame_start: None,
+			clock: OwnClock::start(),
+		}
+	}
 }
 
 /// Each test's hold on the thread over one runner frame.
@@ -41,13 +57,15 @@ struct StallLog {
 pub(crate) struct FrameHolds {
 	holds: HashMap<String, Duration>,
 	total: Duration,
+	/// How long the frame was, by the same clock as its holds.
+	elapsed: Duration,
 }
 
 impl FrameHolds {
-	/// `delta` less the time tests other than `test` held the thread.
-	pub fn own_share(&self, test: &str, delta: Duration) -> Duration {
+	/// The frame less the time tests other than `test` held the thread.
+	pub fn own_share(&self, test: &str) -> Duration {
 		let own = self.holds.get(test).copied().unwrap_or_default();
-		delta.saturating_sub(self.total.saturating_sub(own))
+		self.elapsed.saturating_sub(self.total.saturating_sub(own))
 	}
 }
 
@@ -105,11 +123,22 @@ impl RunnerStalls {
 			.unwrap_or_default()
 	}
 
-	/// Every test's hold since the last call, clearing them.
+	/// Every test's hold since the last call, clearing them, and how long ago
+	/// that was: taken together, so no hold falls outside the frame it is in.
 	pub fn take_frame(&self) -> FrameHolds {
-		let holds = core::mem::take(&mut self.0.lock().unwrap().frame);
+		let mut log = self.0.lock().unwrap();
+		let now = log.clock.elapsed();
+		let elapsed = log
+			.frame_start
+			.replace(now)
+			.map_or(Duration::ZERO, |start| now.saturating_sub(start));
+		let holds = core::mem::take(&mut log.frame);
 		let total = holds.values().sum();
-		FrameHolds { holds, total }
+		FrameHolds {
+			holds,
+			total,
+			elapsed,
+		}
 	}
 
 	fn record(&self, test: &str, held: Duration) {

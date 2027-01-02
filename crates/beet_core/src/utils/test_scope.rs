@@ -104,6 +104,89 @@ impl TestScope {
 		total
 	}
 
+	/// Give this test `limit` from now, or from when it was first given one.
+	pub(crate) fn set_limit(self, limit: Duration) {
+		// started in its own scope, outside the lock its clock takes
+		let clock = Self::enter(Some(self), OwnClock::start);
+		TestLimits::lock()
+			.entry(self)
+			.and_modify(|held| held.limit = limit)
+			.or_insert(TestLimit {
+				limit,
+				clock,
+				passed: None,
+			});
+	}
+
+	/// Panic where the test this thread runs code for, or one it runs in, is
+	/// past its limit: asked by whatever steps a world, so a test stepping
+	/// one forever, never returning to its runner, is ended there.
+	pub(crate) fn check_limit() {
+		// what a panic drops may step a world too
+		if std::thread::panicking() {
+			return;
+		}
+		let mut scope = Self::current();
+		while let Some(test) = scope {
+			let limit = TestLimits::lock().get(&test).copied();
+			if let Some(TestLimit { limit, clock, .. }) = limit {
+				let elapsed = clock.elapsed();
+				if elapsed >= limit {
+					if let Some(held) = TestLimits::lock().get_mut(&test) {
+						held.passed = Some(elapsed);
+					}
+					panic!("still stepping a world after {elapsed:?}");
+				}
+			}
+			scope = Holds::lock().outer.get(&test).copied();
+		}
+	}
+
+	/// Forget this test's limit, answering how long it had run where
+	/// [`check_limit`](Self::check_limit) ended it.
+	pub(crate) fn take_limit(self) -> Option<Duration> {
+		TestLimits::lock().remove(&self)?.passed
+	}
+
+	/// Tell the host a turn of this test begins, at most ten times a second
+	/// for one, and never for one in a suite a test runs.
+	#[cfg(target_arch = "wasm32")]
+	fn tell_host(self) {
+		std::thread_local! {
+			static TOLD: Cell<Option<(TestScope, Instant)>> =
+				const { Cell::new(None) };
+		}
+		const EVERY: Duration = Duration::from_millis(100);
+		if TOLD.get().is_some_and(|(scope, told)| {
+			scope == self && told.elapsed() < EVERY
+		}) || Holds::lock().outer.contains_key(&self)
+		{
+			return;
+		}
+		let limit = TestLimits::lock().get(&self).map(|held| held.limit);
+		if let Some(limit) = limit {
+			TOLD.set(Some((self, Instant::now())));
+			crate::testing::SuiteGuard::turn_started(self, limit);
+		}
+	}
+
+	/// The turn of a test on the thread every test shares still going, its
+	/// limit, and how long it has gone on, one in a suite of its own left to
+	/// the test running that.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn open_turn() -> Option<(Self, Duration, Duration)> {
+		let (scope, elapsed) = {
+			let holds = Holds::lock();
+			holds
+				.open
+				.iter()
+				.find(|(scope, _)| !holds.outer.contains_key(scope))
+				.map(|(scope, since)| (*scope, since.elapsed()))?
+		};
+		let limit = TestLimits::lock().get(&scope)?.limit;
+		Some((scope, limit, elapsed))
+	}
+
 	/// Run `func`, marking every escape while it runs expected, for a test
 	/// that escapes on purpose, ie a panicking thread it spawns. The mark is
 	/// process wide, so an unrelated escape in the same window is excused too.
@@ -150,6 +233,28 @@ impl Drop for CloseExpecting {
 	fn drop(&mut self) { EXPECTING.fetch_sub(1, Ordering::SeqCst); }
 }
 
+/// How long a test may run.
+#[derive(Debug, Clone, Copy)]
+struct TestLimit {
+	limit: Duration,
+	/// Started as it was.
+	clock: OwnClock,
+	/// How long it had run when it was ended for it.
+	passed: Option<Duration>,
+}
+
+/// The [`TestLimit`] of each test running.
+struct TestLimits;
+
+impl TestLimits {
+	fn lock() -> MutexGuard<'static, HashMap<TestScope, TestLimit>> {
+		static LIMITS: std::sync::LazyLock<
+			Mutex<HashMap<TestScope, TestLimit>>,
+		> = std::sync::LazyLock::new(default);
+		LIMITS.lock().unwrap_or_else(|err| err.into_inner())
+	}
+}
+
 /// Every [`TestScope::hold`] of the process.
 #[derive(Default)]
 struct Holds {
@@ -177,6 +282,8 @@ struct OpenHold(TestScope);
 impl OpenHold {
 	fn new(scope: TestScope) -> Self {
 		Holds::lock().open.push((scope, Instant::now()));
+		#[cfg(target_arch = "wasm32")]
+		scope.tell_host();
 		Self(scope)
 	}
 }

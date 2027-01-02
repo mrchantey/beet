@@ -155,6 +155,20 @@ impl TestOutcome {
 		}
 	}
 
+	/// The timeout it is, where the test of `scope` was ended by its limit.
+	#[cfg(all(feature = "std", feature = "testing"))]
+	pub fn with_limit(self, scope: TestScope) -> Self {
+		match scope.take_limit() {
+			Some(elapsed) => TestFail::Timeout {
+				elapsed,
+				escapes: PanicContext::escaped_in(scope),
+				stalls: default(),
+			}
+			.into(),
+			None => self,
+		}
+	}
+
 	/// Returns `true` if this is a skip outcome.
 	pub fn is_skip(&self) -> bool { matches!(self, TestOutcome::Skip(_)) }
 

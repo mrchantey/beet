@@ -137,7 +137,6 @@ impl SuiteOutcome {
 
 pub(crate) fn trigger_timeouts(
 	mut commands: Commands,
-	time: Res<Time>,
 	stalls: Res<RunnerStalls>,
 	configs: Query<&TestRunnerConfig>,
 	mut query: Query<
@@ -157,7 +156,7 @@ pub(crate) fn trigger_timeouts(
 		let config = configs.get(parent.0)?;
 		let timeout = config.timeout_of(test_params);
 
-		let share = frame.own_share(test.name.as_slice(), time.delta());
+		let share = frame.own_share(test.name.as_slice());
 		test.tick(share);
 		let elapsed = test.elapsed();
 		if elapsed >= timeout {
@@ -217,12 +216,11 @@ mod tests {
 	#[crate::test]
 	async fn timeout_async() {
 		did_timeout(test_ext::new_auto(|| {
-			register_test(TestCaseParams::new(), async {
-				time_ext::sleep_millis(100).await;
-				unreachable!("should timeout");
-				#[allow(unreachable_code)]
-				Ok::<(), String>(())
-			});
+			// it never ends by itself, so no neighbour's hold lets it
+			register_test(
+				TestCaseParams::new(),
+				core::future::pending::<Result<(), String>>(),
+			);
 			Ok(())
 		}))
 		.await
@@ -418,6 +416,34 @@ mod tests {
 		.xpect_eq(vec![TestOutcome::Pass, TestOutcome::Pass]);
 	}
 
+	/// Two tests holding the thread in the same frames are each charged their
+	/// own holds, however long the frames they make together.
+	#[crate::test]
+	async fn busy_tests_are_each_charged_their_own_time() {
+		let busy = || {
+			test_ext::new_auto(|| {
+				register_test(TestCaseParams::new(), async {
+					for _ in 0..6 {
+						let start = Instant::now();
+						while start.elapsed() < Duration::from_millis(200) {}
+						// next frame
+						time_ext::sleep_millis(1).await;
+					}
+					Ok::<(), String>(())
+				});
+				Ok(())
+			})
+		};
+		test_runner_ext::run_all(
+			Some("--timeout-ms=600 --test-threads=2"),
+			vec![busy(), busy()],
+		)
+		.await
+		.iter()
+		.all(|outcome| outcome.as_fail().is_some_and(TestFail::is_timeout))
+		.xpect_true();
+	}
+
 	#[crate::test]
 	async fn per_test_timeout_overrides_suite() {
 		// Suite timeout is 10ms, but per-test timeout is 1000ms
@@ -437,14 +463,12 @@ mod tests {
 
 	#[crate::test]
 	async fn per_test_timeout_enforced() {
-		// Per-test timeout is 10ms, test sleeps for 100ms
+		// it never ends by itself, so no neighbour's hold lets it
 		let test = test_ext::new_auto(|| {
-			register_test(TestCaseParams::new().with_timeout_ms(10), async {
-				time_ext::sleep_millis(100).await;
-				unreachable!("should timeout");
-				#[allow(unreachable_code)]
-				Ok::<(), String>(())
-			});
+			register_test(
+				TestCaseParams::new().with_timeout_ms(10),
+				core::future::pending::<Result<(), String>>(),
+			);
 			Ok(())
 		});
 
@@ -460,12 +484,10 @@ mod tests {
 	async fn macro_timeout_enforced() {
 		// Test that per-test timeout from macro attribute works
 		let test = test_ext::new_auto(|| {
-			register_test(TestCaseParams::new().with_timeout_ms(10), async {
-				time_ext::sleep_millis(100).await;
-				unreachable!("should timeout");
-				#[allow(unreachable_code)]
-				Ok::<(), String>(())
-			});
+			register_test(
+				TestCaseParams::new().with_timeout_ms(10),
+				core::future::pending::<Result<(), String>>(),
+			);
 			Ok(())
 		});
 

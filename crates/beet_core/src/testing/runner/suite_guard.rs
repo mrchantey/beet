@@ -12,6 +12,9 @@
 //! - `_exit` called directly, or `exec` replacing the process
 //! - `std::process::exit` where there is no `atexit`, ie on windows
 //! - a signal or an abort, which already fails the process
+//!
+//! It also ends a suite whose test never gives the thread back
+//! ([`TURN_GRACE`]), naming it, since nothing can go on to the next.
 use crate::prelude::*;
 use crate::testing::runner::*;
 use crate::testing::utils::*;
@@ -30,6 +33,10 @@ static SUITE: Mutex<Option<SuiteState>> = Mutex::new(None);
 /// The process [`SUITE`] runs in, which a fork of it copies and is not.
 #[cfg(unix)]
 static SUITE_PROCESS: AtomicU32 = AtomicU32::new(0);
+
+/// How long past its limit a test's one turn on the thread may go on, at most,
+/// before it is taken never to end.
+const TURN_GRACE: Duration = Duration::from_secs(60);
 
 enum SuiteState {
 	Running {
@@ -73,6 +80,8 @@ impl Plugin for SuiteGuardPlugin {
 			SUITE_PROCESS.store(std::process::id(), Ordering::Relaxed);
 			SuiteGuard::watch_exit();
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		std::thread::spawn(SuiteGuard::watch_turns);
 		app.insert_resource(SuiteGuard).add_systems(
 			RunTests,
 			(
@@ -160,6 +169,54 @@ impl SuiteGuard {
 				is_fail: outcome.is_fail() && !config.watch,
 			});
 		}
+	}
+
+	/// How long one turn of a test may go on, a `limit` of a moment having a
+	/// grace of one.
+	fn longest_turn(limit: Duration) -> Duration {
+		limit + (limit * 11).min(TURN_GRACE)
+	}
+
+	/// Tell the host whose turn on the thread begins, since wasm has no other
+	/// to watch from: it ends the process where the turn never ends.
+	#[cfg(target_arch = "wasm32")]
+	pub fn turn_started(scope: TestScope, limit: Duration) {
+		if let Some(SuiteState::Running { started, .. }) = &*Self::state()
+			&& let Some(test) = started.iter().find(|test| test.scope == scope)
+		{
+			js_runtime::watch_turn(&test.name, Self::longest_turn(limit));
+		}
+	}
+
+	/// End the process where a test's turn never does, from a thread of its
+	/// own, until the suite has reported.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn watch_turns() {
+		loop {
+			std::thread::sleep(Duration::from_millis(250));
+			let state = Self::state();
+			let Some(SuiteState::Running { started, .. }) = &*state else {
+				return;
+			};
+			let Some((scope, limit, elapsed)) = TestScope::open_turn() else {
+				continue;
+			};
+			if elapsed < Self::longest_turn(limit) {
+				continue;
+			}
+			let name = started
+				.iter()
+				.find(|test| test.scope == scope)
+				.map(|test| test.name.as_str())
+				.unwrap_or("a test");
+			crate::cross_log_error!(
+				"\nthe suite ends in a test that never gave the thread back, \
+				 {elapsed:.0?} into a turn with a limit of {limit:?}: {name}"
+			);
+			break;
+		}
+		Self::release();
+		process_ext::exit(AppExit::error().exit_code());
 	}
 
 	/// Judge an exit that asks nobody, ie `std::process::exit`.
@@ -283,6 +340,27 @@ mod tests {
 				.xpect_contains(said)
 				.xpect_contains("fails_a_suite_exited_early");
 		}
+	}
+
+	/// A test that never gives the thread back ends its suite, named.
+	#[crate::test]
+	fn ends_a_suite_that_is_stuck() {
+		const TEST: &str = "ends_a_suite_that_is_stuck";
+		if child_way().is_some() {
+			loop {
+				core::hint::spin_loop();
+			}
+		}
+		let way = format!("{CHILD_FLAG}=stuck");
+		let output =
+			process_ext::this_test([TEST, "--quiet", "--timeout-ms=50", &way])
+				.unwrap()
+				.output()
+				.unwrap();
+		output.status.code().xpect_eq(Some(1));
+		String::from_utf8_lossy(&output.stderr)
+			.xpect_contains("never gave the thread back")
+			.xpect_contains(TEST);
 	}
 
 	/// A fork is not the suite's process, so it exits as it asks to.

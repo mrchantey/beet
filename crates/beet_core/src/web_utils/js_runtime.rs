@@ -118,6 +118,26 @@ fn has_global(name: &str) -> bool {
 		.unwrap_or(false)
 }
 
+/// Tell the host that `name` has the thread from now, and is taken never to
+/// give it back after `longest`. Nothing where the host watches no turns.
+#[cfg(feature = "testing")]
+pub(crate) fn watch_turn(name: &str, longest: Duration) {
+	// bound by hand, as a host need not have it
+	let global = js_sys::global();
+	if let Ok(watch) =
+		js_sys::Reflect::get(&global, &JsValue::from_str("watch_turn"))
+		&& let Ok(watch) = watch.dyn_into::<js_sys::Function>()
+	{
+		watch
+			.call2(
+				&global,
+				&JsValue::from_str(name),
+				&JsValue::from_f64(longest.as_millis() as f64),
+			)
+			.ok();
+	}
+}
+
 /// The host JavaScript runtime the wasm module is executing in.
 ///
 /// Unlike the `#[cfg(target_arch = "wasm32")]` split (which is compile-time:

@@ -187,6 +187,8 @@ fn run_test(
 	let scope = TestScope::new();
 	#[cfg(all(feature = "std", feature = "testing"))]
 	let func = move || scope.hold(func);
+	#[cfg(all(feature = "std", feature = "testing"))]
+	scope.set_limit(config.timeout());
 	#[cfg(feature = "testing")]
 	if let Some(guard) = guard {
 		guard.started(scope, test);
@@ -196,6 +198,9 @@ fn run_test(
 		maybe_async,
 		params,
 	} = stalls.time(test.name.as_slice(), || super::try_run_async(func));
+
+	#[cfg(all(feature = "std", feature = "testing"))]
+	scope.set_limit(config.timeout_of(Some(&params)));
 
 	// Always insert test params (they're always present now)
 	commands
@@ -211,7 +216,7 @@ fn run_test(
 			let outcome =
 				TestOutcome::from_panic_result(panic_result, should_panic);
 			#[cfg(all(feature = "std", feature = "testing"))]
-			let outcome = outcome.with_escapes(scope);
+			let outcome = outcome.with_escapes(scope).with_limit(scope);
 			let elapsed = started.elapsed();
 			commands
 				.entity(entity)
@@ -235,7 +240,7 @@ fn run_test(
 				let outcome =
 					TestOutcome::from_panic_result(result, should_panic);
 				#[cfg(all(feature = "std", feature = "testing"))]
-				let outcome = outcome.with_escapes(scope);
+				let outcome = outcome.with_escapes(scope).with_limit(scope);
 				// Don't clobber a `TestOutcome` already set this frame (eg a
 				// timeout); a test that finishes after timing out stays a timeout.
 				world
@@ -311,6 +316,43 @@ mod tests {
 				))
 				.into(),
 			);
+	}
+
+	/// A test stepping a world forever, never returning to its runner, fails
+	/// by its limit, and the suite goes on to the next.
+	///
+	/// REGRESSION: a page waiting on records its build had none of was stepped
+	/// without end, its limit never looked at, and a night with it.
+	#[crate::test]
+	async fn a_test_that_never_returns_is_ended() {
+		let step_forever = || {
+			let mut world = AsyncPlugin::world();
+			loop {
+				world.update_local();
+			}
+		};
+		let sync = test_ext::new_auto(step_forever);
+		let r#async = test_ext::new_auto(move || {
+			register_test(
+				TestCaseParams::new().with_timeout_ms(50),
+				async move { step_forever() },
+			);
+			Ok(())
+		});
+		// in the order they landed
+		let (ended, passed) =
+			test_runner_ext::run_all(Some("--timeout-ms=100"), vec![
+				sync,
+				r#async,
+				test_ext::new_auto(|| Ok(())),
+			])
+			.await
+			.into_iter()
+			.partition::<Vec<_>, _>(|outcome| {
+				outcome.as_fail().is_some_and(TestFail::is_timeout)
+			});
+		ended.len().xpect_eq(2);
+		passed.xpect_eq(vec![TestOutcome::Pass]);
 	}
 
 	/// At most `--test-threads` tests are in flight at once.

@@ -565,6 +565,9 @@ impl AsyncSpawner {
 	/// drives itself, or off the thread that owns its executor.
 	#[cfg(feature = "std")]
 	pub(crate) fn tick(&self) {
+		// every loop stepping a world comes by here
+		#[cfg(feature = "testing")]
+		TestScope::check_limit();
 		if let SpawnBackend::World(executor) = &self.0.backend {
 			(executor.tick)();
 		}

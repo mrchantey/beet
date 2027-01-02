@@ -150,6 +150,7 @@ const _wasm = await init().catch((err: any) => {
 // awaited-async-start contract as a runtime's `start` under a collision-proof
 // name: await the suite, exit with its verdict.
 if (typeof bindgen.test_start === "function") {
+	watch_turns();
 	Deno.exit((await bindgen.test_start()) ?? 0);
 }
 
@@ -196,6 +197,34 @@ function do_try_err(func: () => void): string | null {
 	} catch (err) {
 		return String(err);
 	}
+}
+// End the process where a test never gives its thread back, naming it: a worker
+// watches for the turns `globalThis.watch_turn` is told of, and for the beat that
+// stops with the thread.
+function watch_turns() {
+	const watcher = new Worker(
+		`data:application/javascript,${encodeURIComponent(`
+			let turn = null;
+			let heard = Date.now();
+			onmessage = (ev) => {
+				turn = ev.data ?? turn;
+				heard = Date.now();
+			};
+			setInterval(() => {
+				if (turn === null || Date.now() - heard < turn.longest) return;
+				Deno.stderr.writeSync(new TextEncoder().encode(
+					"\\nthe suite ends in a test that never gave the thread back, " +
+						turn.longest + "ms into a turn: " + turn.name + "\\n",
+				));
+				Deno.kill(Deno.pid, "SIGKILL");
+			}, 250);
+		`)}`,
+		{ type: "module" },
+	);
+	setInterval(() => watcher.postMessage(null), 250);
+	globalThis.watch_turn = (name: string, longest: number) => {
+		watcher.postMessage({ name, longest });
+	};
 }
 // Hold the deno event loop open indefinitely, for a module that terminates by
 // calling `globalThis.exit` rather than by resolving a `start` export.

@@ -183,12 +183,28 @@ async fn run_deno(
 	bootstrap: &BootstrapConfig,
 	args: Vec<SmolStr>,
 ) -> Result {
-	// write the bundled Deno runner next to the bindgen output
 	assert_deno_installed().await?;
+	let status = deno_process(runner_dir, bootstrap, args)
+		.await?
+		.spawn()?
+		.status()
+		.await?;
+	if !status.success() {
+		bevybail!("wasm module exited with {status}");
+	}
+	Ok(())
+}
+
+/// The process [`run_deno`] runs, its runner written beside the bindgen output.
+async fn deno_process(
+	runner_dir: &Path,
+	bootstrap: &BootstrapConfig,
+	args: Vec<SmolStr>,
+) -> Result<ChildProcess> {
 	fs_ext::create_dir_all_async(&runner_dir).await?;
 	fs_ext::write_async(runner_dir.join("deno.ts"), DENO_TS).await?;
 
-	// 4. deno run <runner> <args>, inheriting stdio so the module's output
+	// deno run <runner> <args>, inheriting stdio so the module's output
 	// (test results, panics, logs) streams to the terminal live and its exit
 	// code propagates — essential for a cargo runner.
 	let deno_args = vec![
@@ -199,6 +215,9 @@ async fn run_deno(
 		"--allow-write".to_string(),
 		"--allow-net".to_string(),
 		"--allow-env".to_string(),
+		// a worker ends the process by a signal where a test never gives the
+		// thread back, the one way deno has, and the module has no binding to
+		"--allow-run".to_string(),
 		// the `Script` worker backend spawns each eval in a `permissions: "none"`
 		// Worker, which deno still gates behind this flag. Without it the
 		// permission descriptor is rejected and the isolate would inherit the
@@ -218,11 +237,7 @@ async fn run_deno(
 	for arg in args {
 		deno = deno.with_arg(arg);
 	}
-	let status = deno.spawn()?.status().await?;
-	if !status.success() {
-		bevybail!("wasm module exited with {status}");
-	}
-	Ok(())
+	deno.xok()
 }
 
 /// Errors with install instructions if Deno is not available.
@@ -245,4 +260,36 @@ website:    https://docs.deno.com/runtime/getting_started/installation/
 		);
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A module whose test never gives the thread back is ended by its host,
+	/// which has its name from it.
+	#[beet::test]
+	async fn ends_a_module_that_is_stuck() {
+		let dir = TempDir::new().unwrap();
+		fs_ext::write(
+			dir.path().join("bindgen.js"),
+			r#"
+export default async () => {};
+export async function test_start() {
+	globalThis.watch_turn("loops_forever", 300);
+	while (true) {}
+}"#,
+		)
+		.unwrap();
+		let output = deno_process(dir.path(), &default(), default())
+			.await
+			.unwrap()
+			.run_async_unchecked()
+			.await
+			.unwrap();
+		output.status.success().xpect_false();
+		String::from_utf8_lossy(&output.stderr)
+			.xpect_contains("never gave the thread back")
+			.xpect_contains("loops_forever");
+	}
 }
