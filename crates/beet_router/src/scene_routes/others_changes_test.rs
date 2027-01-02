@@ -11,6 +11,11 @@ use beet_scene::prelude::*;
 
 const TASK: Nsid = nsid!("org.beet.beetmania.task");
 const DIARY: Nsid = nsid!("org.beet.beetmania.diary");
+/// What anyone reads, so whoever has joined is told of it.
+const NOTICE: Nsid = nsid!("org.beet.beetmania.notice");
+/// What the package's members read, whoever signs in putting anybody in the
+/// list of them.
+const MINUTE: Nsid = nsid!("org.beet.beetmania.minute");
 
 /// The page listing the tasks whoever signs in shares, which its runtime
 /// serves natively and a Worker's document (`runtime_worker.bsx`) declares the
@@ -26,6 +31,16 @@ const DOCUMENT: &str = r#"<Router>
 		read="author" create="signed-in" set="author" delete="author">
 		<StringField name="title"/>
 	</Collection>
+	<Collection name="org.beet.beetmania.notice" owner="package" key="tid"
+		read="anyone" create="signed-in" set="author" delete="author">
+		<StringField name="title"/>
+	</Collection>
+	<Collection name="org.beet.beetmania.minute" owner="package" key="tid"
+		read="members" create="members" set="members" delete="members">
+		<StringField name="title"/>
+	</Collection>
+	<Collection name="org.beet.core.packageMember" owner="package"
+		read="signed-in" create="signed-in" delete="signed-in"/>
 	{list}
 	<InMemoryTableStore {UserTableStore}/>
 	<DurableObjectStore binding="TABLES" {(PackageTableStore, RuntimeTableStore)}/>
@@ -130,6 +145,20 @@ impl Reader {
 			.await;
 	}
 
+	/// Wait for the tasks shown to be `expected` as `writer` saves them, its
+	/// runtime run beside this one.
+	async fn sees(&mut self, writer: &mut Reader, expected: &[&str]) {
+		let started = Instant::now();
+		while titles(&mut self.world) != expected
+			&& started.elapsed() < Duration::from_secs(20)
+		{
+			settle(&mut writer.world).await;
+			settle(&mut self.world).await;
+			time_ext::sleep_millis(20).await;
+		}
+		self.shows(expected).await;
+	}
+
 	/// Wait to be told of `count` changes in all.
 	async fn hears(&mut self, count: usize) {
 		let told = self.told;
@@ -148,6 +177,55 @@ impl Reader {
 		settle(&mut self.world).await;
 	}
 
+	/// Put `account` in the package's list of members, shown here.
+	async fn let_in(&mut self, account: &Pds) {
+		let list = self.world.query_once::<(Entity, &RecordRows)>()[0].0;
+		let key = PackageMember::key_of(account.did()).unwrap();
+		self.world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection: PackageMember::COLLECTION,
+			value: value!({ "name": "somebody" }),
+			key: Some(key.clone()),
+		});
+		self.until("let in", |world| Self::listed(world, &key).is_some())
+			.await;
+	}
+
+	/// Take `account` out of the package's list of members, shown here.
+	async fn take_out(&mut self, account: &Pds) {
+		let key = PackageMember::key_of(account.did()).unwrap();
+		let row = Self::listed(&mut self.world, &key).unwrap();
+		self.world
+			.entity_mut(row)
+			.trigger(|entity| DeleteRecord { entity });
+		self.until("taken out", |world| Self::listed(world, &key).is_none())
+			.await;
+	}
+
+	/// The row of the record `key`.
+	fn listed(world: &mut World, key: &Rkey) -> Option<Entity> {
+		world
+			.query_once::<(Entity, &RecordRow)>()
+			.into_iter()
+			.find(|(_, row)| row.entry == RowEntry::Record(key.clone()))
+			.map(|(row, _)| row)
+	}
+
+	/// Read every list shown again, as a page loaded afresh does.
+	async fn reads_again(&mut self) {
+		FollowedCollection::read_all_again(&mut self.world);
+		settle(&mut self.world).await;
+	}
+
+	/// How many changes of `collection` this was told of.
+	fn told_of(&self, collection: &Nsid) -> usize {
+		self.told
+			.get()
+			.iter()
+			.filter(|told| *told == collection)
+			.count()
+	}
+
 	/// The first row shown.
 	fn row(&mut self) -> Entity {
 		self.world.query_once::<(Entity, &RecordRow)>()[0].0
@@ -157,6 +235,7 @@ impl Reader {
 /// Two people share a list, `ada` and `ben` of the runtime at `url`, and
 /// somebody signed in to nothing looks at the same page.
 pub(super) async fn suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
+	let ben_account = ben;
 	let mut ada = Reader::open(url, service, &[TASK], Some(ada)).await;
 	let mut ben = Reader::open(url, service, &[TASK], Some(ben)).await;
 	let mut stranger = Reader::open(url, service, &[TASK], None).await;
@@ -181,23 +260,97 @@ pub(super) async fn suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
 		.value
 		.set_path(&[FieldSegment::key("title")], "water the beans")
 		.unwrap();
-	// each end runs only while waited on, so the one saving is told first
-	ada.hears(2).await;
-	ben.shows(&["water the beans"]).await;
+	ben.sees(&mut ada, &["water the beans"]).await;
 	ben.row().xpect_eq(row);
-
-	// told that they changed, and refused them as before
-	stranger.hears(2).await;
-	stranger.shows(&[]).await;
 
 	ben.world
 		.entity_mut(row)
 		.trigger(|entity| DeleteRecord { entity });
-	ben.hears(3).await;
-	ada.shows(&[]).await;
-	// what else the package keeps beside them is nobody's to hear of
-	stranger.hears(3).await;
-	stranger.told.get().xpect_eq(vec![TASK; 3]);
+	ada.sees(&mut ben, &[]).await;
+	stranger.shows(&[]).await;
+	// what else the package keeps beside them is nobody's to hear of, and the
+	// tasks are only theirs who may read them
+	post_notice(url, service, ben_account, [&mut stranger]).await;
+	stranger.told.get().xpect_eq(vec![NOTICE]);
+}
+
+/// `account` posts what everyone is told of, which each of `readers` hears
+/// after all that went before it.
+async fn post_notice<const COUNT: usize>(
+	url: &str,
+	service: &str,
+	account: &Pds,
+	readers: [&mut Reader; COUNT],
+) {
+	let posted = readers
+		.iter()
+		.map(|reader| reader.told_of(&NOTICE) + 1)
+		.collect::<Vec<_>>();
+	let mut poster = Reader::open(url, service, &[NOTICE], Some(account)).await;
+	poster.write(NOTICE, "the gate is open").await;
+	poster.hears(1).await;
+	for (reader, count) in readers.into_iter().zip(posted) {
+		let told = reader.told;
+		reader
+			.until("told of the notice", |_| {
+				told.get().iter().filter(|told| **told == NOTICE).count()
+					>= count
+			})
+			.await;
+	}
+}
+
+/// `ada` is in the package's list of members and `ben` is not, somebody signed
+/// in to nothing looking at the same page: only who may read the members' minutes
+/// is told that they changed, `ben` once let in and once more as he is taken out.
+pub(super) async fn members_suite(
+	url: &str,
+	service: &str,
+	[ada, ben]: [&Pds; 2],
+) {
+	let lists = &[PackageMember::COLLECTION];
+	let mut door = Reader::open(url, service, lists, Some(ada)).await;
+	door.let_in(ada).await;
+	let mut writer = Reader::open(url, service, &[MINUTE], Some(ada)).await;
+	let mut member = Reader::open(url, service, &[MINUTE], Some(ada)).await;
+	let mut other = Reader::open(url, service, &[MINUTE], Some(ben)).await;
+	let mut stranger = Reader::open(url, service, &[MINUTE], None).await;
+
+	writer.write(MINUTE, "the roof").await;
+	writer.shows(&["the roof"]).await;
+	member.shows(&["the roof"]).await;
+	post_notice(url, service, ben, [&mut other, &mut stranger]).await;
+	for reader in [&mut other, &mut stranger] {
+		reader.told.get().xpect_eq(vec![NOTICE]);
+		reader.shows(&[]).await;
+	}
+
+	// let in, and hearing from the read that says so
+	door.let_in(ben).await;
+	other.reads_again().await;
+	other.shows(&["the roof"]).await;
+	writer.write(MINUTE, "the fence").await;
+	writer.shows(&["the fence", "the roof"]).await;
+	other.shows(&["the fence", "the roof"]).await;
+	other.told_of(&MINUTE).xpect_eq(1);
+	let told = other.told.len();
+
+	// taken out, and told of one more at most
+	door.take_out(ben).await;
+	writer.write(MINUTE, "the well").await;
+	writer.shows(&["the fence", "the roof", "the well"]).await;
+	other.hears(told + 1).await;
+	other.reads_again().await;
+	writer.write(MINUTE, "the gate").await;
+	writer
+		.shows(&["the fence", "the gate", "the roof", "the well"])
+		.await;
+	member
+		.shows(&["the fence", "the gate", "the roof", "the well"])
+		.await;
+	post_notice(url, service, ben, [&mut other, &mut stranger]).await;
+	other.told_of(&MINUTE).xpect_eq(2);
+	stranger.told.get().xpect_eq(vec![NOTICE; 2]);
 }
 
 /// `ada` keeps a diary on two devices of theirs and `ben` one of their own, in
@@ -213,7 +366,7 @@ pub(super) async fn own_suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
 	other.shows(&[]).await;
 
 	phone.write(DIARY, "ada's day").await;
-	laptop.shows(&["ada's day"]).await;
+	laptop.sees(&mut phone, &["ada's day"]).await;
 	other.write(DIARY, "ben's day").await;
 	other.shows(&["ben's day"]).await;
 	other.hears(1).await;
@@ -222,33 +375,18 @@ pub(super) async fn own_suite(url: &str, service: &str, [ada, ben]: [&Pds; 2]) {
 		.world
 		.entity_mut(row)
 		.trigger(|entity| DeleteRecord { entity });
-	settle(&mut laptop.world).await;
-	phone.shows(&[]).await;
+	phone.sees(&mut laptop, &[]).await;
 	other.shows(&["ben's day"]).await;
 	phone.sign_out().await;
+	let told = phone.told_of(&DIARY);
 	laptop.write(DIARY, "ada's night").await;
 	laptop.shows(&["ada's night"]).await;
-	laptop.hears(3).await;
 
-	// whatever everyone hears comes after all that went before it
-	let mut sharing = Reader::open(url, service, &[TASK], Some(ben)).await;
-	sharing.write(TASK, "sweep").await;
-	for (reader, own) in [
-		(&mut phone, 2),
-		(&mut laptop, 3),
-		(&mut other, 1),
-		(&mut stranger, 0),
-	] {
-		let told = reader.told;
-		reader
-			.until("told of the task", |_| told.get().contains(&TASK))
-			.await;
-		told.get()
-			.iter()
-			.filter(|collection| **collection == DIARY)
-			.count()
-			.xpect_eq(own);
-	}
+	post_notice(url, service, ben, [&mut phone, &mut other, &mut stranger])
+		.await;
+	[&phone, &other, &stranger]
+		.map(|reader| reader.told_of(&DIARY))
+		.xpect_eq([told, 1, 0]);
 }
 
 /// A native runtime, the partition hosted in its process.
@@ -265,6 +403,22 @@ async fn a_native_runtime_tells_its_readers() {
 	)
 	.await;
 	suite(&runtime.url, &runtime.service, [&ada, &ben]).await;
+}
+
+/// A native runtime tells nobody of a members' list but its members.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_native_runtime_tells_its_members() {
+	let served = ServedPds::spawn().await;
+	let [ada, ben] = people(&served).await;
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = ServedRuntime::spawn(
+		document(&[MINUTE]),
+		&store,
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	members_suite(&runtime.url, &runtime.service, [&ada, &ben]).await;
 }
 
 /// A native runtime tells nobody of a record they may not read.

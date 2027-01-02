@@ -12,8 +12,7 @@ use serde::Serialize;
 
 /// A collection of a package's own changed: its name and nothing of what
 /// changed, so whoever hears it reads the collection again by their own
-/// grants, and one who may not read it learns only that it moved. Who is told
-/// where a collection is read only in part is [`ClientHears`]'s to say.
+/// grants. Who is told is [`ClientHears`]'s to say.
 ///
 /// Triggered on the declaration of the package's tables where this process
 /// hosts them ([`PartitionChanges`]), and sent as data to the runtimes that
@@ -103,11 +102,18 @@ impl JoinedChanges {
 
 /// What one client joined to a package's changes is told, beside its socket.
 ///
-/// A collection some may read only in part ([`Grants::is_partly_read`]) says
-/// even by moving that somebody else is there, so a client hears of one only
-/// as its user last read it: every change for who reads every record, and for
-/// who reads their own, those of their own. Until they read it they hear
-/// nothing. A change of any other collection is told to whoever joined.
+/// A change of a collection anyone reads ([`Grants::reads_publicly`]) is
+/// told to whoever joined. Any other says even by changing that somebody is
+/// there, so a client hears of one only as its user last read it: every change
+/// for who reads every record, those of their own for who reads their own, and
+/// none for who was refused. Until they read it they hear nothing, so somebody
+/// let in while they look at a page that refused them hears of it once they
+/// read it again.
+///
+/// Being told uses up what was read: the read it has a client make proves its
+/// user again, so somebody the server knows was taken out is told of one change
+/// more at most, whatever their client does, and a client no longer showing the
+/// collection is told no more.
 ///
 /// A socket proves nobody, so the user is who the package's server proved as
 /// it answered a read naming this client ([`RecordsClient::CLIENT`]), and is
@@ -119,7 +125,8 @@ impl JoinedChanges {
 pub struct ClientHears {
 	/// The client's name ([`JoinedChanges`]).
 	client: SmolStr,
-	/// What each of its users reads of each collection partly read.
+	/// What each of its users reads of each collection not anyone reads, none
+	/// kept for one that refused them.
 	reads: BTreeMap<Nsid, Vec<(Caller, ReadReach)>>,
 }
 
@@ -149,21 +156,33 @@ impl ClientHears {
 		collection: Nsid,
 		reach: Option<ReadReach>,
 	) {
-		let reads = self.reads.entry(collection).or_default();
+		let reads = self.reads.entry(collection.clone()).or_default();
 		reads.retain(|(reader, _)| *reader != caller);
 		reads.extend(reach.map(|reach| (caller, reach)));
+		if reads.is_empty() {
+			self.reads.remove(&collection);
+		}
 	}
 
-	/// Whether the client is told of `change`, its collection partly read or
-	/// not.
-	pub fn hears(
-		&self,
+	/// Whether the client is to be told of `change`, its collection one anyone
+	/// reads or not, which uses up what was read of any other.
+	pub fn tell(
+		&mut self,
 		change: &CollectionChange,
-		is_partly_read: bool,
+		reads_publicly: bool,
 	) -> bool {
-		if !is_partly_read {
+		if reads_publicly {
 			return true;
 		}
+		let hears = self.hears(change);
+		if hears {
+			self.reads.remove(&change.collection);
+		}
+		hears
+	}
+
+	/// Whether any of its users last read a record of `change`'s, or every one.
+	fn hears(&self, change: &CollectionChange) -> bool {
 		self.reads
 			.get(&change.collection)
 			.into_iter()
@@ -376,8 +395,8 @@ mod heard_test {
 		Did::parse(&format!("did:web:{name}.example")).unwrap()
 	}
 
-	/// A collection partly read is heard of as it was read: nothing before,
-	/// then one's own or everyone's, and nothing once a read is refused.
+	/// A collection not anyone reads is heard of as it was read: nothing
+	/// before, then one's own or everyone's, and nothing once a read is refused.
 	#[beet_core::test]
 	fn hears_what_it_reads() {
 		let [ada, ben] = [did("ada"), did("ben")];
@@ -386,9 +405,9 @@ mod heard_test {
 			CollectionChange::new(DIARY).with_author(ada.clone().xsome());
 		let of_nobody = CollectionChange::new(DIARY);
 		let mut heard = ClientHears::default();
-		// what anybody may read says itself to all
-		heard.hears(&of_ada, false).xpect_true();
-		heard.hears(&of_ada, true).xpect_false();
+		// what anyone may read says itself to all
+		heard.tell(&of_ada, true).xpect_true();
+		heard.tell(&of_ada, false).xpect_false();
 		for (reach, expected) in [
 			(Some(ReadReach::Own(ada.clone())), (true, false)),
 			(Some(ReadReach::Own(ben.clone())), (false, false)),
@@ -396,14 +415,37 @@ mod heard_test {
 			(None, (false, false)),
 		] {
 			heard.read(reader(), DIARY, reach);
-			(heard.hears(&of_ada, true), heard.hears(&of_nobody, true))
-				.xpect_eq(expected);
+			(heard.hears(&of_ada), heard.hears(&of_nobody)).xpect_eq(expected);
 		}
+		// and nothing is kept of a collection that refused them
+		heard.clone().xpect_eq(ClientHears {
+			reads: default(),
+			..heard.clone()
+		});
 		// one of several is enough
 		heard.read(reader(), DIARY, Some(ReadReach::Own(ben.clone())));
-		heard
-			.hears(&of_ada.with_author(Some(ben)), true)
-			.xpect_true();
+		heard.hears(&of_ada.with_author(Some(ben))).xpect_true();
+	}
+
+	/// Being told uses up what was read, so a client is told again only as its
+	/// user is proved again, while what anyone reads is told each time.
+	#[beet_core::test]
+	fn is_told_once_a_read() {
+		let change = CollectionChange::new(DIARY);
+		let mut heard = ClientHears::default();
+		let read = |heard: &mut ClientHears| {
+			heard.read(
+				Caller::Account(did("ada")),
+				DIARY,
+				Some(ReadReach::Every),
+			)
+		};
+		read(&mut heard);
+		[true, false, true, false]
+			.map(|reads_publicly| heard.tell(&change, reads_publicly))
+			.xpect_eq([true, true, true, false]);
+		read(&mut heard);
+		heard.tell(&change, false).xpect_true();
 	}
 
 	/// A runtime showing a page to several hears of each one's own, whoever
@@ -423,11 +465,11 @@ mod heard_test {
 		}
 		heard.read(Caller::Anonymous, DIARY, None);
 		["ada", "ben", "eve"]
-			.map(|name| heard.hears(&of(name), true))
+			.map(|name| heard.hears(&of(name)))
 			.xpect_eq([true, true, false]);
 		heard.read(Caller::Account(did("ben")), DIARY, None);
 		["ada", "ben"]
-			.map(|name| heard.hears(&of(name), true))
+			.map(|name| heard.hears(&of(name)))
 			.xpect_eq([true, false]);
 	}
 

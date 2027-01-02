@@ -211,7 +211,7 @@ A collection of the package's own is one shared list, `owner="package"`, and a p
 </Collection>
 ```
 
-The server says only that the collection changed and each page reads it again as its own user, so somebody who may not read it is shown nothing. What a user is typing stays as they typed it.
+The server says only that the collection changed and each page reads it again as its own user. Somebody who may not read it is shown nothing and isn't told that it changed either, so somebody let in while they have the page open loads it again to see it. What a user is typing stays as they typed it.
 
 Such a package can also work for a user while every device of theirs is off, ie answer a message as it arrives, once it says why and they agree:
 

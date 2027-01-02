@@ -73,17 +73,18 @@ impl DurableObjectStore {
 	/// open, so one nobody writes to costs nothing.
 	///
 	/// The object knows no grants, so it is told which collections are
-	/// `partly_read`, whose changes the client hears as its user reads them
-	/// ([`hear_changes`](Self::hear_changes)). Nothing of the caller's
-	/// request is sent on, the object proving nobody.
+	/// `read_by_anyone`, the changes of any other heard as the client's user
+	/// reads it ([`hear_changes`](Self::hear_changes)), and so of one the
+	/// package declares nowhere by nobody. Nothing of the caller's request is
+	/// sent on, the object proving nobody.
 	pub async fn join_changes(
 		&self,
-		partly_read: BTreeSet<Nsid>,
+		read_by_anyone: BTreeSet<Nsid>,
 	) -> Result<Response> {
-		let request = partly_read.iter().fold(
+		let request = read_by_anyone.iter().fold(
 			Request::get(Self::CHANGES).with_header_raw("upgrade", "websocket"),
 			|request, collection| {
-				request.with_param(Self::PARTLY_READ, collection.as_str())
+				request.with_param(Self::READ_BY_ANYONE, collection.as_str())
 			},
 		);
 		Self::fetch(self.binding(), self.rollup_binding().clone(), request)
@@ -131,8 +132,8 @@ struct HearChanges {
 #[derive(Serialize, Deserialize)]
 struct JoinedSocket {
 	heard: ClientHears,
-	/// The collections some read only in part, as the client joined.
-	partly_read: BTreeSet<Nsid>,
+	/// The collections anyone reads, as the client joined.
+	read_by_anyone: BTreeSet<Nsid>,
 }
 
 impl JoinedSocket {
@@ -149,9 +150,10 @@ impl JoinedSocket {
 		OK
 	}
 
-	fn hears(&self, change: &CollectionChange) -> bool {
+	/// Whether the client is to be told of `change` ([`ClientHears::tell`]).
+	fn tell(&mut self, change: &CollectionChange) -> bool {
 		self.heard
-			.hears(change, self.partly_read.contains(&change.collection))
+			.tell(change, self.read_by_anyone.contains(&change.collection))
 	}
 }
 
@@ -649,9 +651,9 @@ mod class {
 		fn join(&self, request: &Request) -> Result<Response> {
 			let socket = JoinedSocket {
 				heard: default(),
-				partly_read: request
+				read_by_anyone: request
 					.params()
-					.get_all(DurableObjectStore::PARTLY_READ)
+					.get_all(DurableObjectStore::READ_BY_ANYONE)
 					.into_iter()
 					.map(Nsid::parse)
 					.collect::<Result<_, _>>()?,
@@ -711,12 +713,24 @@ mod class {
 				return;
 			}
 			for socket in self.state.get_websockets() {
-				let Some(joined) = JoinedSocket::of(&socket) else {
+				let Some(mut joined) = JoinedSocket::of(&socket) else {
 					continue;
 				};
-				for (_, frame) in
-					changes.iter().filter(|(change, _)| joined.hears(change))
+				let frames = changes
+					.iter()
+					.filter(|(change, _)| joined.tell(change))
+					.map(|(_, frame)| frame)
+					.collect::<Vec<_>>();
+				// kept first, so one that can't be is told nothing more
+				if frames.is_empty()
+					|| joined
+						.keep(&socket)
+						.inspect_err(|err| error!("a client not told: {err}"))
+						.is_err()
 				{
+					continue;
+				}
+				for frame in frames {
 					// one closing meanwhile hears no more
 					socket.send_with_str(frame).ok();
 				}

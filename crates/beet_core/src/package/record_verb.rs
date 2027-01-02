@@ -501,7 +501,8 @@ impl Grants {
 	/// Whether anyone reads the collection's records, signed in or not, so
 	/// what is written in them is already public: a seed of the collection,
 	/// a file of the package anyone reads, gives away nothing the records do
-	/// not.
+	/// not. Of any other, even that it changed tells somebody who may not read
+	/// it what those who may are doing.
 	pub fn reads_publicly(&self) -> bool {
 		self.read.contains(&Grantee::Anyone)
 	}

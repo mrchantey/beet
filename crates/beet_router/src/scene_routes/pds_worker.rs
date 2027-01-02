@@ -224,34 +224,27 @@ async fn records_move_to_objects_and_back() {
 	.await;
 }
 
-/// The object keeping a package's own records tells nobody of a record they
-/// may not read.
-#[beet_core::test(timeout_ms = 120_000)]
-#[ignore = "needs the Worker `just test-pds-worker` starts"]
-async fn an_object_tells_each_their_own() {
-	others_changes_test::own_suite(
-		RUNTIME,
-		&RecordsClient::service("localhost:8788"),
-		[
-			&Pds::new(worker_account("diarist").await),
-			&Pds::new(worker_account("other-diarist").await),
-		],
-	)
-	.await;
-}
-
-/// The object keeping a package's own records tells whoever shows them that
-/// they changed, a native runtime's suite over a Worker.
-#[beet_core::test(timeout_ms = 120_000)]
+/// The object keeping a package's own records tells whoever may read them that
+/// they changed and nobody else, a native runtime's suites over a Worker: one
+/// after another, since everyone joined hears what each says to all.
+#[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "needs the Worker `just test-pds-worker` starts"]
 async fn an_object_tells_its_readers() {
-	others_changes_test::suite(
-		RUNTIME,
-		&RecordsClient::service("localhost:8788"),
-		[
-			&Pds::new(worker_account("sharing").await),
-			&Pds::new(worker_account("shared-with").await),
-		],
-	)
+	let service = RecordsClient::service("localhost:8788");
+	let person = async |name: &str| Pds::new(worker_account(name).await);
+	others_changes_test::suite(RUNTIME, &service, [
+		&person("sharing").await,
+		&person("shared-with").await,
+	])
+	.await;
+	others_changes_test::own_suite(RUNTIME, &service, [
+		&person("diarist").await,
+		&person("other-diarist").await,
+	])
+	.await;
+	others_changes_test::members_suite(RUNTIME, &service, [
+		&person("let-in").await,
+		&person("left-out").await,
+	])
 	.await;
 }
