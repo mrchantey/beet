@@ -443,6 +443,11 @@ factory = ["router", "ui", "dep:beet_factory"]
 # state worked out from it and each mistake in it named by `beet check`, added
 # to `BeetPlugins` as `ProjectPlugin`.
 project = ["router_render", "ui", "dep:beet_project"]
+# `router` already serves http: it enables `beet_router/http`, ie
+# `beet_net/server`, so a Router answers over http with `router` alone (proven
+# from a crate outside this workspace). This feature enables the same set and
+# adds nothing a router consumer needs; it stays as the named base `client_io`
+# builds on, and for a consumer composing beet_net's server without a router.
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime

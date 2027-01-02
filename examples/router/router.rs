@@ -71,6 +71,8 @@ fn servers() -> impl Bundle {
 			default_boot: false,
 			..default()
 		},
+		// HttpServer is available with the `router` feature alone; this example
+		// gates its spawn behind `http_server` so `--server=http` stays opt-in.
 		#[cfg(feature = "http_server")]
 		HttpServer {
 			default_boot: false,

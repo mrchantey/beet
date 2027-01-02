@@ -75,6 +75,14 @@
 //!    use beet_core::prelude::*;
 //!    ```
 //!
+//! For a binary, keep what is worth testing in a `lib` target with a thin `main`
+//! over it: the runner attaches to a target whose `harness` is `false`, which a
+//! `lib` sets above, so a test beside `fn main` in a `[[bin]]` would need the
+//! same set on that target.
+//!
+//! A crate using this runner also runs Beet's own registered test cases, so its
+//! suite reports more cases than the crate itself wrote.
+//!
 //! ## Property Tests
 //!
 //! A property test states a rule that holds for every input and lets the

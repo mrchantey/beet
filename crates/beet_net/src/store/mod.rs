@@ -426,7 +426,9 @@ impl Plugin for StorePlugin {
 			Ok(origin) => {
 				app.insert_resource(origin);
 			}
-			Err(err) => debug!("no origin records: {err}"),
+			// a launch from no http origin is the ordinary local case, so this
+			// is trace, not debug: it should not color a consumer's test output
+			Err(err) => trace!("no origin records: {err}"),
 		}
 
 		// the http-served store, so a scene declares a remote package store it reads.
