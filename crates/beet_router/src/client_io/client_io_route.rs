@@ -128,8 +128,9 @@ impl ClientIo {
 					 declare a `<DurableObjectStore {PackageTableStore}/>`",
 				)
 			})?;
-		let partly_read = CollectionChanges::partly_read(&cx.caller).await?;
-		store.join_changes(partly_read).await
+		let read_by_anyone =
+			CollectionChanges::read_by_anyone(&cx.caller).await?;
+		store.join_changes(read_by_anyone).await
 	}
 }
 

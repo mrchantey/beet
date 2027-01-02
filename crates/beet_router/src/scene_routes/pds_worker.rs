@@ -240,6 +240,22 @@ async fn an_object_tells_each_their_own() {
 	.await;
 }
 
+/// The object keeping a package's own records tells nobody of a members' list
+/// but its members.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn an_object_tells_its_members() {
+	others_changes_test::members_suite(
+		RUNTIME,
+		&RecordsClient::service("localhost:8788"),
+		[
+			&Pds::new(worker_account("let-in").await),
+			&Pds::new(worker_account("left-out").await),
+		],
+	)
+	.await;
+}
+
 /// The object keeping a package's own records tells whoever shows them that
 /// they changed, a native runtime's suite over a Worker.
 #[beet_core::test(timeout_ms = 120_000)]

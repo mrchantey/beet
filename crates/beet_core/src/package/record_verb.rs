@@ -728,6 +728,13 @@ impl Grants {
 		}
 	}
 
+	/// Whether anyone at all reads every record of the collection, so that it
+	/// changed is anybody's to hear. Of any other, that alone tells somebody
+	/// who may not read it what those who may are doing.
+	pub fn is_read_by_anyone(&self) -> bool {
+		self.read.contains(&Grantee::Anyone)
+	}
+
 	/// Whether somebody may read only some of the collection's records, its
 	/// creators their own where not every account reads them all, so nothing
 	/// said of the rest may reach them.

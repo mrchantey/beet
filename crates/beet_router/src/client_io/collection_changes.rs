@@ -27,16 +27,16 @@ impl CollectionChanges {
 			return OK;
 		}
 		let change = ev.event();
-		let Some(is_partly_read) = Self::declared(&packages, ev.target())?
+		let Some(is_read_by_anyone) = Self::declared(&packages, ev.target())?
 			.get(&change.collection)
-			.map(|decl| decl.grants.is_partly_read())
+			.map(|decl| decl.grants.is_read_by_anyone())
 		else {
 			return OK;
 		};
 		let message = ClientIoSend::new(change)?;
 		for (client, _) in clients
 			.iter()
-			.filter(|(_, heard)| heard.hears(change, is_partly_read))
+			.filter(|(_, heard)| heard.hears(change, is_read_by_anyone))
 		{
 			commands.entity(client).trigger_target(message.clone());
 		}
@@ -60,10 +60,10 @@ impl CollectionChanges {
 		}
 	}
 
-	/// The collections of the package of `route` some read only in part, which
-	/// the object keeping its tables is told as a client joins it.
+	/// The collections of the package of `route` anyone reads, which the object
+	/// keeping its tables is told as a client joins it.
 	#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
-	pub(crate) async fn partly_read(
+	pub(crate) async fn read_by_anyone(
 		route: &AsyncEntity,
 	) -> Result<alloc::collections::BTreeSet<Nsid>> {
 		route
@@ -73,7 +73,7 @@ impl CollectionChanges {
 			.await??
 			.0
 			.into_iter()
-			.filter(|decl| decl.grants.is_partly_read())
+			.filter(|decl| decl.grants.is_read_by_anyone())
 			.map(|decl| decl.name)
 			.collect::<alloc::collections::BTreeSet<_>>()
 			.xok()
