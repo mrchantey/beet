@@ -112,20 +112,19 @@ impl Lowering<'_> {
 			.filter(|attr| !attr.is_binding())
 			.filter(|attr| !allowed.contains(&attr.key.as_str()))
 			.filter(|attr| info.field(&attr.key).is_none())
-			.map(|attr| format!("`{}`", attr.key))
+			.map(|attr| attr.key.as_str())
 			.collect::<Vec<_>>();
-		match (unknown.is_empty(), info.field_names()) {
-			(true, _) => Ok(()),
-			(false, []) => bevybail!(
-				"`<{}>` has no field {}: it has none",
+		match unknown.is_empty() {
+			true => OK,
+			false => bevybail!(
+				"`<{}>` has no field {}: {}",
 				el.tag,
-				unknown.join(", ")
-			),
-			(false, names) => bevybail!(
-				"`<{}>` has no field {}: its fields are {}",
-				el.tag,
-				unknown.join(", "),
-				names.join(", ")
+				unknown
+					.iter()
+					.map(|field| format!("`{field}`"))
+					.collect::<Vec<_>>()
+					.join(", "),
+				RemovedFields::explain(info, unknown.iter().copied())
 			),
 		}
 	}

@@ -244,6 +244,12 @@ impl Pds {
 		self.space(SpaceRef::package(self.did().clone(), name)?)
 	}
 
+	/// The account's own repo within the space the backups of its package
+	/// `name` are kept in ([`BackupSpaces`]).
+	pub fn backup_space(&self, name: &str) -> Result<Self> {
+		self.space(SpaceRef::backup(self.did().clone(), name)?)
+	}
+
 	/// A [`DryRunPds`] over this repo, or this repo when it already is one.
 	pub fn dry(&self) -> Self {
 		match self.is_dry_run() {
@@ -761,11 +767,13 @@ impl Pds {
 		self.provider.create_space(policy).await
 	}
 
-	/// Create the package space this handle is scoped within, where its
-	/// account has none, answering whether it was created: under
-	/// [`GroupPolicy::package`] where the account is a group, so its admins
-	/// do everything and its members read, and a person's own otherwise. One
-	/// that exists keeps its policy and asks no permission to make it.
+	/// Create the package space this handle is scoped within, or that of its
+	/// backups, where its account has none, answering whether it was created:
+	/// under [`GroupPolicy::package`] where the account is a group, so its
+	/// admins do everything and its members read, under
+	/// [`GroupPolicy::backup`] for a group's backups, its admins' alone, and a
+	/// person's own otherwise. One that exists keeps its policy and asks no
+	/// permission to make it.
 	///
 	/// ## Errors
 	/// Errors where another account is its authority, and where a group's
@@ -778,11 +786,14 @@ impl Pds {
 			.await
 	}
 
-	/// The policy a package space of this account is made under.
+	/// The policy the package space this handle is scoped within, or that of
+	/// its backups, is made under.
 	pub(super) async fn new_package_policy(&self) -> Result<SpacePolicy> {
-		match self.is_group().await? {
-			true => SpacePolicy::of_group(&GroupPolicy::package()),
-			false => SpacePolicy::personal(),
+		let space = self.space_of("make its policy")?;
+		match (self.is_group().await?, space.r#type == SpaceRef::BACKUP) {
+			(true, true) => SpacePolicy::of_group(&GroupPolicy::backup()),
+			(true, false) => SpacePolicy::of_group(&GroupPolicy::package()),
+			(false, _) => SpacePolicy::personal(),
 		}
 		.xok()
 	}
@@ -804,6 +815,22 @@ impl Pds {
 		}
 		home.create_space().await?;
 		Ok(true)
+	}
+
+	/// Whether `err` is a server refusing its caller a call it understood: the
+	/// session was never granted it, or the account may not make it whoever
+	/// signs it in.
+	pub fn is_unallowed(err: &BevyError) -> bool {
+		#[cfg(feature = "atproto")]
+		if XrpcError::is_ungranted(err)
+			|| err
+				.downcast_ref::<XrpcError>()
+				.is_some_and(XrpcError::is_forbidden)
+		{
+			return true;
+		}
+		err.downcast_ref::<PdsRefusal>()
+			.is_some_and(|refusal| refusal.status == StatusCode::FORBIDDEN)
 	}
 
 	/// Whether this handle's account is a group: it keeps a members space.

@@ -36,7 +36,7 @@ use serde::Serialize;
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # async_ext::block_on(async {
-/// let pds = Pds::temp().package_space("todos")?;
+/// let pds = Pds::temp().backup_space("todos")?;
 /// pds.create_space().await?;
 /// let folder = BackupOf::new(PackageName::parse("todos")?, fwd_path!("threads"));
 /// let tables = TableStore::new(InMemoryTableStore::new());
@@ -78,6 +78,10 @@ pub struct TableBackup {
 	/// folder of its partition ([`PartitionId::folder_name`]).
 	#[set_with(unwrap_option)]
 	blobs: Option<BlobStore>,
+	/// The repo the folder was backed up to before, which a blob its store has
+	/// lost since is copied from.
+	#[set_with(unwrap_option)]
+	earlier: Option<Pds>,
 	/// The tables whose secondary indexes a [`restore`](Self::restore) keeps,
 	/// see [`BackedUpTables::indexed`].
 	indexed: Vec<TableSpec>,
@@ -163,7 +167,7 @@ impl TableBackup {
 	pub(super) const IN_FLIGHT: usize = 8;
 
 	/// The backup of `folder`, whose rows are `tables`, in the repo `pds` is
-	/// scoped to: its package's space.
+	/// scoped to: the space of its package's backups.
 	pub fn new(tables: TableStore, pds: Pds, folder: BackupOf) -> Self {
 		Self {
 			tables,
@@ -172,6 +176,7 @@ impl TableBackup {
 			partitions: Vec::new(),
 			partition_table: None,
 			blobs: None,
+			earlier: None,
 			indexed: Vec::new(),
 			#[cfg(feature = "postcard")]
 			documents: None,
@@ -221,8 +226,8 @@ impl TableBackup {
 		}
 		if self.pds.scope() == &RepoScope::Public {
 			bevybail!(
-				"a backup of {} is kept in its package's space, never in the \
-				 public repo of {}",
+				"a backup of {} is kept in a space of its package's, never in \
+				 the public repo of {}",
 				self.tables.describe(),
 				self.pds.did()
 			);
@@ -347,6 +352,71 @@ impl TableBackup {
 		.await
 	}
 
+	/// Whether these tables have made the backup here or were restored from it,
+	/// so it is theirs to go on from.
+	pub async fn is_begun(&self) -> Result<bool> {
+		(!self.marked().await?.roots.is_empty()).xok()
+	}
+
+	/// Refuse the latest backup where it is another store's.
+	///
+	/// ## Errors
+	/// Errors with a [`BackupUnrelated`].
+	pub async fn assert_own(&self) -> Result {
+		let latest = BackedUpTables::open(&self.pds, &self.folder).await?;
+		self.assert_known(latest.as_ref().and_then(BackedUpTables::root))
+			.await?;
+		OK
+	}
+
+	/// Read the latest backup back as a restore would, each file and blob to
+	/// its end, answering only where it is these tables' own and every one of
+	/// them is there whole.
+	///
+	/// ## Errors
+	/// Errors where there is none, and as [`assert_own`](Self::assert_own).
+	pub async fn read_back(&self) -> Result {
+		let Some(latest) =
+			BackedUpTables::open(&self.pds, &self.folder).await?
+		else {
+			bevybail!("there is no backup at `{}`", self.uri());
+		};
+		self.assert_known(latest.root()).await?;
+		latest.read_back().await
+	}
+
+	/// Know of no restore from this backup, one cut short included: these
+	/// tables have since had all of another.
+	pub(crate) async fn end_restoring(&self) -> Result {
+		let mark = self.marked().await?;
+		match mark.is_restoring {
+			true => {
+				self.write_mark(BackupMark {
+					is_restoring: false,
+					..mark
+				})
+				.await
+			}
+			false => OK,
+		}
+	}
+
+	/// Remove the latest backup once another holds all these tables do, so
+	/// nothing it holds is the last of it, answering where it was.
+	///
+	/// ## Errors
+	/// Errors with a [`BackupUnrelated`] where it is another store's, and with
+	/// a [`RecordConflict`] where another run replaced it meanwhile.
+	pub(crate) async fn retire(&self) -> Result<Option<AtUri>> {
+		let folders = FolderStore::new(self.pds.clone());
+		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
+		else {
+			return Ok(None);
+		};
+		self.assert_known(found.tree.root.as_ref()).await?;
+		self.remove_found(&folders, found).await?.xsome().xok()
+	}
+
 	/// Remove the latest backup, with every file and blob nothing else in the
 	/// repo keeps, answering where it was, `None` where there is none. What a
 	/// release froze of it stays, and these tables are as they were.
@@ -359,8 +429,7 @@ impl TableBackup {
 	/// run replaced it meanwhile.
 	pub async fn remove(&self) -> Result<Option<AtUri>> {
 		let folders = FolderStore::new(self.pds.clone());
-		let Some(mut found) =
-			BackedUpTables::read(&folders, &self.folder).await?
+		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
 		else {
 			return Ok(None);
 		};
@@ -387,9 +456,19 @@ impl TableBackup {
 				lacking.join(", ")
 			);
 		}
+		self.remove_found(&folders, found).await?.xsome().xok()
+	}
+
+	/// Remove the backup `found`, its record going last so one cut short is
+	/// finished by removing it again.
+	async fn remove_found(
+		&self,
+		folders: &FolderStore,
+		mut found: TreeRecord,
+	) -> Result<AtUri> {
 		found.body.remove(&Provenance::DEF);
 		folders.remove::<BackupRecord>(&found).await?;
-		self.uri().xsome().xok()
+		self.uri().xok()
 	}
 
 	/// Refuse a latest backup, its tree at `root`, that these tables neither
@@ -628,7 +707,8 @@ impl TableBackup {
 	}
 
 	/// Send `blob` from its `path` in the store beside the rows, or leave it
-	/// where the repo holds it already, `None` where neither has it whole.
+	/// where the repo holds it already, or copy it from the
+	/// [`earlier`](Self::with_earlier) one, `None` where none has it whole.
 	async fn send_blob(
 		&self,
 		path: &FwdPath,
@@ -641,11 +721,19 @@ impl TableBackup {
 			report.sent_bytes += blob.size;
 			return sent.xsome().xok();
 		}
-		match self.pds.has_blob(blob).await? {
-			true => Some(blob.clone()),
-			false => None,
+		if self.pds.has_blob(blob).await? {
+			return blob.clone().xsome().xok();
 		}
-		.xok()
+		let Some(earlier) = &self.earlier else {
+			return Ok(None);
+		};
+		if !earlier.has_blob(blob).await? {
+			return Ok(None);
+		}
+		self.pds.copy_blob(earlier, blob).await?;
+		report.sent_blobs += 1;
+		report.sent_bytes += blob.size;
+		blob.clone().xsome().xok()
 	}
 }
 
@@ -665,7 +753,7 @@ mod test {
 
 	/// The package's space in `pds`.
 	async fn space(pds: impl PdsProvider) -> Pds {
-		let space = Pds::new(pds).package_space("todos").unwrap();
+		let space = Pds::new(pds).backup_space("todos").unwrap();
 		space.create_space().await.unwrap();
 		space
 	}

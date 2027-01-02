@@ -1420,13 +1420,24 @@ mod test {
 		let account = Pds::temp();
 		let members = account.group_members(account.did()).unwrap();
 		members.create_space().await.unwrap();
-		world.entity_mut(router).insert(account);
+		world.entity_mut(router).insert(account.clone());
+		// nor is that of a group's backups, until it is let in to
+		warned(&mut world).await.xpect_empty();
+		let package = world.with_state::<Query<&LinkedRepo>, _>(|repos| {
+			repos.single().unwrap().name().clone()
+		});
+		account
+			.backup_space(package.as_str())
+			.unwrap()
+			.create_space_under(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
 		let messages = warned(&mut world).await;
 		messages.len().xpect_eq(1);
 		messages[0]
 			.as_str()
 			.xpect_contains("`threads` is not backed up")
-			.xpect_contains(r#"backup_read="members""#);
+			.xpect_contains("whoever holds `member`");
 
 		world.entity_mut(router).insert(Pds::new(
 			XrpcPds::new(Did::parse("did:web:unreachable.example").unwrap())

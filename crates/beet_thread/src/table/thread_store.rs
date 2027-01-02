@@ -2125,7 +2125,7 @@ pub(crate) mod thread_store_test {
 		records.upsert_post(photo.clone());
 		store.append(&thread, &records).await.unwrap();
 
-		let pds = Pds::temp().package_space("garden").unwrap();
+		let pds = Pds::temp().backup_space("garden").unwrap();
 		pds.create_space().await.unwrap();
 		let folder = BackupOf::new(
 			PackageName::parse("garden").unwrap(),

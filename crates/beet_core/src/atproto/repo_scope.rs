@@ -40,6 +40,10 @@ impl SpaceRef {
 	/// The type every package's space shares, so one consent covers every
 	/// package of an account.
 	pub const PACKAGE: Nsid = nsid!("org.beet.space.package");
+	/// The type of the space a package's backups are kept in, one a package
+	/// beside its own, so whoever is let in to a package, or to every package
+	/// of an account, is let in to no backup.
+	pub const BACKUP: Nsid = nsid!("org.beet.space.backup");
 	/// The type of a person's home, the records of theirs that apply in every
 	/// package they open, one a person.
 	pub const HOME: Nsid = nsid!("org.beet.space.home");
@@ -81,6 +85,14 @@ impl SpaceRef {
 	/// Errors as [`keyed`](Self::keyed).
 	pub fn package(authority: Did, name: &str) -> Result<Self> {
 		Self::keyed(authority, Self::PACKAGE, name)
+	}
+
+	/// The space `authority` keeps the backups of the package `name` in.
+	///
+	/// # Errors
+	/// Errors as [`keyed`](Self::keyed).
+	pub fn backup(authority: Did, name: &str) -> Result<Self> {
+		Self::keyed(authority, Self::BACKUP, name)
 	}
 
 	/// `authority`'s home, theirs alone.

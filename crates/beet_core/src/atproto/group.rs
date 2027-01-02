@@ -255,6 +255,26 @@ impl GroupPolicy {
 		}
 	}
 
+	/// A new package's backups': `admin` everything, and nobody else
+	/// anything, since a backup holds what a folder shows its members only as
+	/// it says.
+	pub fn backup() -> Self {
+		Self {
+			grants: vec![
+				RoleGrant::new(RoleId::ADMIN)
+					.with_read(true)
+					.with_write(true)
+					.with_permissions(vec![
+						format!("space:{}?collection=*", SpaceRef::BACKUP)
+							.into(),
+						format!("space:{}?manage=update", SpaceRef::BACKUP)
+							.into(),
+					]),
+			],
+			..default()
+		}
+	}
+
 	/// The grant of `role`.
 	pub fn grant(&self, role: &RoleId) -> Option<&RoleGrant> {
 		self.grants.iter().find(|grant| &grant.role == role)

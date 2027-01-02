@@ -323,15 +323,22 @@ impl PackageReleaser {
 			.await?;
 		}
 		for root in FolderStore::roots_of(body)? {
-			for folder in folders.records_of(&root).await? {
-				to.converge_copy(
-					from,
-					&FolderRecord::COLLECTION,
-					folder,
-					writes,
-				)
+			Self::copy_folders(from, to, &root, writes).await?;
+		}
+		OK
+	}
+
+	/// Copy every folder of the tree at `root` from `from` to `to`, as
+	/// [`copy_tree`](Self::copy_tree) does.
+	async fn copy_folders(
+		from: &Pds,
+		to: &Pds,
+		root: &Cid,
+		writes: &mut ConvergeReport,
+	) -> Result {
+		for folder in FolderStore::new(from.clone()).records_of(root).await? {
+			to.converge_copy(from, &FolderRecord::COLLECTION, folder, writes)
 				.await?;
-			}
 		}
 		OK
 	}
@@ -391,7 +398,7 @@ impl PackageReleaser {
 		}
 		body.remove(&DroppedFolders::DEF);
 		let copies = self
-			.frozen_backups(&package.name, &folders, &compiled.backings)
+			.frozen_backups(&package.name, &space, &compiled.backings)
 			.await?;
 		if !copies.0.is_empty() {
 			body.insert(&copies)?;
@@ -424,39 +431,48 @@ impl PackageReleaser {
 	}
 
 	/// The latest backup of each folder this keeps in a release of `package`,
-	/// one never written to left out.
+	/// one never written to left out, copied to the package's `space` from that
+	/// of its backups: a release names only what its own space holds.
 	///
 	/// ## Errors
-	/// Errors where one has no store of its own among `backings`, and where
-	/// it was never backed up.
+	/// Errors where one has no store of its own among `backings`, where it was
+	/// never backed up, and where this account may not read its backups.
 	async fn frozen_backups(
 		&self,
 		package: &PackageName,
-		folders: &FolderStore,
+		space: &Pds,
 		backings: &BTreeMap<FwdPath, FolderBacking>,
 	) -> Result<FrozenFolders> {
 		let mut frozen = FrozenFolders::default();
+		let backups = BackupSpaces::of(&self.pds, package.as_str())?;
 		for path in &self.frozen_folders {
-			let backing = backings.get(path).ok_or_else(|| {
-				bevyhow!(
+			if !backings.contains_key(path) {
+				bevybail!(
 					"`{path}` of `{package}` has no store of its own, so a \
 					 release holds it already: only a `<DocFolder/>` is \
 					 frozen by name"
-				)
-			})?;
-			let backup = match folders
-				.read(&BackupRecord::COLLECTION, &backing.backup)
-				.await?
-			{
-				Some(backup) if !BackupOf::is_going(&backup.body) => backup,
-				_ => bevybail!(
+				);
+			}
+			let folder = BackupOf::new(package.clone(), path.clone());
+			let Some((kept, backup)) = backups.latest(&folder).await? else {
+				bevybail!(
 					"`{path}` of `{package}` was never backed up, or its \
 					 backup was removed, so there is no copy of it to release"
-				),
+				);
 			};
-			if let Some(root) = backup.tree.root {
-				frozen.0.insert(path.clone(), root);
+			let Some(root) = backup.tree.root else {
+				continue;
+			};
+			if kept.scope() != space.scope() {
+				Self::copy_folders(
+					&kept,
+					space,
+					&root,
+					&mut ConvergeReport::default(),
+				)
+				.await?;
 			}
+			frozen.0.insert(path.clone(), root);
 		}
 		frozen.xok()
 	}

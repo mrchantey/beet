@@ -9,8 +9,8 @@
 //!   package compiled to
 //! - [`DocFolder`], an entry's word for which store backs a folder, and
 //!   [`DocStoreQuery`], the documents an entity's package has
-//! - [`FolderBackup`], a folder kept in its package's space every so often,
-//!   and [`BackupVerbs`], an operator's verbs over it
+//! - [`FolderBackup`], a folder kept in the space of its package's backups
+//!   every so often, and [`BackupVerbs`], an operator's verbs over it
 //! - [`BackupReaders`], who would read that backup, held to who the folder
 //!   says reads it
 //! - [`DocIndexes`], the indexes a component asks of the folders holding it

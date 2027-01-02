@@ -5,6 +5,8 @@ use crate::prelude::*;
 impl LexiconSet {
 	/// What a consent screen calls a package space.
 	pub const PACKAGE_SPACE_TITLE: &'static str = "Beet package";
+	/// What a consent screen calls the space of a package's backups.
+	pub const BACKUP_SPACE_TITLE: &'static str = "Beet backups";
 	/// What a consent screen calls a person's home.
 	pub const HOME_SPACE_TITLE: &'static str = "Beet home";
 
@@ -22,9 +24,9 @@ impl LexiconSet {
 	/// `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
 	/// writes a float as, the [`LexiconShape`] a lexicon says more by, and
-	/// the two space types, a package's
-	/// `org.beet.space.package` and a person's home, `org.beet.space.home`,
-	/// which define no schema.
+	/// the three space types, a package's `org.beet.space.package`, its
+	/// backups' `org.beet.space.backup` and a person's home,
+	/// `org.beet.space.home`, which define no schema.
 	///
 	/// `tables` are the typed tables of crates this one cannot name, each a
 	/// collection under [`BEET`](Self::BEET) whose lexicon its fields
@@ -117,6 +119,18 @@ impl LexiconSet {
 					MovedRecord::COLLECTION,
 					ActiveRuntimeRecord::COLLECTION,
 					RuntimeCopyRecord::COLLECTION,
+				],
+			}
+			.into(),
+		)?;
+		set.insert(
+			&SpaceRef::BACKUP.main(),
+			LexiconKind::Space {
+				key: "any".into(),
+				title: Some(Self::BACKUP_SPACE_TITLE.into()),
+				collections: vec![
+					BackupRecord::COLLECTION,
+					FolderRecord::COLLECTION,
 				],
 			}
 			.into(),

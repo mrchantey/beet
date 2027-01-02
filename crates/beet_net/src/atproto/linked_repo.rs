@@ -83,11 +83,14 @@ impl LinkedRepo {
 		.map(Some)
 	}
 
-	/// The package's space as this runtime may write it: through `account`
-	/// where it is the package's own, else the repo the package was read from
-	/// where that is this runtime's own store or a session. `None` for one
-	/// read as anybody may, ie a published release.
-	pub fn writable_space(&self, account: Option<&Pds>) -> Result<Option<Pds>> {
+	/// The spaces the package's backups are kept in as this runtime may write
+	/// them: through `account` where it is the package's own, else the repo the
+	/// package was read from where that is this runtime's own store or a
+	/// session. `None` for one read as anybody may, ie a published release.
+	pub fn backup_spaces(
+		&self,
+		account: Option<&Pds>,
+	) -> Result<Option<BackupSpaces>> {
 		let own = account.filter(|account| {
 			self.is_local() || account.did() == self.pds.did()
 		});
@@ -96,7 +99,7 @@ impl LinkedRepo {
 			None if self.is_local() || self.pds.is_session() => Some(&self.pds),
 			None => None,
 		}
-		.map(|pds| pds.package_space(self.name.as_str()))
+		.map(|pds| BackupSpaces::of(pds, self.name.as_str()))
 		.transpose()
 	}
 }
@@ -113,21 +116,18 @@ mod test {
 		))
 	}
 
-	/// The did whose space of the package a runtime writes, reading it from
+	/// The did whose backups of the package a runtime writes, reading it from
 	/// `read` with `account` declared.
 	fn writes(read: &str, account: Option<&str>) -> Option<SmolStr> {
 		let name = PackageName::parse("todos").unwrap();
 		LinkedRepo::new(repo(read), name)
-			.writable_space(account.map(repo).as_ref())
+			.backup_spaces(account.map(repo).as_ref())
 			.unwrap()
-			.map(|space| {
-				space.scope().space_ref().xpect_some();
-				space.did().as_str().into()
-			})
+			.map(|spaces| spaces.backups().did().as_str().into())
 	}
 
 	#[beet_core::test]
-	fn writes_only_the_packages_own_space() {
+	fn backs_up_to_the_packages_own_account() {
 		const ADA: &str = "did:web:ada.example";
 		const BEN: &str = "did:web:ben.example";
 		const LOCAL: &str = LinkedRepo::LOCAL_DID;

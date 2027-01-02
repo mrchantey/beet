@@ -1692,15 +1692,20 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("never backed up");
+		// from the space of the package's backups, or the package's own where
+		// that is where it is yet
+		let backups = pds.backup_space(name().as_str()).unwrap();
+		backups.create_package_space().await.unwrap();
+		let folder = BackupOf::new(name(), fwd_path!("threads"));
 		let folders = FolderStore::new(space.clone());
-		let back_up = async |text: &'static str| {
-			let blob = space.upload_blob(text, MediaType::Text).await.unwrap();
+		let back_up = async |kept: &Pds, text: &'static str| {
+			let folders = FolderStore::new(kept.clone());
+			let blob = kept.upload_blob(text, MediaType::Text).await.unwrap();
 			let rows = fwd_path!("rows/chat");
 			let edit = folders
 				.edit(None, [(rows, Some(PackageFile::new(blob)))])
 				.await
 				.unwrap();
-			let folder = BackupOf::new(name(), fwd_path!("threads"));
 			let last = folders
 				.read(&BackupRecord::COLLECTION, &folder.rkey())
 				.await
@@ -1732,7 +1737,7 @@ mod test {
 				.collect::<Vec<_>>()
 		};
 		let before = releases().await;
-		back_up("gone").await;
+		back_up(&space, "gone").await;
 		let (gated, gate) = pds.gated(ReleaseRecord::COLLECTION);
 		let racing = PackageReleaser::new(default(), gated)
 			.with_frozen_folders([fwd_path!("threads")]);
@@ -1748,10 +1753,7 @@ mod test {
 		beet_core::exports::futures_lite::future::zip(version, async {
 			gate.arrived().await;
 			let backup = folders
-				.read(
-					&BackupRecord::COLLECTION,
-					&BackupOf::new(name(), fwd_path!("threads")).rkey(),
-				)
+				.read(&BackupRecord::COLLECTION, &folder.rkey())
 				.await
 				.unwrap()
 				.unwrap();
@@ -1760,10 +1762,11 @@ mod test {
 		})
 		.await;
 		releases().await.xpect_eq(before);
-		back_up("then").await;
+		back_up(&space, "before").await;
+		back_up(&backups, "then").await;
 		let release = freezing.release(&package).await.unwrap();
 		freezing.publish(&release.record, false).await.unwrap();
-		back_up("since").await;
+		back_up(&backups, "since").await;
 		let public = pds.public().unwrap();
 		let published = public
 			.get_record(&ReleaseRecord::COLLECTION, release.record.uri.rkey())
@@ -1812,6 +1815,33 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("no store of its own");
+	}
+
+	/// An entry still saying who reads a folder's backup is refused with what
+	/// to write instead.
+	#[beet_core::test]
+	async fn says_what_replaces_backup_read() {
+		let source = BlobStore::temp();
+		source
+			.insert(
+				&fwd_path!("main.bsx"),
+				r#"<Package name="todos"/>
+<InMemoryTableStore bx:ref="posts"/>
+<DocFolder path="threads" store=$entity:posts read="nobody" backup_read="members"/>"#,
+			)
+			.await
+			.unwrap();
+		PackageCompiler::new(
+			DocParsers::of(&world()),
+			PackageLoader::local_pds(&source),
+		)
+		.compile(&source, &fwd_path!("main.bsx"))
+		.await
+		.unwrap_err()
+		.to_string()
+		.as_str()
+		.xpect_contains("has no field `backup_read`: take it out")
+		.xpect_contains(r#"write `read="members"`"#);
 	}
 
 	/// A production launch's mount answers nothing only a draft is made of,

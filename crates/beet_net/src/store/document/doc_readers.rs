@@ -82,12 +82,6 @@ impl DocReaders {
 			.any(|held| matches!(held, Grantee::Anyone | Grantee::SignedIn))
 	}
 
-	/// Whether these name the members of the package's space.
-	#[cfg(feature = "std")]
-	pub(super) fn take_in_members(&self) -> bool {
-		self.0.contains(&Grantee::Members)
-	}
-
 	/// These without whoever is told by being in the package's space, for a
 	/// package whose members are not its space's.
 	#[cfg(feature = "std")]

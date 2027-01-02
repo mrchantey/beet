@@ -60,7 +60,9 @@ impl AtprotoOAuth {
 	/// The scope a beet login asks for: the public repo's collections and
 	/// blobs, for what is published; every package space of the account's
 	/// with its lifecycle, and of another account that let it in, to
-	/// read and to write its own repo there; the person's home
+	/// read and to write its own repo there; the spaces its packages' backups
+	/// are kept in, the account's own alone and asked of nobody signing in to
+	/// a page ([`BackupSpaces`]); the person's home
 	/// ([`HOME`](Self::HOME)); what the atmosphere groups
 	/// specification asks for a group ([`PermissionSet::ManageAdmin`]) and
 	/// for a person in groups ([`PermissionSet::Participate`]), with the
@@ -83,6 +85,7 @@ impl AtprotoOAuth {
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
 		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
 		space:org.beet.space.package?authority=*&collection=* \
+		space:org.beet.space.backup?skey=*&collection=*&manage=create \
 		space:org.beet.space.home?skey=self&collection=*&manage=create \
 		include:org.atgrp.authManageAdmin include:org.atgrp.authParticipate \
 		space:org.atgrp.meta?skey=self&collection=*&manage=create \
@@ -451,6 +454,30 @@ mod test {
 			"atproto space:org.beet.space.home?collection=org.beet.profile&action=read",
 		)
 		.xpect_false();
+	}
+
+	/// A login asks for the account's own backups and nobody else's, and what
+	/// a page asks of whoever signs in to it for none.
+	#[beet_core::test]
+	fn a_login_alone_asks_for_backups() {
+		AtprotoOAuth::SCOPE
+			.split_whitespace()
+			.filter(|scope| scope.contains(SpaceRef::BACKUP.as_str()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"space:org.beet.space.backup?skey=*&collection=*&manage=create",
+			]);
+		for asked in [
+			AtprotoOAuth::HOME,
+			AtprotoOAuth::PARTICIPATE,
+			AtprotoOAuth::MODERATE,
+			AtprotoOAuth::MANAGE_MEMBERS,
+			&AtprotoOAuth::package_scope(&"todos".parse().unwrap()),
+		] {
+			PermissionSet::expand(asked)
+				.xnot()
+				.xpect_contains(SpaceRef::BACKUP.as_str());
+		}
 	}
 
 	/// A copy of a package's records takes its space and the files of it.

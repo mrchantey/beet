@@ -3012,7 +3012,14 @@ mod test {
 		report.refused[0].2.as_str().xpect_contains("more bytes");
 		runtime.held(second).await.xpect_none();
 		let refused = async || {
-			phone.0.runtime_sync().unwrap().kept().await.unwrap().refused
+			phone
+				.0
+				.runtime_sync()
+				.unwrap()
+				.kept()
+				.await
+				.unwrap()
+				.refused
 		};
 		refused().await.xpect_eq(report.refused);
 		phone.0.stored(&id(second)).await.unwrap().xpect_some();

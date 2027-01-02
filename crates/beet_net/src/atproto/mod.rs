@@ -102,6 +102,7 @@
 //! never signed in passes without it.
 mod atproto_account;
 mod atproto_plugin;
+mod backup_spaces;
 mod blob_cache;
 // a board keeps its blobs in memory, where none need go
 #[cfg(feature = "std")]
@@ -138,6 +139,7 @@ mod user_moderation;
 mod user_roster;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
+pub use backup_spaces::*;
 pub use blob_cache::*;
 pub use bsky::*;
 pub use converge::*;

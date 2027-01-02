@@ -3181,6 +3181,21 @@
   "defs": {
     "main": {
       "collections": [
+        "org.beet.backup",
+        "org.beet.folder"
+      ],
+      "key": "any",
+      "title": "Beet backups",
+      "type": "space"
+    }
+  },
+  "id": "org.beet.space.backup",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "collections": [
         "org.beet.authorization"
       ],
       "key": "literal:self",

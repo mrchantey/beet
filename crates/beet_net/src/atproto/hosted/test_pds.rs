@@ -470,7 +470,13 @@ impl TestPds {
 	/// The session a public app signs in for `did`, its loopback receiver in
 	/// a world of its own.
 	pub async fn login_as(&self, did: &Did) -> AtprotoSession {
+		self.login_for(did, AtprotoOAuth::SCOPE).await
+	}
+
+	/// [`login_as`](Self::login_as) asking for `scope`.
+	pub async fn login_for(&self, did: &Did, scope: &str) -> AtprotoSession {
 		AtprotoSignIn::public(did.as_str())
+			.with_scope(scope)
 			.with_pds(self.url.as_str())
 			.with_presenter(|url| Box::pin(Self::approve(url)))
 			.login(&crate::oauth::threaded_world())

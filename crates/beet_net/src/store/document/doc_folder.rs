@@ -32,15 +32,10 @@ use bytes::Bytes;
 /// <DocFolder path="threads" store=$entity:threads partition="Child" read="members"/>
 /// ```
 ///
-/// A backup of it is kept in the package's space, which whoever that space lets
-/// in reads, and is made only where none of them is somebody `read` refuses
-/// ([`BackupReaders`]). In a person's own space that is always so. In a
-/// group's, whose members read it, a folder read by fewer is backed up once
-/// `backup_read` says who may read its backup:
-///
-/// ```html
-/// <DocFolder path="threads" store=$entity:threads read="nobody" backup_read="members"/>
-/// ```
+/// A backup of it is kept in a space of its package's backups
+/// ([`BackupSpaces`]), which its account alone reads, and a group's admins as
+/// it. It is made only where that space lets in nobody `read` refuses
+/// ([`BackupReaders`]).
 ///
 /// Its store is its alone: a second folder kept there is refused, by its name
 /// or by another declaration of the same place, since their documents would be
@@ -55,6 +50,9 @@ use bytes::Bytes;
 /// again. Every other document of the package is read and written meanwhile.
 #[derive(Debug, Clone, PartialEq, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities, SceneMeta)]
+#[reflect(@RemovedFields::new("backup_read", "take it out, since whoever reads \
+	the package reads no backup of it. To let its members read the folder \
+	itself write `read=\"members\"`"))]
 pub struct DocFolder {
 	/// The folder, from the package's root.
 	pub path: FwdPath,
@@ -76,15 +74,9 @@ pub struct DocFolder {
 	/// nobody but the package's own process.
 	#[reflect(default)]
 	pub read: Option<SmolStr>,
-	/// How often the folder is backed up to its package's space, `0s` for
-	/// never. Losing its store loses what came after the last.
+	/// How often the folder is backed up ([`FolderBackup`]), `0s` for never. Losing its store loses what came after the last.
 	#[reflect(default = "DocFolder::daily")]
 	pub backup: Duration,
-	/// Who reads its backup beside those `read` names, in the same words, ie
-	/// `members` for everybody the package's space lets in. How often is
-	/// `backup`, which says nothing of who.
-	#[reflect(default)]
-	pub backup_read: Option<SmolStr>,
 }
 
 impl Default for DocFolder {
@@ -96,7 +88,6 @@ impl Default for DocFolder {
 			partition: default(),
 			read: default(),
 			backup: Self::daily(),
-			backup_read: default(),
 		}
 	}
 }
@@ -107,7 +98,6 @@ impl SceneMeta for DocFolder {
 		let asker = folder.asker()?;
 		let store = folder.store()?;
 		folder.readers().map_err(|err| cx.error(err))?;
-		folder.backup_readers().map_err(|err| cx.error(err))?;
 		let name = match cx.key_of(store) {
 			Some(key) if key.index().is_none() => key.to_string().into(),
 			_ => {
@@ -183,7 +173,6 @@ impl DocFolder {
 			partition: DocPartition::Child,
 			read: None,
 			backup: Duration::ZERO,
-			backup_read: None,
 		}
 	}
 
@@ -198,34 +187,15 @@ impl DocFolder {
 	/// ## Errors
 	/// Errors as [`DocReaders::parse`] does, naming the folder.
 	pub fn readers(&self) -> Result<DocReaders> {
-		self.parse_readers("read", self.read.as_deref())
-	}
-
-	/// Who reads its backup beside [`readers`](Self::readers).
-	///
-	/// ## Errors
-	/// Errors as [`DocReaders::parse`] does, naming the folder.
-	pub fn backup_readers(&self) -> Result<DocReaders> {
-		self.parse_readers("backup_read", self.backup_read.as_deref())
-	}
-
-	/// Who `text`, its `field`, names, nobody where it is unwritten.
-	fn parse_readers(
-		&self,
-		field: &str,
-		text: Option<&str>,
-	) -> Result<DocReaders> {
-		text.map_or_else(
-			|| DocReaders::default().xok(),
-			|text| {
-				DocReaders::parse(text).map_err(|err| {
-					bevyhow!(
-						"the `{field}` of the `<DocFolder path=\"{}\"/>`: {err}",
-						self.path
-					)
-				})
-			},
-		)
+		let Some(read) = &self.read else {
+			return DocReaders::default().xok();
+		};
+		DocReaders::parse(read).map_err(|err| {
+			bevyhow!(
+				"the `read` of the `<DocFolder path=\"{}\"/>`: {err}",
+				self.path
+			)
+		})
 	}
 
 	/// How long after a folder could not be opened it is tried again, at

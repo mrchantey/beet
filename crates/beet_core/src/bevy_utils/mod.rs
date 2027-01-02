@@ -96,6 +96,7 @@ pub mod hook_ext;
 mod install;
 #[cfg(feature = "bevy_async")]
 mod maybe_send_cell;
+mod removed_fields;
 mod required_field;
 mod subtree_trigger;
 // the headless runner parks a thread on the executors' wakers, so it is native
@@ -155,6 +156,7 @@ pub use pretty_tracing::*;
 pub(crate) use raised_error::*;
 pub use reflect_field_view::*;
 pub use reflect_relationship::*;
+pub use removed_fields::*;
 pub use required_field::*;
 pub use subtree_trigger::*;
 #[cfg(all(

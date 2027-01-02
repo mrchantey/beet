@@ -1326,7 +1326,7 @@ mod test {
 		write("attic", None).await;
 		write("hall", Some("c".into())).await;
 
-		let pds = Pds::temp().package_space("todos").unwrap();
+		let pds = Pds::temp().backup_space("todos").unwrap();
 		pds.create_space().await.unwrap();
 		let folder = BackupOf::new(
 			PackageName::parse("todos").unwrap(),

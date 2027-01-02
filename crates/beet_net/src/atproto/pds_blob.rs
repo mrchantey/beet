@@ -165,6 +165,14 @@ impl BlobContent {
 		}
 	}
 
+	/// Read the blob to its end and keep none of it, which is an error where it
+	/// is not what it is named.
+	pub async fn read_through(self) -> Result {
+		let mut body = self.into_body();
+		while body.next().await?.is_some() {}
+		OK
+	}
+
 	/// Write the blob at `path` in `store`, shown there only once it is whole
 	/// and checked.
 	pub async fn write(self, store: &BlobStore, path: &FwdPath) -> Result {

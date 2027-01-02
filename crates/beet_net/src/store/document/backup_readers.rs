@@ -4,41 +4,37 @@ use beet_core::prelude::*;
 
 /// Who would read the backup of a [`DocFolder`], held to what the folder says.
 ///
-/// A backup is kept in its package's space, which knows nothing of the
-/// folder's `read`: whoever the space lets in reads all of it
-/// ([`Pds::package_readers`]). So a backup is made only where each of them is
-/// somebody the folder's `read` lets read it or its `backup_read` lets read
-/// the backup, asked each time, since a space's policy changes. In a person's
-/// own space that is always so, and in a group's, as one is made, where
-/// `read` is `anyone`, `signed-in`, `members` or `role:member`.
+/// A backup is kept in a space of its package's backups ([`BackupSpaces`]),
+/// which knows nothing of the folder's `read`: whoever that space lets in reads
+/// all of it ([`Pds::package_readers`]). It is made letting in nobody, and its
+/// policy and its group's roles change, so a backup is made only where each of
+/// them is somebody the folder's `read` lets read it, asked each time.
 ///
 /// A group's admins act as the group, so are the package itself to it, and
 /// none of whom a folder refuses.
 ///
 /// Where a package keeps the list of its members itself ([`PackageMember`])
 /// the folder's `members` and roles are of that list, and say nothing of the
-/// space's. Those of `backup_read` are the space's always.
+/// space's.
 #[derive(Debug, Clone)]
 pub struct BackupReaders {
 	/// The folder.
 	folder: BackupOf,
-	/// Its package's space, where a backup of it is kept.
-	space: Pds,
-	/// Who reads the folder, as far as the space knows them.
+	/// Where its backup is kept, and was before.
+	spaces: BackupSpaces,
+	/// Who reads the folder, as far as a space knows them.
 	folder_readers: DocReaders,
-	/// Who reads its backup beside them.
-	backup_readers: DocReaders,
 	/// Whether it asks to be backed up, rather than has been.
 	is_kept: bool,
 }
 
-/// A folder is not backed up, or an earlier backup of it is there still,
-/// since the package's space lets in somebody the folder refuses.
+/// A folder is not backed up, or an earlier backup of it is there still, since
+/// the space it is kept in lets in somebody the folder refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub struct BackupRefused {
 	/// The folder.
 	pub folder: FwdPath,
-	/// The package's space.
+	/// The space.
 	pub space: SpaceRef,
 	/// Who reads it that the folder refuses.
 	pub readers: Vec<PackageReader>,
@@ -46,18 +42,6 @@ pub struct BackupRefused {
 	pub earlier: Option<AtUri>,
 	/// Whether the folder asks for a backup, and goes without.
 	pub is_kept: bool,
-}
-
-impl BackupRefused {
-	/// The `backup_read` that lets all of them read a backup.
-	fn word(&self) -> &'static str {
-		match self.readers.iter().any(|reader| {
-			matches!(reader, PackageReader::Anyone | PackageReader::Unknown(_))
-		}) {
-			true => "anyone",
-			false => "members",
-		}
-	}
 }
 
 impl core::fmt::Display for BackupRefused {
@@ -69,11 +53,10 @@ impl core::fmt::Display for BackupRefused {
 				f,
 				"the folder `{folder}` is not backed up: a backup in `{}` is \
 				 read by {readers}, and the folder's `read` lets them read \
-				 nothing. Write who may read its backup, ie `<DocFolder \
-				 path=\"{folder}\" backup_read=\"{}\"/>`, or `backup=\"0s\"` \
-				 for none made or restored",
+				 nothing. Take them out of that space and of the roles that \
+				 read it, name them in `read`, or write `backup=\"0s\"` for \
+				 none made or restored",
 				self.space,
-				self.word()
 			)?;
 		}
 		let Some(earlier) = &self.earlier else {
@@ -91,6 +74,66 @@ impl core::fmt::Display for BackupRefused {
 			f,
 			": `{earlier}`, which `beet backup/remove --folder={folder}` \
 			 removes, run where the package holds the `<BackupVerbs/>`"
+		)
+	}
+}
+
+/// The space a package's backups are kept in, refused to the account this
+/// runtime is signed in as: signed in before a runtime asked for one, or a role
+/// of a group that may not.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub struct BackupSpaceRefused {
+	/// The folder.
+	pub folder: FwdPath,
+	/// The space.
+	pub space: SpaceRef,
+	/// What its account's server said.
+	pub reason: String,
+	/// The backup in the package's space, made before backups had one of their
+	/// own.
+	pub earlier: Option<AtUri>,
+	/// Who reads that one that the folder refuses.
+	pub readers: Vec<PackageReader>,
+	/// Whether the folder goes on being backed up there until they do.
+	pub goes_on: bool,
+}
+
+impl core::fmt::Display for BackupSpaceRefused {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		let folder = &self.folder;
+		match (&self.earlier, self.goes_on) {
+			(Some(earlier), true) => write!(
+				f,
+				"the folder `{folder}` is backed up at `{earlier}`, in its \
+				 package's space, until `{}` can be made",
+				self.space
+			)?,
+			(Some(earlier), false) => write!(
+				f,
+				"the folder `{folder}` is not backed up: its backup goes to \
+				 `{}`, and the last one stays at `{earlier}`{}, which a lost \
+				 store still comes back from",
+				self.space,
+				match self.readers.is_empty() {
+					true => String::new(),
+					false => format!(
+						", read by {}",
+						PackageReader::name_all(&self.readers)
+					),
+				}
+			)?,
+			(None, _) => write!(
+				f,
+				"the folder `{folder}` is not backed up: its backup goes to \
+				 `{}`",
+				self.space
+			)?,
+		}
+		write!(
+			f,
+			". `{}` may not use that space yet: {}. Sign it in again with \
+			 `beet atproto/login`, a group by one of its admins",
+			self.space.authority, self.reason
 		)
 	}
 }
@@ -117,21 +160,20 @@ impl BackupReaders {
 			Err(_) if folder.backup.is_zero() => return Ok(None),
 			account => account?,
 		};
-		let Some(space) = repo
-			.writable_space(account.as_ref())?
-			.filter(Pds::keeps_spaces)
+		let Some(spaces) = repo
+			.backup_spaces(account.as_ref())?
+			.filter(|spaces| spaces.backups().keeps_spaces())
 		else {
 			return Ok(None);
 		};
 		let readers = folder.readers()?;
 		Self {
 			folder: BackupOf::new(repo.name().clone(), folder.path.clone()),
-			space,
+			spaces,
 			folder_readers: match repo.lists_members() {
 				true => readers.without_members(),
 				false => readers,
 			},
-			backup_readers: folder.backup_readers()?,
 			is_kept: !folder.backup.is_zero(),
 		}
 		.xsome()
@@ -180,90 +222,142 @@ impl BackupReaders {
 	/// The folder.
 	pub fn folder(&self) -> &BackupOf { &self.folder }
 
-	/// The package's space, where a backup of it is kept.
-	pub fn space(&self) -> &Pds { &self.space }
+	/// Where its backup is kept, and was before.
+	pub fn spaces(&self) -> &BackupSpaces { &self.spaces }
 
 	/// Whether the folder asks to be backed up.
 	pub fn is_kept(&self) -> bool { self.is_kept }
 
-	/// Hold a backup of the folder to what it says, as its package's space is
-	/// now.
+	/// Hold a backup of the folder to what it says, as the space it is kept in
+	/// is now.
 	///
 	/// ## Errors
 	/// Errors with a [`BackupRefused`] where the space lets in somebody the
 	/// folder refuses, for a folder asking for no backup only where an earlier
-	/// one is there, and as [`Pds::package_readers`] does where that cannot be
-	/// told.
+	/// one is there, or in the package's space. Errors with a
+	/// [`BackupSpaceRefused`] where the account may not ask the space, and as
+	/// [`Pds::package_readers`] does where who reads it cannot be told.
 	pub async fn check(&self) -> Result {
-		// what takes in anyone needs nobody asked
-		if self.folder_readers.refuse(&PackageReader::Anyone)
-			&& self.backup_readers.refuse(&PackageReader::Anyone)
-		{
-			let refused = self.refused().await?;
-			if !refused.is_empty() {
-				let earlier = self.earlier().await?;
-				if self.is_kept || earlier.is_some() {
-					return Err(BackupRefused {
-						folder: self.folder.path.clone(),
-						space: self.space.space_of("keep a backup")?.clone(),
-						readers: refused,
-						earlier,
-						is_kept: self.is_kept,
-					}
-					.into());
+		let backups = self.spaces.backups();
+		if !self.is_kept {
+			for space in [self.spaces.package(), backups] {
+				match self.check_earlier(space).await {
+					Err(err) if Pds::is_unallowed(&err) => {}
+					checked => checked?,
 				}
 			}
+			return OK;
 		}
-		OK
+		if let Err(err) = backups.get_space().await
+			&& Pds::is_unallowed(&err)
+		{
+			return Err(self.space_refused(err).await.into());
+		}
+		let readers = self.refused_in(backups).await.map_err(|err| {
+			bevyhow!(
+				"who would read a backup of the folder `{}` cannot be told: \
+				 {err}",
+				self.folder.path
+			)
+		})?;
+		match readers.is_empty() {
+			true => OK,
+			false => Err(BackupRefused {
+				folder: self.folder.path.clone(),
+				space: backups.space_of("keep a backup")?.clone(),
+				readers,
+				earlier: self.earlier_in(backups).await?,
+				is_kept: true,
+			}
+			.into()),
+		}
 	}
 
-	/// Who the space lets in that neither the folder nor its `backup_read`
-	/// does.
-	async fn refused(&self) -> Result<Vec<PackageReader>> {
-		let path = &self.folder.path;
-		let untold = |err: BevyError| {
-			bevyhow!(
-				"who would read a backup of the folder `{path}` cannot be \
-				 told: {err}"
-			)
+	/// Hold the backup in `space` of a folder asking for none to what it says.
+	async fn check_earlier(&self, space: &Pds) -> Result {
+		let Some(earlier) = self.earlier_in(space).await? else {
+			return OK;
 		};
-		let readers = self.space.policy_readers().await.map_err(untold)?;
+		let readers = self.refused_in(space).await?;
+		match readers.is_empty() {
+			true => OK,
+			false => Err(BackupRefused {
+				folder: self.folder.path.clone(),
+				space: space.space_of("keep a backup")?.clone(),
+				readers,
+				earlier: Some(earlier),
+				is_kept: false,
+			}
+			.into()),
+		}
+	}
+
+	/// What to say of the backups' own space refused with `err`: the folder
+	/// goes on being backed up in its package's where it is already, by somebody
+	/// whom it lets read it there.
+	pub(super) async fn space_refused(
+		&self,
+		err: BevyError,
+	) -> BackupSpaceRefused {
+		let (backups, package) = (self.spaces.backups(), self.spaces.package());
+		// one that cannot be told of is none to go on with
+		let earlier = BackupSpaces::backup_in(package, &self.folder)
+			.await
+			.ok()
+			.flatten()
+			.map(|earlier| earlier.record.uri);
+		let readers = self.refused_in(package).await;
+		BackupSpaceRefused {
+			folder: self.folder.path.clone(),
+			space: SpaceRef::clone(
+				backups.scope().space_ref().expect("a space's repo"),
+			),
+			reason: Self::reason(&err),
+			goes_on: earlier.is_some()
+				&& readers.as_ref().is_ok_and(Vec::is_empty),
+			earlier,
+			readers: readers.unwrap_or_default(),
+		}
+	}
+
+	/// Why `err` refuses the account a space, in a few words.
+	fn reason(err: &BevyError) -> String {
+		#[cfg(feature = "atproto")]
+		if XrpcError::is_ungranted(err) {
+			return "its sign in asked for none".into();
+		}
+		err.to_string().trim().into()
+	}
+
+	/// Who `space` lets in that the folder does not.
+	async fn refused_in(&self, space: &Pds) -> Result<Vec<PackageReader>> {
+		// what takes in anyone needs nobody asked
+		if !self.folder_readers.refuse(&PackageReader::Anyone) {
+			return Vec::new().xok();
+		}
 		// where every role is let in none need be asked for, which an account
 		// that only releases may not
-		let readers = match self.folder_readers.take_in_accounts()
-			|| self.backup_readers.take_in_accounts()
-			|| self.backup_readers.take_in_members()
-		{
-			true => readers,
-			false => self.space.package_readers().await.map_err(|err| {
-				bevyhow!(
-					"{}. Where whoever the package's space lets in may read \
-					 it, say so: `<DocFolder path=\"{path}\" \
-					 backup_read=\"members\"/>`",
-					untold(err)
-				)
-			})?,
-		};
-		readers
-			.into_iter()
-			.filter(|reader| {
-				self.folder_readers.refuse(reader)
-					&& self.backup_readers.refuse(&reader.clone().let_in())
-			})
-			.collect::<Vec<_>>()
-			.xok()
+		match self.folder_readers.take_in_accounts() {
+			true => space.policy_readers().await?,
+			false => space.package_readers().await?,
+		}
+		.into_iter()
+		.filter(|reader| self.folder_readers.refuse(reader))
+		.collect::<Vec<_>>()
+		.xok()
 	}
 
-	/// The backup already in the space, `None` where there is none.
-	async fn earlier(&self) -> Result<Option<AtUri>> {
-		if self.space.space_policy().await?.is_none() {
+	/// The backup already in `space`, one half removed included, `None` where
+	/// there is none.
+	async fn earlier_in(&self, space: &Pds) -> Result<Option<AtUri>> {
+		if space.get_space().await?.is_none() {
 			return Ok(None);
 		}
 		let rkey = self.folder.rkey();
-		self.space
+		space
 			.get_record(&BackupRecord::COLLECTION, &rkey)
 			.await?
-			.map(|_| self.space.uri(&BackupRecord::COLLECTION, &rkey))
+			.map(|_| space.uri(&BackupRecord::COLLECTION, &rkey))
 			.xok()
 	}
 }
@@ -272,8 +366,8 @@ impl BackupReaders {
 mod test {
 	use super::*;
 
-	/// A package's space under `policy`.
-	async fn space(policy: SpacePolicy) -> Pds {
+	/// The spaces of a group's package, that of its backups under `policy`.
+	async fn spaces(policy: SpacePolicy) -> BackupSpaces {
 		let account = Pds::temp();
 		account
 			.group_members(account.did())
@@ -281,33 +375,25 @@ mod test {
 			.create_space()
 			.await
 			.unwrap();
-		let space = account.package_space("todos").unwrap();
-		space.create_space_under(policy).await.unwrap();
-		space
+		let spaces = BackupSpaces::of(&account, "todos").unwrap();
+		spaces.backups().create_space_under(policy).await.unwrap();
+		spaces
 	}
 
-	/// The space of a group's package whose `role`, where there is one, is
-	/// granted that too.
-	async fn of_group(grant: Option<RoleGrant>) -> Pds {
-		let mut policy = GroupPolicy::package();
-		if let Some(grant) = grant {
-			policy.set_grant(grant);
-		}
-		space(SpacePolicy::of_group(&policy)).await
+	/// Those whose backups are let in to as `policy` says.
+	async fn of_group(policy: &GroupPolicy) -> BackupSpaces {
+		spaces(SpacePolicy::of_group(policy)).await
 	}
 
 	fn moderator() -> RoleGrant {
 		RoleGrant::new(RoleId::parse("moderator").unwrap())
 	}
 
-	/// Those of a folder in `space` saying `read`, and `backup_read` of its
-	/// backup, each nothing where empty.
-	fn readers(space: &Pds, read: &str, backup_read: &str) -> BackupReaders {
-		let word = |word: &str| (!word.is_empty()).then(|| word.into());
+	/// Those of a folder in `spaces` saying `read`, nothing where empty.
+	fn readers(spaces: &BackupSpaces, read: &str) -> BackupReaders {
 		let folder = DocFolder {
 			path: fwd_path!("threads"),
-			read: word(read),
-			backup_read: word(backup_read),
+			read: (!read.is_empty()).then(|| read.into()),
 			..default()
 		};
 		BackupReaders {
@@ -315,9 +401,8 @@ mod test {
 				PackageName::parse("todos").unwrap(),
 				folder.path.clone(),
 			),
-			space: space.clone(),
+			spaces: spaces.clone(),
 			folder_readers: folder.readers().unwrap(),
-			backup_readers: folder.backup_readers().unwrap(),
 			is_kept: true,
 		}
 	}
@@ -332,8 +417,9 @@ mod test {
 		}
 	}
 
-	/// For each word a folder says and each kind of space, a backup is made
-	/// only where nobody it refuses reads it.
+	/// For each word a folder says and each policy the space of its backups may
+	/// come to have, a backup is made only where nobody it refuses reads it, and
+	/// as it is made that is always.
 	#[beet_core::test]
 	async fn no_backup_is_read_by_whom_the_folder_refuses() {
 		let words = [
@@ -347,27 +433,30 @@ mod test {
 			"signed-in",
 			"anyone",
 		];
-		for (space, kept) in [
-			(space(SpacePolicy::personal()).await, words.to_vec()),
-			(of_group(None).await, words[4..].to_vec()),
-			(space(SpacePolicy::member(false)).await, words[4..].to_vec()),
+		let mut letting_moderators = GroupPolicy::package();
+		letting_moderators.set_grant(moderator().with_read(true));
+		for (spaces, kept) in [
+			(spaces(SpacePolicy::personal()).await, words.to_vec()),
+			(of_group(&GroupPolicy::backup()).await, words.to_vec()),
+			(of_group(&GroupPolicy::package()).await, words[4..].to_vec()),
 			(
-				of_group(Some(moderator().with_read(true))).await,
-				words[5..].to_vec(),
+				spaces(SpacePolicy::member(false)).await,
+				words[4..].to_vec(),
 			),
-			(space(SpacePolicy::member(true)).await, vec!["anyone"]),
+			(of_group(&letting_moderators).await, words[5..].to_vec()),
+			(spaces(SpacePolicy::member(true)).await, vec!["anyone"]),
 			(
-				space(SpacePolicy::of_group(&GroupPolicy {
+				of_group(&GroupPolicy {
 					public_read: true,
-					..GroupPolicy::package()
-				}))
+					..GroupPolicy::backup()
+				})
 				.await,
 				vec!["anyone"],
 			),
 		] {
 			let mut found = Vec::new();
 			for word in words {
-				if is_kept(readers(&space, word, "")).await {
+				if is_kept(readers(&spaces, word)).await {
 					found.push(word);
 				}
 			}
@@ -375,42 +464,29 @@ mod test {
 		}
 	}
 
-	/// What a folder says of its backup's readers adds to who reads the
-	/// folder, its members everybody the space lets in, however they read it.
+	/// Whoever reads the space acting as the group is no member of it, and a
+	/// policy is the space's to change, so each backup asks.
 	#[beet_core::test]
-	async fn an_author_says_who_reads_a_backup() {
-		let club = of_group(None).await;
-		for (word, kept) in [
-			("nobody", false),
-			("role:moderator", false),
-			("role:member", true),
-			("members", true),
-		] {
-			is_kept(readers(&club, "nobody", word)).await.xpect_eq(kept);
-		}
-		// whoever releases reads it acting as the group, and is no member
-		let releasing = moderator()
-			.with_permissions(vec![GroupPolicy::RELEASE.into()])
-			.xmap(Some)
-			.xmap(of_group)
-			.await;
-		is_kept(readers(&releasing, "members", ""))
-			.await
-			.xpect_false();
-		is_kept(readers(&releasing, "members", "role:moderator"))
+	async fn asks_the_space_each_time() {
+		let mut reading = GroupPolicy::backup();
+		reading.set_grant(moderator().with_permissions(vec![
+			"space:org.beet.space.backup?collection=*".into(),
+		]));
+		let acting = of_group(&reading).await;
+		is_kept(readers(&acting, "members")).await.xpect_false();
+		is_kept(readers(&acting, "role:moderator"))
 			.await
 			.xpect_true();
-		is_kept(readers(&releasing, "", "members"))
-			.await
-			.xpect_true();
-		// a policy is the space's to change
-		let space = of_group(None).await;
-		let members = readers(&space, "members", "");
+
+		let spaces = of_group(&GroupPolicy::backup()).await;
+		let members = readers(&spaces, "members");
 		members.check().await.unwrap();
-		let mut policy = GroupPolicy::package();
-		policy.public_read = true;
-		space
-			.update_space(SpacePolicy::of_group(&policy))
+		spaces
+			.backups()
+			.update_space(SpacePolicy::of_group(&GroupPolicy {
+				public_read: true,
+				..GroupPolicy::backup()
+			}))
 			.await
 			.unwrap();
 		members
@@ -418,68 +494,57 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("is read by anyone")
-			.xpect_contains(r#"backup_read="anyone""#);
+			.xpect_contains("is read by anyone");
 	}
 
-	/// The members a package lists itself are none of its space's, and what
-	/// it says of a backup's readers is of the space.
+	/// The members a package lists itself are none of its space's.
 	#[beet_core::test]
 	async fn a_package_listing_its_members_speaks_of_no_space() {
-		let space = of_group(None).await;
-		let listing = |read: &str, backup_read: &str| {
-			let readers = readers(&space, read, backup_read);
+		let spaces = of_group(&GroupPolicy::package()).await;
+		let listing = |read: &str| {
+			let readers = readers(&spaces, read);
 			BackupReaders {
 				folder_readers: readers.folder_readers.without_members(),
 				..readers
 			}
 		};
-		is_kept(listing("members", "")).await.xpect_false();
-		is_kept(listing("signed-in", "")).await.xpect_true();
-		is_kept(listing("members", "members")).await.xpect_true();
+		is_kept(listing("members")).await.xpect_false();
+		is_kept(listing("signed-in")).await.xpect_true();
 	}
 
-	/// A folder wanting no backup hears of one made earlier, and of nothing
-	/// else.
+	/// A folder wanting no backup hears of one made earlier that somebody it
+	/// refuses reads, in either space, and of nothing else.
 	#[beet_core::test]
 	async fn names_an_earlier_backup() {
-		let space = of_group(None).await;
-		let kept = readers(&space, "nobody", "");
+		let spaces = of_group(&GroupPolicy::backup()).await;
+		spaces.package().create_package_space().await.unwrap();
 		let unkept = BackupReaders {
 			is_kept: false,
-			..kept.clone()
+			..readers(&spaces, "nobody")
 		};
-		let refusal = async |readers: &BackupReaders| {
-			readers
-				.check()
-				.await
-				.unwrap_err()
-				.downcast_ref::<BackupRefused>()
-				.unwrap()
-				.clone()
-		};
-		unkept.check().await.unwrap();
-		refusal(&kept).await.earlier.xpect_none();
-
-		TableBackup::of_documents(
-			&TableDocStore::temp(),
-			space.clone(),
-			kept.folder.clone(),
-		)
-		.run()
-		.await
-		.unwrap();
-		for readers in [&kept, &unkept] {
-			refusal(readers)
-				.await
+		let back_up = async |space: &Pds| {
+			TableBackup::of_documents(
+				&TableDocStore::temp(),
+				space.clone(),
+				unkept.folder.clone(),
+			)
+			.run()
+			.await
+			.unwrap();
+			space
+				.uri(&BackupRecord::COLLECTION, &unkept.folder.rkey())
 				.to_string()
-				.as_str()
-				.xpect_contains(
-					&space
-						.uri(&BackupRecord::COLLECTION, &kept.folder.rkey())
-						.to_string(),
-				)
-				.xpect_contains("backup/remove --folder=threads");
-		}
+		};
+		back_up(spaces.backups()).await;
+		unkept.check().await.unwrap();
+		let earlier = back_up(spaces.package()).await;
+		let refused = unkept.check().await.unwrap_err();
+		refused.downcast_ref::<BackupRefused>().xpect_some();
+		refused
+			.to_string()
+			.as_str()
+			.xpect_contains(&earlier)
+			.xpect_contains("whoever holds `member`")
+			.xpect_contains("backup/remove --folder=threads");
 	}
 }

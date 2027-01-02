@@ -123,6 +123,28 @@ impl BackedUpTables {
 	/// When it was taken, `None` for one opened by its root alone.
 	pub fn taken(&self) -> Option<Timestamp> { self.taken }
 
+	/// Read every file and blob of it to its end, each held to its cid.
+	///
+	/// ## Errors
+	/// Errors where one is gone or is not what it was.
+	pub(super) async fn read_back(&self) -> Result {
+		async_ext::try_join_all_bounded(
+			TableBackup::IN_FLIGHT,
+			self.tree.files.blobs().map(|(path, blob)| async move {
+				let Some(content) = self.pds.open_blob(&blob.cid).await? else {
+					bevybail!(
+						"{} holds no blob {}, the backup's `{path}`",
+						self.pds.describe(),
+						blob.cid
+					);
+				};
+				content.read_through().await
+			}),
+		)
+		.await?;
+		OK
+	}
+
 	/// Every partition holding a row beside the declaration's own, sorted.
 	pub fn partitions(&self) -> Result<Vec<PartitionId>> {
 		self.files()?

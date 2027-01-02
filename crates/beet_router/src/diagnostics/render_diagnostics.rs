@@ -124,8 +124,9 @@ pub enum DiagnosticKind {
 	/// none of, so nobody holds it by that.
 	UnknownRole,
 	/// A folder with a store of its own that is not backed up, or an earlier
-	/// backup of one, since the package's space would let in somebody the
-	/// folder refuses ([`BackupReaders`](beet_net::prelude::BackupReaders)).
+	/// backup of one, since the space it is kept in lets in somebody the
+	/// folder refuses or the account may not use that space
+	/// ([`BackupReaders`](beet_net::prelude::BackupReaders)).
 	RefusedBackup,
 	/// What a check a plugin adds found wrong with the package
 	/// ([`PackageCheck`]).

@@ -353,10 +353,7 @@ impl EntityKeys {
 				bevyhow!(
 					"`{}` has no field `{name}`: {}",
 					registration.type_info().type_path(),
-					match info.field_names() {
-						[] => "it has none".to_string(),
-						names => format!("its fields are {}", names.join(", ")),
-					}
+					RemovedFields::explain(info, [name.as_str()])
 				)
 			})?;
 			let field = info.field_at(index).expect("indexed above");

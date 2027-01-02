@@ -1091,6 +1091,15 @@ mod test {
 			declared
 				.contains(space.as_str())
 				.xpect_eq(routes.contains("space"));
+			// a runtime's own sign in asks for the backups it keeps, and
+			// nobody its pages are for is asked for any
+			AtprotoOAuth::SCOPE.xpect_contains(SpaceRef::BACKUP.as_str());
+			for asked in [&scope, &declared] {
+				asked
+					.as_str()
+					.xnot()
+					.xpect_contains(SpaceRef::BACKUP.as_str());
+			}
 			// asked as they go to, and of nobody signing in
 			declared
 				.contains(AtprotoOAuth::MANAGE_MEMBERS)

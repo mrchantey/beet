@@ -55,18 +55,6 @@ impl PackageReader {
 			.join(" and ")
 	}
 
-	/// These as one of the space's members, however they come to read it: what
-	/// a word about the space itself means by them.
-	pub fn let_in(self) -> Self {
-		match self {
-			Self::Role { role, .. } => Self::Role {
-				role,
-				is_let_in: true,
-			},
-			reader => reader,
-		}
-	}
-
 	/// Whether `grantee` takes in every one of them.
 	pub fn is_granted(&self, grantee: &Grantee) -> bool {
 		match (self, grantee) {
@@ -215,6 +203,51 @@ mod test {
 			role: RoleId::parse(role).unwrap(),
 			is_let_in,
 		}
+	}
+
+	/// The space of a package's backups, a group's or a person's, lets in
+	/// nobody beside its account, before it is made and once it is, whoever may
+	/// read or release the package: only a role that reads every space of the
+	/// group's reads it.
+	#[beet_core::test]
+	async fn a_backup_space_lets_nobody_in() {
+		let person = Pds::temp();
+		let group = Pds::temp();
+		let members = group.group_members(group.did()).unwrap();
+		members.create_space().await.unwrap();
+		let set_role = async |permissions: &[&str]| {
+			let role = RoleRecord {
+				permissions: permissions
+					.iter()
+					.map(|permission| (*permission).into())
+					.collect(),
+				..default()
+			};
+			let rkey = RoleId::parse("moderator").unwrap().rkey();
+			members.put(&Rkeyed::new(rkey, role)).await.unwrap();
+		};
+		set_role(&[GroupPolicy::RELEASE, GroupPolicy::CONFIGURE]).await;
+		for account in [&person, &group] {
+			let space = account.backup_space("todos").unwrap();
+			space.package_readers().await.unwrap().xpect_empty();
+			space.create_package_space().await.unwrap().xpect_true();
+			space.package_readers().await.unwrap().xpect_empty();
+		}
+		group
+			.package_space("todos")
+			.unwrap()
+			.package_readers()
+			.await
+			.unwrap()
+			.xpect_eq(vec![role("member", true), role("moderator", false)]);
+		set_role(&["space:*?collection=*"]).await;
+		group
+			.backup_space("todos")
+			.unwrap()
+			.package_readers()
+			.await
+			.unwrap()
+			.xpect_eq(vec![role("moderator", false)]);
 	}
 
 	/// Each kind of space lets in who its policy says, and a group's every
