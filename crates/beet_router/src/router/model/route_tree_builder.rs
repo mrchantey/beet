@@ -208,7 +208,53 @@ impl RouteTreeBuilder<'_, '_> {
 			}));
 			self.commands.entity(space_root).insert(tree);
 		}
+		self.warn_action_less_routes(root);
 		self.report(root, faults)
+	}
+
+	/// Warn of each route under `root` that carries a [`PathPartial`] but no
+	/// action and nothing beneath it to serve: a `route::new(path, markup)`
+	/// whose bundle has no action, which a router silently never reaches since
+	/// it dispatches only an entity that carries an action. A url space root (a
+	/// [`Router`]) and a prefix parent (one with a route beneath it) carry no
+	/// action by design and are spared.
+	fn warn_action_less_routes(&self, root: Entity) {
+		for (_, pattern) in self.action_less_routes(root) {
+			warn!(
+				"the route `{pattern}` carries no action, so the router never serves it: give it a handler with `route::exchange`, a page with `render_action::fixed_func_route`, or remove its path"
+			);
+		}
+	}
+
+	/// Each route under `root` that carries a [`PathPartial`] but no action and
+	/// nothing beneath it to serve, by its pattern: a `route::new(path, markup)`
+	/// whose bundle has no action, which a router silently never reaches. A url
+	/// space root (a [`Router`]) and a prefix parent (one with a route beneath
+	/// it) carry no action by design and are spared.
+	pub(crate) fn action_less_routes(
+		&self,
+		root: Entity,
+	) -> Vec<(Entity, RoutePattern)> {
+		self.space_roots
+			.iter()
+			.filter(|(entity, _)| {
+				!self.is_space_root(*entity)
+					&& self.is_at_or_under(*entity, root)
+					&& !self.hidden.contains(*entity)
+					&& !self.actions.contains(*entity)
+					&& !self.has_route_descendant(*entity)
+			})
+			.map(|(entity, _)| (entity, self.patterns.of(entity)))
+			.collect()
+	}
+
+	/// Whether an action sits beneath `entity`, ie it is a prefix parent
+	/// grouping routes rather than a leaf meant to serve one itself.
+	fn has_route_descendant(&self, entity: Entity) -> bool {
+		self.actions.iter().any(|item| {
+			item.0 != entity
+				&& self.ancestors.iter_ancestors(item.0).any(|a| a == entity)
+		})
 	}
 
 	/// Every url space at or under each of `roots` rebuilt, see
@@ -408,5 +454,40 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// A route with a path but no action (markup alone) is flagged, so its
+	/// silent 404 warns at build. A url space root, a prefix parent grouping a
+	/// real route, and an action route carry on unflagged.
+	#[beet_core::test]
+	fn an_action_less_route_is_flagged() {
+		let handler = || {
+			exchange_ext::handler(|req| {
+				Response::ok().with_body(req.take().path_string())
+			})
+		};
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = world
+			.spawn((Router::with_defaults(), children![
+				// a path with no action, the one a router never serves
+				route::new("orphan", ()),
+				// a real handler route
+				route::exchange("greet", handler()),
+				// a prefix parent grouping a real route
+				(PathPartial::new("api"), children![route::exchange(
+					"users",
+					handler()
+				)]),
+			]))
+			.flush();
+		let flagged = world.with_state::<RouteTreeBuilder, _>(|builder| {
+			builder
+				.action_less_routes(router)
+				.into_iter()
+				.map(|(_, pattern)| pattern.to_string())
+				.collect::<Vec<_>>()
+		});
+		flagged.len().xpect_eq(1);
+		flagged[0].as_str().xpect_contains("orphan");
 	}
 }
