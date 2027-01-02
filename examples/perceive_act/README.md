@@ -71,7 +71,7 @@ sudo ufw allow from 192.168.86.0/24 to any port 8338 proto tcp
 
 ### Real device body (optional)
 
-Instead of the fox, an Arduino Alvik can connect as the body and drive off each heading. From the adjacent `../beet_esp`, with the device plugged in (see that repo for toolchain and flashing details):
+Instead of the fox, an Arduino Alvik can connect as the body and drive off each heading. From the adjacent `../beet_micro/crates/beet_esp`, with the device plugged in (see that crate for toolchain and flashing details):
 
 ```sh
 # 1. flash the firmware

@@ -23,7 +23,7 @@ use beet_net::prelude::*;
 /// A runtime is a build of `beet-cli`'s `beet` by default. A downstream
 /// registering types of its own deploys its own thin binary instead,
 /// naming its crate and target:
-/// `<NativeRuntime package="examples/chatbot" cargo_package="beet_discord" bin="beet-discord"/>`.
+/// `<NativeRuntime package="crates/discord/examples" entry="chatbot_deploy.bsx" cargo_package="beet_adapters" bin="beet-adapters"/>`.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]

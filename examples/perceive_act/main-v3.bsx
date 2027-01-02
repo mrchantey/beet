@@ -16,7 +16,7 @@ first, then run both servers (the socket and http servers both default-boot, so 
 
     just build-wasm-full
     beet --entry=examples/perceive_act/main-v3.bsx
-    # for running on esp32, cd ../beet_esp and load
+    # for running on esp32, cd ../beet_micro/crates/beet_esp and load
     beet load examples/alvik/perceive-act-body.bsx
 
 Then open https://<this-host>:8337 (any device on the LAN, one-time certificate warning)
