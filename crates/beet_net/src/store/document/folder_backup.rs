@@ -53,6 +53,26 @@ pub struct FolderBackupReport {
 	pub left: Option<String>,
 }
 
+/// What an operator has done to the backups a folder has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackupOp {
+	/// [`TableBackup::adopt`].
+	GiveUp,
+	/// [`TableBackup::remove`].
+	Remove,
+}
+
+impl core::fmt::Display for BackupOp {
+	/// What a backup it was done to is.
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::GiveUp => "given up",
+			Self::Remove => "removed",
+		}
+		.fmt(f)
+	}
+}
+
 impl FolderBackup {
 	/// How long a runtime has been up before it backs anything up, so one
 	/// answering a single command never does.
@@ -371,73 +391,22 @@ impl FolderBackup {
 			.xok()
 	}
 
-	/// Give up each backup the folder has ([`TableBackup::adopt`]), a line for
-	/// each.
+	/// Have `op` done to each backup the folder has, a line for each, going on
+	/// past one in a space the account is refused.
 	///
 	/// ## Errors
-	/// Errors as [`remove`](Self::remove) does.
-	async fn adopt(&self) -> Result<Vec<String>> {
-		let path = &self.folder().path;
-		self.each(
-			async |backup| {
-				backup.adopt().await?;
-				format!(
-					"gave up the backup of `{path}` at `{}`: the next one \
-					 replaces it, and `backup/remove` removes it",
-					backup.uri()
-				)
-				.xsome()
-				.xok()
-			},
-			"given up",
-		)
-		.await
-	}
-
-	/// Remove each backup the folder has ([`TableBackup::remove`]), a line for
-	/// each.
-	///
-	/// ## Errors
-	/// Errors where one may not be, and where the account is refused the space
-	/// of each there may be: where it is refused one alone, a line says so.
-	async fn remove(&self) -> Result<Vec<String>> {
-		let path = &self.folder().path;
-		self.each(
-			async |backup| {
-				backup
-					.remove()
-					.await?
-					.map(|removed| {
-						format!("removed the backup of `{path}` at `{removed}`")
-					})
-					.xok()
-			},
-			"removed",
-		)
-		.await
-	}
-
-	/// What `change` says of each backup the folder has, `changed` by it, going
-	/// on past one in a space the account is refused.
-	async fn each(
-		&self,
-		change: impl AsyncFn(&TableBackup) -> Result<Option<String>>,
-		changed: &str,
-	) -> Result<Vec<String>> {
+	/// Errors where it may not be done to one, and where the account is refused
+	/// the space of each there may be: where it is refused one alone, a line
+	/// says so.
+	async fn apply(&self, op: BackupOp) -> Result<Vec<String>> {
 		let path = &self.folder().path;
 		let (mut lines, mut refused) = (Vec::new(), Vec::new());
 		for backup in [&self.earlier, &self.backup] {
-			let line = async {
-				match Self::is_in(backup).await? {
-					true => change(backup).await,
-					false => Ok(None),
-				}
-			};
-			match line.await {
+			match Self::apply_to(backup, op).await {
 				Ok(line) => lines.extend(line),
 				Err(err) if Pds::is_unallowed(&err) => refused.push(format!(
 					"a backup of `{path}` at `{}`, if there is one, is not \
-					 {changed}: {err}",
+					 {op}: {err}",
 					backup.uri()
 				)),
 				Err(err) if lines.is_empty() && refused.is_empty() => {
@@ -455,9 +424,35 @@ impl FolderBackup {
 		}
 		lines.extend(refused);
 		if lines.is_empty() {
-			lines.push(format!("`{path}` has no backup to be {changed}"));
+			lines.push(format!("`{path}` has no backup to be {op}"));
 		}
 		lines.xok()
+	}
+
+	/// Have `op` done to `backup`, `None` where there is none.
+	async fn apply_to(
+		backup: &TableBackup,
+		op: BackupOp,
+	) -> Result<Option<String>> {
+		if !Self::is_in(backup).await? {
+			return Ok(None);
+		}
+		let path = &backup.folder().path;
+		match op {
+			BackupOp::GiveUp => {
+				backup.adopt().await?;
+				format!(
+					"gave up the backup of `{path}` at `{}`: the next one \
+					 replaces it, and `backup/remove` removes it",
+					backup.uri()
+				)
+				.xsome()
+			}
+			BackupOp::Remove => backup.remove().await?.map(|removed| {
+				format!("removed the backup of `{path}` at `{removed}`")
+			}),
+		}
+		.xok()
 	}
 
 	/// Say which blobs the folder is without, if any.
@@ -714,7 +709,7 @@ pub async fn BackupAdoptVerb(
 	}
 	let mut lines = Vec::new();
 	for backup in backups {
-		lines.extend(backup.adopt().await?);
+		lines.extend(backup.apply(BackupOp::GiveUp).await?);
 	}
 	Response::ok_text(lines.join("\n")).xok()
 }
@@ -742,7 +737,7 @@ pub async fn BackupRemoveVerb(
 	}
 	let mut lines = Vec::new();
 	for backup in backups {
-		lines.extend(backup.remove().await?);
+		lines.extend(backup.apply(BackupOp::Remove).await?);
 	}
 	Response::ok_text(lines.join("\n")).xok()
 }
@@ -1681,14 +1676,14 @@ mod test {
 		report.tables.missing.len().xpect_eq(1);
 		report.left.unwrap().xpect_contains("cannot be told");
 		for (verb, says) in [
-			(
-				world.spawn((ChildOf(root), BackupAdoptVerb)).id(),
-				["gave up the backup of `threads`", "is not given up"],
-			),
-			(
-				world.spawn((ChildOf(root), BackupRemoveVerb)).id(),
-				["removed the backup of `threads`", "is not removed"],
-			),
+			(world.spawn((ChildOf(root), BackupAdoptVerb)).id(), [
+				"gave up the backup of `threads`",
+				"is not given up",
+			]),
+			(world.spawn((ChildOf(root), BackupRemoveVerb)).id(), [
+				"removed the backup of `threads`",
+				"is not removed",
+			]),
 		] {
 			answer(&mut world, verb, "?folder=threads")
 				.await
@@ -1698,7 +1693,10 @@ mod test {
 				.xpect_contains(says[1]);
 		}
 		places().await.xpect_eq((false, false));
-		documents.set(&LONG, words("foxglove ".repeat(20_000))).await.unwrap();
+		documents
+			.set(&LONG, words("foxglove ".repeat(20_000)))
+			.await
+			.unwrap();
 		backup.run().await.unwrap();
 		places().await.xpect_eq((true, false));
 
