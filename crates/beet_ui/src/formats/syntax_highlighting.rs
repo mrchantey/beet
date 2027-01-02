@@ -348,11 +348,13 @@ impl HighlightSpan {
 /// Idempotent: once a code element's text child has been replaced with
 /// span elements, [`ElementView::inner_text`] no longer matches, so the
 /// system skips it on subsequent runs. A language whose query does not compile
-/// raises its error and leaves the block one unstyled span.
+/// raises its error and leaves the block one unstyled span, and a block in a
+/// tree never shown ([`Undrawn`]) stays its text.
 pub(crate) fn apply_syntax_highlighting(
 	mut commands: Commands,
 	highlighter: Res<SyntaxHighlighting>,
 	elements: ElementQuery,
+	undrawn: AncestorQuery<(), With<Undrawn>>,
 ) {
 	for view in elements.iter() {
 		if view.tag() != "code" {
@@ -368,6 +370,9 @@ pub(crate) fn apply_syntax_highlighting(
 		}) else {
 			continue;
 		};
+		if undrawn.contains(view.entity) {
+			continue;
+		}
 		let spans =
 			highlighter.highlight(&lang, source).unwrap_or_else(|err| {
 				commands.handle_command_error::<SyntaxHighlighting>(err);
@@ -402,6 +407,7 @@ fn spawn_highlight_span(
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::prelude::StylePlugin;
 
 	#[beet_core::test]
 	fn highlights_simple_rust() {
@@ -418,6 +424,35 @@ mod test {
 			.iter()
 			.any(|s| s.capture.as_deref() == Some("keyword"))
 			.xpect_true();
+	}
+
+	/// A code block is colored where its tree is shown, and left as its text
+	/// in one never shown.
+	#[beet_core::test]
+	fn colors_only_what_is_shown() {
+		let mut world = StylePlugin.into_world();
+		let shown = world.spawn_empty().id();
+		let undrawn = world.spawn(Undrawn).id();
+		let mut spans = |page: Entity| {
+			world.spawn((
+				Element::new("code"),
+				Classes::new(["language-rust"]),
+				ChildOf(page),
+				children![Value::str("fn main() {}")],
+			));
+			world.run_schedule(PostParseTree);
+			world.with_state::<(Query<&Children>, Query<&Element>), _>(
+				|(children, elements)| {
+					children
+						.iter_descendants(page)
+						.filter_map(|entity| elements.get(entity).ok())
+						.filter(|element| element.tag() == "span")
+						.count()
+				},
+			)
+		};
+		spans(shown).xpect_greater_than(0);
+		spans(undrawn).xpect_eq(0);
 	}
 
 	/// Whether `lang`'s query has compiled.

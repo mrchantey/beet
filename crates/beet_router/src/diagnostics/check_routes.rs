@@ -22,8 +22,6 @@ use beet_core::prelude::DocMetaRules;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
-use beet_ui::prelude::RuleSet;
-use beet_ui::style::StyleQuery;
 use std::sync::Arc;
 
 /// The outcome of a [`CheckReport::check_routes`] pass: every [`Diagnostic`] collected across
@@ -229,9 +227,8 @@ impl CheckReport {
 	///
 	/// A route is checked when its path is fully static and its method is `GET`,
 	/// so the scan covers exactly the pages a site serves at a fixed address. The [`RenderDiagnostics`] config is read from the world (defaulting
-	/// when absent); the [`RuleSet`] is re-read per route *after* its build, so a
-	/// an `inline_class!` rule a route registers at build time is matched rather
-	/// than flagged unknown.
+	/// when absent). A page is built [`Undrawn`], since what only draws finds no
+	/// mistake.
 	///
 	/// The pass opens on `root`'s own structure: an unresolvable tag or spread
 	/// loads held in an [`Unregistered`] in every binary, so this, run by a
@@ -966,38 +963,18 @@ async fn scan_layout(
 		.ok();
 	world
 		.with(move |world: &mut World| {
-			let rule_set = rules_of(world, layout);
-			let found = render_diagnostics(
-				world,
-				layout,
-				&route_tree,
-				&rule_set,
-				&config,
-			)
-			.into_iter()
-			// a class no document wrote is a widget's own, ie a sidebar's
-			.filter(|diagnostic| {
-				diagnostic.kind != DiagnosticKind::UnknownClass
-					|| diagnostic.position.is_some()
-			})
-			.collect();
+			let found = render_diagnostics(world, layout, &route_tree, &config)
+				.into_iter()
+				// a class no document wrote is a widget's own, ie a sidebar's
+				.filter(|diagnostic| {
+					diagnostic.kind != DiagnosticKind::UnknownClass
+						|| diagnostic.position.is_some()
+				})
+				.collect();
 			despawn_ephemerals(world, layout);
 			found
 		})
 		.await
-}
-
-/// Every style rule in `content`'s scope, each layer as its stylesheet bakes
-/// them.
-fn rules_of(world: &mut World, content: Entity) -> RuleSet {
-	world
-		.run_system_cached_with(
-			|In(content): In<Entity>, style: StyleQuery| {
-				style.rule_set(content).into_owned()
-			},
-			content,
-		)
-		.unwrap_or_default()
 }
 
 /// The body of [`check_route`]. The route's own `Action<Request, PageRequest>`
@@ -1034,14 +1011,10 @@ async fn build_and_scan(
 		Ok(PageRequest(content)) => {
 			world
 				.with(move |world: &mut World| {
-					// re-read the rule set *after* the build, so an inline rule this
-					// route registered is present and not flagged unknown.
-					let rule_set = rules_of(world, content);
 					let diagnostics = render_diagnostics(
 						world,
 						content,
 						&route_tree,
-						&rule_set,
 						&config,
 					)
 					.into_iter()
@@ -1077,8 +1050,9 @@ async fn build_and_scan(
 	}
 }
 
-/// The page the route `entity` answers `path` with, everything it reads
-/// landed or failed, so what a scan finds never turns on which came first.
+/// The page the route `entity` answers `path` with, never to be shown
+/// ([`Undrawn`]), everything it reads landed or failed, so what a scan finds
+/// never turns on which came first.
 ///
 /// ## Errors
 /// Errors when the route does, or its page is still arriving after
@@ -1088,9 +1062,11 @@ async fn build_page(
 	entity: Entity,
 	path: &FwdPath,
 ) -> Result<PageRequest> {
+	let mut request = Request::get(path.with_leading_slash());
+	request.extensions.insert(Undrawn);
 	let page = world
 		.entity(entity)
-		.call::<Request, PageRequest>(Request::get(path.with_leading_slash()))
+		.call::<Request, PageRequest>(request)
 		.await?;
 	match TemplatePending::settle_tree_before(
 		&world.entity(page.0),
@@ -1272,8 +1248,7 @@ fn despawn_ephemerals(world: &mut World, content: Entity) {
 #[cfg(test)]
 mod test {
 	use super::*;
-	// the parent imports only `beet_ui::prelude::RuleSet`; the tests also build
-	// real rules and the material rule set.
+	// real rules and the material rule set
 	use beet_ui::prelude::*;
 
 	/// A router world whose `RuleSet` carries a `.page` rule.
@@ -1936,6 +1911,33 @@ mod test {
 			"Unregistered Site.bsx:3:1".to_string(),
 		]);
 		ephemerals(&mut world).xpect_eq(0);
+	}
+
+	/// A checked page says it is never shown, so what only draws passes it
+	/// over.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_checked_page_is_never_drawn() {
+		fn undrawn(world: &mut World, page: Entity) -> Vec<String> {
+			world
+				.entity(page)
+				.contains::<Undrawn>()
+				.then(|| "undrawn".to_string())
+				.into_iter()
+				.collect()
+		}
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin, RouterPlugin))
+			.install(PageCheck(undrawn));
+		let mut world = core::mem::take(app.world_mut());
+		let router = post_router(&mut world, &[("post.md", "hi")]).await;
+		check(&mut world, router)
+			.await
+			.diagnostics
+			.into_iter()
+			.map(|found| found.message)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["undrawn".to_string()]);
 	}
 
 	/// A diagnostic says where the entity it is of was written, in a page's
