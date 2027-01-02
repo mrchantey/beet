@@ -6,6 +6,8 @@
 //! [`Position::Fixed`] + high z-index, and a [`DespawnAfter`] timer removes it
 //! after [`Toast::DURATION`]. A screen reader says one as it pops, in the
 //! [`ToastRegion`] its surface holds.
+//!
+//! What must not go by itself, ie work that was not saved, is a [`Notice`].
 use crate::prelude::*;
 use crate::style::material::*;
 use crate::style::properties::*;
@@ -123,6 +125,74 @@ impl Toast {
 	}
 }
 
+/// A message over the page that waits for something in place of a time, ie for
+/// an edit to be saved or its user to close it: despawned by whatever showed
+/// it, and by no [`Toast`] shown since. Those of a surface share one box, one
+/// above another, so none covers another.
+#[derive(Debug, Default, Clone, Component)]
+#[require(Element = Element::new("div"))]
+pub struct Notice;
+
+/// The box holding a surface's [`Notice`]s, there while it has any.
+#[derive(Debug, Component)]
+#[require(Element = Element::new("div"))]
+struct NoticeBox;
+
+impl Notice {
+	/// Show `notice` on `surface` until it is despawned: its markers and what
+	/// it holds.
+	pub fn show(commands: &mut Commands, surface: Entity, notice: impl Bundle) {
+		let notice = commands.spawn((Self, notice)).id();
+		commands.queue(move |world: &mut World| {
+			let held = world
+				.query_filtered::<(Entity, &ChildOf), With<NoticeBox>>()
+				.iter(world)
+				.find(|(_, parent)| parent.parent() == surface)
+				.map(|(entity, _)| entity);
+			let container = match held {
+				Some(container) => container,
+				// its surface may be gone by now
+				None if world.get_entity(surface).is_err() => {
+					world.despawn(notice);
+					return;
+				}
+				None => world
+					.spawn((
+						ChildOf(surface),
+						NoticeBox,
+						overlay_style((
+							style::properties::InsetLeft,
+							Length::Rem(1.),
+						)),
+					))
+					.id(),
+			};
+			world.entity_mut(notice).insert(ChildOf(container));
+		});
+	}
+
+	/// Observer: the last of a surface's notices takes its box with it.
+	fn closed(
+		ev: On<Remove<Self>>,
+		parents: Query<&ChildOf>,
+		mut commands: Commands,
+	) {
+		let Ok(container) = parents.get(ev.event_target()).map(ChildOf::parent)
+		else {
+			return;
+		};
+		// counted once the notice has left it
+		commands.queue(move |world: &mut World| {
+			if let Ok(container) = world.get_entity_mut(container)
+				&& container.contains::<NoticeBox>()
+				&& !container.contains::<Children>()
+			{
+				container.despawn();
+			}
+		});
+	}
+}
+
 /// The toast's overlay style, at the viewport's bottom right.
 fn toast_style() -> impl Bundle {
 	overlay_style((style::properties::InsetRight, Length::Rem(1.)))
@@ -191,8 +261,9 @@ fn place_toast(
 	commands.entity(toast).insert(ChildOf(parent));
 }
 
-/// Registers the [`Toast`] component as a name-resolved tag and the
-/// [`despawn_after`] lifecycle system that expires shown toasts.
+/// Registers the [`Toast`] component as a name-resolved tag, the
+/// [`despawn_after`] lifecycle system that expires shown toasts and the box of
+/// a surface's [`Notice`]s.
 #[derive(Default)]
 pub struct ToastPlugin;
 
@@ -204,6 +275,7 @@ impl Plugin for ToastPlugin {
 		app.register_type::<Toast>()
 			.register_type::<ToastRegion>()
 			.add_message::<RequestFrame>()
+			.add_observer(Notice::closed)
 			.add_systems(Update, despawn_after.run_if(resource_exists::<Time>));
 	}
 }
@@ -392,6 +464,35 @@ mod test {
 #[cfg(all(test, feature = "scene"))]
 mod widget_set_test {
 	use super::*;
+
+	/// Notices share a box that no toast takes away, gone with the last.
+	#[beet_core::test]
+	fn notices_outlast_toasts() {
+		let mut world = world_ext::ui_world();
+		let surface = world.spawn_empty().id();
+		for words in ["one", "two"] {
+			Notice::show(&mut world.commands(), surface, children![
+				Value::str(words)
+			]);
+		}
+		Toast::show(&mut world.commands(), surface, "Saved");
+		world.flush();
+		let boxes = |world: &mut World| {
+			world
+				.query_once::<(&NoticeBox, &Children)>()
+				.into_iter()
+				.map(|(_, notices)| notices.to_vec())
+				.collect::<Vec<_>>()
+		};
+		let [notices] = boxes(&mut world).try_into().unwrap();
+		world.query_once::<&DespawnAfter>().len().xpect_eq(1);
+		world.despawn(notices[0]);
+		world.flush();
+		boxes(&mut world).xpect_eq(vec![vec![notices[1]]]);
+		world.despawn(notices[1]);
+		world.flush();
+		boxes(&mut world).xpect_empty();
+	}
 
 	/// A toast shown on a plain UI world (no terminal renderer) still expires,
 	/// because [`ToastPlugin`] is installed by the widget set rather than by the

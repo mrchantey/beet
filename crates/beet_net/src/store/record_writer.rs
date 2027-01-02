@@ -1,5 +1,6 @@
 //! [`RecordWriter`]: a package collection's records as their single writer
 //! changes them, one verb at a time.
+use super::removed_records::*;
 use super::row_takedowns::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -21,6 +22,11 @@ use beet_core::prelude::*;
 /// A row the package's moderators took down ([`LabelRow`]) is there for its
 /// author and for them alone, and takes no change but theirs, its author
 /// still removing it.
+///
+/// A record removed a moment ago is let back exactly as it was stored, to
+/// whoever may create there, though its fields would refuse it as a new one:
+/// an undo is no new record, and it is the writer that knows what it removed,
+/// never the caller.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -603,15 +609,21 @@ impl RecordWriter {
 		also: &impl Fn() -> Fut,
 	) -> Result<Option<StoredRecord>> {
 		let (held, precondition) = self.held(key).await?;
-		let made = self.make(key, ops, held.as_ref())?;
-		if made.is_some()
-			&& let Some(held) = &held
-		{
-			self.refuse_hidden(held).await?;
-		}
-		if let Some(made) = &made {
-			self.validate(made, held.as_ref()).await?;
-		}
+		let made = match self.restored(key, ops, held.as_ref())? {
+			Some(restored) => Some(restored),
+			None => {
+				let made = self.make(key, ops, held.as_ref())?;
+				if made.is_some()
+					&& let Some(held) = &held
+				{
+					self.refuse_hidden(held).await?;
+				}
+				if let Some(made) = &made {
+					self.validate(made, held.as_ref()).await?;
+				}
+				made
+			}
+		};
 		let mut writes = also().await?;
 		writes.push(match made.clone() {
 			Some(made) => TableWrite::Put {
@@ -643,7 +655,50 @@ impl RecordWriter {
 			)?);
 		}
 		self.store.apply(writes).await?;
+		if made.is_none()
+			&& let Some(held) = &held
+		{
+			RemovedRecords::remember(&self.store, self.collection(), held)?;
+		}
 		made.xok()
+	}
+
+	/// The record `ops` put back where nothing is `held`, `None` where they
+	/// make another than was removed there a moment ago: each op checked
+	/// against the grants as any, its value against no field.
+	fn restored(
+		&self,
+		key: &Rkey,
+		ops: &[RecordOp],
+		held: Option<&StoredRecord>,
+	) -> Result<Option<StoredRecord>> {
+		let (None, Some((RecordOp::Create { value }, moves))) =
+			(held, ops.split_first())
+		else {
+			return Ok(None);
+		};
+		let author = self.caller.did();
+		for op in ops {
+			self.decl.grants.check(
+				self.collection(),
+				key,
+				op,
+				&self.context(author),
+			)?;
+		}
+		// what moves its counters from where a create starts them
+		let mut value = value.clone();
+		for op in moves {
+			op.make_on(&mut value, &self.decl.grants)?;
+		}
+		RemovedRecords::is_removed(&self.store, self.collection(), key, &value)
+			.then(|| StoredRecord {
+				key: key.clone(),
+				value,
+				author: author.cloned(),
+				labels: Vec::new(),
+			})
+			.xok()
 	}
 
 	/// What the change `token` names made, today or yesterday, `None` where
@@ -1090,6 +1145,88 @@ mod test {
 			.unwrap()
 			.value["title"]
 			.xpect_eq(Value::str("borscht"));
+	}
+
+	/// What the writer removed a moment ago is let back exactly as it was,
+	/// though its fields refuse it as a new record: under its own key alone, in its own store, never another value,
+	/// and never to somebody who may not create there.
+	#[beet_core::test]
+	async fn what_was_removed_is_let_back_as_it_was() {
+		let older = value!({ "title": "beets", "votes": 3 });
+		let other = value!({ "title": "turnips", "votes": 3 });
+		let plant = async |store: &TableStore| {
+			let record = StoredRecord {
+				key: key(),
+				value: older.clone(),
+				author: None,
+				labels: Vec::new(),
+			};
+			let task = nsid!("org.beet.beetmania.task");
+			store
+				.put(
+					task.as_str(),
+					record.into_row(&task).unwrap(),
+					Precondition::Absent,
+				)
+				.await
+				.unwrap();
+		};
+		let task = |create: &str| {
+			decl("org.beet.beetmania.task", ["anyone", create, "anyone"], &[
+				("summary", "anyone"),
+			])
+		};
+		let writer = |store: &TableStore, create: &str| {
+			RecordWriter::new(store.clone(), task(create), Caller::Anonymous)
+		};
+		let restore = |value: &Value| {
+			vec![RecordOp::Create {
+				value: value.clone(),
+			}]
+		};
+		let (store, elsewhere) =
+			(store(), TableStore::new(InMemoryTableStore::new()));
+		plant(&store).await;
+		let anyone = writer(&store, "anyone");
+		anyone
+			.apply(&key(), vec![RecordOp::Delete], None)
+			.await
+			.unwrap();
+
+		let refused = async |writer: &RecordWriter, key: &Rkey, value| {
+			HttpError::from_opaque(
+				writer.apply(key, restore(value), None).await.unwrap_err(),
+			)
+			.status_code
+		};
+		refused(&anyone, &key(), &other)
+			.await
+			.xpect_eq(StatusCode::BAD_REQUEST);
+		refused(&anyone, &Rkey::parse("3lf2a7kq3xc2b").unwrap(), &older)
+			.await
+			.xpect_eq(StatusCode::BAD_REQUEST);
+		refused(&writer(&elsewhere, "anyone"), &key(), &older)
+			.await
+			.xpect_eq(StatusCode::BAD_REQUEST);
+		let refusal = writer(&store, "nobody")
+			.apply(&key(), restore(&older), None)
+			.await
+			.unwrap_err();
+		CloneError::find::<GrantRefusal>(&refusal).xpect_some();
+		anyone.list().await.unwrap().xpect_empty();
+
+		anyone
+			.apply(&key(), restore(&older), None)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(older.clone());
+		anyone
+			.held_value(&key())
+			.await
+			.unwrap()
+			.xpect_eq(Some(older.clone()));
 	}
 
 	/// A required field left out is the caller's to put right, never stored

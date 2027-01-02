@@ -192,6 +192,8 @@ pub use published_lexicons::*;
 #[cfg(feature = "std")]
 mod analytics;
 #[cfg(feature = "json")]
+mod removed_records;
+#[cfg(feature = "json")]
 mod row_takedowns;
 #[cfg(feature = "json")]
 mod seed_file;

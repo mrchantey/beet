@@ -1145,6 +1145,27 @@ impl Records {
 		self.put_over(id, value, None).await
 	}
 
+	/// Put back the record `id`, removed a moment ago, as it was stored: an
+	/// undo is no new record, so `value` is held to none of its fields, which
+	/// may have changed since it was written. The package's own is let back by
+	/// its [`RecordWriter`], for whoever may create there.
+	///
+	/// ## Errors
+	/// Errors with a `409` where a record is held there, never written over, and as
+	/// [`apply`](Self::apply) does.
+	pub async fn restore(&self, id: &RecordId, value: Value) -> Result {
+		if self.stored(id).await?.is_some() {
+			return Err(HttpError::new(
+				StatusCode::CONFLICT,
+				format!("`{id}` is held already, so nothing is put back there"),
+			)
+			.into());
+		}
+		let version = self.user_version(id).await?;
+		self.apply_over(vec![LayerWrite::Put(id.clone(), value)], version)
+			.await
+	}
+
 	/// [`put`](Self::put) over the row `precondition` holds of, where it is
 	/// given ([`user_version`](Self::user_version)).
 	async fn put_over(

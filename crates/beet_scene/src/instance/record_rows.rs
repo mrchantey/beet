@@ -1561,7 +1561,7 @@ impl RecordRows {
 
 	/// Delete the named record a [`DeleteRecord`] reaches, then list its
 	/// collection again, which despawns its row: announced as
-	/// [`RecordDeleted`], with what a create undoing it needs, from the list
+	/// [`RecordDeleted`], with what undoing it needs, from the list
 	/// it was asked within, as a control in the row despawns with it, unless
 	/// that shows [`ContentRows`].
 	#[cfg(feature = "records")]
@@ -1614,6 +1614,50 @@ impl RecordRows {
 			);
 			OK
 		});
+	}
+
+	/// Put back the record a [`RestoreRecord`] names, then list its collection
+	/// again, saying whether it is back.
+	#[cfg(feature = "records")]
+	pub(crate) fn restore(ev: On<RestoreRecord>, mut commands: Commands) {
+		let restore = ev.event().clone();
+		commands.entity(restore.entity).queue_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				let id = RecordId::named(
+					restore.collection.clone(),
+					restore.key.clone(),
+				);
+				let restored = async {
+					// a restore is a save, beneath any draft
+					PackageCollections::of(&entity)
+						.await?
+						.records
+						.clone()
+						.without_session()
+						.restore(&id, restore.value.clone())
+						.await
+				}
+				.await;
+				entity
+					.world()
+					.with(move |world: &mut World| match restored {
+						Ok(()) => {
+							Self::list_all(world, &restore.collection);
+							world.trigger(RecordRestored { restore });
+						}
+						Err(error) => {
+							let error = CloneError::new(error);
+							world.trigger(RecordNotRestored {
+								restore,
+								error: error.clone(),
+							});
+							UserSaveFailed::warn(world, error);
+						}
+					})
+					.await;
+				OK
+			},
+		);
 	}
 
 	/// Rename the named record a [`RenameRecord`] reaches, one apply of its
@@ -2754,11 +2798,11 @@ mod test {
 
 		world
 			.entity_mut(undo.entity)
-			.trigger(|entity| CreateRecord {
+			.trigger(|entity| RestoreRecord {
 				entity,
 				collection: undo.collection,
+				key: undo.key,
 				value: undo.value,
-				key: Some(undo.key),
 			});
 		settle(&mut world).await;
 		rows(&mut world)[2].clone().xpect_eq((
