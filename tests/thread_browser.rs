@@ -131,6 +131,7 @@ impl Chat {
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
 					false,
+					&[],
 				)
 				.await
 				.map(|_| ())

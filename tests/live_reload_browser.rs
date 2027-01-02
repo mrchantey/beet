@@ -171,6 +171,7 @@ impl SiteFixture {
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
 					true,
+					&[],
 				)
 				.await
 				.map(|_| ())
