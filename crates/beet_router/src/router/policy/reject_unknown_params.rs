@@ -575,10 +575,9 @@ mod test {
 				let status = response.status();
 				(status, response.text().await.unwrap())
 			};
-			// the string answers as plain text, without quotes
 			visit("deploy?utm_source=feed")
 				.await
-				.xpect_eq((StatusCode::OK, "deployed".to_string()));
+				.xpect_eq((StatusCode::OK, r#""deployed""#.to_string()));
 			visit("depoy?utm_source=feed")
 				.await
 				.0

@@ -162,10 +162,8 @@ pub fn fallback() -> impl Bundle {
 							.headers()
 							.get_or_default::<header::Accept>()
 							.unwrap_or_default();
-						MediaType::serialize_accepts_prefer_text(
-							&accepts, &text,
-						)
-						.unwrap_or_else(|_| MediaBytes::new_text(text))
+						MediaType::serialize_accepts(&accepts, &text)
+							.unwrap_or_else(|_| MediaBytes::new_text(text))
 					};
 					#[cfg(not(feature = "serde"))]
 					let body = MediaBytes::new_text(text);

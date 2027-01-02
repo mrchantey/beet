@@ -108,24 +108,6 @@ impl MediaType {
 		Self::serialize_accepts_with_options(accept, value, default())
 	}
 
-	/// Like [`serialize_accepts`](Self::serialize_accepts), but on an empty or
-	/// wildcard `Accept` a value that serializes as a scalar (a `String` as
-	/// itself, unquoted) answers as plain text before JSON. The serving path
-	/// uses this so a command shows a string without quotes, while a client
-	/// that names a format still gets it.
-	pub fn serialize_accepts_prefer_text<T: serde::Serialize>(
-		accept: &[MediaType],
-		value: &T,
-	) -> Result<MediaBytes> {
-		#[cfg(feature = "serde_plain")]
-		if accept.is_empty() || Self::any_wildcard(accept) {
-			if let Ok(text) = serde_plain::to_string(value) {
-				return Ok(MediaBytes::new(MediaType::Text, text.into_bytes()));
-			}
-		}
-		Self::serialize_accepts(accept, value)
-	}
-
 	/// Serialize `value` into [`MediaBytes`] using the first media type in
 	/// `accept` that succeeds, with the given [`SerializeOptions`].
 	pub fn serialize_accepts_with_options<T: serde::Serialize>(

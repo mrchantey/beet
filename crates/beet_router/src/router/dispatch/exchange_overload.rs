@@ -129,7 +129,7 @@ where
 					.xok();
 				}
 			};
-			match MediaType::serialize_accepts_prefer_text(&accept, &self) {
+			match MediaType::serialize_accepts(&accept, &self) {
 				Ok(bytes) => Response::ok().with_media(bytes).xok(),
 				// a type asked for by name is answered with a reason, never
 				// an empty body
@@ -205,34 +205,43 @@ mod test {
 		"hello world".to_string()
 	}
 
-	/// A `String` output answers as plain text as itself, not JSON-quoted, both
-	/// with no `Accept` (the default a command sends) and when `text/plain` is
-	/// asked for by name. Regression for the own-program migration's
-	/// content-negotiation wall: a command showed the string with quotes, and a
-	/// named `text/plain` request came back with nothing.
+	/// A `String` output is plain text as itself when `text/plain` is asked for
+	/// by name, which a command's default accept leads with, so a command reads
+	/// it unquoted, while an http request that asks for nothing still gets JSON,
+	/// and a named type the string cannot be is refused, never an empty body.
+	/// Regression for the own-program migration's content-negotiation wall: a
+	/// named `text/plain` came back with nothing and a command showed quotes.
 	#[beet_core::test]
-	async fn string_output_is_plain_text() {
-		// no Accept: the string as itself, no quotes
-		(AsyncPlugin, RouterPlugin)
-			.into_world()
-			.spawn((Router::with_defaults(), children![route::exchange(
-				"greet", Greet
-			)]))
-			.exchange(Request::get("greet"))
+	async fn string_is_plain_text_where_asked() {
+		let greet = async |accept: Option<MediaType>| {
+			let mut request = Request::get("greet");
+			if let Some(accept) = accept {
+				request = request.with_accept(accept);
+			}
+			(AsyncPlugin, RouterPlugin)
+				.into_world()
+				.spawn((Router::with_defaults(), children![route::exchange(
+					"greet", Greet
+				)]))
+				.exchange(request)
+				.await
+		};
+		// text/plain by name: the string itself, not the empty body of before
+		greet(Some(MediaType::Text))
 			.await
 			.unwrap_str()
 			.await
 			.xpect_eq("hello world");
-		// text/plain asked for by name: the string, never nothing
-		(AsyncPlugin, RouterPlugin)
-			.into_world()
-			.spawn((Router::with_defaults(), children![route::exchange(
-				"greet", Greet
-			)]))
-			.exchange(Request::get("greet").with_accept(MediaType::Text))
+		// an http request that asks for nothing still gets JSON
+		greet(None)
 			.await
 			.unwrap_str()
 			.await
-			.xpect_eq("hello world");
+			.xpect_eq("\"hello world\"");
+		// a named type the string cannot be is refused, never an empty body
+		greet(Some(MediaType::Markdown))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_ACCEPTABLE);
 	}
 }
