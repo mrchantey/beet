@@ -948,13 +948,12 @@ mod tests {
 			app.run();
 		});
 
-		time_ext::sleep_millis(300).await;
-
-		// wrong password — should fail
-		let result =
-			SshSession::connect_raw(&addr, Some("admin"), Some("wrong"), None)
-				.await;
-		result.xpect_err();
+		SshSession::connect_raw(&addr, Some("admin"), Some("secret"), None)
+			.await
+			.xpect_ok();
+		SshSession::connect_raw(&addr, Some("admin"), Some("wrong"), None)
+			.await
+			.xpect_err();
 	}
 
 	/// A server with authorized keys lets in the holder of one and refuses

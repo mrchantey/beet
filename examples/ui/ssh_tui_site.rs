@@ -5,7 +5,7 @@
 //! binary that spawns the router + servers, like `fargate`).
 //!
 //! ```sh
-//! cargo run --example ssh_tui_site --features ssh_tui,http_server,markdown
+//! cargo run --example ssh_tui_site --features ssh_tui,router,markdown
 //! # html over http:
 //! curl localhost:8337
 //! curl localhost:8337/status -H 'accept: application/json'

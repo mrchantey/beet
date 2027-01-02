@@ -625,6 +625,46 @@ mod test {
 			.unwrap_or_default()
 	}
 
+	/// A page built again while a post of it is being edited goes on editing
+	/// that post, rather than sending its text as another.
+	#[beet_core::test]
+	async fn a_reloaded_composer_goes_on_editing() {
+		let (mut app, surface, thread) = serve_thread(
+			UVec2::new(48, 20),
+			(Thread::default(), children![Actor::PERSON]),
+		)
+		.await;
+		drive_until(&mut app, surface, "Send");
+		submit(&mut app, "helo");
+		drive_until(&mut app, surface, "delete");
+		let edit = row_buttons(&mut app)[0];
+		click(&mut app, edit);
+		let post = |app: &mut App| {
+			app.world_mut()
+				.query::<(Entity, &EditingPost)>()
+				.iter(app.world())
+				.map(|(form, editing)| (form, *editing))
+				.collect::<Vec<_>>()
+		};
+		let [(edited_in, editing)] = post(&mut app)[..] else {
+			panic!("no post is being edited");
+		};
+		let again = app
+			.world_mut()
+			.spawn((Element::new("main"), children![CreatePostForm::new(
+				thread
+			)]))
+			.flush();
+		let outgoing = app.world().get::<SurfaceRefs>(surface).unwrap().page();
+		CarriedText::carry(app.world_mut(), outgoing, again);
+		post(&mut app)
+			.into_iter()
+			.filter(|(form, _)| *form != edited_in)
+			.map(|(_, editing)| editing)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![editing]);
+	}
+
 	/// The html of the page's one view.
 	fn view_html(app: &mut App) -> String {
 		let view = app

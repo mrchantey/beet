@@ -232,7 +232,7 @@ async fn run_russh_server_inner(
 ) {
 	let config = Arc::new(russh::server::Config {
 		inactivity_timeout: Some(idle_timeout),
-		auth_rejection_time: Duration::from_secs(3),
+		auth_rejection_time: SshLogin::REFUSAL_DELAY,
 		auth_rejection_time_initial: Some(Duration::from_secs(0)),
 		keys: vec![host_key],
 		..Default::default()
@@ -318,6 +318,13 @@ struct SshLogin {
 }
 
 impl SshLogin {
+	/// How long after each refusal a client hears of it, so passwords are slow
+	/// to guess. A test has no guesser to slow.
+	const REFUSAL_DELAY: Duration = match cfg!(test) {
+		true => Duration::from_millis(50),
+		false => Duration::from_secs(3),
+	};
+
 	/// Whether anyone may log in, with a key, a password or neither.
 	fn is_open(&self) -> bool {
 		self.credentials.is_none() && self.keys.is_none()

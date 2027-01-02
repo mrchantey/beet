@@ -228,6 +228,11 @@ impl Plugin for FocusPlugin {
 		app.install_types::<crate::prelude::IntentPlugin>()
 			.add_observer(step_focus)
 			.add_systems(
+				Update,
+				super::CarriedText::place_appeared
+					.run_if(super::CarriedText::is_awaited),
+			)
+			.add_systems(
 				PreUpdate,
 				sync_focus_state.before(crate::prelude::ResolveClaimsSet),
 			);

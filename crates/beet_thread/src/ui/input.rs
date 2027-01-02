@@ -256,7 +256,29 @@ pub(crate) fn edit_on_click(
 		.to_string();
 	commands.entity(form).insert(EditingPost(post));
 	if let Some(input) = composers.input(form) {
-		commands.entity(input).insert((Value::str(text), Focus));
+		commands
+			.entity(input)
+			.insert((Value::str(text), TypedIn, Focus));
+	}
+}
+
+/// Observer: a composer of a reloaded page, taking the text of the one before
+/// it, goes on editing the post that one was.
+pub(super) fn carry_edit(
+	ev: On<TextCarried>,
+	parents: Query<&ChildOf>,
+	editing: Query<&EditingPost>,
+	composers: Query<(), With<CreatePostForm>>,
+	mut commands: Commands,
+) {
+	let edited = parents
+		.iter_ancestors(ev.typed_in)
+		.find_map(|form| editing.get(form).ok());
+	let form = parents
+		.iter_ancestors(ev.field)
+		.find(|form| composers.contains(*form));
+	if let (Some(edited), Some(form)) = (edited, form) {
+		commands.entity(form).insert(*edited);
 	}
 }
 

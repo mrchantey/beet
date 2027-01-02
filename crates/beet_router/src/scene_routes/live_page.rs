@@ -372,6 +372,13 @@ impl LivePage {
 			false => IslandScope::Inline,
 		};
 		Self::settle(route.world(), page).await?;
+		// a shared page built for nobody reads its records here, on the first
+		// request, over the store as it is now: wait for that first read, as a
+		// change of hands waits, and answer not ready past the limit rather
+		// than serve, or cache, lists it has not read
+		if !Self::await_first_read(page, route, &parts).await {
+			return Self::not_ready().xok();
+		}
 		// read before the render releases the page
 		let status = route
 			.world()
@@ -740,6 +747,58 @@ impl LivePage {
 		}
 	}
 
+	/// How long a request waits for a shared page's first read before it is
+	/// answered not ready, a ceiling a local read never reaches and a wedged
+	/// store does.
+	const READ_LIMIT: Duration = Duration::from_secs(2);
+
+	/// Link `page` to who asks and wait, up to [`READ_LIMIT`], for the first
+	/// read of its followed lists since it was built, as a change of hands
+	/// waits. A shared page built for nobody reads its records here, on the
+	/// first request, over the store as it is now; running the read a change of
+	/// hands queues makes that first read visible before it is waited on.
+	/// Answers `false` once the limit passes with a list still reading, so the
+	/// page is never served, or cached, with lists it has not read; a read that
+	/// ended, empty, refused or failed, is no read still to come, so it answers
+	/// `true` and the page says what it holds.
+	async fn await_first_read(
+		page: Entity,
+		route: &AsyncEntity,
+		parts: &RequestParts,
+	) -> bool {
+		let parts = parts.clone();
+		let is_reading = route
+			.world()
+			.with(move |world: &mut World| {
+				LiveSurface::link_user(
+					world,
+					&parts,
+					&Extensions::default(),
+					page,
+				);
+				let reading = Self::first_read(world, page);
+				world.flush();
+				reading
+			})
+			.await;
+		!is_reading
+			|| TemplatePending::settle_tree_before(
+				&route.world().entity(page),
+				Self::READ_LIMIT,
+			)
+			.await
+			.is_ok()
+	}
+
+	/// The answer a shared page gives while its lists are still being read:
+	/// `503`, kept by no cache, asking the client to try again shortly.
+	fn not_ready() -> Response {
+		CacheHeaders::never(
+			Response::from_status(StatusCode::SERVICE_UNAVAILABLE)
+				.with_header("retry-after", "1"),
+		)
+	}
+
 	/// Whether `page` is still reading its records, which one given to who
 	/// asked only after its build reads again and waits on, never answering
 	/// with what was read before.
@@ -752,6 +811,27 @@ impl LivePage {
 			} else {
 				let _ = (world, page);
 				false
+			}
+		}
+	}
+
+	/// Whether `page` is reading its records, reading a shared page's lists
+	/// again first ([`read_first`](beet_scene::prelude::FollowedCollection::read_first))
+	/// where it serves one tree to everyone ([`PersistentPage`]): that tree is
+	/// built and read once, when its store may not be ready, so the first
+	/// request reads it again for whoever asks rather than serve the empty tree
+	/// the build read.
+	fn first_read(world: &mut World, page: Entity) -> bool {
+		cfg_if! {
+			if #[cfg(all(feature = "json", feature = "scene", feature = "records"))] {
+				match world.get::<PersistentPage>(page).is_some() {
+					true => beet_scene::prelude::FollowedCollection::read_first(
+						world, page,
+					),
+					false => Self::is_reading(world, page),
+				}
+			} else {
+				Self::is_reading(world, page)
 			}
 		}
 	}

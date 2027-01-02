@@ -441,6 +441,7 @@ mod test {
 
 	/// A folder wanting no backup hears of one made earlier, and of nothing
 	/// else.
+	#[cfg(feature = "sqlite")]
 	#[beet_core::test]
 	async fn names_an_earlier_backup() {
 		let space = of_group(None).await;

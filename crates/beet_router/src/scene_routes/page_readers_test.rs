@@ -19,7 +19,7 @@ const MAIN: &str = r#"<Router {(CacheHeaders, CacheHeadersMiddleware)}>
 		read="members" create="role:admin"><StringField name="text"/></Collection>
 	<Collection name="org.beet.beetmania.ledger" owner="package"
 		read="role:admin" create="role:admin"><StringField name="text"/></Collection>
-	<InMemoryTableStore {PackageTableStore}/>
+	{STORE}
 	<ServeRecords/>
 	<ServerIslands/>
 	<RssFeed/>
@@ -32,6 +32,15 @@ const MAIN: &str = r#"<Router {(CacheHeaders, CacheHeadersMiddleware)}>
 	<Route path="fixed" {FixedPage}><Instance document="List.bsx"/></Route>
 	<RoutesFolder src="routes"/>
 </Router>"#;
+
+/// The store line most tests use: in memory, linked and readable from build.
+const IN_MEMORY: &str = "<InMemoryTableStore {PackageTableStore}/>";
+
+/// The store line the cold-start test uses: durable tables whose directory is
+/// attached only after the build has read, as a served runtime attaches it
+/// after its settle.
+const DURABLE: &str =
+	r#"<DurableObjectStore binding="TABLES" {PackageTableStore}/>"#;
 
 const LIST: &str = r#"<article>
 	<ul bx:for="$collection:org.beet.beetmania.notice"><li title=$record:text>{$record:text}</li></ul>
@@ -89,6 +98,29 @@ struct Site {
 
 impl Site {
 	async fn new() -> Self {
+		let mut site = Self::build().await;
+		for (word, collection) in WORDS {
+			site.create(collection, "kept", value!({ "text": word }))
+				.await;
+		}
+		let member = PackageMember::key_of(member().did().unwrap()).unwrap();
+		site.create(
+			PackageMember::COLLECTION.as_str(),
+			member.as_str(),
+			value!({ "name": "bea.example" }),
+		)
+		.await;
+		site
+	}
+
+	/// The package built, its routes and its empty in-memory store among them,
+	/// no record created yet.
+	async fn build() -> Self { Self::build_with(IN_MEMORY).await }
+
+	/// [`build`](Self::build) with `store` as the package's table store line,
+	/// ie [`DURABLE`] for the cold-start test.
+	async fn build_with(store: &str) -> Self {
+		let main = MAIN.replace("{STORE}", store);
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(RuntimeConfig {
 			homepage: Some(Url::coerce("https://beetmania.example")),
@@ -108,7 +140,7 @@ impl Site {
 		);
 		let post = "+++\ntitle = \"Post\"\ncreated = \"2026-01-02\"\n+++\n\n<Instance document=\"List.bsx\"/>\n";
 		let router = test_package::load_own_files(&mut world, &[
-			("main.bsx", MAIN),
+			("main.bsx", &main),
 			("List.bsx", LIST),
 			("Plain.bsx", "<p>\"plain\"</p>"),
 			("One.bsx", &one),
@@ -120,23 +152,24 @@ impl Site {
 		let owner = world.with_state::<LinkedPackageQuery, _>(|linked| {
 			linked.get(router).unwrap().loader().pds().did().clone()
 		});
-		let mut site = Self {
+		Self {
 			world,
 			router,
 			owner: Caller::Account(owner),
-		};
-		for (word, collection) in WORDS {
-			site.create(collection, "kept", value!({ "text": word }))
-				.await;
 		}
-		let member = PackageMember::key_of(member().did().unwrap()).unwrap();
-		site.create(
-			PackageMember::COLLECTION.as_str(),
-			member.as_str(),
-			value!({ "name": "bea.example" }),
-		)
-		.await;
-		site
+	}
+
+	/// Attach `tables` to the package's durable store, as a served runtime
+	/// attaches its directory after the build has settled.
+	fn attach_tables(&mut self, tables: &TempDir) {
+		let store = self
+			.world
+			.query_filtered::<Entity, With<DurableObjectStore>>()
+			.single(&self.world)
+			.unwrap();
+		self.world.entity_mut(store).insert(
+			DurableObjectStore::new("TABLES").with_dir(tables.path().clone()),
+		);
 	}
 
 	async fn create(&mut self, collection: &str, key: &str, value: Value) {
@@ -346,4 +379,61 @@ async fn a_refusal_on_a_served_page_is_no_warning() {
 			.await
 			.xpect_eq(may_read(reader));
 	}
+}
+
+/// A fixed page, the package's records in its store but not taken into the one
+/// shared tree it serves, asked as a server just up is: it must never answer
+/// `200` with its lists empty under a cache that keeps that the whole minute,
+/// the records being there to read.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn a_fixed_page_asked_before_its_lists_are_read() {
+	let tables = TempDir::new_ws().unwrap();
+	// a run that wrote the records to the durable tables and stopped
+	{
+		let mut writer = Site::build_with(DURABLE).await;
+		writer.attach_tables(&tables);
+		AsyncRunner::settle_async_tasks(&mut writer.world).await;
+		for (word, collection) in WORDS {
+			writer
+				.create(collection, "kept", value!({ "text": word }))
+				.await;
+		}
+	}
+	// a run that starts on the same tables: its tree is built and read over a
+	// store not yet attached, then the tables holding the records attached in
+	// place, as a served runtime attaches its directory after its settle
+	let mut site = Site::build_with(DURABLE).await;
+	site.attach_tables(&tables);
+	// asked as soon as it listens, for nobody: it must never answer `200` with
+	// its lists empty under a cache that keeps that, the notice being there to
+	// read. It holds the notice, or says it is not ready and is kept by nobody.
+	let response = site
+		.ask(
+			Reader::Nobody,
+			Request::get("fixed").with_accept(MediaType::Html),
+		)
+		.await;
+	let status = response.status();
+	let cache = format!(
+		"{}",
+		response
+			.headers
+			.get::<header::CacheControl>()
+			.and_then(Result::ok)
+			.unwrap_or_default()
+	);
+	let body = response.bytes().await.unwrap();
+	let body = String::from_utf8_lossy(&body);
+	let empty = WORDS.iter().all(|(word, _)| !body.contains(word));
+	let cacheable = !cache.contains("no-store");
+	(
+		"a cacheable empty answer",
+		status == StatusCode::OK && empty && cacheable,
+	)
+		.xpect_eq(("a cacheable empty answer", false));
+	// the notice is there to read, so once read nobody sees it
+	AsyncRunner::settle_async_tasks(&mut site.world).await;
+	site.words(Reader::Nobody, "fixed", MediaType::Html)
+		.await
+		.xpect_eq(vec!["Greeting"]);
 }
