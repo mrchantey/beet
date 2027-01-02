@@ -77,7 +77,7 @@ async fn answer(
 			.xok(),
 		Err(err) => Response::from_status(StatusCode::BAD_REQUEST)
 			.with_body(
-				value!({ "error": "InvalidRequest", "message": (err.to_string()) })
+				value!({ "error": "InvalidRequest", "message": (BevyhowError::unlocated(&err.to_string())) })
 					.to_json_string(),
 			)
 			.with_content_type(MediaType::Json)

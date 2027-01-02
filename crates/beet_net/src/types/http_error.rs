@@ -153,8 +153,9 @@ impl HttpError {
 	}
 
 	/// `answer` as an xrpc method gives it: a failure told as json, its `error`
-	/// named for its status and its `message` saying why, the one form a PDS
-	/// proxying the call hands on to whoever made it.
+	/// named for its status and its `message` saying why, never where in the
+	/// source it was raised, the one form a PDS proxying the call hands on to
+	/// whoever made it.
 	#[cfg(feature = "json")]
 	pub async fn answer_xrpc(answer: Result<Response>) -> Response {
 		let error = match answer {
@@ -182,13 +183,14 @@ impl HttpError {
 			status if status.is_server_error() => "InternalServerError",
 			_ => "InvalidRequest",
 		};
+		let message = BevyhowError::unlocated(&error.message);
 		let mut answer = Response::from_status_body(
 			error.status_code,
 			value!({
 				"error": name,
-				"message": (match error.message.is_empty() {
+				"message": (match message.is_empty() {
 					true => error.status_code.message().to_string(),
-					false => error.message,
+					false => message,
 				})
 			})
 			.to_json_string(),
@@ -395,6 +397,21 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq("no such size\n");
+	}
+
+	/// An xrpc method's caller is told why and never where.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn an_xrpc_failure_names_no_source() {
+		let refused =
+			HttpError::bad_request(bevyhow!("no such size").to_string());
+		HttpError::answer_xrpc(Err(refused.into()))
+			.await
+			.into_error()
+			.await
+			.from_xrpc()
+			.message
+			.xpect_eq("no such size");
 	}
 
 	/// What a PDS refuses is told to who asked, as its own status.
