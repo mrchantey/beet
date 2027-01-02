@@ -1875,6 +1875,87 @@ mod test {
 			.xpect_false();
 	}
 
+	/// A blob kept for a reader is still listed after a release that failed,
+	/// so the next one deletes it.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_release_that_failed_forgets_no_blob() {
+		let dir = TempDir::new().unwrap();
+		let emulator = EmulatorPds::new(
+			Did::parse(EmulatorPds::TEST_DID).unwrap(),
+			BlobStore::new(FsStore::new(dir.path().join("pds"))),
+		)
+		.shared()
+		.await
+		.unwrap();
+		let pds = Pds::new(emulator.clone());
+		let rewrite = async |text: &str| {
+			let blob = pds
+				.upload_blob(text.to_string(), MediaType::Png)
+				.await
+				.unwrap();
+			pds.put_record(&collection(), card("a", &blob)).await?;
+			blob.xok::<BevyError>()
+		};
+		let first = rewrite("first").await.unwrap();
+		let reader =
+			std::fs::File::open(dir.path().join("pds.readers")).unwrap();
+		reader.try_lock_shared().unwrap();
+		rewrite("second").await.unwrap();
+		reader.unlock().unwrap();
+
+		// a record no release reads
+		let unread = fwd_path!("records/com.example.note/unread.json");
+		emulator.store().insert(&unread, "{").await.unwrap();
+		rewrite("third").await.xpect_err();
+		pds.has_blob(&first).await.unwrap().xpect_true();
+		emulator.store().remove(&unread).await.unwrap();
+		rewrite("fourth").await.unwrap();
+		pds.has_blob(&first).await.unwrap().xpect_false();
+	}
+
+	/// A repo in a folder this process may only read is one it reads, sharing
+	/// no lock there.
+	#[cfg(all(feature = "fs", target_os = "linux"))]
+	#[beet_core::test]
+	async fn a_folder_only_read_is_shared_with_nobody() {
+		// where the kernel makes no file for anyone, root included
+		let store =
+			BlobStore::new(FsStore::new(AbsPath::new("/sys/kernel").unwrap()));
+		Pds::new(EmulatorPds::new(
+			Did::parse(EmulatorPds::TEST_DID).unwrap(),
+			store,
+		))
+		.shared()
+		.await
+		.xpect_ok();
+	}
+
+	/// A repo held for several writes lets no other process write between
+	/// them, and takes its own.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_held_repo_is_written_by_its_holder_alone() {
+		let dir = TempDir::new().unwrap();
+		let pds = Pds::new(
+			EmulatorPds::new(
+				Did::parse(EmulatorPds::TEST_DID).unwrap(),
+				BlobStore::new(FsStore::new(dir.path().join("pds"))),
+			)
+			.shared()
+			.await
+			.unwrap(),
+		);
+		let holding = pds.hold().await.unwrap();
+		pds.upload_blob("first".to_string(), MediaType::Png)
+			.await
+			.unwrap();
+		let other = std::fs::File::open(dir.path().join("pds.lock")).unwrap();
+		other.try_lock().is_err().xpect_true();
+		drop(holding);
+		other.try_lock().unwrap();
+	}
+
 	/// A repair reaches the blobs of a space as well as the repo's own, and
 	/// rewrites only the one that differs, whatever digest the source lists.
 	///

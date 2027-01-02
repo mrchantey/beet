@@ -3012,7 +3012,14 @@ mod test {
 		report.refused[0].2.as_str().xpect_contains("more bytes");
 		runtime.held(second).await.xpect_none();
 		let refused = async || {
-			phone.0.runtime_sync().unwrap().kept().await.unwrap().refused
+			phone
+				.0
+				.runtime_sync()
+				.unwrap()
+				.kept()
+				.await
+				.unwrap()
+				.refused
 		};
 		refused().await.xpect_eq(report.refused);
 		phone.0.stored(&id(second)).await.unwrap().xpect_some();
@@ -3025,6 +3032,38 @@ mod test {
 		runtime.held(second).await.xpect_some();
 		phone.sync().await.is_quiet().xpect_true();
 		refused().await.xpect_empty();
+	}
+
+	/// A record too large to send is said to be by the sync that met it, and
+	/// for as long as it stands, but for one of a collection the package no
+	/// longer keeps.
+	#[beet_core::test]
+	async fn a_record_too_large_to_send_is_said_to_be() {
+		let runtime = Runtime::new();
+		let device = runtime.device();
+		let long = "beans ".repeat(RuntimeRecords::MAX_RECORD / 6);
+		device.0.put(&id(KEY), note(&long, false, 0)).await.unwrap();
+		let refused = device.sync().await.refused;
+		refused.len().xpect_eq(1);
+		refused[0]
+			.2
+			.as_str()
+			.xpect_contains("one record is at most");
+		let kept = async |records: &Records| {
+			records
+				.runtime_sync()
+				.unwrap()
+				.kept()
+				.await
+				.unwrap()
+				.refused
+		};
+		device.sync().await.refused.xpect_empty();
+		kept(&device.0).await.xpect_eq(refused);
+		let without = Records::user(device.0.stores()[0].1.clone())
+			.with_collections(&Collections(Vec::new()))
+			.with_runtime(runtime.client());
+		kept(&without).await.xpect_empty();
 	}
 
 	/// The earlier write of a field both changed loses, though it is synced

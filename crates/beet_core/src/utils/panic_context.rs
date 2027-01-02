@@ -125,6 +125,17 @@ impl PanicContext {
 	pub fn escaped_since(_start: Instant) -> Vec<FaultBody> { Vec::new() }
 }
 
+/// A wasm runtime catches nothing: a panic there ends it.
+#[cfg(all(
+	feature = "std",
+	target_arch = "wasm32",
+	not(any(feature = "testing", feature = "testing_embedded"))
+))]
+impl PanicContext {
+	/// Whether a panic on this thread now would be caught.
+	pub fn is_caught() -> bool { false }
+}
+
 /// The catch path: the test runner's, and native `time_ext::timeout_sync`'s.
 #[cfg(all(
 	feature = "std",
@@ -189,6 +200,16 @@ impl PanicContext {
 		fut: F,
 	) -> impl Future<Output = Result<F::Output, PanicBody>> {
 		PanicContextFuture::new(fut)
+	}
+
+	/// Whether a panic on this thread now would be caught, so end only the
+	/// task it is in and never the process.
+	pub fn is_caught() -> bool {
+		#[cfg(feature = "bevy_async")]
+		if beet_async::AsyncWorld::is_catching() {
+			return true;
+		}
+		IN_SCOPE.with(|in_scope| in_scope.get())
 	}
 
 	/// Runs `func`, catching a panic as the [`PanicBody`] the hook captured.
@@ -578,6 +599,25 @@ mod tests {
 						.is_some_and(|location| location.start().line() == line)
 			})
 			.xpect_true();
+	}
+
+	/// Whether a panic ends its task alone is known where it happens, on a
+	/// thread of its own as well, since a terminal is handed back only by one
+	/// that ends the process.
+	#[crate::test]
+	fn knows_whether_it_is_caught() {
+		std::thread::spawn(|| {
+			let before = PanicContext::is_caught();
+			let mut within = false;
+			PanicContext::catch(|| {
+				within = PanicContext::is_caught();
+				Ok(())
+			});
+			(before, within, PanicContext::is_caught())
+		})
+		.join()
+		.unwrap()
+		.xpect_eq((false, true, false));
 	}
 
 	/// A panic outside any catch scope (here a spawned thread) must be buffered

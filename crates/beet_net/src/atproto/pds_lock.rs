@@ -267,6 +267,32 @@ mod test {
 		lock.write().await.xpect_ok();
 	}
 
+	/// A server asks again where the claim is held for an instant, as one
+	/// asking who serves holds it, and a reader where a write deletes.
+	#[beet_core::test]
+	async fn an_instants_hold_is_waited_out() {
+		let dir = TempDir::new().unwrap();
+		let root = BlobStore::new(FsStore::new(dir.path().join("pds")));
+		let path = dir.path().join("pds.readers");
+		let deleting = held_elsewhere(&path);
+		let mut read = Box::pin(PdsLock::read(&root));
+		futures_lite::future::poll_once(&mut read)
+			.await
+			.is_none()
+			.xpect_true();
+		deleting.unlock().unwrap();
+		let lock = read.await.unwrap().unwrap();
+
+		let asking = held_elsewhere(dir.path().join("pds.serving"));
+		let mut serve = Box::pin(lock.serve());
+		futures_lite::future::poll_once(&mut serve)
+			.await
+			.is_none()
+			.xpect_true();
+		asking.unlock().unwrap();
+		serve.await.unwrap().xpect_some();
+	}
+
 	/// The root [`servers_child`] is told to write.
 	#[cfg(unix)]
 	const CHILD_ROOT: &str = "BEET_TEST_PDS_CHILD_ROOT";

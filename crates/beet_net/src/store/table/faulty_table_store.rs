@@ -53,8 +53,12 @@ pub struct FaultyTableStore {
 	/// What comes between the checks and the landing of each coming write,
 	/// see [`race`](FaultyTableStore::race).
 	races: Arc<Mutex<VecDeque<SendBoxedFuture<()>>>>,
-	/// What the next [`TableOp::Get`] or [`TableOp::Apply`] waits on with its
-	/// answer in hand, see [`answer_late`](FaultyTableStore::answer_late).
+	/// Whether the next write lands and answers that it failed, see
+	/// [`lose_answer`](FaultyTableStore::lose_answer).
+	unheard: Arc<AtomicBool>,
+	/// What the next [`TableOp::Get`], [`TableOp::Scan`] or
+	/// [`TableOp::Apply`] waits on with its answer in hand, see
+	/// [`answer_late`](FaultyTableStore::answer_late).
 	late: Arc<Mutex<Option<(TableOp, Arc<async_lock::RwLock<()>>)>>>,
 }
 
@@ -128,6 +132,7 @@ impl FaultyTableStore {
 			writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
 			yields: default(),
 			races: default(),
+			unheard: default(),
 			late: default(),
 		}
 	}
@@ -144,13 +149,20 @@ impl FaultyTableStore {
 			.push_back(async_ext::assume_send(Box::pin(race)));
 	}
 
-	/// Whether a [`race`](Self::race) waits on the next write.
+	/// Land the next write and fail it, as a backend whose answer never came:
+	/// for a test of a caller that may not take a failure for a write that did
+	/// not land.
+	pub fn lose_answer(&self) { self.unheard.store(true, Ordering::SeqCst); }
+
+	/// Whether a [`race`](Self::race) waits on the next write, or its answer is
+	/// to be [lost](Self::lose_answer).
 	fn is_racing(&self) -> bool {
-		!self
-			.races
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.is_empty()
+		self.unheard.load(Ordering::SeqCst)
+			|| !self
+				.races
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.is_empty()
 	}
 
 	/// `write` landed by itself, a race between.
@@ -159,8 +171,17 @@ impl FaultyTableStore {
 		Box::pin(async move { this.land(vec![write]).await })
 	}
 
-	/// Land `writes` on the tables beneath, a race between if one waits.
+	/// Land `writes` on the tables beneath, a race between if one waits, and
+	/// answer as they did unless that is [lost](Self::lose_answer).
 	async fn land(&self, writes: Vec<TableWrite>) -> Result {
+		self.land_raced(writes).await?;
+		match self.unheard.swap(false, Ordering::SeqCst) {
+			true => bevybail!("faulty tables: the answer was lost"),
+			false => OK,
+		}
+	}
+
+	async fn land_raced(&self, writes: Vec<TableWrite>) -> Result {
 		let race = self
 			.races
 			.lock()
@@ -267,10 +288,10 @@ impl FaultyTableStore {
 		self.gate.try_write_arc().expect("the store is in use")
 	}
 
-	/// Serve the next `op` at once, a [`TableOp::Get`] or [`TableOp::Apply`],
-	/// past any [`hold`](Self::hold), and keep its answer until the guard
-	/// drops: for a test of a read a write landed after, or of a write read
-	/// before its writer hears it landed.
+	/// Serve the next `op` at once, a [`TableOp::Get`], [`TableOp::Scan`] or
+	/// [`TableOp::Apply`], past any [`hold`](Self::hold), and keep its answer
+	/// until the guard drops: for a test of a read a write landed after, or of
+	/// a write read before its writer hears it landed.
 	///
 	/// # Panics
 	/// Panics on any other `op`, which is never answered late.
@@ -279,7 +300,7 @@ impl FaultyTableStore {
 		op: TableOp,
 	) -> async_lock::RwLockWriteGuardArc<()> {
 		assert!(
-			matches!(op, TableOp::Get | TableOp::Apply),
+			matches!(op, TableOp::Get | TableOp::Scan | TableOp::Apply),
 			"{op:?} is never answered late"
 		);
 		let gate = Arc::new(async_lock::RwLock::new(()));
@@ -395,6 +416,7 @@ impl TableProvider for FaultyTableStore {
 			writes_left: self.writes_left.clone(),
 			yields: self.yields.clone(),
 			races: self.races.clone(),
+			unheard: self.unheard.clone(),
 			late: self.late.clone(),
 		}))
 	}
@@ -495,9 +517,15 @@ impl TableProvider for FaultyTableStore {
 			Some(err) => fail(err),
 			None => {
 				let (this, table) = (self.clone(), table.clone());
+				let late = self.take_late(TableOp::Scan);
 				Box::pin(async move {
 					let read = this.inner.provider().scan_rows(&table, scan);
-					this.serve_read(read).await
+					let Some(late) = late else {
+						return this.serve_read(read).await;
+					};
+					let answer = read.await;
+					late.read().await;
+					answer
 				})
 			}
 		}

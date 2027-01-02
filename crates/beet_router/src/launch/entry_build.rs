@@ -25,8 +25,9 @@
 //!     activate --> ready[Ready]
 //! ```
 
-// read only by the cases gated on `compile`
 use super::PackageRepo;
+use crate::prelude::RouteTree;
+// read only by the cases gated on `compile`
 #[cfg(test)]
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -961,7 +962,9 @@ pub async fn open_user(world: &AsyncWorld) -> Result<bool> {
 /// so once its entry settles it logs the render diagnostics a reload would,
 /// and is loud from its first load rather than its first edit. An unwatched one
 /// from a source directory, in a runtime with every default feature, still
-/// warns of a name nothing registers ([`UnregisteredReport`]).
+/// warns of a name nothing registers ([`UnregisteredReport`]). `command` is the
+/// path its command line names, empty for none: a route that
+/// [`AnswersMistakes`] says them itself, so the load says none.
 ///
 /// ## Errors
 /// Errors as [`load_entry`] does.
@@ -970,6 +973,7 @@ pub async fn load_launch(
 	resolved: &ResolvedEntry,
 	cache: BlobCache,
 	watch: bool,
+	command: &[SmolStr],
 ) -> Result<Entity> {
 	let watch_dir =
 		watch.then(|| resolved.entry()).flatten().and_then(|entry| {
@@ -986,23 +990,55 @@ pub async fn load_launch(
 				if let Some(registration) = CrateRegistration::primary(world)
 					.filter(CrateRegistration::has_default_features)
 				{
-					world
-						.insert_resource(UnregisteredReport::new(registration));
+					let log =
+						world.get_resource_or_init::<MistakeLog>().clone();
+					world.insert_resource(
+						UnregisteredReport::new(registration).with_log(log),
+					);
 				}
 			})
 			.await;
 	}
-	let root = load_entry(
+	if !command.is_empty() {
+		world
+			.with(|world: &mut World| {
+				world.get_resource_or_init::<MistakeLog>().hold();
+			})
+			.await;
+	}
+	let loaded = load_entry(
 		world,
 		resolved,
 		cache,
 		(PackageStore, OnSpawn::insert_option(watch_dir)),
 	)
-	.await?;
+	.await;
+	if !command.is_empty() {
+		let command = command.to_vec();
+		let is_loaded = loaded.is_ok();
+		world
+			.with(move |world: &mut World| {
+				if !is_loaded || !answers_mistakes(world, &command) {
+					world.resource::<MistakeLog>().release();
+				}
+			})
+			.await;
+	}
+	let root = loaded?;
 	if watch {
 		world.with(crate::prelude::PageReloadTail::launched).await;
 	}
 	root.xok()
+}
+
+/// Whether the route `command` names answers the mistakes of a package itself
+/// ([`AnswersMistakes`]).
+fn answers_mistakes(world: &mut World, command: &[SmolStr]) -> bool {
+	world
+		.query::<&RouteTree>()
+		.iter(world)
+		.filter_map(|tree| tree.find(command))
+		.any(|route| world.entity(route.entity).contains::<AnswersMistakes>())
 }
 
 /// Load every [`EntrySecrets`] the entry declared into the process
@@ -1774,6 +1810,25 @@ mod test {
 		lock.write().await.xpect_ok();
 	}
 
+	/// A server that ended as it waited for another to end claims nothing
+	/// once it has.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_server_gone_claims_nothing() {
+		let package = SharedPackage::new();
+		let (mut world, _root) = package.launch().await.unwrap();
+		let first = package.held("pds.serving");
+		let server = test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		world.entity_mut(server).despawn();
+		world.flush();
+		first.unlock().unwrap();
+		// past the next time it would have asked
+		run_for(&mut world, Duration::from_millis(1_300)).await;
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+		first.try_lock().unwrap();
+	}
+
 	/// A watched launch beside the process serving its package checks every
 	/// page though its sources change meanwhile, which it leaves to that
 	/// process, and once that one ends takes over and shows the change.
@@ -1859,6 +1914,7 @@ mod test {
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
 					true,
+					&[],
 				)
 				.await
 			})
@@ -1930,6 +1986,59 @@ mod test {
 		settle(&mut world).await;
 		world.resource::<ServedPackages>().is_empty().xpect_true();
 		name(&mut world).xpect_eq("todos".to_string());
+	}
+
+	/// A package another process renamed is followed by one that hears of no
+	/// change to its sources, as a launch watching none does not.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 10_000)]
+	async fn a_rename_unheard_of_is_followed() {
+		let package = SharedPackage::new();
+		let (mut world, _root) = package.launch().await.unwrap();
+		let _first = package.held("pds.serving");
+		test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		let (store, entry) = (package.store(), fwd_path!("main.bsx"));
+		store
+			.insert(
+				&entry,
+				r#"<Package name="todos"/><Router><Route path="first" {Status}/></Router>"#,
+			)
+			.await
+			.unwrap();
+		// the serving process's own handle on the folder, which this one's lock
+		// is no part of
+		PackageCompiler::new(
+			DocParsers::of(&world),
+			PackageLoader::local_pds(&store),
+		)
+		.compile(&store, &entry)
+		.await
+		.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				poll_ext::poll_async(async || {
+					let is_followed = world
+						.with(|world: &mut World| {
+							world
+								.query_filtered::<&LinkedPackage, With<SourceCompile>>(
+								)
+								.iter(world)
+								.any(|linked| {
+									linked.package().package().name.as_str()
+										== "todos"
+								})
+						})
+						.await;
+					Ok(match is_followed {
+						true => ControlFlow::Break(()),
+						false => ControlFlow::Continue(()),
+					})
+				})
+				.await
+			})
+			.await
+			.unwrap();
 	}
 
 	/// What another process saves is shown by one that linked the package
@@ -3815,6 +3924,7 @@ mod test {
 						&resolved,
 						BlobCache::new(BlobStore::temp()),
 						watch,
+						&[],
 					)
 					.await
 				})
@@ -3907,6 +4017,7 @@ mod test {
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
 					true,
+					&[],
 				)
 				.await
 			})

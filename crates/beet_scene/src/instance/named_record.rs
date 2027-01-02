@@ -40,21 +40,15 @@ impl PackageCollections {
 	/// ## Errors
 	/// Errors when no package is linked above it, or a seed does not read.
 	pub async fn of(entity: &AsyncEntity) -> Result<Self> {
+		// asked on every request for a page, so its queries are kept
 		let (records, linked, space, tables) = entity
-			.with_state::<(
-				RecordsQuery,
-				LinkedPackageQuery,
-				PackageSpaceQuery,
-				PackageTableStoreQuery,
-			), _>(|entity, (records, linked, spaces, tables)| {
-				(
-					records.of(entity),
-					linked.get(entity),
-					spaces.get(entity),
-					tables.designated(entity),
-				)
+			.with(|mut entity| {
+				let id = entity.id();
+				entity.world_scope(|world| {
+					world.run_system_cached_with(Self::parts_of, id)
+				})
 			})
-			.await?;
+			.await??;
 		let linked = linked?;
 		let records = match records {
 			Some(records) => records,
@@ -94,6 +88,28 @@ impl PackageCollections {
 			package,
 		}
 		.xok()
+	}
+
+	/// What `entity` reads records from: the records and package above it, that
+	/// package's space and the table store it designates.
+	fn parts_of(
+		In(entity): In<Entity>,
+		records: RecordsQuery,
+		linked: LinkedPackageQuery,
+		spaces: PackageSpaceQuery,
+		tables: PackageTableStoreQuery,
+	) -> (
+		Option<Records>,
+		Result<LinkedPackage>,
+		Result<Pds>,
+		Option<Result<TableStore>>,
+	) {
+		(
+			records.of(entity),
+			linked.get(entity),
+			spaces.get(entity),
+			tables.designated(entity),
+		)
 	}
 
 	/// The space `group` keeps the package in, where its moderators know its
@@ -449,6 +465,13 @@ impl NamedRecords {
 					}
 				})
 				.await?;
+		}
+		// what was found here may be another user's by now
+		if !entity
+			.with_world(move |world, entity| reading.is_latest(world, entity))
+			.await?
+		{
+			return OK;
 		}
 		let read = async {
 			let default = fields.clone()?.default_value();
@@ -1001,6 +1024,102 @@ mod test {
 			.xfmt_debug()
 			.xpect_contains("required field `title`");
 		stored(&device).await.xpect_empty();
+	}
+
+	/// A removal is undone whatever its collection has become since the
+	/// record was written: one holding a field since renamed and lacking
+	/// another since required comes back as it was stored, whether it is
+	/// the user's own or the package's.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_removal_of_an_older_shape_is_undone() {
+		const ENTRY: &str = r#"<main>
+	<Collection name="org.beet.beetmania.todo" key="tid" GRANTS>
+		<StringField name="summary" required/>
+		<BoolField name="done"/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:summary}</li></ul>
+</main>"#;
+		let older = value!({ "$type": (TODO), "title": "plant", "done": true });
+		for (grants, is_package) in [
+			("", false),
+			(
+				r#"owner="package" read="anyone" create="anyone" set="anyone" delete="anyone""#,
+				true,
+			),
+		] {
+			let device = Device::default();
+			let tables = TableStore::new(device.0.clone());
+			let row = Row::from_value(older.clone()).unwrap();
+			tables
+				.put(
+					TODO,
+					StoredRow::new(PLANT, row).unwrap(),
+					Precondition::Absent,
+				)
+				.await
+				.unwrap();
+			let entry = ENTRY.replace("GRANTS", grants);
+			let documents = [("main.bsx", entry.as_str())];
+			let mut world = match is_package {
+				true => {
+					try_boot(&documents, (PackageTableStore, tables.clone()))
+						.await
+				}
+				false => {
+					try_boot(&documents, (UserTableStore, tables.clone())).await
+				}
+			}
+			.unwrap();
+			let deleted = Store::<Vec<RecordDeleted>>::default();
+			world.add_observer(move |ev: On<RecordDeleted>| {
+				deleted.push(ev.event().clone());
+			});
+			let row = row_entity(&mut world, PLANT);
+			world
+				.entity_mut(row)
+				.trigger(|entity| DeleteRecord { entity });
+			settle(&mut world).await;
+			rows(&mut world).xpect_empty();
+			let undo = deleted.get()[0].clone();
+			// a new entry of the older shape is refused all the same
+			let create = |key: &str| {
+				let key = Rkey::parse(key).unwrap();
+				let value = value!({ "title": "another", "done": true });
+				let collection = Nsid::parse(TODO).unwrap();
+				move |entity| CreateRecord {
+					entity,
+					collection,
+					value,
+					key: Some(key),
+				}
+			};
+			world.entity_mut(undo.entity).trigger(create(PLANT));
+			settle(&mut world).await;
+			RaisedErrors::take()
+				.xfmt_debug()
+				.xpect_contains("required field `summary`");
+			rows(&mut world).xpect_empty();
+
+			world
+				.entity_mut(undo.entity)
+				.trigger(|entity| RestoreRecord {
+					entity,
+					collection: undo.collection,
+					key: undo.key,
+					value: undo.value,
+				});
+			settle(&mut world).await;
+			RaisedErrors::take().xfmt_debug().xpect_eq("[]");
+			rows(&mut world).len().xpect_eq(1);
+			tables
+				.get(TODO, PLANT)
+				.await
+				.unwrap()
+				.unwrap()
+				.into_parts()
+				.2
+				.xpect_eq(Row::from_value(older.clone()).unwrap());
+		}
 	}
 
 	/// An author's changed seed reaches a device never written and not one

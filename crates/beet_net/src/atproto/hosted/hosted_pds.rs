@@ -401,7 +401,7 @@ impl HostedPds {
 			if taken {
 				// whoever restores the rows must not find one without its file
 				self.rows.kept().await?;
-				self.files.remove(&FwdPath::new(&blob.path)?).await?;
+				self.remove_file(&blob.path).await?;
 				swept.push(blob.cid);
 			}
 		}
@@ -1051,18 +1051,52 @@ impl HostedPds {
 		let name = SecureRandom::new()?.bytes::<16>();
 		let path = SmolStr::from(digest_ext::to_hex(&name));
 		let file = FwdPath::new(&path)?;
-		let stored = async {
-			let blob = self.write_file(&file, body).await?.blob_ref(mime_type);
-			self.keep_file(&path, &blob).await
+		let blob = match self.write_file(&file, body).await {
+			Ok(written) => written.blob_ref(mime_type),
+			Err(err) => {
+				self.leave_file(&path).await;
+				return Err(err);
+			}
+		};
+		match self.keep_file(&path, &blob).await {
+			Ok((kept, unkept)) => {
+				if let Some(unkept) = unkept {
+					self.leave_file(&unkept).await;
+				}
+				kept.xok()
+			}
+			Err(err) => {
+				// a row may have landed though its answer never came
+				let named = self
+					.rows
+					.table::<HostedBlob>()
+					.get(blob.cid.as_str())
+					.await;
+				if named
+					.is_ok_and(|held| held.is_none_or(|held| held.path != path))
+				{
+					self.leave_file(&path).await;
+				}
+				Err(err)
+			}
 		}
-		.await;
-		// one already held, or refused once its length and cid were known
-		if !matches!(&stored, Ok((_, true)))
-			&& let Err(err) = self.files.remove(&file).await
-		{
-			debug!("an upload not kept was left at {file}: {err}");
+	}
+
+	/// Remove the bytes at `path`, which no row names, saying so where they
+	/// stay.
+	async fn leave_file(&self, path: &str) {
+		if let Err(err) = self.remove_file(path).await {
+			debug!("a file not kept was left at {path}: {err}");
 		}
-		stored.map(|(blob, _)| blob)
+	}
+
+	/// Remove the bytes at `path`, none being there as good as removed.
+	async fn remove_file(&self, path: &str) -> Result {
+		let path = FwdPath::new(path)?;
+		match self.files.remove(&path).await {
+			Err(_) if !self.files.exists(&path).await? => OK,
+			removed => removed,
+		}
 	}
 
 	/// Write `body` at `path`, answering what it came to.
@@ -1089,13 +1123,14 @@ impl HostedPds {
 	}
 
 	/// Count `blob` as a file of the account's, written at `path`, answering
-	/// what it is kept as and whether it is kept there: one held already
-	/// stays where it is.
+	/// what it is kept as and the path of any other copy, which is not kept:
+	/// one held already stays where it is, unless its bytes are gone or cut
+	/// short, when this one is kept in its place.
 	async fn keep_file(
 		&self,
 		path: &SmolStr,
 		blob: &BlobRef,
-	) -> Result<(BlobRef, bool)> {
+	) -> Result<(BlobRef, Option<SmolStr>)> {
 		let table = self.rows.table::<HostedBlob>();
 		ConflictRetry::default()
 			.run(|| async {
@@ -1121,13 +1156,29 @@ impl HostedPds {
 					new,
 					Timestamp::now(),
 				)?;
-				let kept_here = held.is_none();
+				let held = held.map(|held| held.path);
+				let kept_path = match &held {
+					Some(held)
+						if self
+							.files
+							.holds_blob(&FwdPath::new(held)?, blob)
+							.await? =>
+					{
+						held
+					}
+					_ => path,
+				};
+				let unkept = held
+					.iter()
+					.chain([path])
+					.find(|path| *path != kept_path)
+					.cloned();
 				batch.put(HostedBlob {
 					cid: blob.cid.clone(),
 					mime_type: mime_type.clone(),
 					size: blob.size,
-					// where it is, its time to be referenced renewed
-					path: held.map_or_else(|| path.clone(), |held| held.path),
+					path: kept_path.clone(),
+					// its time to be referenced renewed
 					uploaded: Timestamp::now(),
 				})?;
 				batch.land().await?;
@@ -1135,7 +1186,7 @@ impl HostedPds {
 					mime_type,
 					..blob.clone()
 				};
-				(kept, kept_here).xok()
+				(kept, unkept).xok()
 			})
 			.await
 	}
@@ -1176,6 +1227,52 @@ impl HostedPds {
 		let path = FwdPath::new(&blob.path)?;
 		let source = BlobSource::new(self.files.clone(), path, stat);
 		Some((blob, source)).xok()
+	}
+
+	/// The bytes of `source`, the file `cid`, its last part read before they
+	/// are answered: one the store has lost is refused as never here, so
+	/// whoever asked sends it again or goes on without it.
+	///
+	/// ## Errors
+	/// Errors as the host's own failure where its store cannot say.
+	pub(super) async fn file_body(
+		&self,
+		cid: &Cid,
+		source: BlobSource,
+	) -> Result<Body> {
+		let path = source.path().clone();
+		let opened = match source.open_body().await {
+			// with the account's folder gone too the store itself is out of
+			// reach, ie a disk not mounted, which says nothing of one file
+			Ok(None) if !self.files.store_exists().await.unwrap_or(false) => {
+				Err(bevyhow!("{} is not there", self.files.describe()))
+			}
+			opened => opened,
+		};
+		match opened {
+			Ok(Some(body)) => body.xok(),
+			Ok(None) => {
+				warn!(
+					"{} has lost `{path}`, the file {cid} of {}",
+					self.files.describe(),
+					self.did
+				);
+				Err(PdsRefusal::new(
+					"BlobNotFound",
+					format!("this host has lost the file {cid}"),
+				)
+				.into())
+			}
+			Err(err) => {
+				error!("`{path}` was not read: {err}");
+				Err(PdsRefusal::new(
+					"InternalServerError",
+					format!("the file {cid} cannot be read now"),
+				)
+				.with_status(StatusCode::INTERNAL_SERVER_ERROR)
+				.into())
+			}
+		}
 	}
 
 	/// Refuse a reference to a file never uploaded, or uploaded as another
@@ -1616,10 +1713,12 @@ impl PdsProvider for HostedPds {
 	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
 		let this = self.clone();
 		Box::pin(async move {
-			this.file(&blob.cid)
-				.await?
-				.is_some_and(|(held, _)| held.size == blob.size)
-				.xok()
+			match this.file(&blob.cid).await? {
+				Some((_, source)) => {
+					this.files.holds_blob(source.path(), &blob).await
+				}
+				None => Ok(false),
+			}
 		})
 	}
 
@@ -2142,6 +2241,89 @@ mod test {
 		)
 		.xpect_true();
 		store(vec![Ok("wor".into()), Err(bevyhow!("cut short"))])
+			.await
+			.unwrap_err();
+		hosted.files.list().await.unwrap().len().xpect_eq(1);
+	}
+
+	/// A file whose bytes were lost or cut short is kept again when sent
+	/// again, in the room it had.
+	#[beet_core::test]
+	async fn a_lost_file_sent_again_is_kept() {
+		let hosted = HostedPds::temp().await.unwrap();
+		let pds = public(&hosted);
+		let blob = pds.upload_blob("words", MediaType::Text).await.unwrap();
+		pds.put_record(&collection(), picture("img", &blob))
+			.await
+			.unwrap();
+		let used =
+			async || hosted.account().await.unwrap().unwrap().spent.bytes();
+		let room = used().await;
+		for cut in [None, Some("wor")] {
+			let path = hosted.files.list().await.unwrap().remove(0);
+			hosted.files.remove(&path).await.unwrap();
+			if let Some(cut) = cut {
+				hosted.files.insert(&path, cut).await.unwrap();
+			}
+			pds.has_blob(&blob).await.unwrap().xpect_false();
+			if cut.is_none() {
+				// another repo copying it is told it is missing
+				pds.get_blob(&blob.cid).await.unwrap().xpect_none();
+				Pds::temp()
+					.copy_blob(&pds, &blob)
+					.await
+					.unwrap_err()
+					.is::<BlobMissing>()
+					.xpect_true();
+			}
+			pds.upload_blob("words", MediaType::Text)
+				.await
+				.unwrap()
+				.xpect_eq(blob.clone());
+			pds.has_blob(&blob).await.unwrap().xpect_true();
+			pds.get_blob(&blob.cid)
+				.await
+				.unwrap()
+				.unwrap()
+				.xpect_eq(Bytes::from("words"));
+			hosted.files.list().await.unwrap().len().xpect_eq(1);
+			used().await.xpect_eq(room);
+		}
+
+		// nor does one lost once nothing names it stop a sweep
+		pds.delete_record(&collection(), &rkey("img"))
+			.await
+			.unwrap();
+		let path = hosted.files.list().await.unwrap().remove(0);
+		hosted.files.remove(&path).await.unwrap();
+		hosted
+			.sweep(Timestamp::now() + Duration::from_hours(7))
+			.await
+			.unwrap()
+			.xpect_eq(vec![blob.cid]);
+	}
+
+	/// An upload told it failed, though its row landed, leaves that row its
+	/// bytes.
+	#[beet_core::test]
+	async fn an_upload_unheard_of_keeps_its_bytes() {
+		let rows = FaultyTableStore::new(InMemoryTableStore::new());
+		let hosted = over(rows.clone()).await;
+		let pds = public(&hosted);
+		rows.lose_answer();
+		pds.upload_blob("words", MediaType::Text)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("answer was lost");
+		let blob = BlobRef::of(b"words", MediaType::Text);
+		pds.put_record(&collection(), picture("img", &blob))
+			.await
+			.unwrap();
+		pds.has_blob(&blob).await.unwrap().xpect_true();
+		// and one whose row never landed leaves none
+		rows.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
+		pds.upload_blob("more words", MediaType::Text)
 			.await
 			.unwrap_err();
 		hosted.files.list().await.unwrap().len().xpect_eq(1);

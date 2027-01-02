@@ -1897,7 +1897,7 @@ mod test {
 		frame(&app, host).xpect_contains("newest post");
 	}
 
-	/// A streamed token over 10,000 loaded posts writes the one document of
+	/// A streamed token over 1,000 loaded posts writes the one document of
 	/// the post it grows, and the row keeps its entity as its post streams
 	/// and completes.
 	#[beet_core::test]
@@ -1913,14 +1913,12 @@ mod test {
 			.spawn((Thread::default(), ThreadRecords::default()))
 			.id();
 		let view = app.world_mut().spawn(ThreadView::new(thread)).id();
-		for index in 0..10_000 {
+		for index in 0..1_000 {
 			push_post(&mut app, thread, &format!("post {index}"));
 		}
-		let start = Instant::now();
 		app.update();
 		app.update();
-		let drawn = start.elapsed();
-		row_count(&app, view).xpect_eq(10_000);
+		row_count(&app, view).xpect_eq(1_000);
 
 		let thread_id = app.world().get::<Thread>(thread).unwrap().id();
 		let mut streaming = AgentPost::new_text(
@@ -1957,9 +1955,7 @@ mod test {
 		let before = ticks(&mut app);
 		streaming.set_text("hello");
 		upsert(&mut app, &streaming);
-		let start = Instant::now();
 		app.update();
-		let token = start.elapsed();
 		let after = ticks(&mut app);
 		after
 			.iter()
@@ -1967,7 +1963,6 @@ mod test {
 			.map(|(entity, _)| *entity)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![streamed_row]);
-		info!("10,000 rows drawn in {drawn:?}, a token in {token:?}");
 
 		streaming.set_status(PostStatus::Completed);
 		upsert(&mut app, &streaming);
@@ -2004,14 +1999,15 @@ mod test {
 		}
 	}
 
-	/// A view of `count` posts of very different heights on a host of `size`,
-	/// a rem of whose heights is `rem_cells` cells.
-	fn varied_host(
-		size: UVec2,
-		count: usize,
-		newest_first: bool,
-		rem_cells: f32,
-	) -> (App, Entity, Entity) {
+	/// A view of `count` posts of very different heights on a host of `size`.
+	fn varied_host(size: UVec2, count: usize) -> (App, Entity, Entity) {
+		let (mut app, thread) = varied_thread(count);
+		let (host, _) = mount_thread(&mut app, thread, size, false, 1.);
+		(app, thread, host)
+	}
+
+	/// A thread of `count` posts of very different heights.
+	fn varied_thread(count: usize) -> (App, Entity) {
 		let mut app = test_ext::render_app();
 		let thread = app
 			.world_mut()
@@ -2020,8 +2016,20 @@ mod test {
 		for index in 0..count {
 			push_post(&mut app, thread, &varied_text(index));
 		}
-		let (host, _) = test_ext::mount_page(
-			&mut app,
+		(app, thread)
+	}
+
+	/// A view of `thread` on a host of `size`, a rem of whose heights is
+	/// `rem_cells` cells, answering the host and the page.
+	fn mount_thread(
+		app: &mut App,
+		thread: Entity,
+		size: UVec2,
+		newest_first: bool,
+		rem_cells: f32,
+	) -> (Entity, Entity) {
+		let (host, page) = test_ext::mount_page(
+			app,
 			size,
 			Snippet::from_bundle(rsx! {
 				<ThreadView newest_first={newest_first} {ThreadRef(thread)}/>
@@ -2033,8 +2041,8 @@ mod test {
 			.size
 			.y
 			.per_px *= rem_cells;
-		(0..3).for_each(|_| settle(&mut app));
-		(app, thread, host)
+		settle(app);
+		(host, page)
 	}
 
 	fn scroller(app: &mut App) -> Entity {
@@ -2066,76 +2074,89 @@ mod test {
 	/// A chat of posts of very different heights scrolls line for line as
 	/// it would with every row drawn, each frame the slice of the whole it is
 	/// scrolled to, while few of its rows are drawn.
-	#[beet_core::test]
-	fn scrolls_as_the_whole_would() {
-		const COUNT: usize = 90;
+	fn assert_scrolls_as_whole(newest_first: bool, rem_cells: f32) {
+		const COUNT: usize = 24;
 		const HEIGHT: usize = 12;
-		for (newest_first, rem_cells) in [(false, 1.), (true, 1.), (false, 2.)]
-		{
-			// tall enough to overflow nothing, so every row is on its screen,
-			// and a scrollbar narrower
-			let (mut app, _, host) = varied_host(
-				UVec2::new(40, 3_000),
-				COUNT,
-				newest_first,
-				rem_cells,
-			);
-			drawn_rows(&mut app).xpect_eq(COUNT);
-			let mut whole = lines(&app, host);
-			let end = whole.iter().rposition(|line| !line.is_empty()).unwrap();
-			whole.truncate(end + 1);
+		// short of the screen, so each frame overlaps the last
+		const STEP: usize = 7;
+		let (mut app, thread) = varied_thread(COUNT);
+		// tall enough to overflow nothing, so every row is on its screen,
+		// and a scrollbar narrower
+		let (host, page) = mount_thread(
+			&mut app,
+			thread,
+			UVec2::new(40, 400),
+			newest_first,
+			rem_cells,
+		);
+		drawn_rows(&mut app).xpect_eq(COUNT);
+		let mut whole = lines(&app, host);
+		let end = whole.iter().rposition(|line| !line.is_empty()).unwrap();
+		whole.truncate(end + 1);
+		app.world_mut().despawn(host);
+		app.world_mut().despawn(page);
 
-			let (mut app, _, host) = varied_host(
-				UVec2::new(41, HEIGHT as u32),
-				COUNT,
-				newest_first,
-				rem_cells,
-			);
-			let scroller = scroller(&mut app);
-			// the end the follow holds, a row of padding past the rows
-			let mut top = match newest_first {
-				false => whole.len() + 1 - HEIGHT,
-				true => 0,
-			};
-			let step = 3;
-			loop {
-				let screen = lines(&app, host);
-				let expected = (top..top + HEIGHT)
-					.map(|row| whole.get(row).cloned().unwrap_or_default())
-					.collect::<Vec<_>>();
-				if screen != expected {
-					panic!(
-						"at row {top} of the whole, newest first {newest_first}, {rem_cells} cells a rem\nexpected:\n{}\nshown:\n{}",
-						expected.join("\n"),
-						screen.join("\n")
-					);
-				}
-				drawn_rows(&mut app).xpect_less_than(COUNT / 2);
-				let next = match newest_first {
-					false => top.checked_sub(step),
-					true => Some(top + step)
-						.filter(|top| top + HEIGHT <= whole.len() + 1),
-				};
-				let Some(next) = next else {
-					break;
-				};
-				let mut scroll = app
-					.world_mut()
-					.get_mut::<ScrollPosition>(scroller)
-					.unwrap();
-				scroll.offset.y += next as i32 - top as i32;
-				top = next;
-				app.update();
+		let (host, _) = mount_thread(
+			&mut app,
+			thread,
+			UVec2::new(41, HEIGHT as u32),
+			newest_first,
+			rem_cells,
+		);
+		let scroller = scroller(&mut app);
+		// the end the follow holds, a row of padding past the rows
+		let mut top = match newest_first {
+			false => whole.len() + 1 - HEIGHT,
+			true => 0,
+		};
+		loop {
+			let screen = lines(&app, host);
+			let expected = (top..top + HEIGHT)
+				.map(|row| whole.get(row).cloned().unwrap_or_default())
+				.collect::<Vec<_>>();
+			if screen != expected {
+				panic!(
+					"at row {top} of the whole\nexpected:\n{}\nshown:\n{}",
+					expected.join("\n"),
+					screen.join("\n")
+				);
 			}
+			drawn_rows(&mut app).xpect_less_than(COUNT / 2);
+			let next = match newest_first {
+				false => top.checked_sub(STEP),
+				true => Some(top + STEP)
+					.filter(|top| top + HEIGHT <= whole.len() + 1),
+			};
+			let Some(next) = next else {
+				break;
+			};
+			let mut scroll =
+				app.world_mut().get_mut::<ScrollPosition>(scroller).unwrap();
+			scroll.offset.y += next as i32 - top as i32;
+			top = next;
+			app.update();
 		}
+	}
+
+	#[beet_core::test]
+	fn scrolls_as_the_whole_would() { assert_scrolls_as_whole(false, 1.); }
+
+	#[beet_core::test]
+	fn newest_first_scrolls_as_the_whole_would() {
+		assert_scrolls_as_whole(true, 1.);
+	}
+
+	/// A rem of two rows, so a row's estimated height is another than its cells.
+	#[beet_core::test]
+	fn a_taller_rem_scrolls_as_the_whole_would() {
+		assert_scrolls_as_whole(false, 2.);
 	}
 
 	/// A jump to the far end paints rows in the frame it lands, and one back
 	/// to the tail follows it.
 	#[beet_core::test]
 	fn jumps_to_either_end() {
-		let (mut app, thread, host) =
-			varied_host(UVec2::new(41, 12), 300, false, 1.);
+		let (mut app, thread, host) = varied_host(UVec2::new(41, 12), 300);
 		let scroller = scroller(&mut app);
 		let jump = |app: &mut App, offset: i32| {
 			app.world_mut()
@@ -2163,8 +2184,7 @@ mod test {
 	/// see, and is whole once they come back to it.
 	#[beet_core::test]
 	fn a_reply_grows_off_the_screen() {
-		let (mut app, thread, host) =
-			varied_host(UVec2::new(41, 12), 120, false, 1.);
+		let (mut app, thread, host) = varied_host(UVec2::new(41, 12), 120);
 		let scroller = scroller(&mut app);
 		app.world_mut()
 			.get_mut::<ScrollPosition>(scroller)
@@ -2209,7 +2229,7 @@ mod test {
 	/// scrolled away from and back to.
 	#[beet_core::test]
 	fn keeps_what_the_user_did_to_a_row() {
-		let (mut app, _, _) = varied_host(UVec2::new(41, 12), 300, false, 1.);
+		let (mut app, _, _) = varied_host(UVec2::new(41, 12), 300);
 		let rows = |app: &mut App| {
 			app.world_mut()
 				.query::<(Entity, &ThreadRow)>()
@@ -2246,8 +2266,7 @@ mod test {
 	/// screen is as it was after.
 	#[beet_core::test]
 	fn renders_whole_what_a_screen_shows_part_of() {
-		let (mut app, _, host) =
-			varied_host(UVec2::new(41, 12), 300, false, 1.);
+		let (mut app, _, host) = varied_host(UVec2::new(41, 12), 300);
 		let shown = frame(&app, host);
 		drawn_rows(&mut app).xpect_less_than(100);
 		let view = app

@@ -131,7 +131,7 @@ mod test {
 			.entity_mut(router)
 			.exchange(Request::get("review/product"))
 			.await;
-		(response.status(), response.text().await.unwrap())
+		(response.status(), response.reason().await)
 	}
 
 	/// A seed is the answer of a route, its path filled from the request.

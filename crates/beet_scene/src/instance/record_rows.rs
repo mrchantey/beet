@@ -367,6 +367,13 @@ impl RecordRows {
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let listed = Self::list_rows(&entity, generation).await;
+				// the later listing answers for itself, maybe for another user
+				if listed.is_err()
+					&& entity.get(|last: &RowsListed| *last).await.ok()
+						!= Some(generation)
+				{
+					return OK;
+				}
 				if listed.is_err() {
 					Self::drop_anothers(&entity, generation).await?;
 				}
@@ -1561,7 +1568,7 @@ impl RecordRows {
 
 	/// Delete the named record a [`DeleteRecord`] reaches, then list its
 	/// collection again, which despawns its row: announced as
-	/// [`RecordDeleted`], with what a create undoing it needs, from the list
+	/// [`RecordDeleted`], with what undoing it needs, from the list
 	/// it was asked within, as a control in the row despawns with it, unless
 	/// that shows [`ContentRows`].
 	#[cfg(feature = "records")]
@@ -1614,6 +1621,50 @@ impl RecordRows {
 			);
 			OK
 		});
+	}
+
+	/// Put back the record a [`RestoreRecord`] names, then list its collection
+	/// again, saying whether it is back.
+	#[cfg(feature = "records")]
+	pub(crate) fn restore(ev: On<RestoreRecord>, mut commands: Commands) {
+		let restore = ev.event().clone();
+		commands.entity(restore.entity).queue_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				let id = RecordId::named(
+					restore.collection.clone(),
+					restore.key.clone(),
+				);
+				let restored = async {
+					// a restore is a save, beneath any draft
+					PackageCollections::of(&entity)
+						.await?
+						.records
+						.clone()
+						.without_session()
+						.restore(&id, restore.value.clone())
+						.await
+				}
+				.await;
+				entity
+					.world()
+					.with(move |world: &mut World| match restored {
+						Ok(()) => {
+							Self::list_all(world, &restore.collection);
+							world.trigger(RecordRestored { restore });
+						}
+						Err(error) => {
+							let error = CloneError::new(error);
+							world.trigger(RecordNotRestored {
+								restore,
+								error: error.clone(),
+							});
+							UserSaveFailed::warn(world, error);
+						}
+					})
+					.await;
+				OK
+			},
+		);
 	}
 
 	/// Rename the named record a [`RenameRecord`] reaches, one apply of its
@@ -2728,6 +2779,117 @@ mod test {
 		stored(&device, &swatch("rose")).await.xpect_none();
 	}
 
+	/// A record opened while another is renamed stays open, and a rename that
+	/// has ended moves no record opened under its first key since.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_rename_moves_the_record_it_found_open_alone() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let tables = FaultyTableStore::new(device.0.clone());
+		let mut world =
+			boot_swatches_over(TableStore::new(tables.clone()), "").await;
+		let rename = |world: &mut World| {
+			let editor = editor(world);
+			world.entity_mut(editor).trigger(|entity| RenameRecord {
+				entity,
+				key: Some(Rkey::parse("rose").unwrap()),
+			});
+		};
+		open(&mut world, "coral").await;
+		let answer = tables.answer_late(TableOp::Apply);
+		rename(&mut world);
+		for _ in 0..50 {
+			world.update_local();
+			async_ext::yield_now().await;
+		}
+		let blue = row(&mut world, "blue");
+		world
+			.entity_mut(blue)
+			.trigger(|entity| OpenRecord { entity });
+		drop(answer);
+		settle(&mut world).await;
+		world.entity(blue).contains::<OpenRow>().xpect_true();
+		edited(&mut world).xpect_eq(Value::str("blue"));
+
+		user_records(&device).remove(&swatch("rose")).await.unwrap();
+		plant(&device, "coral", "pink").await;
+		let list = list(&mut world);
+		RecordRows::list(&mut world, list);
+		settle(&mut world).await;
+		open(&mut world, "coral").await;
+		rename(&mut world);
+		settle(&mut world).await;
+		plant(&device, "coral", "red").await;
+		RecordRows::list(&mut world, list);
+		settle(&mut world).await;
+		open(&mut world, "coral").await;
+		user_records(&device)
+			.remove(&swatch("coral"))
+			.await
+			.unwrap();
+		RecordRows::list(&mut world, list);
+		settle(&mut world).await;
+		let rose = row(&mut world, "rose");
+		world.entity(rose).contains::<OpenRow>().xpect_false();
+	}
+
+	/// A list read before an edit of one of its records landed, and answered
+	/// after, never takes the edit back.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_list_read_before_an_edit_landed_keeps_it() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let tables = FaultyTableStore::new(device.0.clone());
+		// with no draft, an edit is sent as it is made
+		let mut world = try_boot(
+			&[
+				("main.bsx", &ENTRY.replace(" {Draft}", "")),
+				("design/Swatch.bsx", FIELDS),
+				("design/swatch/blue.json", &swatch_file("blue")),
+			],
+			(UserTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
+		let (coral, list) = (row(&mut world, "coral"), list(&mut world));
+		// until one more `op` was asked of the tables
+		let until = async |world: &mut World, op: TableOp, before: usize| {
+			while tables.calls(op) == before {
+				world.update_local();
+				async_ext::yield_now().await;
+			}
+		};
+		// the edit alone is held, the list reading the same tables
+		let (land, landing) = async_channel::bounded::<()>(1);
+		tables.race(async move {
+			landing.recv().await.ok();
+		});
+		let edits = tables.calls(TableOp::Apply);
+		world
+			.get_mut::<Record>(coral)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("hue")], "red")
+			.unwrap();
+		until(&mut world, TableOp::Apply, edits).await;
+		let late = tables.answer_late(TableOp::Scan);
+		let scans = tables.calls(TableOp::Scan);
+		RecordRows::list(&mut world, list);
+		until(&mut world, TableOp::Scan, scans).await;
+		drop(land);
+		while stored(&device, &swatch("coral")).await.unwrap()["hue"]
+			!= Value::str("red")
+		{
+			world.update_local();
+			async_ext::yield_now().await;
+		}
+		drop(late);
+		settle(&mut world).await;
+		world.get::<Record>(coral).unwrap().value["hue"]
+			.clone()
+			.xpect_eq(Value::str("red"));
+	}
+
 	/// A delete removes a record and announces what undoes it, a create
 	/// under the same key and value, from the list, which outlives the row
 	/// that asked; a published file is never deleted.
@@ -2754,11 +2916,11 @@ mod test {
 
 		world
 			.entity_mut(undo.entity)
-			.trigger(|entity| CreateRecord {
+			.trigger(|entity| RestoreRecord {
 				entity,
 				collection: undo.collection,
+				key: undo.key,
 				value: undo.value,
-				key: Some(undo.key),
 			});
 		settle(&mut world).await;
 		rows(&mut world)[2].clone().xpect_eq((

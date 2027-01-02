@@ -7,6 +7,8 @@ use super::inline_record::RecordWrites;
 #[cfg(feature = "records")]
 use super::named_record::PackageCollections;
 #[cfg(feature = "records")]
+use super::user_saved::UserSaveFailed;
+#[cfg(feature = "records")]
 use super::user_saved::UserSaved;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -37,6 +39,13 @@ use beet_net::prelude::*;
 #[reflect(Component, Default)]
 #[require(InMemoryTableStore, SessionTableStore)]
 pub struct Draft;
+
+/// On a [`Draft`] whose save was tried and failed, until a save lands, it is
+/// discarded, or its entity goes. What the draft holds stays in it, but its
+/// records count as unsaved then, with the reason the save failed, where a
+/// draft otherwise holds its edits quietly.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct DraftSaveFailed;
 
 #[cfg(feature = "records")]
 impl Draft {
@@ -97,16 +106,37 @@ impl Draft {
 			for id in &ids {
 				writes.extend(Self::saved(&records, &below, &held, id).await?);
 			}
-			below.apply(writes).await?;
+			if let Err(error) = below.apply(writes).await {
+				// the save was tried and failed: remember it on the draft and
+				// raise it, what the draft holds kept so Save is the way out
+				let draft_entity = draft.id();
+				draft
+					.world()
+					.with(move |world: &mut World| {
+						if let Ok(mut entity) =
+							world.get_entity_mut(draft_entity)
+						{
+							entity.insert(DraftSaveFailed);
+						}
+						UserSaveFailed::raise(world, draft_entity, error);
+					})
+					.await;
+				return OK;
+			}
 			let place = ids.iter().find_map(|id| below.save_place(id));
 			UserSaved::tell(draft, place).await;
 		}
+		// saved, or discarded: empty the draft and forget any failed save
+		let draft_entity = draft.id();
 		records
 			.apply(ids.iter().cloned().map(LayerWrite::Remove).collect())
 			.await?;
 		draft
 			.world()
 			.with(move |world: &mut World| {
+				if let Ok(mut entity) = world.get_entity_mut(draft_entity) {
+					entity.remove::<DraftSaveFailed>();
+				}
 				Self::read_again(world, &ids, &records, &below);
 				// a saved file's row is now marked changed
 				super::record_rows::RecordRows::list_every(world);
@@ -205,6 +235,9 @@ mod test {
 	use super::super::inline_record::test::Device;
 	use super::super::inline_record::test::boot;
 	use super::super::inline_record::test::settle;
+	use super::super::inline_record::test::try_boot;
+	use super::Draft;
+	use super::DraftSaveFailed;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
@@ -415,5 +448,107 @@ mod test {
 		set(&mut world, 0).await;
 		inline().await.xpect_eq(0);
 		shown(&mut world, "p").xpect_eq(value!({ "count": 0 }));
+	}
+
+	/// The entity of the one [`Draft`].
+	fn draft(world: &mut World) -> Entity {
+		world.query_filtered_once::<Entity, With<Draft>>()[0]
+	}
+
+	/// A save pressed with the server out of reach keeps what the draft holds
+	/// and marks the draft failed so the page can tell, and a later save that
+	/// lands clears the mark and stores it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_failed_draft_save_is_kept_and_marked() {
+		let device = Device::default();
+		let tables = FaultyTableStore::new(device.0.clone());
+		let mut world = try_boot(
+			&[("main.bsx", ENTRY)],
+			(UserTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
+		set_motto(&mut world, "h2", "carrots").await;
+
+		// the server is out of reach when Save is pressed
+		for op in [TableOp::Put, TableOp::Apply] {
+			tables.set_fault(op, Some(TableFault::Unavailable));
+		}
+		let button = button(&mut world);
+		world
+			.entity_mut(button)
+			.trigger(|entity| SaveDraft { entity });
+		settle(&mut world).await;
+		RaisedErrors::take();
+
+		// nothing stored, the edit kept where it was typed and still unsaved,
+		// and the draft remembers the failed save
+		stored(&device).await.xpect_none();
+		shown(&mut world, "h2").xpect_eq(value!({ "motto": "carrots" }));
+		unsaved(&mut world, "h2").xpect_true();
+		let draft = draft(&mut world);
+		world
+			.entity(draft)
+			.contains::<DraftSaveFailed>()
+			.xpect_true();
+
+		// the server comes back and Save lands: stored, the mark and the
+		// unsaved state both gone
+		for op in [TableOp::Put, TableOp::Apply] {
+			tables.set_fault(op, None);
+		}
+		world
+			.entity_mut(button)
+			.trigger(|entity| SaveDraft { entity });
+		settle(&mut world).await;
+		stored(&device)
+			.await
+			.xpect_eq(Some(value!({ "motto": "carrots" })));
+		world
+			.entity(draft)
+			.contains::<DraftSaveFailed>()
+			.xpect_false();
+		unsaved(&mut world, "h2").xpect_false();
+	}
+
+	/// Discarding a draft after a failed save lets the edit go and forgets the
+	/// failed save, storing nothing.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn discarding_after_a_failed_save_forgets_it() {
+		let device = Device::default();
+		let tables = FaultyTableStore::new(device.0.clone());
+		let mut world = try_boot(
+			&[("main.bsx", ENTRY)],
+			(UserTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
+		set_motto(&mut world, "h2", "carrots").await;
+		for op in [TableOp::Put, TableOp::Apply] {
+			tables.set_fault(op, Some(TableFault::Unavailable));
+		}
+		let button = button(&mut world);
+		world
+			.entity_mut(button)
+			.trigger(|entity| SaveDraft { entity });
+		settle(&mut world).await;
+		RaisedErrors::take();
+		let draft = draft(&mut world);
+		world
+			.entity(draft)
+			.contains::<DraftSaveFailed>()
+			.xpect_true();
+
+		// discard lets the edit go and forgets the failed save
+		world
+			.entity_mut(button)
+			.trigger(|entity| DiscardDraft { entity });
+		settle(&mut world).await;
+		world
+			.entity(draft)
+			.contains::<DraftSaveFailed>()
+			.xpect_false();
+		stored(&device).await.xpect_none();
+		shown(&mut world, "h2").xpect_eq(value!({ "motto": "beets" }));
 	}
 }

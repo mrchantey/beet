@@ -214,9 +214,8 @@ mod test {
 			.await;
 		refused.status().is_ok().xpect_false();
 		refused
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains("the closed account `beetmash`")
 			.xpect_contains("close-account --elevated");
 		closed.get().xpect_false();

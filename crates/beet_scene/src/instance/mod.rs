@@ -24,6 +24,7 @@ mod user_saved;
 
 pub use address_target::*;
 pub use draft::Draft;
+pub use draft::DraftSaveFailed;
 pub use followed_collection::FollowedCollection;
 #[cfg(feature = "records")]
 pub(crate) use held_verb::HeldVerbs;

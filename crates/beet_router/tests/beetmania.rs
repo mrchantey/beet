@@ -177,15 +177,16 @@ async fn serve_blobs_serves_assets() {
 /// dispatch child, via the reflect element path. The reflect insert adds the
 /// facet through its `on_add`, so calling the entity starts it on the backend
 /// the dev dependencies compile in, bound to an OS-assigned port.
-// settles to its safety cap, most of the default limit on its own
-#[beet_core::test(timeout_ms = 30_000)]
+#[beet_core::test]
 async fn http_server_declarable_in_markup() {
 	use beet_action::prelude::AsyncEntityActionExt;
 	// `RouterPlugin` brings in `ServerPlugin`, so it must not be added again.
-	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	let mut app = App::new();
+	app.add_plugins((AsyncPlugin, RouterPlugin)).init();
+	let world = app.world_mut();
 	let holder = world.spawn_empty().id();
 	let server = spawn_bsx_under(
-		&mut world,
+		world,
 		holder,
 		"<HttpServer port=\"0\"><Router {RequestLogger}/></HttpServer>",
 	);
@@ -212,10 +213,11 @@ async fn http_server_declarable_in_markup() {
 			.await?;
 		Ok(())
 	});
-	// the boot call never resolves, so settle to its safety cap rather than
-	// `flush_async_tasks`, which would wait forever.
-	AsyncRunner::settle_async_tasks(&mut world).await;
-	world.entity(server).contains::<Listening>().xpect_true();
+	app_ext::update_until(&mut app, |world| {
+		world.entity(server).contains::<Listening>()
+	})
+	.await
+	.xpect_true();
 }
 
 /// Regression (`beet --entry=site serve` bound the http server twice, the second bind
@@ -224,16 +226,17 @@ async fn http_server_declarable_in_markup() {
 /// `serve` route, and a server no longer drags a load verb in with it, so the
 /// whole document declares exactly ONE `CallOnReady` and booting it starts each
 /// declared server exactly once.
-// settles to its safety cap, most of the default limit on its own
-#[beet_core::test(timeout_ms = 30_000)]
+#[beet_core::test]
 async fn serving_a_dispatcher_starts_each_server_once() {
 	use beet_action::prelude::*;
-	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	let mut app = App::new();
+	app.add_plugins((AsyncPlugin, RouterPlugin)).init();
+	let world = app.world_mut();
 	// hold the load inert through ancestry, as `serve` does: only the explicit
 	// `CallOnReady::call` below may start servers, never the build's own `Ready`.
 	let holder = world.spawn(Inert).id();
 	let root = spawn_bsx_under(
-		&mut world,
+		world,
 		holder,
 		"<CliServer always=true {CallOnReady}>\
 			<Router>\
@@ -268,8 +271,16 @@ async fn serving_a_dispatcher_starts_each_server_once() {
 		.ok();
 		Ok(())
 	});
-	// the boot parks (the serve route holds the process), so settle to the cap
-	AsyncRunner::settle_async_tasks(&mut world).await;
+	app_ext::update_until(&mut app, |world| {
+		!world
+			.query_filtered_once::<Entity, With<Listening>>()
+			.is_empty()
+	})
+	.await
+	.xpect_true();
+	// long enough for a second start, were there one
+	app_ext::update_frames(&mut app, 50).await;
+	let world = app.world_mut();
 	let serve_route = world
 		.query_filtered_once::<Entity, With<Listening>>()
 		.into_iter()

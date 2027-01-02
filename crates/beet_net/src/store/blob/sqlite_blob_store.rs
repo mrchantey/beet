@@ -304,6 +304,21 @@ impl BlobProvider for SqliteBlobStore {
 		})
 	}
 
+	/// Of the row's header, its body left on disk.
+	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
+		let key = self.qualify(path);
+		self.run(move |conn| {
+			conn.query_row(
+				"SELECT length(body) FROM blobs WHERE path = ?1",
+				params![key],
+				|row| row.get::<_, i64>(0),
+			)
+			.optional()?
+			.map(|size| size as u64)
+			.xok()
+		})
+	}
+
 	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
 		let key = self.qualify(path);
 		self.run(move |conn| {

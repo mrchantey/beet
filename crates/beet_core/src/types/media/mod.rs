@@ -19,4 +19,8 @@ mod source_map;
 #[cfg(feature = "serde")]
 pub use source_map::*;
 #[cfg(feature = "serde")]
+mod written_fields;
+#[cfg(feature = "serde")]
+pub use written_fields::*;
+#[cfg(feature = "serde")]
 mod yaml;

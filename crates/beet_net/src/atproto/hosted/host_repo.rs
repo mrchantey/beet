@@ -581,7 +581,8 @@ impl PdsHost {
 	) -> Result<Response> {
 		match pds.file(cid).await? {
 			Some((blob, source)) => {
-				PdsAnswer::bytes(source.into_body(), blob.mime_type)
+				let body = pds.file_body(cid, source).await?;
+				PdsAnswer::bytes(body, blob.mime_type)
 					.with_header("content-length", &blob.size.to_string())
 					.xok()
 			}

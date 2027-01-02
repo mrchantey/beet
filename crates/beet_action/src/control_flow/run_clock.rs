@@ -38,6 +38,7 @@
 //! ([`RunClock::endless`]).
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::system::SystemState;
 
 /// The clock the runs beneath an entity keep: its time `now`, how far it
 /// moved this update (`delta`) and its `speed`.
@@ -302,7 +303,14 @@ impl RunClock {
 	/// Advances every clock, outermost first, each by the clock above it and
 	/// the global entity's by the world's [`Time`], and ends the runs due on
 	/// it, requesting the next frame while a run waits or a clock holds.
-	pub(crate) fn advance(world: &mut World) {
+	///
+	/// Runs every frame, so its queries are kept between them.
+	pub(crate) fn advance(
+		world: &mut World,
+		queries: &mut SystemState<ClockQuery>,
+		waiting: &mut QueryState<(), With<RunWake>>,
+		clocks: &mut QueryState<&RunClock>,
+	) -> Result {
 		// the global entity respawns empty if despawned, so its clock is
 		// checked here rather than inserted once
 		if !world.global().contains::<RunClock>() {
@@ -312,12 +320,11 @@ impl RunClock {
 			.get_resource::<Time>()
 			.map(|time| time.delta())
 			.unwrap_or_default();
-		let (clocks, wakes) = world.with_state::<ClockQuery, _>(|query| {
-			(query.outermost_first(), query.wakes())
-		});
+		let query = queries.get_mut(world)?;
+		let (ordered, wakes) = (query.outermost_first(), query.wakes());
 		let mut deltas = HashMap::<Entity, Duration>::default();
 		let mut woken = Vec::new();
-		for (clock, above) in clocks {
+		for (clock, above) in ordered {
 			let feed = above
 				.and_then(|above| deltas.get(&above).copied())
 				.unwrap_or(feed);
@@ -329,9 +336,9 @@ impl RunClock {
 					(ClockLimit::Elapsed, None) => Vec::new(),
 				})
 				.unwrap_or_default();
-			let working = world.with_state::<ClockQuery, _>(|query| {
-				trees.iter().any(|tree| !query.working(*tree).is_empty())
-			});
+			let query = queries.get_mut(world)?;
+			let working =
+				trees.iter().any(|tree| !query.working(*tree).is_empty());
 			let wakes = wakes
 				.iter()
 				.filter(|(_, on, _)| *on == clock)
@@ -345,16 +352,13 @@ impl RunClock {
 			if due.is_empty() {
 				continue;
 			}
-			let (trees, endless) = world.with_state::<ClockQuery, _>(|query| {
-				let trees = due
-					.iter()
-					.map(|entity| query.tree(*entity, clock))
-					.collect::<Vec<_>>();
-				(
-					trees,
-					due.first().map(|entity| query.innermost_loop(*entity)),
-				)
-			});
+			let query = queries.get_mut(world)?;
+			let trees = due
+				.iter()
+				.map(|entity| query.tree(*entity, clock))
+				.collect::<Vec<_>>();
+			let endless =
+				due.first().map(|entity| query.innermost_loop(*entity));
 			if let Some(mut run_clock) = world.get_mut::<RunClock>(clock) {
 				run_clock.hold_for(trees, endless);
 			}
@@ -373,14 +377,12 @@ impl RunClock {
 				world.handle_command_error::<RunWake>(err);
 			}
 		}
-		let waiting = world.query::<&RunWake>().iter(world).next().is_some()
-			|| world
-				.query::<&RunClock>()
-				.iter(world)
-				.any(|clock| clock.hold.is_some());
-		if waiting {
+		if waiting.iter(world).next().is_some()
+			|| clocks.iter(world).any(|clock| clock.hold.is_some())
+		{
 			world.write_message(RequestFrame);
 		}
+		Ok(())
 	}
 }
 

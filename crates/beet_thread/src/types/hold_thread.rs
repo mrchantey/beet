@@ -895,7 +895,7 @@ pub(crate) mod held_test {
 			.exchange(Operator::stamp(Request::get(path)))
 			.await;
 		let status = response.status();
-		(status, response.text().await.unwrap())
+		(status, response.reason().await)
 	}
 
 	/// Every thread stored under `path` of `store`, with its posts.

@@ -192,6 +192,7 @@ impl Plugin for SceneStorePlugin {
 			names_the_feature!(
 				CreateRecord,
 				DeleteRecord,
+				RestoreRecord,
 				OpenRecord,
 				RenameRecord,
 				SaveRecordAs,
@@ -333,6 +334,7 @@ impl Plugin for RecordsPlugin {
 			.add_observer(FollowedCollection::given)
 			.add_observer(RecordRows::create)
 			.add_observer(RecordRows::delete)
+			.add_observer(RecordRows::restore)
 			.add_observer(RecordRows::open)
 			.add_observer(RecordRows::rename)
 			.add_observer(RecordRows::save_as)

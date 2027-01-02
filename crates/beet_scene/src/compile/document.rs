@@ -411,7 +411,14 @@ impl CompiledDocument {
 				&mut imports,
 				&mut references,
 			)
-			.map_err(|err| located(key, err))?;
+			.map_err(|refused| {
+				match refused.field.and_then(|(component, field)| {
+					positions.field_position(key, &component, &field)
+				}) {
+					Some(position) => bevyhow!("{position}: {}", refused.error),
+					None => located(key, refused.error),
+				}
+			})?;
 		}
 
 		// the meta entity, hoisted from the skeleton, its imports the ones
@@ -774,7 +781,7 @@ impl CompiledDocument {
 		in_template: bool,
 		imports: &mut Imports,
 		references: &mut Vec<(DocPath, FwdPath)>,
-	) -> Result {
+	) -> Result<(), RefusedReference> {
 		let kind = match (
 			entity.key_of::<LoadRoot>().is_some(),
 			entity.key_of::<Preload>().is_some(),
@@ -799,9 +806,11 @@ impl CompiledDocument {
 				.map(|field| {
 					field.name.clone().unwrap_or_else(|| "root".into())
 				});
+			let mut refused = None;
 			let mut found = |reference: &DocPath, text: Option<&mut Value>| {
 				let resolved =
 					namespace.complete(path, reference).map_err(|err| {
+						refused = Some(reference.to_string());
 						match &field {
 							Some(field) => bevyhow!(
 								"the field `{field}` takes the schema of \
@@ -809,7 +818,10 @@ impl CompiledDocument {
 							),
 							None => bevyhow!(
 								"`{}`: {err}",
-								name.rsplit("::").next().unwrap_or(name)
+								registration
+									.type_info()
+									.type_path_table()
+									.short_path()
 							),
 						}
 					})?;
@@ -836,11 +848,31 @@ impl CompiledDocument {
 				});
 				Ok(())
 			};
-			ReferenceWalk::new(&mut found)
-				.walk(reflected.as_ref(), Some(value))?;
+			if let Err(error) = ReferenceWalk::new(&mut found)
+				.walk(reflected.as_ref(), Some(value))
+			{
+				// one before it that resolved is rewritten, so the first of its
+				// text is the one refused
+				let field = refused
+					.and_then(|text| value.path_of(&Value::from(text)))
+					.map(|path| (name.clone(), path));
+				return Err(RefusedReference { error, field });
+			}
 		}
 		Ok(())
 	}
+}
+
+/// A reference of a document that was refused.
+struct RefusedReference {
+	error: BevyError,
+	/// The component holding it and where in its value, where its text is
+	/// there.
+	field: Option<(SmolStr, FieldPath)>,
+}
+
+impl From<BevyError> for RefusedReference {
+	fn from(error: BevyError) -> Self { Self { error, field: None } }
 }
 
 #[cfg(test)]

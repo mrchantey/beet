@@ -295,11 +295,18 @@ pub async fn PdsApproveApp(
 			approver: "operator".into(),
 			..ProvenSignIn::operator(did)
 		},
-		(None, true) => bevybail!(
-			"{account} is a group: name the member acting as it with `--member`"
-		),
+		(None, true) => {
+			return Err(HttpError::bad_request(format!(
+				"{account} is a group: name the member acting as it with \
+				 `--member`"
+			))
+			.into());
+		}
 		(Some(_), false) => {
-			bevybail!("{account} is a person's account, which has no member")
+			return Err(HttpError::bad_request(format!(
+				"{account} is a person's account, which has no member"
+			))
+			.into());
 		}
 	};
 	Response::ok_text(host.approve_app(&request, &proven).await?).xok()

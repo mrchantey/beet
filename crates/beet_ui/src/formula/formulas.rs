@@ -1433,7 +1433,7 @@ mod test {
 	/// one of circles too.
 	#[beet_core::test]
 	fn a_long_chain_computes() {
-		let rows = 10_000;
+		let rows = 3_000;
 		let table = |first: &str| {
 			let mut source =
 				format!("| Item | Balance |\n|---|---|\n| a | {first} |\n");

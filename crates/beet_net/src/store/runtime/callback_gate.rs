@@ -321,11 +321,12 @@ impl CallbackGate {
 	pub async fn prove(&self, token: SecretValue) -> Result<Vec<SmolStr>> {
 		let CallbackProof { application, names } = self.0.prove(token).await?;
 		if application != self.0.application() {
-			bevybail!(
+			return Err(HttpError::bad_request(format!(
 				"that token lets another application answer for you at `{}`: \
 				 let this one in there, and give the token it has then",
 				self.0.id()
-			);
+			))
+			.into());
 		}
 		names.xok()
 	}

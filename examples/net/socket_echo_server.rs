@@ -4,7 +4,7 @@
 //! back, logging the traffic so the device's round-trip is visible on the host.
 //!
 //! This is the server behind the `beet socket-server` verb (see
-//! `beet_esp/main.bsx`); unlike `socket_server.rs` (a loopback demo with a fixed
+//! `beet_micro/crates/beet_esp/main.bsx`); unlike `socket_server.rs` (a loopback demo with a fixed
 //! reply), it binds all interfaces and echoes generically.
 //!
 //! Run with: `cargo run --example socket_echo_server --features tungstenite,action`,

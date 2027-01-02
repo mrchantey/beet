@@ -358,8 +358,8 @@ pub async fn AccountMoveVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let old = Person::sign_in(&cx.caller, &account, None).await?;
-	if old.endpoint().await?.trim_end_matches('/') == pds.trim_end_matches('/')
-	{
+	let left = old.endpoint().await?;
+	if left.trim_end_matches('/') == pds.trim_end_matches('/') {
 		// it was stopped once the did was changed, so only this remains
 		AccountMove::activate(&old).await?;
 		return Response::ok_text(format!("{account} is at {pds}")).xok();
@@ -367,18 +367,19 @@ pub async fn AccountMoveVerb(
 	let arrival = Person::arrival(&pds, handle, email, invite).await?;
 	let moving = AccountMove::begin(&old, &pds, &arrival).await?;
 	let counts = moving.carry().await?;
+	let lost = MoveCounts::describe_missing(&counts.missing, &left);
 	OperatorPrompt::ask(OperatorAsk::notice(
 		"where the move is",
 		format!(
 			"all {} records are at {pds}, and nothing the network sees has \
-			 changed yet",
+			 changed yet{lost}",
 			counts.records
 		),
 	))
 	.await?;
 	let code = Person::code(&old, ", which moves you there").await?;
 	moving.switch(&code).await?;
-	Response::ok_text(format!("{account} is at {pds}")).xok()
+	Response::ok_text(format!("{account} is at {pds}{lost}")).xok()
 }
 
 /// Carry on at another host from the copy, with a key of your own, the host
@@ -406,12 +407,17 @@ pub async fn AccountRestoreVerb(
 	let arrival = Person::arrival(&pds, handle, email, invite).await?;
 	let resolver = PersonAccount::resolver(&cx.caller).await?;
 	let restored = copy.restore(&resolver, &key, &pds, &arrival).await?;
-	Response::ok_text(match restored.is_later {
-		true => format!(
-			"your account is at {pds}, with what it had there, which is later \
+	Response::ok_text(
+		match restored.is_later {
+			true => format!(
+				"your account is at {pds}, with what it had there, which is later \
 			 than your copy"
+			),
+			false => format!("your account is at {pds}"),
+		} + &MoveCounts::describe_missing(
+			&restored.missing,
+			"the host you had",
 		),
-		false => format!("your account is at {pds}"),
-	})
+	)
 	.xok()
 }

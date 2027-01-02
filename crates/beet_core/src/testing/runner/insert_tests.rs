@@ -139,7 +139,8 @@ impl TestCaseParams {
 pub(crate) struct Test {
 	/// The test description.
 	desc: TestDesc,
-	/// Counts the time elapsed since the test started.
+	/// Counts the time the test has run, less what other tests held the
+	/// runner's thread for.
 	timer: Stopwatch,
 }
 
@@ -160,7 +161,7 @@ impl Test {
 	/// Advances the test timer by the given delta.
 	pub fn tick(&mut self, delta: Duration) { self.timer.tick(delta); }
 
-	/// Returns the elapsed time since the test started.
+	/// How long the test has run, its own share of the runner's thread.
 	pub fn elapsed(&self) -> Duration { self.timer.elapsed() }
 }
 

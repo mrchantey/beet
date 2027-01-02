@@ -192,6 +192,8 @@ pub use published_lexicons::*;
 #[cfg(feature = "std")]
 mod analytics;
 #[cfg(feature = "json")]
+mod removed_records;
+#[cfg(feature = "json")]
 mod row_takedowns;
 #[cfg(feature = "json")]
 mod seed_file;
@@ -430,6 +432,8 @@ impl Plugin for StorePlugin {
 			// is trace, not debug: it should not color a consumer's test output
 			Err(err) => trace!("no origin records: {err}"),
 		}
+		#[cfg(all(feature = "json", feature = "atproto"))]
+		app.add_observer(OriginRecords::account_gone);
 
 		// the http-served store, so a scene declares a remote package store it reads.
 		#[cfg(all(feature = "std", feature = "json"))]

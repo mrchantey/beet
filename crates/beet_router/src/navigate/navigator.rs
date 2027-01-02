@@ -142,11 +142,15 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 					.with(move |world| world.get_entity(navigator).is_ok())
 					.await
 			{
-				error!("Navigator failed to open {home_url}: {err}");
-				let message = err.to_string();
+				let error = HttpError::reason_of(&err);
+				error!("Navigator failed to open {home_url}: {error}");
 				world
 					.with(move |world| match PageHost::of(world, navigator) {
-						Some(host) => set_error_page(world, host, message),
+						Some(host) => {
+							let message =
+								Navigator::told(world, navigator, err);
+							set_error_page(world, host, message, error);
+						}
 						None => error!(
 							"navigator {navigator} has no page host for the error page"
 						),
@@ -763,6 +767,30 @@ impl Navigator {
 			})
 			.into_media_bytes()
 			.await
+	}
+
+	/// What the person at `surface` is told of `err`, which the caller logs
+	/// whole. One at this machine is told all of it. One who came through a
+	/// server, ie over ssh, is told what an http client would be
+	/// ([`HttpError`]), since it may hold a path on the server's disk.
+	pub(crate) fn told(
+		world: &World,
+		surface: Entity,
+		err: BevyError,
+	) -> String {
+		let is_visitor = world
+			.get::<Self>(surface)
+			.is_none_or(|nav| nav.arrived_by == ArrivedBy::Server);
+		if !is_visitor {
+			return HttpError::reason_of(&err);
+		}
+		let error = HttpError::from_opaque(err);
+		// whoever asks for its words logs it
+		error.report.as_ref().and_then(FailureReport::claim);
+		match error.message.is_empty() {
+			true => error.to_string(),
+			false => BevyhowError::unlocated(&error.message),
+		}
 	}
 
 	/// This navigator's analytics session id (one session per surface).

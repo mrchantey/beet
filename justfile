@@ -319,12 +319,13 @@ test-all-doc *args:
 # The `beet` facade's doctests, ie its README (`#![doc = include_str!]`). Like
 # beet-cli it is an aggregate crate, so `_core-features`' enumerate-everything
 # would co-enable mutually exclusive targets (`web`/`cloudflare`/`embedded`);
-# instead run the default surface, then the behavior surface the README's
-# example needs (it is `#[cfg(feature = "action")]`-gated, so the default pass
-# only compiles it away).
+# instead run the default surface, then the behavior and router surfaces the
+# README's two examples need (each is feature-gated, so the default pass only
+# compiles it away): `action` for the behavior tree, `router` for the page.
 test-facade-doc *args:
 	cargo test -p beet --doc {{ args }} -- {{ test-threads }}
 	cargo test -p beet --doc --features action {{ args }} -- {{ test-threads }}
+	cargo test -p beet --doc --features router {{ args }} -- {{ test-threads }}
 
 # client for the ssh_server example
 # the constant debug host key means fingerprints are stable between restarts
@@ -886,7 +887,7 @@ test-island-browser *args:
 
 _test-island-browser *args:
 	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*island_script*'
-	cargo test --test island_browser --features "router style json fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test island_browser --features "router style json fs http_server scene records compile testing webdriver" {{ args }} -- --include-ignored
 
 # The beetmania example in a real browser: build `beet-ui.wasm` (what its page
 # boots), borrow and derive the example's assets (its pages link them, and a
@@ -902,8 +903,8 @@ _test-beetmania-browser *args:
 	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver project" {{ args }} -- --include-ignored
 
 # The acceptance suites' feature set: every surface, a terminal, pixels and a
-# tab.
-_surface-features := "router style json fs http_server tui pixel tui_server scene compile testing webdriver"
+# tab, and the records a page lists.
+_surface-features := "router style json fs http_server tui pixel tui_server scene records compile testing webdriver"
 
 # The scene editor example's suite, its shared cases and the terminal's own,
 # in an in-process terminal and on pixels.
@@ -936,7 +937,7 @@ test-live-reload-browser *args:
 	just _test-live-reload-browser {{ args }}
 
 _test-live-reload-browser *args:
-	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene records compile testing webdriver" {{ args }} -- --include-ignored
 
 # A thread posted to from real tabs: `examples/thread/group_chat.bsx`, its tabs
 # running `beet-thread.wasm`.

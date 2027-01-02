@@ -12,6 +12,20 @@ repository.workspace = true
 autotests = false
 
 
+# what the README names, past the default features
+[package.metadata.docs.rs]
+features = [
+	"aws",
+	"cloudflare_block",
+	"deploy",
+	"fargate_block",
+	"lambda_block",
+	"lightsail_block",
+	"mail",
+	"rds_postgres_block",
+	"scheduled_job_block",
+]
+
 [features]
 # The blocks that carry a runtime meaning as well as a deploy one (a package
 # bucket the binary reads, an analytics table it writes, an R2 archive a local

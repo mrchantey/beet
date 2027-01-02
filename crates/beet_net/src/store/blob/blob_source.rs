@@ -172,6 +172,7 @@ impl BlobSource {
 		BlobParts {
 			offset: 0,
 			ended: false,
+			last: None,
 			// a digest nobody can compare is not computed
 			md5: self.stat.md5.is_some().then(md5::Md5::new),
 			cid: self.cid.is_some().then(BlobHasher::default),
@@ -194,19 +195,30 @@ impl BlobSource {
 	/// The file as a streamed [`Body`], each part read as the last one is
 	/// taken. A file that is no longer the one described ends the stream with
 	/// an error before its last part.
-	pub fn into_body(self) -> Body {
-		Body::stream(beet_core::exports::futures_lite::stream::unfold(
-			Some(self.parts()),
-			|parts| async move {
-				let mut parts = parts?;
-				match parts.next().await {
-					Ok(Some(part)) => Some((Ok(part), Some(parts))),
-					Ok(None) => None,
-					// nothing follows an error
-					Err(err) => Some((Err(err), None)),
+	pub fn into_body(self) -> Body { self.parts().into_body() }
+
+	/// [`into_body`](Self::into_body) with its last part read already, which
+	/// a file cut short has not, for an answer that cannot be taken back once
+	/// begun: `None` where the store has lost the file or the end of it. That
+	/// part is held until it is sent, and not read again.
+	///
+	/// ## Errors
+	/// Errors when the store cannot say.
+	pub async fn open_body(self) -> Result<Option<Body>> {
+		let size = self.size();
+		let mut parts = self.parts();
+		if size > 0 {
+			let start = (size - 1) / self.part_size * self.part_size;
+			match self.store.get_range(&self.path, start..size).await {
+				Ok(last) if last.len() as u64 == size - start => {
+					parts.last = Some(last);
 				}
-			},
-		))
+				Ok(_) => return Ok(None),
+				Err(err) if BlobStore::is_not_found(&err) => return Ok(None),
+				Err(err) => return Err(err),
+			}
+		}
+		parts.into_body().xsome().xok()
 	}
 
 	/// The bytes of `range` alone as a streamed [`Body`], each part read as
@@ -284,6 +296,8 @@ pub struct BlobParts {
 	offset: u64,
 	/// Whether the whole file was read and checked.
 	ended: bool,
+	/// The last part, where it was read before the rest.
+	last: Option<Bytes>,
 	md5: Option<md5::Md5>,
 	cid: Option<BlobHasher>,
 }
@@ -303,17 +317,37 @@ impl BlobParts {
 			return Ok(None);
 		}
 		let end = (self.offset + self.source.part_size).min(self.source.size());
-		let part = match self.offset < end {
-			true => {
+		let last = (end == self.source.size())
+			.then(|| self.last.take())
+			.flatten();
+		let part = match last {
+			Some(last) => last,
+			None if self.offset < end => {
 				self.source
 					.store
 					.get_range(&self.source.path, self.offset..end)
 					.await?
 			}
-			false => Bytes::new(),
+			None => Bytes::new(),
 		};
 		self.pass(&part, end)?;
 		(!part.is_empty()).then_some(part).xok()
+	}
+
+	/// The parts left as a streamed [`Body`].
+	fn into_body(self) -> Body {
+		Body::stream(beet_core::exports::futures_lite::stream::unfold(
+			Some(self),
+			|parts| async move {
+				let mut parts = parts?;
+				match parts.next().await {
+					Ok(Some(part)) => Some((Ok(part), Some(parts))),
+					Ok(None) => None,
+					// nothing follows an error
+					Err(err) => Some((Err(err), None)),
+				}
+			},
+		))
 	}
 
 	/// Pass the file at `copy`, a copy the filesystem made of the whole
@@ -503,6 +537,58 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Bytes::from_static(BODY));
+	}
+
+	/// A body opened costs the store the reads of one that is not, and is none
+	/// where the file is gone or cut short, wherever it was cut.
+	#[beet_core::test]
+	async fn opens_a_body_by_its_last_part() {
+		for (part_size, reads) in [(10, 5), (BODY.len() as u64, 1), (100, 1)] {
+			let (store, path, _) = source().await;
+			let counting = CountingBlobStore::new(store.clone());
+			let opened = BlobSource::new(
+				BlobStore::new(counting.clone()),
+				path.clone(),
+				BlobStat {
+					size: BODY.len() as u64,
+					md5: None,
+				},
+			)
+			.with_part_size(part_size);
+			opened
+				.clone()
+				.open_body()
+				.await
+				.unwrap()
+				.unwrap()
+				.into_bytes()
+				.await
+				.unwrap()
+				.xpect_eq(Bytes::from_static(BODY));
+			counting.calls(BlobOp::GetRange).xpect_eq(reads);
+			counting.total_calls().xpect_eq(reads);
+
+			for cut in [3, 20, 42] {
+				store.insert(&path, &BODY[..cut]).await.unwrap();
+				opened.clone().open_body().await.unwrap().xpect_none();
+			}
+			store.remove(&path).await.unwrap();
+			opened.open_body().await.unwrap().xpect_none();
+		}
+		// nothing is asked of a file that holds nothing
+		BlobSource::new(
+			BlobStore::temp(),
+			fwd_path!("empty"),
+			BlobStat::of(b""),
+		)
+		.open_body()
+		.await
+		.unwrap()
+		.unwrap()
+		.into_bytes()
+		.await
+		.unwrap()
+		.xpect_eq(Bytes::new());
 	}
 
 	/// An altered file reads every part but its last, whichever digest

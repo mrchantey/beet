@@ -27,6 +27,11 @@ path = "tests/rig.rs"
 harness = false
 required-features = ["rig", "resample", "echo", "opus"]
 
+# what the README names, past the default features. Never `cpal`: docs.rs has no
+# pipewire to build it with, so the crate would have no page at all.
+[package.metadata.docs.rs]
+features = ["action", "echo", "opus", "resample"]
+
 [features]
 default = ["std", "ring"]
 std = ["beet_core/std", "concurrent-queue?/std"]

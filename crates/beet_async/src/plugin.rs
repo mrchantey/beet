@@ -79,6 +79,10 @@ impl AsyncWorld {
 		}
 	}
 
+	/// Whether a panic on this thread now is one task's to raise rather than
+	/// its caller's: the driver is running that task's work for it.
+	pub fn is_catching() -> bool { crate::bridge_work::is_catching() }
+
 	/// Creates a reusable async handle for accessing the ECS with the
 	/// `SystemParam` type `P`.
 	///

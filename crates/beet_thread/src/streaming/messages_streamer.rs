@@ -742,7 +742,7 @@ data: {"type": "message_stop"}
 		outputs[1]
 			.to_json_string()
 			.xpect_contains("toolu_2")
-			.xpect_contains("it broke")
+			.xpect_contains(HttpError::INTERNAL_MESSAGE)
 			.xpect_contains(r#""is_error":true"#);
 	}
 

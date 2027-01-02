@@ -1597,9 +1597,6 @@ mod test {
 		}
 	}
 
-	/// Each of the four ops an editor makes is written as its own
-	/// patch, and the patches resolve to the edit, a resource set among
-	/// them, the document showing it under a cid of its own.
 	/// An edit adding an attribute, to an element that stood or to one it adds,
 	/// is kept and shown as written.
 	///
@@ -1652,6 +1649,9 @@ mod test {
 			);
 	}
 
+	/// Each of the four ops an editor makes is written as its own
+	/// patch, and the patches resolve to the edit, a resource set among
+	/// them, the document showing it under a cid of its own.
 	#[beet_core::test]
 	async fn writes_each_op_as_a_patch() {
 		let todos = Todos::new(&[(
@@ -2068,6 +2068,86 @@ mod test {
 			.to_string()
 			.xpect_contains("would not apply");
 		todos.report().await.len().xpect_eq(1);
+	}
+
+	/// Two patches put at once at one target are both kept, whichever record
+	/// the first waits to write as the second lands.
+	#[beet_core::test]
+	async fn two_patches_at_once_both_land() {
+		for collection in [PatchRecord::COLLECTION, PackageRecord::COLLECTION] {
+			let todos =
+				Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
+			let parsers = todos.parsers();
+			let patch = |field: &str| {
+				PatchRecord::new(
+					SceneAddress::parse(
+						"main.bsx#0/p.0/org.beet.core#name",
+						AddressRoot::Scene,
+					)
+					.unwrap(),
+					PatchOp::Set(Value::from(Map::new([(
+						field,
+						Value::str(field),
+					)]))),
+				)
+			};
+			todos
+				.open()
+				.await
+				.put_patch(&parsers, patch("held"))
+				.await
+				.unwrap();
+			let (gated, gate) = todos.space().gated(collection);
+			let first = LinkedPackage::open(
+				PackageLoader::new(gated),
+				&todos.name,
+				&PackageVariant::Branch(BranchName::MAIN),
+			)
+			.await
+			.unwrap();
+			let second = todos.open().await;
+			let (first, second) =
+				beet_core::exports::futures_lite::future::zip(
+					first.put_patch(&parsers, patch("first")),
+					async {
+						gate.arrived().await;
+						let put =
+							second.put_patch(&parsers, patch("second")).await;
+						gate.open();
+						put
+					},
+				)
+				.await;
+			first.unwrap();
+			second.unwrap();
+			let linked = todos.open().await;
+			let kept = linked
+				.package()
+				.body()
+				.try_get::<KeptPatches>()
+				.unwrap()
+				.unwrap()
+				.0;
+			let patches = todos
+				.space()
+				.list_records(&PatchRecord::COLLECTION)
+				.await
+				.unwrap();
+			let shown = format!("{:?}", patches[0].value);
+			for field in ["held", "first", "second"] {
+				shown.as_str().xpect_contains(field);
+			}
+			// the package's own record names the patch as it now is
+			kept.iter()
+				.map(|kept| kept.record.clone())
+				.collect::<Vec<_>>()
+				.xpect_eq(
+					patches
+						.iter()
+						.map(RecordEntry::strong_ref)
+						.collect::<Vec<_>>(),
+				);
+		}
 	}
 
 	/// An edit made as text, its added entity keyed by its structure, is

@@ -68,7 +68,11 @@ pub async fn AdminElevate(
 	let seconds = AdminElevate::parse_duration(duration.as_deref())?;
 	let session = match nested_args.is_empty() {
 		// a session kept on tmpfs is fresh, sized as asked
-		true => AdminSession::mint(seconds).await?,
+		true => {
+			// somewhere to keep it, before a code is asked for and spent
+			AdminSession::dir()?;
+			AdminSession::mint(seconds).await?
+		}
 		// a command runs in the live one when it has time to spare
 		false => AdminSession::acquire(seconds).await?,
 	};
@@ -254,7 +258,7 @@ impl AdminElevate {
 			true => OK,
 			false => bevybail!(
 				"an mfa code is six digits; got {} character(s). The device is \
-				the `{}` entry in your authenticator, not the `pete` one",
+				the `{}` entry in your authenticator, not your own login's",
 				code.len(),
 				AgentIdentity::USER
 			),

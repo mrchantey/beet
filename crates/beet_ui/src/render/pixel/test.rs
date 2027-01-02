@@ -502,20 +502,23 @@ fn every_change_reaches_a_still_page() {
 		Rule::class("padded").with_value(Padding, Spacing::all(Length::Px(8.))),
 	]);
 	let root = busy_page(&mut world);
+	let painted = |world: &World| {
+		world.get::<PixelBuffer>(root).unwrap().bytes().to_vec()
+	};
 	for (name, change) in changes {
 		for _ in 0..4 {
 			world.run_schedule(PostParseTree);
 		}
-		let still = raster(&world, root);
+		let still = painted(&world);
 		change(&mut world, root);
 		world.run_schedule(PostParseTree);
-		let gated = raster(&world, root);
+		let gated = painted(&world);
 		(name, gated != still).xpect_eq((name, true));
 		// the same passes, run whatever moved
 		world.run_system_cached::<(), _, _>(measure_nodes).unwrap();
 		world.run_system_cached::<(), _, _>(layout_nodes).unwrap();
 		world.run_system_cached::<(), _, _>(paint_pixels).unwrap();
-		(name, raster(&world, root) == gated).xpect_eq((name, true));
+		(name, painted(&world) == gated).xpect_eq((name, true));
 	}
 }
 

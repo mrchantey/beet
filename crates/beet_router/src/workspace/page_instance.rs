@@ -124,7 +124,13 @@ impl PageInstance {
 							let (built, content) = match built {
 								Ok(built) => built,
 								Err(err) => {
-									let reason = SmolStr::from(err.to_string());
+									warn!(
+										"`{route}` is not shown: {}",
+										HttpError::reason_of(&err)
+									);
+									let reason = SmolStr::from(
+										Navigator::told(world, surface, err),
+									);
 									let notice = world
 										.spawn_template(rsx! {
 											<PageInstanceNotice reason=reason/>

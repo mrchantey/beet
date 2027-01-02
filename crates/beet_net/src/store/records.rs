@@ -739,6 +739,8 @@ impl Records {
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
 		let (table, key) = Self::table_key(id);
+		self.check_unnamed(&table, Some(&key))
+			.map_err(|err| self.unanswered(id, err.into()))?;
 		if let Some(granted) = self.granted(id, &table).await? {
 			return granted
 				.read(&key)
@@ -793,6 +795,54 @@ impl Records {
 			true => None.xok(),
 			false => self.kept_here(id, collection).await,
 		}
+	}
+
+	/// Refuse a read of the package's own `collection`, its record `key` or the
+	/// whole of it, that would be asked of its server as nobody where its
+	/// grants let nobody unnamed read it: the server's own answer, without
+	/// asking. A page just signed out of reads what it still shows once more,
+	/// before it lets go of it.
+	///
+	/// The grants are those of the package as opened here, so one opened
+	/// before its package let everyone read shows them once opened again.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] naming who reads it.
+	fn check_unnamed(
+		&self,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+	) -> Result<(), GrantRefusal> {
+		let decl = self
+			.collections
+			.get(collection)
+			.and_then(|declared| declared.decl.as_ref())
+			.filter(|decl| decl.is_package_kept());
+		match (&self.package_client, decl) {
+			(Some(client), Some(decl))
+				if client.reader(collection) == Caller::Anonymous =>
+			{
+				decl.grants.check_read(collection, key, &GrantContext {
+					caller: &Caller::Anonymous,
+					author: None,
+					access: &CallerAccess::None,
+				})
+			}
+			_ => Ok(()),
+		}
+	}
+
+	/// What the package's server, reached through `client`, last answered
+	/// beside the record `key` of `collection`, asked now where it has not
+	/// been and may be.
+	async fn known_through(
+		&self,
+		client: &RecordsClient,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+	) -> Result<KnownRecord> {
+		self.check_unnamed(collection, key)?;
+		client.known(collection, key).await
 	}
 
 	/// The writer of the package's own `collection`, that of `id`, where
@@ -943,7 +993,12 @@ impl Records {
 			Some((_, requested)) => {
 				self.stored_requested(id, requested, true).await
 			}
-			None => self.raw_row(self.store(id)?, id).await,
+			None => {
+				let (table, key) = Self::table_key(id);
+				self.check_unnamed(&table, Some(&key))
+					.map_err(|err| self.unanswered(id, err.into()))?;
+				self.raw_row(self.store(id)?, id).await
+			}
 		}
 	}
 
@@ -1143,6 +1198,27 @@ impl Records {
 	/// declares survives a write by an older one.
 	pub async fn put(&self, id: &RecordId, value: Value) -> Result {
 		self.put_over(id, value, None).await
+	}
+
+	/// Put back the record `id`, removed a moment ago, as it was stored: an
+	/// undo is no new record, so `value` is held to none of its fields, which
+	/// may have changed since it was written. The package's own is let back by
+	/// its [`RecordWriter`], for whoever may create there.
+	///
+	/// ## Errors
+	/// Errors with a `409` where a record is held there, never written over, and as
+	/// [`apply`](Self::apply) does.
+	pub async fn restore(&self, id: &RecordId, value: Value) -> Result {
+		if self.stored(id).await?.is_some() {
+			return Err(HttpError::new(
+				StatusCode::CONFLICT,
+				format!("`{id}` is held already, so nothing is put back there"),
+			)
+			.into());
+		}
+		let version = self.user_version(id).await?;
+		self.apply_over(vec![LayerWrite::Put(id.clone(), value)], version)
+			.await
 	}
 
 	/// [`put`](Self::put) over the row `precondition` holds of, where it is
@@ -1606,6 +1682,8 @@ impl Records {
 			let rows = self.scan(store, collection).await?;
 			return self.completed(collection, rows).await;
 		}
+		self.check_unnamed(collection, None)
+			.map_err(|err| self.unanswered(&all, err.into()))?;
 		if let Some(granted) = self.granted(&all, collection).await? {
 			let rows = granted
 				.list()
@@ -2597,10 +2675,11 @@ impl Records {
 		};
 		let (user, known, access) = match &self.package_client {
 			Some(client) => {
-				let known = match client.known(collection, key).await {
-					Err(err) if GrantRefusal::is_settled(&err) => default(),
-					known => known?,
-				};
+				let known =
+					match self.known_through(client, collection, key).await {
+						Err(err) if GrantRefusal::is_settled(&err) => default(),
+						known => known?,
+					};
 				let access = known.member.clone().map(CallerAccess::from);
 				(client.caller(collection), known, access.unwrap_or_default())
 			}
@@ -2639,7 +2718,9 @@ impl Records {
 		key: &Rkey,
 	) -> Result<KnownRecord> {
 		match &self.package_client {
-			Some(client) => client.known(collection, Some(key)).await,
+			Some(client) => {
+				self.known_through(client, collection, Some(key)).await
+			}
 			None => self
 				.package_writer(collection)
 				.await?
@@ -2700,6 +2781,7 @@ impl Records {
 								"no declaration of `{collection}` is given here"
 							);
 						};
+						self.check_unnamed(collection, Some(key))?;
 						let held = client
 							.get(collection, key)
 							.await?
@@ -2708,7 +2790,10 @@ impl Records {
 					}
 				};
 				match ops.is_empty() {
-					true => return client.get(collection, key).await,
+					true => {
+						self.check_unnamed(collection, Some(key))?;
+						return client.get(collection, key).await;
+					}
 					false => {
 						client.change(collection, key, &ops, token).await?
 					}
@@ -5532,6 +5617,55 @@ mod test {
 				.kind
 				.xpect_eq(kind);
 		}
+	}
+
+	/// What nobody signed out reads is refused them here, every way a page
+	/// reads it, its origin never asked, while what anyone reads is asked for.
+	#[beet_core::test]
+	async fn a_read_for_nobody_is_refused_unasked() {
+		let origin = unanswered();
+		let id = todo("3lf2a7kq3xc2a");
+		let kinds = async |reader: Grantee| {
+			let is_public = reader == Grantee::Anyone;
+			let mut decl = CollectionDecl::table(
+				todos(),
+				RecordKeyKind::Tid,
+				todo_fields(),
+			)
+			.with_grant(RecordVerb::Read, [reader])
+			.with_grant(RecordVerb::Create, [Grantee::SignedIn]);
+			decl.owner = Owner::Package;
+			let records = Records::user(tables())
+				.with_package(origin.store().clone())
+				.with_package_client(origin.client().clone())
+				.with_collections(&Collections(vec![decl]));
+			// who may add is asked of the origin too, where it may be
+			records
+				.user_holds(&todos(), None, RecordVerb::Create, None)
+				.await
+				.ok()
+				.xpect_eq((!is_public).then_some(false));
+			GrantRefusal::is_settled(
+				&records
+					.known(&todos(), &Rkey::parse("3lf2a7kq3xc2a").unwrap())
+					.await
+					.unwrap_err(),
+			)
+			.xpect_eq(!is_public);
+			[
+				records.list(&todos()).await.unwrap_err().kind,
+				records.get(&id, value!({})).await.unwrap_err().kind,
+				records.row(&id).await.unwrap_err().kind,
+			]
+		};
+		for reader in [Grantee::Members, Grantee::SignedIn, Grantee::Author] {
+			kinds(reader)
+				.await
+				.xpect_eq([(); 3].map(|_| RecordFailureKind::Refused));
+		}
+		kinds(Grantee::Anyone)
+			.await
+			.xpect_eq([(); 3].map(|_| RecordFailureKind::Unreachable));
 	}
 
 	/// The records of an origin that answers nothing.

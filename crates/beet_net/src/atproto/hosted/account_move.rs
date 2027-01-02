@@ -59,6 +59,29 @@ pub struct MoveCounts {
 	/// Every space the account keeps a repo in, with what its records digest
 	/// to.
 	pub spaces: Vec<(SpaceRef, [u8; 32])>,
+	/// The files its records name that the host it leaves has lost, so neither
+	/// holds them, each once.
+	pub missing: Vec<Cid>,
+}
+
+impl MoveCounts {
+	/// What to say of the `missing` files of an account that `host` had lost,
+	/// each named, nothing where there are none.
+	pub(super) fn describe_missing(missing: &[Cid], host: &str) -> String {
+		if missing.is_empty() {
+			return String::new();
+		}
+		let files = match missing.len() {
+			1 => "1 file".to_string(),
+			count => format!("{count} files"),
+		};
+		missing.iter().fold(
+			format!(
+				"\nlost            {files} your records name and {host} had not:"
+			),
+			|said, cid| format!("{said}\n                {cid}"),
+		)
+	}
 }
 
 impl AccountMove {
@@ -298,7 +321,8 @@ impl AccountMove {
 	}
 
 	/// Copy each file a record names, listing every space's own, since a
-	/// host asked what it is missing says nothing of a space's.
+	/// host asked what it is missing says nothing of a space's. One the old
+	/// host has lost is left for [`check`](Self::check) to tell of.
 	async fn carry_files(&self, did: &Did) -> Result {
 		let mut seen = HashSet::<Cid>::default();
 		for (space, files) in Self::files(&self.from).await? {
@@ -316,9 +340,12 @@ impl AccountMove {
 				{
 					continue;
 				}
-				let (bytes, media) =
+				let file =
 					Self::file_bytes(&self.from, space.as_ref(), did, &cid)
 						.await?;
+				let Some((bytes, media)) = file else {
+					continue;
+				};
 				Self::write(
 					&self.to,
 					"com.atproto.repo.uploadBlob",
@@ -331,20 +358,23 @@ impl AccountMove {
 		OK
 	}
 
-	/// The file `cid` and its media type.
+	/// The file `cid` and its media type, `None` where `host` has lost it.
 	pub(super) async fn file_bytes(
 		host: &XrpcPds,
 		space: Option<&SpaceRef>,
 		did: &Did,
 		cid: &Cid,
-	) -> Result<(Bytes, MediaType)> {
-		let response = Self::file(host, space, did, cid).await?;
+	) -> Result<Option<(Bytes, MediaType)>> {
+		let Some(response) = Self::kept_file(host, space, did, cid).await?
+		else {
+			return Ok(None);
+		};
 		let media = response
 			.headers()
 			.first_raw("content-type")
 			.map(MediaType::from_content_type)
 			.unwrap_or_default();
-		(response.bytes().await?, media).xok()
+		(response.bytes().await?, media).xsome().xok()
 	}
 
 	/// Copy what the account's apps keep with its host, where both hosts
@@ -390,14 +420,15 @@ impl AccountMove {
 		OK
 	}
 
-	/// Compare what both hosts hold, answering it.
+	/// Compare what both hosts hold, answering it and each file the old one
+	/// has lost.
 	///
 	/// ## Errors
 	/// Errors naming the first thing the new host does not hold as the old
 	/// one does.
 	pub async fn check(&self) -> Result<MoveCounts> {
 		let old = Self::counts(&self.from).await?;
-		let new = Self::counts(&self.to).await?;
+		let mut new = Self::counts(&self.to).await?;
 		if old.tree != new.tree {
 			bevybail!(
 				"the public repo differs: {} records at {} and {} at {}",
@@ -415,14 +446,24 @@ impl AccountMove {
 		let did = PdsProvider::did(&self.from);
 		for (space, files) in &old.files {
 			for cid in files {
-				if !Self::holds(&self.to, space.as_ref(), did, cid).await? {
+				let space = space.as_ref();
+				if Self::holds(&self.to, space, did, cid).await? {
+					continue;
+				}
+				if Self::kept_file(&self.from, space, did, cid)
+					.await?
+					.is_some()
+				{
 					bevybail!(
 						"the file {cid} of {} is missing",
-						space.as_ref().map_or_else(
+						space.map_or_else(
 							|| "the public repo".to_string(),
 							|space| format!("`{space}`")
 						)
 					);
+				}
+				if !new.missing.contains(cid) {
+					new.missing.push(cid.clone());
 				}
 			}
 		}
@@ -617,6 +658,7 @@ impl AccountMove {
 				.into_iter()
 				.map(|commit| (commit.space, commit.data))
 				.collect(),
+			missing: Vec::new(),
 		}
 		.xok()
 	}
@@ -705,6 +747,9 @@ impl AccountMove {
 	}
 
 	/// Whether `host` serves the file `cid` to its owner.
+	///
+	/// ## Errors
+	/// Errors where it cannot say, which says nothing of the file.
 	pub(super) async fn holds(
 		host: &XrpcPds,
 		space: Option<&SpaceRef>,
@@ -713,7 +758,33 @@ impl AccountMove {
 	) -> Result<bool> {
 		match Self::file(host, space, did, cid).await {
 			Ok(response) => (Cid::raw(&response.bytes().await?) == *cid).xok(),
-			Err(err) if err.is::<XrpcError>() => Ok(false),
+			Err(err)
+				if err
+					.downcast_ref::<XrpcError>()
+					.is_some_and(|err| !err.status.is_server_error()) =>
+			{
+				Ok(false)
+			}
+			Err(err) => Err(err),
+		}
+	}
+
+	/// The file `cid` as it arrives, `None` where `host` has lost it.
+	async fn kept_file(
+		host: &XrpcPds,
+		space: Option<&SpaceRef>,
+		did: &Did,
+		cid: &Cid,
+	) -> Result<Option<Response>> {
+		match Self::file(host, space, did, cid).await {
+			Ok(file) => Some(file).xok(),
+			Err(err)
+				if err
+					.downcast_ref::<XrpcError>()
+					.is_some_and(XrpcError::is_of_lost_file) =>
+			{
+				Ok(None)
+			}
 			Err(err) => Err(err),
 		}
 	}

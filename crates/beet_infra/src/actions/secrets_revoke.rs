@@ -405,7 +405,7 @@ mod tests {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("still listed in group `default`");
 	}
 

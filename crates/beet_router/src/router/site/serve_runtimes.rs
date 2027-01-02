@@ -636,9 +636,8 @@ pub(crate) mod test {
 			.await;
 		response.status().is_success().xpect_false();
 		response
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains(cid.as_str())
 			.xnot()
 			.xpect_contains("tampered");

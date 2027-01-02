@@ -47,7 +47,7 @@ If the folder is in a git repository, first add these two lines to its `.gitigno
 ```
 
 - `<Collection>` declares what an entry holds. Its name is one nobody else uses, a domain of yours written backwards and then a word for the entry. `owner="package"` makes it one list for everybody, where a collection that says nothing keeps a list of their own for each user.
-- A field is `<StringField>`, `<BoolField>`, a number (`<I64Field>`, `<F64Field>` or a smaller one, ie `<U8Field name="severity" min=1 max=3 default=1/>`) or one of a few words, `<EnumField name="severity" variants=["annoying", "bad"]/>`. Add one whenever you like: an entry made before it reads its `default`.
+- A field is `<StringField>`, `<BoolField>`, a number (`<I64Field>`, `<F64Field>` or a smaller one, ie `<U8Field name="severity" min=1 max=3 default=1/>`) or one of a few words, `<EnumField name="severity" variants=["annoying", "bad"]/>`. Add one whenever you like: an entry made before it reads its `default`. Anything else, once entries are saved, takes [more care](/docs/how-to/change-a-list).
 - `read`, `create` and `set` say who may do each. Nobody may remove an entry, since no `delete` is written. `anyone` means what it says, so read [who can reach it](#open-it-from-another-device) before you start it for a network.
 - `<JsonTableStore>` keeps the entries in a file, and `{PackageTableStore}` makes it the place for what the package keeps for everybody. Without one a list for everybody is refused, rather than kept only until the server stops.
 - `<ServeRecords/>` answers the page's reads and changes.
@@ -215,4 +215,5 @@ An entry added or ticked there shows in the browser and the other way round, and
 ## Where to go from here
 
 - If each user should have a list of their own, [Scenes](/docs/scenes) has the list as beet's own scripts write it. On a web page those run in a browser runtime, which a package builds and ships.
+- When a field needs another name, or has to go, [how to change what a list keeps](/docs/how-to/change-a-list) keeps what is already saved.
 - If the list needs a sidebar or more pages, [how to make a site from a folder of markdown](/docs/how-to/markdown-site) begins from the same folder.

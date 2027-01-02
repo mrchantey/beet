@@ -1763,9 +1763,8 @@ pub(crate) mod test {
 	/// Over random threads, no post is ever outside the seed, a summary and
 	/// what is read verbatim: compactions leave no gap, and every shown post
 	/// after the newest one's subject reaches the model.
-	#[beet_core::test]
-	async fn no_post_is_ever_missing() {
-		for seed in 0..12u64 {
+	async fn assert_none_missing(seeds: core::ops::Range<u64>) {
+		for seed in seeds {
 			let mut shapes = Shapes(seed);
 			let compact = format!(
 				r#"Compact{{template:Document("Scrub.bsx"), threshold:{}, keep:{}, {} seed:{}}}"#,
@@ -1860,5 +1859,13 @@ pub(crate) mod test {
 				chat.alone().xpect_true();
 			}
 		}
+	}
+
+	#[beet_core::test]
+	async fn no_post_is_ever_missing() { assert_none_missing(0..6).await; }
+
+	#[beet_core::test]
+	async fn no_post_is_missing_from_six_more() {
+		assert_none_missing(6..12).await;
 	}
 }

@@ -56,11 +56,15 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::RequestPromptPlugin<beet_scene::prelude::LateRecords>,
 	)>();
 	#[cfg(feature = "records")]
-	app.install_types::<super::home_notice::HomeNoticePlugin>();
+	app.install_types::<(
+		super::home_notice::HomeNoticePlugin,
+		super::unsaved_notice::UnsavedNoticePlugin,
+	)>();
 	// where the runtime keeps what its user saves, told as they do
 	#[cfg(feature = "scene")]
 	app.add_observer(super::SavePlaceTold::tell);
-	#[cfg(feature = "scene")]
+	// a failed save is a standing notice where there are records, else a toast
+	#[cfg(all(feature = "scene", not(feature = "records")))]
 	app.add_observer(super::save_place_told::SaveFailureTold::tell);
 	// what the user set of a component, bound by `$user:` and reached by a script
 	#[cfg(feature = "scene")]

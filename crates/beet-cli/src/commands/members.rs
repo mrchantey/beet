@@ -685,7 +685,7 @@ mod test {
 	async fn refusal(world: &mut World, host: Entity, args: &str) -> String {
 		let response = call(world, host, args).await;
 		response.status().is_success().xpect_false();
-		response.text().await.unwrap()
+		response.reason().await
 	}
 
 	/// A group's package gives its members the group's own roles, each made,

@@ -1568,6 +1568,25 @@ mod test {
 		.xpect_eq(value!({ "text": "hidden", "visits": 3 }));
 	}
 
+	/// What somebody creates is answered to them, though they read none of the
+	/// collection it is in.
+	#[beet_core::test]
+	async fn a_create_is_answered_to_who_made_it() {
+		let suggestions = DIARY
+			.replace("author, role:moderator", "role:moderator")
+			.replace(r#"create="signed-in""#, r#"create="anyone""#);
+		let (mut world, router) = group_of(&suggestions, &[]).await;
+		record(
+			send(&mut world, router, change(MESSAGE, create("text", "Sow")))
+				.await,
+		)
+		.await
+		.unwrap()
+		.value["text"]
+			.clone()
+			.xpect_eq(Value::str("Sow"));
+	}
+
 	/// Tables nobody holds say whose record changed, one removed too, so its
 	/// author's other pages hear of it.
 	#[beet_core::test]

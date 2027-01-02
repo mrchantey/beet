@@ -285,7 +285,7 @@ pub(super) mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("PackageTableStore");
 
 		let faulty = FaultyTableStore::new(InMemoryTableStore::new())
@@ -296,7 +296,7 @@ pub(super) mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("unavailable")
 			.xnot()
 			.xpect_contains("0 visits");

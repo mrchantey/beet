@@ -20,6 +20,7 @@ pub struct UnregisteredReport {
 	/// The binary, which knows what its other builds have.
 	registration: Option<CrateRegistration>,
 	messages: Mutex<Vec<String>>,
+	log: MistakeLog,
 }
 
 impl UnregisteredReport {
@@ -29,6 +30,12 @@ impl UnregisteredReport {
 			registration: Some(registration),
 			..default()
 		}
+	}
+
+	/// Warn through `log`.
+	pub fn with_log(mut self, log: MistakeLog) -> Self {
+		self.log = log;
+		self
 	}
 
 	/// Warn that `name`, written at `position`, is nothing `registry` knows,
@@ -54,7 +61,7 @@ impl UnregisteredReport {
 			true => reported.ends_with(&message),
 			false => *reported == warning,
 		}) {
-			warn!("{warning}");
+			self.log.say(Mistake::Warn(warning.clone()));
 			reported.push(warning);
 		}
 	}

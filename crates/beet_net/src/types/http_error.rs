@@ -6,8 +6,8 @@
 //!
 //! # Security
 //!
-//! In release builds an internal error answers its client with an opaque
-//! message, and its report is logged on the server instead.
+//! An internal error answers its client with one message whatever went wrong
+//! ([`HttpError::INTERNAL_MESSAGE`]), and its report is logged on the server.
 
 use super::*;
 use beet_core::prelude::*;
@@ -22,7 +22,7 @@ use bevy::platform::sync::atomic::Ordering;
 /// The message *will be* returned to the client, so ensure that no sensitive
 /// information is included. A [`ParamError`] is a `400` carrying its message;
 /// any other [`BevyError`] is an internal error, answered with an opaque
-/// message in release builds and reported through its [`FailureReport`], see
+/// message and reported through its [`FailureReport`], see
 /// [`from_opaque`](Self::from_opaque).
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -37,6 +37,11 @@ pub struct HttpError {
 }
 
 impl HttpError {
+	/// What a client is told of an internal error, whose report may hold a path
+	/// on the server's disk.
+	pub const INTERNAL_MESSAGE: &str = "This can't be shown, something went wrong on the server. Its log says \
+		 what.";
+
 	/// Creates an [`HttpError`] with the given status code and an empty message.
 	pub fn from_status(status_code: StatusCode) -> Self {
 		Self::new(status_code, String::new())
@@ -60,23 +65,31 @@ impl HttpError {
 	}
 
 	/// Creates a 500 Internal Server Error carrying `report` as its
-	/// [`FailureReport`].
-	///
-	/// The message a client reads is the report in debug builds, with a
-	/// reminder that a release build withholds it, and opaque in release.
+	/// [`FailureReport`], its client told the
+	/// [`INTERNAL_MESSAGE`](Self::INTERNAL_MESSAGE) alone.
 	pub fn internal_error(report: impl Into<String>) -> Self {
-		let report = FailureReport::new(report);
-		#[cfg(debug_assertions)]
-		let message = format!(
-			"Internal Error: {report}\n\nThis error will *not* be returned to \
-			the client in release builds.\n"
-		);
-		#[cfg(not(debug_assertions))]
-		let message = StatusCode::INTERNAL_SERVER_ERROR.message().to_string();
 		Self {
 			status_code: StatusCode::INTERNAL_SERVER_ERROR,
-			message,
-			report: Some(report),
+			message: Self::INTERNAL_MESSAGE.into(),
+			report: Some(FailureReport::new(report)),
+		}
+	}
+
+	/// What went wrong, for whoever answers for it here: an internal error's
+	/// report, which may hold a path on this machine's disk, else the message.
+	pub fn reason(&self) -> String {
+		match &self.report {
+			Some(report) => report.to_string(),
+			None => self.message.clone(),
+		}
+	}
+
+	/// What `error` is for whoever answers for it here: the
+	/// [`reason`](Self::reason) of an internal error, else its own words.
+	pub fn reason_of(error: &BevyError) -> String {
+		match CloneError::find::<Self>(error) {
+			Some(error) if error.report.is_some() => error.reason(),
+			_ => error.to_string(),
 		}
 	}
 
@@ -140,8 +153,9 @@ impl HttpError {
 	}
 
 	/// `answer` as an xrpc method gives it: a failure told as json, its `error`
-	/// named for its status and its `message` saying why, the one form a PDS
-	/// proxying the call hands on to whoever made it.
+	/// named for its status and its `message` saying why, never where in the
+	/// source it was raised, the one form a PDS proxying the call hands on to
+	/// whoever made it.
 	#[cfg(feature = "json")]
 	pub async fn answer_xrpc(answer: Result<Response>) -> Response {
 		let error = match answer {
@@ -169,13 +183,14 @@ impl HttpError {
 			status if status.is_server_error() => "InternalServerError",
 			_ => "InvalidRequest",
 		};
+		let message = BevyhowError::unlocated(&error.message);
 		let mut answer = Response::from_status_body(
 			error.status_code,
 			value!({
 				"error": name,
-				"message": (match error.message.is_empty() {
+				"message": (match message.is_empty() {
 					true => error.status_code.message().to_string(),
-					false => error.message,
+					false => message,
 				})
 			})
 			.to_json_string(),
@@ -222,7 +237,7 @@ impl HttpError {
 /// Whose failure it is depends on who asked. A local command's caller is the
 /// operator, so the CLI [`claim`](Self::claim)s the report and prints it as
 /// the command's one failure report. A remote client gets the message
-/// instead, redacted in release, so nothing claims the report and it is
+/// instead, which says nothing of it, so nothing claims the report and it is
 /// logged at `ERROR` when its last copy drops, ie once the response is sent.
 #[derive(Clone)]
 pub struct FailureReport(Arc<FailureReportInner>);
@@ -272,6 +287,8 @@ impl core::fmt::Debug for FailureReport {
 
 impl core::error::Error for HttpError {}
 
+/// The status and what its client is told, so it says no more wherever it is
+/// shown: what went wrong is the [`reason`](HttpError::reason).
 impl core::fmt::Display for HttpError {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		if self.message.is_empty() {
@@ -382,6 +399,21 @@ mod test {
 			.xpect_eq("no such size\n");
 	}
 
+	/// An xrpc method's caller is told why and never where.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn an_xrpc_failure_names_no_source() {
+		let refused =
+			HttpError::bad_request(bevyhow!("no such size").to_string());
+		HttpError::answer_xrpc(Err(refused.into()))
+			.await
+			.into_error()
+			.await
+			.from_xrpc()
+			.message
+			.xpect_eq("no such size");
+	}
+
 	/// What a PDS refuses is told to who asked, as its own status.
 	#[cfg(feature = "dag_cbor")]
 	#[beet_core::test]
@@ -419,19 +451,12 @@ mod test {
 		}
 	}
 
-	/// The http path: a remote client reads the message (the report and a
-	/// release reminder in a debug build, opaque in release), and the report
-	/// is logged once, when the last copy of the response drops.
+	/// The http path: a remote client is told nothing of what went wrong, and
+	/// the report is logged once, when the last copy of the response drops.
 	#[beet_core::test]
 	fn an_unclaimed_report_logs_once() {
 		let error = HttpError::from_opaque(bevyhow!("disk on fire"));
-		#[cfg(debug_assertions)]
-		error
-			.message
-			.clone()
-			.xpect_contains("disk on fire")
-			.xpect_contains("will *not* be returned to the client")
-			.xpect_ends_with("\n");
+		error.message.as_str().xpect_eq(HttpError::INTERNAL_MESSAGE);
 		TestLog::of(move || {
 			let response = Response::from(error.clone());
 			drop(error);

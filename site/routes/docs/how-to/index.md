@@ -11,6 +11,7 @@ Each guide takes one task from start to finish, assuming you have met beet alrea
 
 - [How to make a site from a folder of markdown](/docs/how-to/markdown-site) serves your own pages with a header, a sidebar and a theme, each save showing in the browser as you write.
 - [How to share a list between devices](/docs/how-to/shared-list) makes a small app that saves, opened on a laptop and a phone at once, with nothing to compile.
+- [How to change what a list keeps](/docs/how-to/change-a-list) renames, splits, requires or drops a field of a list people already use, without losing what they wrote.
 - [How to keep your work on a board](/docs/how-to/work-board) keeps a project's open work as files in its own repository, for you and an agent to edit, and shows where each piece stands.
 - [How to draw a network](/docs/how-to/network) draws a package's entities and the relationships between them, with a link to every view.
 - [How to draw stocks, flows and loops](/docs/how-to/system-diagrams) draws what a system holds, what moves what within it and who can move a decision.

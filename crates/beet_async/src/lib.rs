@@ -627,11 +627,14 @@ mod tests {
 		drop(dropped);
 		app.update();
 
-		let mut panics = std::boxed::Box::pin(
-			world.exclusive(ExampleSyncPoint, |_| panic!("the work's own")),
-		);
+		let mut panics =
+			std::boxed::Box::pin(world.exclusive(ExampleSyncPoint, |_| {
+				assert!(AsyncWorld::is_catching());
+				panic!("the work's own")
+			}));
 		assert!(panics.as_mut().poll(&mut cx).is_pending());
 		app.update();
+		assert!(!AsyncWorld::is_catching());
 		std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
 			panics.as_mut().poll(&mut cx).is_ready()
 		}))

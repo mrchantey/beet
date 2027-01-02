@@ -800,9 +800,8 @@ mod test {
 			.xpect_starts_with("HTTP/1.1 431");
 	}
 
-	/// A remote client of a failed route reads a `500` whose body is the
-	/// report and, in a debug build, the reminder that a release build
-	/// withholds it: the report the server logs is not the client's to claim.
+	/// A remote client of a failed route reads a `500` saying nothing of what
+	/// went wrong, which the server logs.
 	#[beet_core::test]
 	async fn a_remote_client_reads_an_internal_error() {
 		let port = serve_with(
@@ -812,10 +811,10 @@ mod test {
 		let reply =
 			raw_exchange(port, b"GET / HTTP/1.1\r\nhost: x\r\n\r\n").await;
 		reply.clone().xpect_starts_with("HTTP/1.1 500");
-		#[cfg(debug_assertions)]
 		reply
-			.xpect_contains("Internal Error: disk on fire")
-			.xpect_contains("will *not* be returned to the client");
+			.xpect_contains(HttpError::INTERNAL_MESSAGE)
+			.xnot()
+			.xpect_contains("disk on fire");
 	}
 
 	/// A wait for a permit that expires is answered `503` rather than hanging.

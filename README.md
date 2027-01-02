@@ -129,15 +129,76 @@ An entry declares its requirements with `<RequireCfg>`, so a leaner install fail
 
 ## Using Beet as a library
 
-Most tools are an entry the `beet` runtime loads, not a binary of their own: `beet --entry=path/to/entry.bsx` runs it over the types Beet's plugins register. A tool that adds its own types, ie an `#[action]`, a deploy block or a reflected component, ships a thin runtime instead, a small `main` depending on the `beet` facade that composes `BeetPlugins` with its own plugin and `LaunchPlugin`. The [`beet-cli` documentation](https://docs.rs/beet-cli) sets out this shape under "Downstream binaries".
+Most tools are an entry the `beet` runtime loads (`beet --entry=path/to/entry.bsx`), run over the types Beet's plugins register. A tool that adds its own types ships a thin runtime instead, a small `main` over the `beet` facade composing `BeetPlugins`, its own plugin and `LaunchPlugin`, the shape the [`beet-cli` docs](https://docs.rs/beet-cli) set out under "Downstream binaries". Either way you compose by the feature flags in the [Crates](#crates) table and bring the types in with `use beet::prelude::*`.
 
-Either way the crate is composed by its feature flags: turn on the capabilities you need from the [Crates](#crates) table above, and bring the types into scope with `use beet::prelude::*`.
+A page is a route with a render action. In an empty Cargo project with `beet = { version = "0.0.9-rc.2", features = ["router"] }`, a `main` returning `AppExit` renders one:
 
-To begin from a working program, the `router` example answers two routes from one scene as a command, an http listener or an interactive prompt. From a checkout:
+```rust
+# #[cfg(feature = "router")]
+# fn build() -> beet::prelude::AppExit {
+use beet::prelude::*;
 
-```sh
-cargo run --example router --features router -- --help
+App::new()
+	.add_plugins(BeetPlugins)
+	.add_systems(Startup, |mut commands: Commands| {
+		commands.spawn((CliServer::default(), CallOnReady::on_spawn(), children![(
+			Router::with_defaults(),
+			children![render_action::fixed_func_route("", || rsx! { <h1>"Hello from Beet"</h1> })],
+		)]));
+	})
+	.run()
+# }
 ```
+
+`cargo run` renders the route and exits, a program that is not a server ending by writing `AppExit`; a `HttpServer` beside the `CliServer` answers the same route over http. The rendered page is a bare fragment, a real page wraps its content in a `Layout` ([beet_router](https://docs.rs/beet_router), "Layouts"). For data a runtime reaches a `BlobStore` for files and a `TableStore` for rows, target-agnostic where `std::fs` is not. A tool rarely wires pages in code at all: it keeps them in an entry the runtime loads and reaches for `fixed_func_route` only for a page a plugin builds in.
+
+### Reading a flag, and testing a route
+
+A route reads a flag by declaring it, a `Reflect` group taken as `Params<T>` whose doc comments become its `--help` lines. This `count` route answers `few`, and `count --long` answers `many`, alike on the command line and over http:
+
+```rust
+# #[cfg(feature = "router")]
+# fn count_route() -> impl beet::prelude::Bundle {
+use beet::prelude::*;
+
+#[derive(Default, Reflect)]
+struct Count {
+	/// count the long way
+	long: bool,
+}
+
+route::exchange(
+	"count",
+	Action::<Params<Count>, String>::new_pure(
+		|flags| if flags.long { "many".to_string() } else { "few".to_string() },
+	),
+)
+# }
+```
+
+Test a route by calling its action on a world from `AsyncPlugin`, with no server:
+
+```rust
+# #[cfg(feature = "router")]
+# fn check() {
+use beet::prelude::*;
+
+#[derive(Default, Reflect)]
+struct Count {
+	long: bool,
+}
+
+let mut world = AsyncPlugin::world();
+let outcome = world
+	.spawn(Action::<Params<Count>, String>::new_pure(
+		|flags| if flags.long { "many".to_string() } else { "few".to_string() },
+	))
+	.call::<Params<Count>, String>(Params(Count { long: false }));
+assert_eq!(async_ext::block_on(outcome).unwrap(), "few");
+# }
+```
+
+The `router` example is a fuller start, two routes answered as a command, an http listener or an interactive prompt: `cargo run --example router --features router -- --help`.
 
 ## Local Development
 

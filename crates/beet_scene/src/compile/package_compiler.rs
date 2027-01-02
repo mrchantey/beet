@@ -118,6 +118,8 @@ pub struct PackageCompiler {
 	/// What each package compiled so far left to compile it again from, shared
 	/// by clones.
 	compiled: Arc<Mutex<CompiledPackages>>,
+	/// Where the mistakes in what it compiles are said.
+	log: MistakeLog,
 }
 
 /// What a [`PackageCompiler`] holds of each package it compiled, by the
@@ -132,29 +134,6 @@ struct CompiledPackages {
 	/// The folders of each repo it compiled into, by its account and scope, so
 	/// the next compile reads those that changed.
 	folders: HashMap<(Did, RepoScope), FolderStore>,
-	/// What the last compile of each package said of its documents, so the next
-	/// says what changed: a package followed for days compiles at every edit,
-	/// and one document nobody mends is no news.
-	told: HashMap<PackageEntry, HashSet<String>>,
-}
-
-impl CompiledPackages {
-	/// Which of `messages`, all a compile of `package` says, the last one did
-	/// not.
-	fn untold(
-		&mut self,
-		package: &PackageEntry,
-		messages: HashSet<String>,
-	) -> HashSet<String> {
-		let told = self
-			.told
-			.insert(package.clone(), messages.clone())
-			.unwrap_or_default();
-		messages
-			.into_iter()
-			.filter(|message| !told.contains(message))
-			.collect()
-	}
 }
 
 /// One package's compiled documents, by path and source cid, each reused
@@ -194,6 +173,7 @@ impl PackageCompiler {
 				world.get_resource_or_init::<PublishedLexicons>().clone(),
 			)
 			.with_registration(CrateRegistration::primary(world))
+			.with_log(world.get_resource_or_init::<MistakeLog>().clone())
 	}
 
 	/// A compiler reading documents through `parsers`, whose types are the
@@ -212,6 +192,7 @@ impl PackageCompiler {
 			authority: None,
 			author: None,
 			compiled: default(),
+			log: default(),
 		}
 	}
 
@@ -264,6 +245,12 @@ impl PackageCompiler {
 		registration: Option<CrateRegistration>,
 	) -> Self {
 		self.registration = registration;
+		self
+	}
+
+	/// Say the mistakes in what it compiles through `log`.
+	pub fn with_log(mut self, log: MistakeLog) -> Self {
+		self.log = log;
 		self
 	}
 
@@ -1121,24 +1108,14 @@ impl PackageCompiler {
 				declarations: derived_declarations,
 				warnings: derived_warnings,
 			} = derivation.settle(documents).await?;
-			let untold = self.compiled.lock().unwrap().untold(
-				&package_entry,
+			self.log.say_compiled(
+				&package_entry.to_string(),
 				failed
 					.iter()
-					.map(ToString::to_string)
-					.chain(missing.messages())
+					.map(|warning| Mistake::Error(warning.to_string()))
+					.chain(missing.messages().map(Mistake::Warn))
 					.collect(),
 			);
-			for warning in failed.iter().map(ToString::to_string) {
-				if untold.contains(&warning) {
-					error!("{warning}");
-				}
-			}
-			for message in missing.messages() {
-				if untold.contains(&message) {
-					warn!("{message}");
-				}
-			}
 			PatchedScenes::log(&derived_warnings);
 			warnings.extend(failed);
 			warnings.extend(derived_warnings);
@@ -2039,6 +2016,12 @@ struct PackageEntry {
 	entry: FwdPath,
 }
 
+impl core::fmt::Display for PackageEntry {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(f, "{}/{}", self.directory, self.entry)
+	}
+}
+
 impl PackageEntry {
 	fn new(directory: &BlobStore, entry: &FwdPath) -> Self {
 		Self {
@@ -2390,8 +2373,6 @@ impl SourceMoved {
 
 #[cfg(all(test, feature = "bsx"))]
 pub(super) mod test {
-	use super::CompiledPackages;
-	use super::PackageEntry;
 	use super::PackageSource;
 	use crate::prelude::*;
 	use alloc::collections::BTreeMap;
@@ -2791,8 +2772,10 @@ pub(super) mod test {
 			source.insert(&page, "<p>edited</p>").await.unwrap();
 			(unchanged, compile().await)
 		};
-		let few = reads_of(2).await;
-		reads_of(20).await.xpect_eq(few);
+		// together, since each waits for its files to come to rest
+		let reads = async_ext::join_all([reads_of(2), reads_of(20)]).await;
+		let few = reads[0];
+		reads[1].xpect_eq(few);
 		few.1.xpect_greater_than(few.0);
 	}
 
@@ -2895,6 +2878,62 @@ pub(super) mod test {
 		let held = held.unwrap();
 		held.is_unchanged().xpect_true();
 		held.branch_record.xpect_eq(other.branch_record);
+	}
+
+	/// A compile lets no other process write the package from its first read
+	/// to its last write, and a prune from what it lists to what it deletes.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn a_compile_and_a_prune_are_written_alone() {
+		let dir = TempDir::new().unwrap();
+		let source = BlobStore::new(FsStore::new(dir.path().clone()));
+		let entry = fwd_path!("main.bsx");
+		let parsers = DocParsers::of(&world());
+		let (pds, _lock) = PackageLoader::shared_pds(&source).await.unwrap();
+		// another process is another open file, which the kernel tells apart
+		let is_held = || {
+			std::fs::File::open(dir.path().join(".beet/pds.lock"))
+				.unwrap()
+				.try_lock()
+				.is_err()
+		};
+		let write = async |text: &str| {
+			source.insert(&entry, text.to_string()).await.unwrap();
+		};
+
+		write("<p>one</p>").await;
+		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
+		let compiler = PackageCompiler::new(parsers.clone(), gated);
+		let (compiled, _) = beet_core::exports::futures_lite::future::zip(
+			compiler.compile(&source, &entry),
+			async {
+				gate.arrived().await;
+				is_held().xpect_true();
+				gate.open();
+			},
+		)
+		.await;
+		let name = compiled.unwrap().package.name;
+		is_held().xpect_false();
+
+		write("<p>two</p>").await;
+		PackageCompiler::new(parsers.clone(), pds.clone())
+			.compile(&source, &entry)
+			.await
+			.unwrap();
+		let (gated, gate) = pds.gated(FolderRecord::COLLECTION);
+		let releaser = PackageReleaser::new(parsers, gated);
+		let (pruned, _) = beet_core::exports::futures_lite::future::zip(
+			releaser.prune(&name, 0),
+			async {
+				gate.arrived().await;
+				is_held().xpect_true();
+				gate.open();
+			},
+		)
+		.await;
+		pruned.unwrap().folders.is_empty().xpect_false();
+		is_held().xpect_false();
 	}
 
 	/// A file and a scene over the server's limit are both named, and nothing
@@ -4544,31 +4583,6 @@ pub(super) mod test {
 	/// What a compile says of a document is said once, and again once it says
 	/// something else or said nothing in between.
 	///
-	/// REGRESSION: a server following a package logged the one document that
-	/// did not compile at every edit of any other, hundreds of times over.
-	#[beet_core::test]
-	fn a_warning_is_told_once() {
-		let mut compiled = CompiledPackages::default();
-		let package =
-			PackageEntry::new(&BlobStore::temp(), &fwd_path!("main.bsx"));
-		let mut untold = |messages: &[&str]| {
-			let mut untold = compiled
-				.untold(
-					&package,
-					messages.iter().map(ToString::to_string).collect(),
-				)
-				.into_iter()
-				.collect::<Vec<_>>();
-			untold.sort();
-			untold.join(" ")
-		};
-		untold(&["a:1", "b:1"]).xpect_eq("a:1 b:1");
-		untold(&["a:1", "b:1"]).xpect_eq("");
-		untold(&["a:2", "b:1"]).xpect_eq("a:2");
-		untold(&["b:1"]).xpect_eq("");
-		untold(&["a:2", "b:1"]).xpect_eq("a:2");
-	}
-
 	/// Two documents alike beneath their frontmatter are two scenes, each
 	/// holding its own.
 	#[beet_core::test]

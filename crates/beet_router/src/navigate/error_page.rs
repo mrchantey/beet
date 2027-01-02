@@ -28,13 +28,14 @@ pub fn ErrorPage(#[prop] message: String) -> impl Bundle {
 }
 
 /// Why a surface's page failed to load, on the [`ErrorPage`] root bound in
-/// its place, so a caller holding the surface reads the failure as well as a
-/// person sees it, ie a test whose navigation was refused.
+/// its place, so a caller holding the surface reads the whole failure, whatever
+/// the page tells its user of it, ie a test whose navigation was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 pub struct NavigationError(pub String);
 
-/// Build the [`ErrorPage`] for `message` and bind it to the failing navigator's
-/// surface, so the live host paints it in place of the page that failed to load.
+/// Build the [`ErrorPage`] telling the user `message`, and bind it to the
+/// failing navigator's surface, so the live host paints it in place of the page
+/// that failed to load with `error`, its [`NavigationError`].
 ///
 /// `host` is the navigator's [`PageHost`] surface, which it is a scope of so
 /// it wears the surface's theme. Built through `spawn_template`
@@ -44,20 +45,20 @@ pub struct NavigationError(pub String);
 pub(crate) fn set_error_page(
 	world: &mut World,
 	host: Entity,
-	message: impl Into<String>,
+	message: String,
+	error: String,
 ) {
-	let message = message.into();
 	let page = world
 		.spawn_template(Snippet::from_bundle((
 			ScopeOf(host),
-			rsx! { <ErrorPage message=message.clone()/> },
+			rsx! { <ErrorPage message=message/> },
 		)))
 		.map(|entity| entity.id());
 	match page {
 		Ok(page) => {
 			world.entity_mut(page).insert((
 				DespawnAfterRender(vec![page]),
-				NavigationError(message),
+				NavigationError(error),
 			));
 			bind_surface_page(world, host, page);
 		}
@@ -143,7 +144,12 @@ mod test {
 			.world_mut()
 			.spawn(PageHost::bundle(DoubleBuffer::new(UVec2::new(60, 8))))
 			.id();
-		set_error_page(app.world_mut(), host, "network down");
+		set_error_page(
+			app.world_mut(),
+			host,
+			"network down".into(),
+			"no route to host".into(),
+		);
 		frame(&mut app, host)
 			.xpect_contains("Page failed to load")
 			.xpect_contains("network down");
@@ -151,6 +157,6 @@ mod test {
 		app.world()
 			.get::<NavigationError>(page)
 			.unwrap()
-			.xpect_eq(NavigationError("network down".into()));
+			.xpect_eq(NavigationError("no route to host".into()));
 	}
 }

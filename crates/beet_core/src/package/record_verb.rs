@@ -786,7 +786,8 @@ impl ReadReach {
 
 /// A verb refused by a package collection's [`Grants`], the typed error the
 /// package's server answers (`403`, the refusal as json) and its client
-/// raises, so the page renders it where it asked.
+/// raises, unasked where nobody signed in may not read, so the page renders
+/// it where it asked.
 #[derive(
 	Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize,
 )]

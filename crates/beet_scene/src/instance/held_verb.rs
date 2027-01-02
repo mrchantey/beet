@@ -117,26 +117,30 @@ impl HeldVerbs {
 		}
 		world.entity_mut(control).run_async_local(
 			async move |control: AsyncEntity| -> Result {
-				let shown = PackageCollections::of(&control)
-					.await?
-					.records
-					.user_holds(
-						&collection,
-						key.as_ref(),
-						held.verb,
-						held.field.as_deref(),
-					)
-					.await?;
+				let held = async {
+					PackageCollections::of(&control)
+						.await?
+						.records
+						.user_holds(
+							&collection,
+							key.as_ref(),
+							held.verb,
+							held.field.as_deref(),
+						)
+						.await
+				}
+				.await;
 				let entity = control.id();
 				control
 					.world()
-					.with(move |world: &mut World| {
+					.with(move |world: &mut World| -> Result {
+						// else a later ask answers, maybe for another user
 						if world.get::<AskedOf>(entity) == Some(&asked) {
-							Self::show(world, entity, shown);
+							Self::show(world, entity, held?);
 						}
+						OK
 					})
-					.await;
-				OK
+					.await
 			},
 		);
 		OK

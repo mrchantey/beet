@@ -1,6 +1,7 @@
 //! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
 //! [`ResetRecord`] and [`ExportRecord`] with the observation
-//! [`RecordDeleted`], a listed row's, [`OpenRecord`],
+//! [`RecordDeleted`], its undo, [`RestoreRecord`] with the observations
+//! [`RecordRestored`] and [`RecordNotRestored`], a listed row's, [`OpenRecord`],
 //! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`],
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
@@ -40,8 +41,7 @@ pub struct CreateRecord {
 /// one a binding beneath it reaches, so a button inside a listed row deletes
 /// the row's and one in its editor the open row's. A delete is a save,
 /// removing the record from its owner's layer beneath any draft, its unsaved
-/// edit dropped with it, and is undone by a [`CreateRecord`] under the same
-/// key and value.
+/// edit dropped with it, and is undone by a [`RestoreRecord`].
 #[derive(Debug, Clone, EntityEvent)]
 pub struct DeleteRecord {
 	/// The record's entity, or one under it.
@@ -49,8 +49,8 @@ pub struct DeleteRecord {
 }
 
 /// A named record was deleted by `entity`'s asking ([`DeleteRecord`]),
-/// carrying what a [`CreateRecord`] under the same key and value needs to
-/// undo it, which a page offers its user for a moment.
+/// carrying what a [`RestoreRecord`] needs to undo it, which a page offers its
+/// user for a moment.
 #[derive(Debug, Clone, Event)]
 pub struct RecordDeleted {
 	/// The entity that asked, on the surface the delete was made from, or
@@ -62,6 +62,39 @@ pub struct RecordDeleted {
 	pub key: Rkey,
 	/// The record's value as it was stored.
 	pub value: Value,
+}
+
+/// Undo the delete a [`RecordDeleted`] told of: the record put back under its
+/// key exactly as it was stored, whatever its collection's fields have become
+/// since it was written, and never over one held there since. Answered with a
+/// [`RecordRestored`] or a [`RecordNotRestored`].
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RestoreRecord {
+	/// The entity asking, [`RecordDeleted::entity`].
+	pub entity: Entity,
+	/// The record's collection.
+	pub collection: Nsid,
+	/// The record's key.
+	pub key: Rkey,
+	/// The record's value as it was stored.
+	pub value: Value,
+}
+
+/// A deleted record is back, as a [`RestoreRecord`] asked.
+#[derive(Debug, Clone, Event)]
+pub struct RecordRestored {
+	/// What was asked.
+	pub restore: RestoreRecord,
+}
+
+/// A deleted record could not be put back as a [`RestoreRecord`] asked, so
+/// what it held is here alone.
+#[derive(Debug, Clone, Event)]
+pub struct RecordNotRestored {
+	/// What was asked, which may be asked again.
+	pub restore: RestoreRecord,
+	/// Why.
+	pub error: CloneError,
 }
 
 /// Open the listed row `entity` is, or is in: every editor bound to its list

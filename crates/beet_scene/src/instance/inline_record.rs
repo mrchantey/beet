@@ -213,6 +213,15 @@ impl LayeredRecord {
 		});
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
+				// another user's by now
+				if !entity
+					.with_world(move |world, entity| {
+						reading.is_latest(world, entity)
+					})
+					.await?
+				{
+					return OK;
+				}
 				let read = async {
 					Ok::<_, RecordFailure>((
 						records.stored(&id).await?,
@@ -399,6 +408,14 @@ impl LayeredRecord {
 			}
 			world.entity_mut(entity).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
+					// read from its start meanwhile, maybe for another user
+					if !entity
+						.get(|layered: &Self| layered.loaded)
+						.await
+						.unwrap_or_default()
+					{
+						return OK;
+					}
 					let stored = records.stored(&id).await?;
 					let shown =
 						records.complete(&id, default, stored.clone()).await?;
@@ -2066,6 +2083,82 @@ pub(super) mod test {
 				.await
 				.unwrap()
 				.xpect_eq(Some(value!({ "count": 5 })));
+		}
+	}
+
+	/// What another device saved as an edit here was on its way is shown once
+	/// that has ended, landed or not, one that did not kept where it was made.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_read_asked_during_an_edit_is_made_after_it() {
+		const STEPPED: &str =
+			"<div><p>{$record:count=0}</p><i>{$record:step=1}</i></div>";
+		for lands in [true, false] {
+			let device = Device::default();
+			let tables = FaultyTableStore::new(device.0.clone());
+			let mut world = try_boot(
+				&[("main.bsx", STEPPED)],
+				(UserTableStore, TableStore::new(tables.clone())),
+			)
+			.await
+			.unwrap();
+			set_count(&mut world, ROOT, 3).await;
+			// a second session's page where the edit's own keeps it
+			if !lands {
+				let linked = world.query_once::<&LinkedPackage>()[0].clone();
+				let root = world
+					.query_filtered_once::<Entity, With<LinkedPackage>>()[0];
+				let other = world.spawn(ChildOf(root)).id();
+				world
+					.run_async_local_then(async move |world| {
+						linked.build_entry(&world, other).await
+					})
+					.await
+					.unwrap();
+				settle(&mut world).await;
+			}
+			let held = tables.hold();
+			let edited = layered(&mut world, ROOT);
+			world
+				.get_mut::<Record>(edited)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("count")], 4)
+				.unwrap();
+			step(&mut world).await;
+
+			Records::user(TableStore::new(device.0.clone()))
+				.change(&RecordId::parse(ROOT).unwrap(), vec![RecordOp::Set {
+					value: value!({ "step": 2 }),
+				}])
+				.await
+				.unwrap();
+			LayeredRecord::follow(&mut world);
+			if !lands {
+				for op in [TableOp::Put, TableOp::Apply] {
+					tables.set_fault(op, Some(TableFault::Unavailable));
+				}
+			}
+			drop(held);
+			settle(&mut world).await;
+			RaisedErrors::take();
+			let mut steps = world
+				.query_once::<(Entity, &LayeredRecord, &Record)>()
+				.into_iter()
+				.map(|(entity, _, record)| {
+					let field = |name: &str| {
+						record
+							.read_field::<i64>(&FieldPath::parse(name))
+							.unwrap()
+					};
+					(entity == edited, field("count"), field("step"))
+				})
+				.collect::<Vec<_>>();
+			// the edit's own first, in whichever order the world lists them
+			steps.sort_by_key(|(is_edited, ..)| !is_edited);
+			match lands {
+				true => steps.xpect_eq(vec![(true, 4, 2)]),
+				false => steps.xpect_eq(vec![(true, 4, 1), (false, 3, 2)]),
+			};
 		}
 	}
 

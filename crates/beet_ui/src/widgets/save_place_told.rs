@@ -46,9 +46,11 @@ pub(super) struct SaveFailureTold;
 impl SaveFailureTold {
 	/// What somebody the package lets do no such thing is told.
 	const NOT_ALLOWED: &'static str =
-		"Not saved: you don't have permission to do that here";
+		"you don't have permission to do that here";
 
-	/// Observer: say so on the surface the save was made on.
+	/// Observer: say so on the surface the save was made on, a transient toast
+	/// where there are no records, their standing [`UnsavedNotice`] otherwise.
+	#[cfg(not(feature = "records"))]
 	pub(super) fn tell(
 		ev: On<UserSaveFailed>,
 		surfaces: SurfaceQuery,
@@ -59,11 +61,17 @@ impl SaveFailureTold {
 		}
 	}
 
-	/// What a person is told of `error`, no key or collection named, which
-	/// say nothing to them.
+	/// What a person is told of a save not made for `error`.
+	#[cfg(any(test, not(feature = "records")))]
 	fn message(error: &BevyError) -> String {
+		format!("Not saved: {}", Self::reason(error))
+	}
+
+	/// Why, as a person is told it, no key or collection named, which say
+	/// nothing to them.
+	pub fn reason(error: &BevyError) -> String {
 		if CloneError::find::<RemovedMeanwhile>(error).is_some() {
-			return "Not saved: this has been removed, so copy what you want \
+			return "this has been removed, so copy what you want \
 				to keep of it"
 				.into();
 		}
@@ -75,8 +83,8 @@ impl SaveFailureTold {
 			return match failure.kind {
 				RecordFailureKind::Refused => Self::NOT_ALLOWED,
 				_ => {
-					"Not saved: what is kept here can't be read just now, so \
-					 try again soon"
+					"what is kept here can't be read just now, so try again \
+					 soon"
 				}
 			}
 			.into();
@@ -85,17 +93,15 @@ impl SaveFailureTold {
 			Some(GrantRefusal {
 				kind: GrantRefusalKind::Unread { .. },
 				..
-			}) => "Not saved: who may do this can't be checked just now, so \
+			}) => "who may do this can't be checked just now, so \
 				try again soon"
 				.into(),
 			Some(_) => Self::NOT_ALLOWED.into(),
-			None => {
-				let error = BevyhowError::unlocated(&error.to_string());
-				format!(
-					"Not saved: {}",
-					error.lines().next().unwrap_or("something went wrong")
-				)
-			}
+			None => BevyhowError::unlocated(&error.to_string())
+				.lines()
+				.next()
+				.unwrap_or("something went wrong")
+				.to_string(),
 		}
 	}
 }

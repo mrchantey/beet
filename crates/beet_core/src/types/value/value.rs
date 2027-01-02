@@ -447,6 +447,28 @@ impl Value {
 			.ok_or_else(|| bevyhow!("missing field `{key}`"))
 	}
 
+	/// The path of the first `value` held here, itself where it is one.
+	pub fn path_of(&self, value: &Value) -> Option<FieldPath> {
+		if self == value {
+			return Some(default());
+		}
+		let (segment, mut rest) = match self {
+			Self::Map(map) => map.0.iter().find_map(|(key, held)| {
+				held.path_of(value)
+					.map(|rest| (FieldSegment::from(key.clone()), rest))
+			}),
+			Self::List(items) => {
+				items.iter().enumerate().find_map(|(index, held)| {
+					held.path_of(value)
+						.map(|rest| (FieldSegment::from(index), rest))
+				})
+			}
+			_ => None,
+		}?;
+		rest.insert(0, segment);
+		Some(rest)
+	}
+
 	/// The value at `path`, descending maps by key and lists by index; `None`
 	/// where the path leaves the value.
 	pub fn get_path(&self, path: &[FieldSegment]) -> Option<&Value> {

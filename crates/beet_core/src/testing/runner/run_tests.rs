@@ -212,7 +212,12 @@ fn run_test(
 				TestOutcome::from_panic_result(panic_result, should_panic);
 			#[cfg(all(feature = "std", feature = "testing"))]
 			let outcome = outcome.with_escapes(scope);
-			commands.entity(entity).insert(outcome);
+			let elapsed = started.elapsed();
+			commands
+				.entity(entity)
+				.insert(outcome)
+				.entry::<Test>()
+				.and_modify(move |mut test| test.tick(elapsed));
 			Started::Sync.xok()
 		}
 		MaybeAsync::Async(panic_result_fut) => {
@@ -220,6 +225,7 @@ fn run_test(
 			let panic_result_fut = scope.scope(panic_result_fut);
 			let panic_result_fut =
 				stalls.watch(test.name.as_slice(), panic_result_fut);
+			let (stalls, name) = (stalls.clone(), test.name.to_string());
 			// a world task: the test future is `!Send`, so it cannot ride a
 			// queued (entity-scoped) command, and a test entity never despawns.
 			async_commands.run_local(async move |world| {
@@ -237,6 +243,11 @@ fn run_test(
 					.with(move |mut entity| {
 						if !entity.contains::<TestOutcome>() {
 							entity.insert(outcome);
+							// the frame it ended in, whose end is too late to
+							// charge it
+							if let Some(mut test) = entity.get_mut::<Test>() {
+								test.tick(stalls.held_this_frame(&name));
+							}
 						}
 					})
 					.await

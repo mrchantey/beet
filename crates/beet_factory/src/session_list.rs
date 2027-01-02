@@ -554,6 +554,7 @@ mod test {
 					&resolved,
 					BlobCache::local(),
 					false,
+					&[],
 				)
 				.await
 			})

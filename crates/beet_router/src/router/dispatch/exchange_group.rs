@@ -301,7 +301,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("1 failed");
 	}
 
@@ -328,7 +328,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("skipped all 1 of its steps")
 			.xpect_contains("this binary did not register: `TofuApply`");
 	}

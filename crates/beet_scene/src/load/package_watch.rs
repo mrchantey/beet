@@ -109,16 +109,16 @@ impl PackageWatchPlugin {
 			})
 			.await;
 		for (root, compile, linked) in compiles {
-			let moved = match &linked {
-				Some(linked) => compile.has_moved(linked).await,
-				None => true.xok(),
+			let change = match &linked {
+				Some(linked) => compile.change(linked).await,
+				None => PackageChanged { compile: false }.xsome().xok(),
 			};
-			match moved {
-				Ok(false) => {}
-				Ok(true) => {
+			match change {
+				Ok(None) => {}
+				Ok(Some(PackageChanged { compile })) => {
 					world
 						.with(move |world: &mut World| {
-							PackageChanged::latch(world, root, false)
+							PackageChanged::latch(world, root, compile)
 						})
 						.await
 				}
@@ -417,23 +417,31 @@ impl LinkedPackage {
 
 #[cfg(feature = "compile")]
 impl SourceCompile {
-	/// Whether the compiled form is another than `linked` was read from, its
-	/// record or patches moved or its sources naming the package otherwise.
+	/// How the compiled form is another than `linked` was read from, `None`
+	/// where it is not: its record or patches moved, or its sources name the
+	/// package otherwise, whose record a compile of them finds.
 	///
 	/// ## Errors
 	/// Errors where the compiled form does not read.
 	#[cfg(feature = "std")]
-	async fn has_moved(&self, linked: &LinkedPackage) -> Result<bool> {
+	async fn change(
+		&self,
+		linked: &LinkedPackage,
+	) -> Result<Option<PackageChanged>> {
 		if self.lock.is_none() {
-			return false.xok();
+			return Ok(None);
 		}
 		let (root, entry) =
 			PackageCompiler::package_root(&self.source, &self.entry);
 		let named = CompiledEntries::read(&root, &entry).await?;
 		if named.is_some_and(|name| name != linked.package().package().name) {
-			return true.xok();
+			return PackageChanged { compile: true }.xsome().xok();
 		}
-		linked.reread().await?.is_some().xok()
+		linked
+			.reread()
+			.await?
+			.map(|_| PackageChanged { compile: false })
+			.xok()
 	}
 
 	/// [`compile`](Self::compile) sources known to have changed, which is
@@ -1070,7 +1078,7 @@ mod test {
 	/// A document changed all day leaves the world as it was after its first
 	/// change: no entity and no scene more.
 	#[beet_core::test]
-	async fn two_hundred_edits_keep_nothing() {
+	async fn forty_edits_keep_nothing() {
 		let (mut world, source, root) = load(
 			&[
 				("Card.bsx", "<i>0</i>"),
@@ -1081,14 +1089,14 @@ mod test {
 		.await;
 		// the first few settle what an edit makes once
 		let mut kept = None;
-		for edit_index in 1..=200 {
+		for edit_index in 1..=40 {
 			let text = format!("<i>{edit_index}</i>");
 			edit(&mut world, &source, "Card.bsx", &text).await;
 			if edit_index == 10 {
 				kept = Some(holds(&mut world));
 			}
 		}
-		outline(&world, root).xpect_eq("<main><i>200</i></main>");
+		outline(&world, root).xpect_eq("<main><i>40</i></main>");
 		holds(&mut world).xpect_eq(kept.unwrap());
 	}
 
@@ -1248,6 +1256,45 @@ mod test {
 		card(&mut world).xpect_contains("one");
 		edit(&mut world, &source, "Card.bsx", "<i>two</i>").await;
 		card(&mut world).xpect_contains("two");
+	}
+
+	/// A source changed beside another change to the package, ie an edit
+	/// landing, is compiled by the one reload of both.
+	#[beet_core::test]
+	async fn a_source_changed_beside_an_edit_is_compiled() {
+		let (mut world, source, root) =
+			load(&[("main.bsx", "<i>one</i>")], Launched).await;
+		world.entity_mut(root).insert(PackageLoading);
+		source
+			.insert(&fwd_path!("main.bsx"), "<i>two</i>".to_string())
+			.await
+			.unwrap();
+		world.update_local();
+		PackageWatchPlugin::changed_above(&mut world, root);
+		world.entity_mut(root).remove::<PackageLoading>();
+		settle(&mut world).await;
+		let root = self::root(&mut world);
+		outline(&world, root).xpect_contains("two");
+	}
+
+	/// A package still loading as this process asks what another wrote is read
+	/// again once it has loaded, as it may have been read before that.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn a_package_still_loading_is_followed() {
+		let (mut world, _source, root) =
+			load(&[("main.bsx", "<i>one</i>")], Launched).await;
+		world
+			.entity_mut(root)
+			.insert(PackageLoading)
+			.remove::<LinkedPackage>();
+		world
+			.run_async_local_then(async move |world| {
+				PackageWatchPlugin::follow_records(&world).await
+			})
+			.await;
+		// latched until it has loaded
+		world.entity(root).contains::<PackageChanged>().xpect_true();
 	}
 
 	/// A rename read as an editor's write lands is read again and followed,

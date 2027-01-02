@@ -492,8 +492,21 @@ impl Pds {
 	pub async fn copy_blob(&self, from: &Pds, blob: &BlobRef) -> Result {
 		if !self.has_blob(blob).await? {
 			let name = Self::blob_name(blob);
-			self.upload(&name, BlobOrigin::Repo(from.clone()), blob)
-				.await?;
+			let copied =
+				self.upload(&name, BlobOrigin::Repo(from.clone()), blob);
+			if let Err(err) = copied.await {
+				// one opened as a file its store has lost fails as it is read
+				return match err.is::<BlobMissing>()
+					|| from.has_blob(blob).await.unwrap_or(true)
+				{
+					true => Err(err),
+					false => Err(BlobMissing {
+						repo: from.describe(),
+						cid: blob.cid.clone(),
+					}
+					.into()),
+				};
+			}
 		}
 		OK
 	}
@@ -570,8 +583,25 @@ impl Pds {
 	) -> Result<bool> {
 		match self.open_blob(cid).await? {
 			Some(content) => {
-				content.write(store, path).await?;
-				Ok(true)
+				let file = match &content {
+					BlobContent::File(file) => Some(file.clone()),
+					BlobContent::Body(_) => None,
+				};
+				let Err(err) = content.write(store, path).await else {
+					return Ok(true);
+				};
+				// the repo's own store may have lost it
+				match file {
+					Some(file)
+						if matches!(
+							file.store().size(file.path()).await,
+							Ok(None)
+						) =>
+					{
+						Ok(false)
+					}
+					_ => Err(err),
+				}
 			}
 			None => Ok(false),
 		}
@@ -1340,9 +1370,14 @@ pub trait PdsProvider: 'static + Send + Sync {
 	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
 		let content = self.open_blob(cid);
 		Box::pin(async move {
-			match content.await? {
-				Some(content) => content.into_bytes().await?.xsome().xok(),
-				None => Ok(None),
+			let Some(content) = content.await? else {
+				return Ok(None);
+			};
+			match content.into_bytes().await {
+				Ok(bytes) => bytes.xsome().xok(),
+				// a file the repo's own store has lost
+				Err(err) if BlobStore::is_not_found(&err) => Ok(None),
+				Err(err) => Err(err),
 			}
 		})
 	}

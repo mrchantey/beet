@@ -153,6 +153,6 @@ mod test {
 		))
 		.await;
 		response.status().is_ok().xpect_false();
-		response.text().await.unwrap().xpect_contains("even");
+		response.reason().await.xpect_contains("even");
 	}
 }

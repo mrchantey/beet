@@ -13,6 +13,10 @@ categories = { workspace = true }
 [lib]
 harness = false
 
+# what the README names, past the default features
+[package.metadata.docs.rs]
+features = ["animated_svg", "chart", "graph", "player", "video"]
+
 [features]
 default = ["std", "libm"]
 # One float math on every target (`beet_core/libm`).

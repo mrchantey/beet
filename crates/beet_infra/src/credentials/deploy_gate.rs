@@ -1175,9 +1175,8 @@ mod test {
 			.await;
 		response.status().is_ok().xpect_false();
 		response
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains("- counted: needs `x`")
 			.xpect_contains("all/deploy --elevated");
 		asked.get().xpect_eq(1);
@@ -1247,9 +1246,8 @@ mod test {
 		let refused = deploy("sealed").await;
 		refused.status().is_ok().xpect_false();
 		refused
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains(&format!("`{KEY}` (test deploy credential `x`)"))
 			.xpect_contains("declares no deploy credential");
 		deploy("another").await.status().xpect_eq(StatusCode::OK);
@@ -1307,9 +1305,8 @@ mod test {
 			let refused = deploy(Some("beet-site"), args).await;
 			refused.status().is_ok().xpect_false();
 			refused
-				.text()
+				.reason()
 				.await
-				.unwrap()
 				.xpect_contains("`beetmania`")
 				.xpect_contains("belongs to the `beet-site` entry")
 				.xpect_contains("secrets document");
@@ -1389,9 +1386,8 @@ mod test {
 			.await;
 		response.status().is_ok().xpect_false();
 		response
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains("the child exited with 1")
 			.xpect_contains("first deleted");
 		logged.last().unwrap().xpect_eq("cleaned first");
@@ -1407,9 +1403,8 @@ mod test {
 		)
 		.await;
 		response
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains("second refused")
 			.xpect_contains("first deleted");
 		logged.xpect_eq(vec![

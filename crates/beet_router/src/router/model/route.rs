@@ -18,6 +18,11 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Creates a route from a path and bundle, the simplest route constructor.
+///
+/// A router dispatches only an entity that carries an action, so the bundle
+/// must include one for the route to be reached: a bare markup bundle has no
+/// action and the router never serves it. For a page, pass a render action
+/// such as `render_action::fixed_func_route` rather than markup alone.
 pub fn new<B: Bundle>(path: &str, bundle: B) -> (PathPartial, B) {
 	(PathPartial::new(path), bundle)
 }
