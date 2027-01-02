@@ -1846,7 +1846,7 @@ impl XrpcError {
 
 	/// Whether a server asked for a file says it has none, rather than that
 	/// it could not answer. Not every one names that as the protocol does.
-	pub(super) fn is_of_lost_file(&self) -> bool {
+	pub fn is_of_lost_file(&self) -> bool {
 		self.error == "BlobNotFound"
 			|| (self.status == StatusCode::NOT_FOUND
 				&& !["", "RepoNotFound"].contains(&self.error.as_str()))
