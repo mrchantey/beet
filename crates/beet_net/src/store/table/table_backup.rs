@@ -140,10 +140,6 @@ struct BackupMark {
 	/// so each can tell whether another did since.
 	#[serde(default)]
 	begun: u64,
-	/// How many restores have ended, each leaving these tables with what the
-	/// backup held, so a run reading them as one did knows neither whole.
-	#[serde(default)]
-	restored: u64,
 	/// Whether the store is being restored from it, so holds a part of it
 	/// where nothing is restoring it now.
 	#[serde(default)]
@@ -262,9 +258,8 @@ impl TableBackup {
 	///
 	/// ## Errors
 	/// Errors with a [`BackupUnrelated`] where the latest is another store's,
-	/// with a [`RecordConflict`] where another run finished first, where the
-	/// tables were restored meanwhile, and as the reads and the uploads do. The
-	/// latest backup is then as it was.
+	/// with a [`RecordConflict`] where another run finished first, and as the
+	/// reads and the uploads do. The latest backup is then as it was.
 	pub async fn run(&self) -> Result<TableBackupReport> {
 		if self.tables.is_records_only() {
 			bevybail!(
@@ -309,19 +304,8 @@ impl TableBackup {
 		// a run cut short after its record lands still knows it for its own, as
 		// does one that another process of the runtime's beat to it
 		let mark = self
-			.change_mark(|mark| {
-				if mark.restored == known.restored {
-					mark.begin(edit.root.as_ref(), &report.missing);
-				}
-			})
+			.change_mark(|mark| mark.begin(edit.root.as_ref(), &report.missing))
 			.await?;
-		if mark.restored != known.restored {
-			bevybail!(
-				"{} was restored while it was backed up, so the next run backs \
-				 it up as it now is",
-				self.tables.describe()
-			);
-		}
 		let taken = Provenance::new([]);
 		let (body, precondition) = match found {
 			Some(found) => {
@@ -339,13 +323,9 @@ impl TableBackup {
 		folders
 			.swap::<BackupRecord>(body, &edit, precondition)
 			.await?;
-		// restored since, these tables may lack what was just backed up, so it
-		// is not known for theirs
 		let begun = mark.begun;
 		self.change_mark(|mark| {
-			if mark.restored == known.restored {
-				mark.end(begun, edit.root.as_ref(), &report.missing);
-			}
+			mark.end(begun, edit.root.as_ref(), &report.missing)
 		})
 		.await?;
 		report.xok()
@@ -357,8 +337,9 @@ impl TableBackup {
 	/// [`is_restoring`](Self::is_restoring) says so.
 	///
 	/// ## Errors
-	/// Errors as [`BackedUpTables::copy_into`] does, and until it has
-	/// succeeded a [`run`](Self::run) is refused.
+	/// Errors as [`BackedUpTables::copy_into`] does, and where these tables,
+	/// never whole yet, were given other rows meanwhile, ie by a restore of
+	/// another backup. Until it has succeeded a [`run`](Self::run) is refused.
 	pub async fn restore(&self) -> Result<Option<TableRestoreReport>> {
 		let Some(backup) =
 			BackedUpTables::open(&self.pds, &self.folder).await?
@@ -384,7 +365,7 @@ impl TableBackup {
 		if let (true, Some(documents)) = (mark.is_restoring, &self.documents) {
 			documents.remove_copies().await?;
 		}
-		self.change_mark(|mark| mark.is_restoring = true).await?;
+		let began = self.change_mark(|mark| mark.is_restoring = true).await?;
 		let backup = backup.with_indexed(self.indexed.clone());
 		let report =
 			backup.copy_into(&self.tables, self.blobs.as_ref()).await?;
@@ -392,15 +373,30 @@ impl TableBackup {
 		if let Some(documents) = &self.documents {
 			documents.copy_indexes().await?;
 		}
-		// by this alone, since what another process backed up meanwhile may
-		// hold what these tables no longer do
-		self.change_mark(|mark| {
-			mark.roots.clear();
-			mark.missing.clear();
-			mark.begin(backup.root(), &report.missing);
-			mark.restored += 1;
-		})
-		.await?;
+		// nothing of these tables was written over, so they still have what any
+		// backup known for theirs does, one made meanwhile among them
+		let mark = self
+			.change_mark(|mark| match (report.kept, mark.roots.is_empty()) {
+				(0, _) => {
+					if mark.begun == began.begun {
+						mark.missing.clear();
+					}
+					mark.begin(backup.root(), &report.missing);
+				}
+				// changed since they were whole, and known by that
+				(_, false) => mark.is_restoring = false,
+				// never whole, so what was kept is of no edit made in them
+				(_, true) => {}
+			})
+			.await?;
+		if report.kept > 0 && mark.roots.is_empty() {
+			bevybail!(
+				"{} was written to while it was restored, {} rows otherwise \
+				 than its backup has them: restore into an empty store",
+				self.tables.describe(),
+				report.kept
+			);
+		}
 		report.xok()
 	}
 
@@ -602,7 +598,6 @@ impl TableBackup {
 				backup,
 				roots: Vec::new(),
 				begun: 0,
-				restored: 0,
 				is_restoring: false,
 				missing: Vec::new(),
 				is_given_up: false,
@@ -1445,48 +1440,127 @@ mod test {
 			.xpect_eq(vec![last, one, two]);
 	}
 
-	/// A store restored as another process backs it up never knows that backup
-	/// for its own, which may hold what it no longer does.
+	/// A store restored as another process backs it up loses nothing either
+	/// has, so goes on from both.
 	#[beet_core::test]
-	async fn a_run_is_cut_off_by_a_restore() {
-		let (pds, rows) = (temp().await, InMemoryTableStore::new());
-		let tables = TableStore::new(rows.clone());
+	async fn a_run_goes_on_across_a_restore() {
+		let (pds, tables) = (temp().await, memory());
 		let blobs = threads(&tables).await;
 		let first = backup(&tables, &blobs, &pds);
 		post(&tables, "lobby", "9", "nine", None).await;
-		first.run().await.unwrap();
-
-		// restored before its record is written
-		let slow = FaultyTableStore::new(rows);
-		let held = slow.answer_late(TableOp::Get);
-		let second = backup(&TableStore::new(slow.clone()), &blobs, &pds);
-		let (cut, _) = future::zip(second.run(), async {
-			while slow.calls(TableOp::Get) == 0 {
-				future::yield_now().await;
-			}
-			first.restore().await.unwrap();
-			post(&tables, "lobby", "9", "more", None).await;
-			drop(held);
-		})
-		.await;
-		cut.unwrap_err()
-			.to_string()
-			.xpect_contains("was restored while it was backed up");
-		first.run().await.unwrap();
-
-		// and as it is
-		post(&tables, "lobby", "9", "nine", None).await;
 		let (gated, gate) = pds.gated(BackupRecord::COLLECTION);
 		let second = backup(&tables, &blobs, &gated);
+		first.run().await.unwrap();
+		post(&tables, "lobby", "9", "ten", None).await;
 		let (landed, _) = future::zip(second.run(), async {
 			gate.arrived().await;
-			post(&tables, "lobby", "9", "more", None).await;
-			first.restore().await.unwrap();
+			post(&tables, "lobby", "9", "nine", None).await;
+			first.restore().await.unwrap().unwrap();
 			gate.open();
 		})
 		.await;
 		landed.unwrap();
-		first
+		first.run().await.unwrap();
+		let restored = memory();
+		backup(&restored, &blobs, &pds)
+			.restore()
+			.await
+			.unwrap()
+			.unwrap();
+		agrees(&tables, &restored).await.xpect_true();
+	}
+
+	/// A restore writes over no row changed since another ended, whichever
+	/// began first, and the store goes on from the backup that change is in.
+	#[beet_core::test]
+	async fn a_slow_restore_keeps_a_later_edit() {
+		for began_last in [false, true] {
+			let (pds, lost) = (temp().await, memory());
+			let blobs = threads(&lost).await;
+			backup(&lost, &blobs, &pds).run().await.unwrap();
+
+			// read by the slow one before the edit, and written by it after
+			let rows = InMemoryTableStore::new();
+			let tables = TableStore::new(rows.clone());
+			let slow = FaultyTableStore::new(rows);
+			let first = backup(&tables, &blobs, &pds);
+			if began_last {
+				first.restore().await.unwrap().unwrap();
+			}
+			let held = slow.answer_late(TableOp::Scan);
+			let second = backup(&TableStore::new(slow.clone()), &blobs, &pds);
+			let (late, _) = future::zip(second.restore(), async {
+				while slow.calls(TableOp::Scan) == 0 {
+					future::yield_now().await;
+				}
+				if !began_last {
+					first.restore().await.unwrap().unwrap();
+				}
+				tables
+					.table::<NamedRow>()
+					.put(NamedRow::new("count", 4))
+					.await
+					.unwrap();
+				first.run().await.unwrap();
+				drop(held);
+			})
+			.await;
+			late.unwrap().unwrap().kept.xpect_eq(1);
+
+			// in the store and its backup, which the store goes on from
+			first.is_restoring().await.unwrap().xpect_false();
+			first.run().await.unwrap();
+			let restored = memory();
+			backup(&restored, &blobs, &pds)
+				.restore()
+				.await
+				.unwrap()
+				.unwrap();
+			agrees(&tables, &restored).await.xpect_true();
+			let rows = restored.table::<NamedRow>();
+			rows.get("count").await.unwrap().unwrap().value.xpect_eq(4);
+		}
+	}
+
+	/// Two restores of other versions at once leave neither for whole, a store
+	/// of some rows of each being the store of none.
+	#[beet_core::test]
+	async fn no_restore_of_two_versions_is_whole() {
+		let (pds, lost) = (temp().await, memory());
+		let blobs = threads(&lost).await;
+		let lost = backup(&lost, &blobs, &pds);
+		lost.run().await.unwrap();
+		let older = BackedUpTables::open(&pds, &folder())
+			.await
+			.unwrap()
+			.unwrap();
+		lost.tables
+			.table::<NamedRow>()
+			.put(NamedRow::new("count", 4))
+			.await
+			.unwrap();
+		lost.run().await.unwrap();
+
+		let rows = InMemoryTableStore::new();
+		let tables = TableStore::new(rows.clone());
+		let slow = FaultyTableStore::new(rows);
+		let held = slow.answer_late(TableOp::Scan);
+		let store = backup(&tables, &blobs, &pds);
+		let latest = backup(&TableStore::new(slow.clone()), &blobs, &pds);
+		let (late, _) = future::zip(latest.restore(), async {
+			while slow.calls(TableOp::Scan) == 0 {
+				future::yield_now().await;
+			}
+			// as far as the older one got before its machine stopped
+			older.copy_into(&tables, Some(&blobs)).await.unwrap();
+			drop(held);
+		})
+		.await;
+		late.unwrap_err()
+			.to_string()
+			.xpect_contains("restore into an empty store");
+		store.is_restoring().await.unwrap().xpect_true();
+		store
 			.run()
 			.await
 			.unwrap_err()

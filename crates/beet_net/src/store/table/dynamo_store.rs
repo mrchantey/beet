@@ -776,6 +776,7 @@ impl TableProvider for DynamoStore {
 				Err(err)
 					if AwsError::is(&err, &[
 						"ConditionalCheckFailedException",
+						"TransactionConflictException",
 					]) =>
 				{
 					Err(this.conflict(&table, row.key(), &precondition).await)
@@ -804,6 +805,7 @@ impl TableProvider for DynamoStore {
 				Err(err)
 					if AwsError::is(&err, &[
 						"ConditionalCheckFailedException",
+						"TransactionConflictException",
 					]) =>
 				{
 					Err(this.conflict(&table, &key, &precondition).await)

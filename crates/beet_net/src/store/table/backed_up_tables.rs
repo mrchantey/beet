@@ -36,6 +36,9 @@ pub struct BackedUpTables {
 pub struct TableRestoreReport {
 	/// The rows written, any others there already.
 	pub rows: usize,
+	/// The rows left as another process wrote or removed them meanwhile.
+	#[serde(default)]
+	pub kept: usize,
 	/// The blobs written, any others there already.
 	pub blobs: usize,
 	/// The blobs the backup names that its repo no longer holds.
@@ -189,7 +192,8 @@ impl BackedUpTables {
 	/// Copy every partition's rows into `tables` and the blobs they name into
 	/// `blobs`, each at its cid in the folder of its partition
 	/// ([`PartitionId::folder_name`]), checked as they land. What is there already
-	/// is left, so a copy cut short goes on where it is run again.
+	/// is left, so a copy cut short goes on where it is run again, and a row
+	/// another process writes meanwhile stays as written, and is counted.
 	///
 	/// ## Errors
 	/// Errors before anything is written where a partition of `tables` holds
@@ -254,19 +258,23 @@ impl BackedUpTables {
 			report.missing.sort();
 			report.missing.dedup();
 		}
-		report.rows = async_ext::try_join_all_bounded(
+		let copied = async_ext::try_join_all_bounded(
 			TableBackup::IN_FLIGHT,
 			partitions.iter().map(|(dest, files)| async move {
-				let mut rows = 0;
+				let (mut rows, mut kept) = (0, 0);
 				for blob in files {
-					rows += self.copy_file(blob, dest).await?;
+					let copied = self.copy_file(blob, dest).await?;
+					rows += copied.written;
+					kept += copied.kept;
 				}
-				rows.xok::<BevyError>()
+				(rows, kept).xok::<BevyError>()
 			}),
 		)
-		.await?
-		.into_iter()
-		.sum();
+		.await?;
+		for (rows, kept) in copied {
+			report.rows += rows;
+			report.kept += kept;
+		}
 		report.xok()
 	}
 
@@ -347,13 +355,12 @@ impl BackedUpTables {
 		found.xok()
 	}
 
-	/// Copy the rows of the file `blob` into `dest`, answering how many were
-	/// written.
+	/// Copy the rows of the file `blob` that `dest` has none of into it.
 	async fn copy_file(
 		&self,
 		blob: &BlobRef,
 		dest: &TableStore,
-	) -> Result<usize> {
+	) -> Result<TableCopyReport> {
 		let file = self.open_file(blob).await?;
 		let source = TableStore::new(file.clone());
 		let copied = async {
@@ -377,12 +384,13 @@ impl BackedUpTables {
 			}
 			TableCopy::new(source.clone(), dest.clone())
 				.with_tables(tables)
+				.with_keep_held(true)
 				.run()
 				.await
 		}
 		.await;
 		file.store_remove().await?;
-		copied?.written.xok()
+		copied
 	}
 
 	/// The file `blob`, checked, opened in memory.

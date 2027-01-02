@@ -63,6 +63,9 @@ pub struct TableCopy {
 	resume: Option<TableCursor>,
 	/// The most rows read in one page.
 	page: usize,
+	/// Write only the rows the destination has none of, leaving each it holds
+	/// otherwise, one written there as this copies among them.
+	keep_held: bool,
 }
 
 /// A place in a [`TableCopy`]: a key of a table, written `<table>/<key>`, a
@@ -84,6 +87,10 @@ pub struct TableCopyReport {
 	pub read: usize,
 	/// The rows written, the rest already in the destination.
 	pub written: usize,
+	/// The rows the destination holds otherwise, or none of since they landed:
+	/// another's writes, [`with_keep_held`](TableCopy::with_keep_held) leaves.
+	#[serde(default)]
+	pub kept: usize,
 	/// The last row landed, `None` when there were none.
 	pub cursor: Option<TableCursor>,
 }
@@ -122,6 +129,7 @@ impl TableCopy {
 			since: None,
 			resume: None,
 			page: Self::PAGE,
+			keep_held: false,
 		}
 	}
 
@@ -174,7 +182,7 @@ impl TableCopy {
 		loop {
 			let page = self.source.scan(table.clone(), scan.clone()).await?;
 			report.read += page.rows.len();
-			report.written += self.copy_page(table, &page.rows).await?;
+			self.copy_page(table, &page.rows, report).await?;
 			if let Some(last) = page.rows.last() {
 				report.cursor = Some(TableCursor {
 					table: table.name.clone(),
@@ -215,16 +223,17 @@ impl TableCopy {
 		.xok()
 	}
 
-	/// Write the rows of `rows` the destination lacks or holds otherwise,
-	/// then check every one of them arrived as sent, answering how many were
-	/// written.
+	/// Write the rows of `rows` the destination lacks, or holds otherwise
+	/// unless those are kept, then check every one of them arrived as sent,
+	/// counting those written and those kept in `report`.
 	async fn copy_page(
 		&self,
 		table: &TableSpec,
 		rows: &[StoredRow],
-	) -> Result<usize> {
+		report: &mut TableCopyReport,
+	) -> Result {
 		let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-			return Ok(0);
+			return OK;
 		};
 		let range = Scan::default().from(first.key()).through(last.key());
 		let held = self
@@ -236,9 +245,12 @@ impl TableCopy {
 			.collect::<HashMap<_, _>>();
 		let writes = rows
 			.iter()
-			.filter(|row| held.get(row.key()) != Some(row.cid()))
+			.filter(|row| match held.get(row.key()) {
+				Some(held) => !self.keep_held && held != row.cid(),
+				None => true,
+			})
 			.collect::<Vec<_>>();
-		self.write(table, &writes).await?;
+		report.written += self.write(table, &writes).await?;
 		let arrived = self
 			.dest
 			.scan_all(table.clone(), range)
@@ -248,14 +260,14 @@ impl TableCopy {
 			.collect::<HashMap<_, _>>();
 		for row in rows {
 			let landed = arrived.get(row.key());
-			let agrees = match landed {
-				Some(landed) => {
-					landed.cid() == row.cid()
-						&& landed.row().cid()? == *row.cid()
-				}
-				None => false,
+			let is_whole = match landed {
+				Some(landed) => landed.row().cid()? == *landed.cid(),
+				None => self.keep_held,
 			};
-			if !agrees {
+			let agrees = landed.is_some_and(|landed| landed.cid() == row.cid());
+			if self.keep_held && is_whole {
+				report.kept += usize::from(!agrees);
+			} else if !is_whole || !agrees {
 				bevybail!(
 					"`{}` row `{}` did not arrive in {} as it left {}: sent \
 					 cid {}, found {}",
@@ -271,42 +283,79 @@ impl TableCopy {
 				);
 			}
 		}
-		writes.len().xok()
+		OK
 	}
 
-	/// Write `rows` into the destination: in atomic batches of
-	/// [`Self::BATCH`] where it takes one, so a copy through a mount is a
-	/// request a batch rather than a row, else row by row.
-	async fn write(&self, table: &TableSpec, rows: &[&StoredRow]) -> Result {
+	/// Write `rows` into the destination, answering how many: in atomic
+	/// batches of [`Self::BATCH`] where it takes one, so a copy through a
+	/// mount is a request a batch rather than a row, else row by row.
+	async fn write(
+		&self,
+		table: &TableSpec,
+		rows: &[&StoredRow],
+	) -> Result<usize> {
 		if !self.dest.supports(Capability::AtomicApply) {
-			async_ext::try_join_all_bounded(
-				BlobStore::GET_ALL_CONCURRENCY,
-				rows.iter().map(|row| {
-					self.dest.put(
-						table.clone(),
-						(*row).clone(),
-						Precondition::Any,
-					)
-				}),
-			)
-			.await?;
-			return Ok(());
+			return self.write_each(table, rows).await;
 		}
+		let mut written = 0;
 		for batch in rows.chunks(Self::BATCH) {
-			self.dest
-				.apply(
-					batch
-						.iter()
-						.map(|row| TableWrite::Put {
-							table: table.clone(),
-							row: (*row).clone(),
-							precondition: Precondition::Any,
-						})
-						.collect(),
-				)
-				.await?;
+			let writes = batch
+				.iter()
+				.map(|row| TableWrite::Put {
+					table: table.clone(),
+					row: (*row).clone(),
+					precondition: self.precondition(),
+				})
+				.collect();
+			written += match self.dest.apply(writes).await {
+				Ok(_) => batch.len(),
+				// one of them was written there since, so each is its own
+				Err(err) if self.keep_held && TableError::is_conflict(&err) => {
+					self.write_each(table, batch).await?
+				}
+				Err(err) => return Err(err),
+			};
 		}
-		Ok(())
+		written.xok()
+	}
+
+	/// Write `rows` into the destination one by one, answering how many.
+	async fn write_each(
+		&self,
+		table: &TableSpec,
+		rows: &[&StoredRow],
+	) -> Result<usize> {
+		async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			rows.iter().map(async |row| {
+				let put = self
+					.dest
+					.put(table.clone(), (*row).clone(), self.precondition())
+					.await;
+				match put {
+					Ok(_) => 1,
+					Err(err)
+						if self.keep_held && TableError::is_conflict(&err) =>
+					{
+						0
+					}
+					Err(err) => return Err(err),
+				}
+				.xok()
+			}),
+		)
+		.await?
+		.into_iter()
+		.sum::<usize>()
+		.xok()
+	}
+
+	/// What each write requires of the destination.
+	fn precondition(&self) -> Precondition {
+		match self.keep_held {
+			true => Precondition::Absent,
+			false => Precondition::Any,
+		}
 	}
 }
 
