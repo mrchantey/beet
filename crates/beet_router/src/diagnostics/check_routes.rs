@@ -170,6 +170,11 @@ pub enum RouteSelection {
 	Only(HashSet<Entity>),
 }
 
+/// How many routes a pass checks before it lets a frame end. A rest takes a
+/// millisecond or two: after every route of two thousand that is 3 to 5 seconds
+/// more on a pass of a minute, and after ten it is lost in the noise.
+const ROUTES_A_FRAME: usize = 10;
+
 /// On a route, what its last check found, so a pass over every page that was
 /// cancelled goes on rather than starting over
 /// ([`RouteSelection::Unchecked`]). A route a reload spawned again has none, and
@@ -344,8 +349,8 @@ impl CheckReport {
 	///
 	/// It stands aside between routes while a package follows a change to its
 	/// store ([`PackageWatchPlugin::settle`]), so an edit made during a long
-	/// pass shows as soon as one made after it. It rests after each too, so a
-	/// frame passes: pages all in memory are awaited at once, and a pass over
+	/// pass shows as soon as one made after it. It lets a frame end every few
+	/// routes too: pages all in memory are awaited at once, and a pass over
 	/// thousands of them in one frame holds off every other task, its world
 	/// left with room for each component the pages removed.
 	pub async fn check_routes_in(
@@ -432,8 +437,10 @@ impl CheckReport {
 				.await;
 			report.diagnostics.extend(diagnostics);
 			report.checked.push(path);
-			// a timer rather than a yield, which the running frame polls again
-			time_ext::sleep_millis(1).await;
+			if report.checked.len() % ROUTES_A_FRAME == 0 {
+				// a timer, as the running frame polls a yield again
+				time_ext::sleep_millis(1).await;
+			}
 		}
 		for (layout, route, path) in layouts {
 			PackageWatchPlugin::settle(world).await;
@@ -1607,7 +1614,7 @@ mod test {
 		}
 		drop(task);
 		checked.xpect_eq(PAGES);
-		(most_in_a_frame < PAGES / 5).xpect_true();
+		(most_in_a_frame < PAGES / 2).xpect_true();
 	}
 
 	/// A pass a reload's swap overtakes, the route in flight taken mid-build
