@@ -81,6 +81,52 @@ impl Yaml {
 		}
 	}
 
+	/// Where each key and block list item of `text` starts, by its path from
+	/// the top, a list written inline its key's: none of a text the subset
+	/// refuses.
+	pub fn written(text: &str) -> Vec<(FieldPath, usize)> {
+		let Ok(lines) = Self::lines(text) else {
+			return Vec::new();
+		};
+		let starts = core::iter::once(0)
+			.chain(text.match_indices('\n').map(|(index, _)| index + 1))
+			.collect::<Vec<_>>();
+		let mut written = Vec::new();
+		// the key read last, the one it is beneath, and its items so far
+		let mut current = FieldPath::default();
+		let mut parent = None;
+		let mut items = 0;
+		for line in &lines {
+			if Self::is_item(line.text) {
+				written.push((
+					current.with_pushed(items),
+					starts[line.number - 1] + line.indent,
+				));
+				items += 1;
+				continue;
+			}
+			let Some(key) = Self::split_key(line.text)
+				.and_then(|(key, _)| Self::unquote_key(key, line.number).ok())
+			else {
+				continue;
+			};
+			current = match &parent {
+				Some(parent) if line.indent > lines[0].indent => {
+					FieldPath::new([SmolStr::clone(parent), key.into()])
+				}
+				_ => {
+					let key = SmolStr::from(key);
+					parent = Some(key.clone());
+					FieldPath::new([key])
+				}
+			};
+			items = 0;
+			written
+				.push((current.clone(), starts[line.number - 1] + line.indent));
+		}
+		written
+	}
+
 	/// Writes `value` as the subset reads it back: a map's entries in their
 	/// order, a list of scalars inline, a nested map indented beneath its key.
 	pub fn write(value: &Value) -> Result<String> {

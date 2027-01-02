@@ -135,7 +135,7 @@ fn load_entry(world: &mut World) {
 		// the process left waiting for an entry that never comes
 		if let Err(err) = world
 			.run_async_local_then(async move |world: AsyncWorld| {
-				launch(&world, &config, resolved).await
+				launch(&world, &config, resolved, &args.path).await
 			})
 			.await
 		{
@@ -159,6 +159,7 @@ async fn launch(
 	world: &AsyncWorld,
 	config: &BootstrapConfig,
 	resolved: ResolvedEntry,
+	command: &[SmolStr],
 ) -> Result {
 	let cache = BlobCache::local();
 	let resolved = resolved.kept_in_browser(&cache);
@@ -175,6 +176,7 @@ async fn launch(
 	if !entry_build::open_user(world).await? {
 		return OK;
 	}
-	entry_build::load_launch(world, &resolved, cache, config.watch).await?;
+	entry_build::load_launch(world, &resolved, cache, config.watch, command)
+		.await?;
 	Ok(())
 }

@@ -176,6 +176,36 @@ mod test {
 		message
 	}
 
+	/// REGRESSION: a wait naming no file was said at line 1, a misspelled key at
+	/// the block's first, and a header left open was an issue declaring none.
+	#[beet_core::test]
+	async fn a_mistake_is_said_where_it_is() {
+		refusal(&[(
+			"issues/entries.md",
+			"+++\ntitle = \"Entries\"\n\n[Issue]\nwaits = [\n  \"./index.md\",\n  \"./gone.md\",\n]\n+++\n\nDone.",
+		)])
+		.await
+		.xpect_contains(
+			"issues/entries.md:7:3: `Issue`: `./gone.md` names no file",
+		);
+		refusal(&[(
+			"issues/entries.md",
+			"+++\ntitle = \"Entries\"\n\n[Issue]\nasignee = \"ada.md\"\n+++\n\nDone.",
+		)])
+		.await
+		.xpect_contains(
+			"issues/entries.md:5:1: `Issue` has no field `asignee`",
+		);
+		refusal(&[(
+			"issues/entries.md",
+			"+++\ntitle = \"Entries\"\n\n[Issue]\n\nDone.",
+		)])
+		.await
+		.xpect_contains(
+			"issues/entries.md:1:1: the frontmatter this `+++` opens is never closed",
+		);
+	}
+
 	#[beet_core::test]
 	async fn a_sound_project_passes() {
 		mistakes(&[

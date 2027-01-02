@@ -18,8 +18,8 @@ use beet::prelude::*;
 /// ([`DataPage`]): markdown piped, a terminal's ANSI, and with
 /// `--accept=application/json` the list of [`Diagnostic`]s, each `{ kind,
 /// severity, message, position, route }`, an empty list for a clean package.
-/// Each is logged to stderr as well, so a terminal shows them as they are
-/// found.
+/// It is said there alone, a command line logging none of it
+/// ([`AnswersMistakes`]).
 ///
 /// ```sh
 /// beet check examples/beetmania                           # exit 0 if clean, non-zero on an error
@@ -28,6 +28,7 @@ use beet::prelude::*;
 #[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
+#[require(AnswersMistakes)]
 pub async fn Check(
 	package: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
@@ -35,7 +36,6 @@ pub async fn Check(
 	let root = package.load(&cx.caller).await?;
 	let mut report = CheckReport::check_routes(&cx.world(), root).await?;
 	report.check_release(&cx.world(), root).await;
-	report.log();
 	// an error-level diagnostic fails the command (non-zero exit); a clean
 	// run, or warnings only, succeeds
 	let status = match report.has_errors() {
@@ -192,6 +192,46 @@ mod test {
 				"this runtime has no `DocMta`, so it does nothing here, did you mean `DocMeta`?",
 			);
 		answer.matches("no `Lantern`").count().xpect_eq(1);
+	}
+
+	/// REGRESSION: a mistake was said as its package loaded and again as it was
+	/// checked, beside the answer. A launch for `check` logs none of them, and
+	/// one for any other command still does.
+	#[beet::test]
+	async fn a_command_answering_mistakes_logs_none() {
+		let site = crate::commands::clean_site();
+		fs_ext::write(
+			site.path().join("main.bsx"),
+			r#"<Router>
+	<Route path="check" {Check}/>
+	<RoutesFolder src="routes"/>
+</Router>"#,
+		)
+		.unwrap();
+		for (command, is_held) in [("check/.", true), ("about", false)] {
+			let mut world = crate::commands::render_world();
+			world
+				.resource::<AppTypeRegistry>()
+				.write()
+				.register::<Check>();
+			let store = BlobStore::new(FsStore::new(site.path().clone()));
+			let command =
+				command.split('/').map(SmolStr::new).collect::<Vec<_>>();
+			world
+				.run_async_local_then(async move |world: AsyncWorld| {
+					entry_build::load_launch(
+						&world,
+						&ResolvedEntry::source(store, fwd_path!("main.bsx")),
+						BlobCache::new(BlobStore::temp()),
+						false,
+						&command,
+					)
+					.await
+				})
+				.await
+				.unwrap();
+			world.resource::<MistakeLog>().is_held().xpect_eq(is_held);
+		}
 	}
 
 	/// `check` of `site` answering JSON: its status and its diagnostics.

@@ -25,6 +25,7 @@ use beet::prelude::*;
 #[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
+#[require(AnswersMistakes)]
 pub async fn ExportPdf(
 	/// Page width in `--unit`s (default A4 width).
 	#[param]

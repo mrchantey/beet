@@ -166,13 +166,17 @@ impl DocParser for MarkdownParser {
 			});
 		}
 		let text = bytes.as_utf8()?;
+		if self.config.parse_frontmatter {
+			FrontmatterBlock::assert_closed(text)?;
+		}
 		let (nodes, frontmatter) = self.nodes(text, parsers)?;
-		let root = frontmatter
+		let (root, fields) = frontmatter
 			.filter(|_| self.config.parse_frontmatter)
-			.map(|frontmatter| frontmatter.components(parsers))
+			.map(|frontmatter| frontmatter.placed_components(parsers))
 			.transpose()?
 			.unwrap_or_default();
 		let mut document = BsxParser::lower_container(nodes, root, parsers)?;
+		document.spans.fields = fields;
 		// the root is the page whole
 		document.spans.insert(EntityKey::ROOT, 0..text.len() as u32);
 		document.xok()

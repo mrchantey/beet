@@ -82,6 +82,8 @@ pub struct FrontmatterBlock {
 	/// Where the block's content starts in its document, what an error in it
 	/// counts from.
 	offset: usize,
+	/// Where each key was written in its document.
+	written: WrittenFields,
 }
 
 /// One `[Component]` group of a frontmatter block.
@@ -119,12 +121,14 @@ impl FrontmatterBlock {
 
 	/// Extract and parse a leading frontmatter block from a raw source: a
 	/// `---` fence parses as YAML, a `+++` fence as TOML. Returns `None` when
-	/// the source has no leading fence.
+	/// the source has no leading fence, and refuses one
+	/// [never closed](Self::assert_closed).
 	///
 	/// The full markdown parser extracts frontmatter as part of its pass; this
 	/// standalone form serves scan-time metadata readers (eg route discovery)
 	/// that must not pay for a content parse.
 	pub fn extract(source: &str) -> Result<Option<Self>> {
+		Self::assert_closed(source)?;
 		Self::leading_block(source)
 			.map(|(media_type, content, _)| {
 				Self::parse_at(
@@ -145,26 +149,73 @@ impl FrontmatterBlock {
 		}
 	}
 
+	/// Refuse a `source` whose leading block opens and never closes, which
+	/// reads as a document of no metadata whose page shows it: a `+++` line,
+	/// and a `---` one, a rule too, where a `key:` line follows it.
+	///
+	/// ## Errors
+	/// Errors at the fence that opens the block.
+	pub fn assert_closed(source: &str) -> Result {
+		let Some((media_type, fence, body)) = Self::opening_fence(source)
+		else {
+			return OK;
+		};
+		let opens = media_type == MediaType::Toml
+			|| body.lines().nth(1).is_some_and(|line| {
+				line.split_once(':').is_some_and(|(key, _)| {
+					key.starts_with(|first: char| first.is_ascii_lowercase())
+						&& key.chars().all(|char| {
+							char.is_ascii_alphanumeric()
+								|| matches!(char, '_' | '-')
+						})
+				})
+			});
+		if !opens || Self::leading_block(source).is_some() {
+			return OK;
+		}
+		Err(SourceError::located(
+			bevyhow!(
+				"the frontmatter this `{fence}` opens is never closed: write \
+				 `{fence}` on a line of its own after its last key"
+			),
+			source.len() - body.len() - fence.len(),
+		))
+	}
+
+	/// The format and fence `source` leads with and the rest of it from there,
+	/// where the fence is a whole line, ie not a thematic break `--- foo`.
+	fn opening_fence(source: &str) -> Option<(MediaType, &'static str, &str)> {
+		let trimmed = source.trim_start();
+		let (media_type, fence) = Self::FORMATS
+			.into_iter()
+			.find(|(_, fence)| trimmed.starts_with(fence))?;
+		let body = &trimmed[fence.len()..];
+		(body.starts_with('\n') || body.starts_with("\r\n"))
+			.then_some((media_type, fence, body))
+	}
+
 	/// The leading block of `source`, its format, where its content is and
 	/// where the block ends.
 	fn leading_block(source: &str) -> Option<(MediaType, Range<usize>, usize)> {
-		let trimmed = source.trim_start();
-		let (media_type, fence) = Self::FORMATS
-			.iter()
-			.find(|(_, fence)| trimmed.starts_with(fence))?;
-		// the fence must be a whole line, ie not a thematic break `--- foo`
-		let body = &trimmed[fence.len()..];
-		if !body.starts_with('\n') && !body.starts_with("\r\n") {
-			return None;
-		}
-		let end = body.find(&format!("\n{fence}"))?;
+		let (media_type, fence, body) = Self::opening_fence(source)?;
+		let closes = body.find(&format!("\n{fence}")).map(|end| (end, fence));
+		// YAML's own end of a document, a line of its own, closes a block too
+		let ends = body
+			.match_indices("\n...")
+			.find(|(end, close)| {
+				let rest = &body[end + close.len()..];
+				media_type == MediaType::Yaml
+					&& (rest.is_empty() || rest.starts_with(['\r', '\n']))
+			})
+			.map(|(end, _)| (end, "..."));
+		let (end, close) = closes.into_iter().chain(ends).min()?;
 		// the content is the lines between the fences, less the first's break
 		let start = body.find('\n').map_or(0, |newline| newline + 1);
 		let offset = source.len() - body.len();
 		Some((
-			media_type.clone(),
+			media_type,
 			offset + start..offset + end.max(start),
-			offset + end + 1 + fence.len(),
+			offset + end + 1 + close.len(),
 		))
 	}
 
@@ -231,10 +282,13 @@ impl FrontmatterBlock {
 				value => sections[0].pairs.push((key.to_string(), value)),
 			}
 		}
+		let mut written = WrittenFields::of(content, &media_type);
+		written.shift(offset as u32);
 		Ok(Self {
 			media_type,
 			sections,
 			offset,
+			written,
 		})
 	}
 
@@ -272,7 +326,83 @@ impl FrontmatterBlock {
 	/// its field type as a markup literal does, `created = "2025-07-11"` a
 	/// [`PrecisionDate`]. A key with no value declares nothing, and a section
 	/// with no key its component at its defaults.
+	///
+	/// ## Errors
+	/// Errors at the key whose value does not fit, or that names no field.
 	pub fn components(&self, parsers: &DocParsers) -> Result<EntityBody> {
+		self.placed_components(parsers)
+			.map(|(components, _)| components)
+	}
+
+	/// The [`components`](Self::components), and where the fields of each were
+	/// written, by the name it is keyed by.
+	///
+	/// ## Errors
+	/// Errors as [`components`](Self::components) does.
+	pub fn placed_components(
+		&self,
+		parsers: &DocParsers,
+	) -> Result<(EntityBody, HashMap<SmolStr, WrittenFields>)> {
+		let types = parsers.types().read();
+		let values = LiteralValues::new(&types, parsers.def_ids());
+		let mut components = EntityBody::default();
+		let mut written = HashMap::default();
+		for (path, declared) in self.declarations(parsers) {
+			let (name, value) =
+				values.declaration(&declared).map_err(|error| {
+					let path = Self::refused_at(
+						&values,
+						&path,
+						&declared,
+						&error.to_string(),
+					);
+					let offset = self
+						.written
+						.get(&path)
+						.map_or(self.offset, |offset| offset as usize);
+					SourceError::located(error, offset)
+				})?;
+			written.insert(name.clone(), self.written.beneath(&path));
+			components.insert(name, value);
+		}
+		(components, written).xok()
+	}
+
+	/// The path of the field `declared`, written at `path`, is refused for the
+	/// `reason`: the last of the fewest it is refused alike with, or `path`
+	/// itself where it is with none of them, ie for a field it lacks.
+	fn refused_at(
+		values: &LiteralValues,
+		path: &FieldPath,
+		declared: &NamedLiteral,
+		reason: &str,
+	) -> FieldPath {
+		let NamedFields::Struct(fields) = &declared.fields else {
+			return path.clone();
+		};
+		(0..fields.len())
+			.find(|count| {
+				let fewer = NamedLiteral {
+					name: declared.name.clone(),
+					fields: NamedFields::Struct(fields[..*count].to_vec()),
+				};
+				values
+					.declaration(&fewer)
+					.is_err_and(|error| error.to_string() == reason)
+			})
+			.unwrap_or(fields.len())
+			.checked_sub(1)
+			.map_or_else(
+				|| path.clone(),
+				|last| path.with_pushed(fields[last].0.clone()),
+			)
+	}
+
+	/// Each component the block declares, and the path in it that does.
+	fn declarations(
+		&self,
+		parsers: &DocParsers,
+	) -> Vec<(FieldPath, NamedLiteral)> {
 		let mut declarations = Vec::new();
 		for section in &self.sections {
 			let mut fields = Vec::new();
@@ -281,26 +411,32 @@ impl FrontmatterBlock {
 			{
 				let literal = DataLiteral::from(value.clone());
 				match section.component.is_none() && Self::names_a_type(key) {
-					true => declarations.push(NamedLiteral {
-						name: key.into(),
-						fields: NamedFields::Tuple(vec![literal]),
-					}),
+					true => {
+						declarations.push((
+							FieldPath::new([key.as_str()]),
+							NamedLiteral {
+								name: key.into(),
+								fields: NamedFields::Tuple(vec![literal]),
+							},
+						));
+					}
 					false => fields.push((SmolStr::new(key), literal)),
 				}
 			}
 			// an empty table still declares the component it names
 			if !fields.is_empty() || section.component.is_some() {
-				declarations.push(NamedLiteral {
-					name: section.component.clone().unwrap_or_else(|| {
-						parsers.metadata_type().as_str().into()
-					}),
-					fields: NamedFields::Struct(fields),
-				});
+				declarations.push((
+					FieldPath::new(section.component.iter().cloned()),
+					NamedLiteral {
+						name: section.component.clone().unwrap_or_else(|| {
+							parsers.metadata_type().as_str().into()
+						}),
+						fields: NamedFields::Struct(fields),
+					},
+				));
 			}
 		}
-		LiteralValues::new(&parsers.types().read(), parsers.def_ids())
-			.declarations(declarations)
-			.map_err(|error| SourceError::located(error, self.offset))
+		declarations
 	}
 
 	/// Whether an unsectioned `key` is spelled as a type, a leading capital,
@@ -888,11 +1024,92 @@ mod test {
 			.unwrap()
 			.is_none()
 			.xpect_true();
-		// an unclosed fence is not frontmatter
-		FrontmatterBlock::extract("---\ntitle: Hello")
+		// a rule over prose is one
+		FrontmatterBlock::extract("---\nNote: a rule leads this")
 			.unwrap()
 			.is_none()
 			.xpect_true();
+	}
+
+	/// YAML's own end of a document closes a block, as the markdown parser has
+	/// it.
+	#[beet_core::test]
+	fn closes_at_the_end_of_a_document() {
+		let source = "---\ntitle: Hello\n...\n\n# Body";
+		FrontmatterBlock::extract(source)
+			.unwrap()
+			.unwrap()
+			.value("title")
+			.unwrap()
+			.xpect_eq(Value::str("Hello"));
+		FrontmatterBlock::strip(source).xpect_eq("# Body");
+		// prose trailing off closes none
+		FrontmatterBlock::extract("---\n\nA rule\n...and so on")
+			.unwrap()
+			.is_none()
+			.xpect_true();
+	}
+
+	/// REGRESSION: a block never closed read as a document of no metadata, so
+	/// what it declared went missing with nothing said of why.
+	#[beet_core::test]
+	fn refuses_a_block_never_closed() {
+		for (source, fence) in [
+			("\n+++\ntitle = \"Hello\"\n\n# Body", "`+++`"),
+			("\n---\ntitle: Hello\n\n# Body", "`---`"),
+		] {
+			let (offset, error) = FrontmatterBlock::extract(source)
+				.unwrap_err()
+				.xmap(SourceError::split);
+			offset.xpect_eq(Some(1));
+			error
+				.to_string()
+				.xpect_contains(fence)
+				.xpect_contains("never closed");
+		}
+	}
+
+	/// REGRESSION: whatever a block's keys were refused for was said at its
+	/// first line.
+	#[beet_core::test]
+	fn refuses_a_key_where_it_is_written() {
+		#[derive(
+			Default,
+			Component,
+			Reflect,
+			LexiconDef,
+			serde::Serialize,
+			serde::Deserialize,
+		)]
+		#[reflect(Component, Default, LexiconDef, Frontmatter)]
+		struct Course {
+			units: Vec<String>,
+			tutor: String,
+		}
+		let world = ScenePlugin::world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Course>();
+		let parsers = DocParsers::of(&world);
+		let refused = |source: &str| {
+			let (offset, error) = FrontmatterBlock::extract(source)
+				.unwrap()
+				.unwrap()
+				.components(&parsers)
+				.unwrap_err()
+				.xmap(SourceError::split);
+			let line = source[..offset.unwrap() as usize].lines().count() + 1;
+			(line, error.to_string())
+		};
+		let (line, error) = refused(
+			"+++\ntitle = \"One\"\n\n[Course]\nunits = [\"a\"]\ntuter = \"Ada\"\n+++\n",
+		);
+		line.xpect_eq(6);
+		error.xpect_contains("`tuter`");
+		refused("---\ntitle: One\ncreatd: 2026-01-02\norder: 2\n---\n")
+			.0
+			.xpect_eq(3);
 	}
 
 	/// An empty block declares nothing.

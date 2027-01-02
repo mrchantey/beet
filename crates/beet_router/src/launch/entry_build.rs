@@ -25,8 +25,9 @@
 //!     activate --> ready[Ready]
 //! ```
 
-// read only by the cases gated on `compile`
 use super::PackageRepo;
+use crate::prelude::RouteTree;
+// read only by the cases gated on `compile`
 #[cfg(test)]
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -961,7 +962,9 @@ pub async fn open_user(world: &AsyncWorld) -> Result<bool> {
 /// so once its entry settles it logs the render diagnostics a reload would,
 /// and is loud from its first load rather than its first edit. An unwatched one
 /// from a source directory, in a runtime with every default feature, still
-/// warns of a name nothing registers ([`UnregisteredReport`]).
+/// warns of a name nothing registers ([`UnregisteredReport`]). `command` is the
+/// path its command line names, empty for none: a route that
+/// [`AnswersMistakes`] says them itself, so the load says none.
 ///
 /// ## Errors
 /// Errors as [`load_entry`] does.
@@ -970,6 +973,7 @@ pub async fn load_launch(
 	resolved: &ResolvedEntry,
 	cache: BlobCache,
 	watch: bool,
+	command: &[SmolStr],
 ) -> Result<Entity> {
 	let watch_dir =
 		watch.then(|| resolved.entry()).flatten().and_then(|entry| {
@@ -986,23 +990,55 @@ pub async fn load_launch(
 				if let Some(registration) = CrateRegistration::primary(world)
 					.filter(CrateRegistration::has_default_features)
 				{
-					world
-						.insert_resource(UnregisteredReport::new(registration));
+					let log =
+						world.get_resource_or_init::<MistakeLog>().clone();
+					world.insert_resource(
+						UnregisteredReport::new(registration).with_log(log),
+					);
 				}
 			})
 			.await;
 	}
-	let root = load_entry(
+	if !command.is_empty() {
+		world
+			.with(|world: &mut World| {
+				world.get_resource_or_init::<MistakeLog>().hold();
+			})
+			.await;
+	}
+	let loaded = load_entry(
 		world,
 		resolved,
 		cache,
 		(PackageStore, OnSpawn::insert_option(watch_dir)),
 	)
-	.await?;
+	.await;
+	if !command.is_empty() {
+		let command = command.to_vec();
+		let is_loaded = loaded.is_ok();
+		world
+			.with(move |world: &mut World| {
+				if !is_loaded || !answers_mistakes(world, &command) {
+					world.resource::<MistakeLog>().release();
+				}
+			})
+			.await;
+	}
+	let root = loaded?;
 	if watch {
 		world.with(crate::prelude::PageReloadTail::launched).await;
 	}
 	root.xok()
+}
+
+/// Whether the route `command` names answers the mistakes of a package itself
+/// ([`AnswersMistakes`]).
+fn answers_mistakes(world: &mut World, command: &[SmolStr]) -> bool {
+	world
+		.query::<&RouteTree>()
+		.iter(world)
+		.filter_map(|tree| tree.find(command))
+		.any(|route| world.entity(route.entity).contains::<AnswersMistakes>())
 }
 
 /// Load every [`EntrySecrets`] the entry declared into the process
@@ -1878,6 +1914,7 @@ mod test {
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
 					true,
+					&[],
 				)
 				.await
 			})
@@ -3887,6 +3924,7 @@ mod test {
 						&resolved,
 						BlobCache::new(BlobStore::temp()),
 						watch,
+						&[],
 					)
 					.await
 				})
@@ -3979,6 +4017,7 @@ mod test {
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
 					true,
+					&[],
 				)
 				.await
 			})

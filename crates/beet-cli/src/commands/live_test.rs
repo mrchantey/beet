@@ -207,6 +207,7 @@ async fn boots(resolved: ResolvedEntry) {
 				&launched,
 				BlobCache::new(BlobStore::temp()),
 				false,
+				&[],
 			)
 			.await
 		})

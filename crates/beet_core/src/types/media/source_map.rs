@@ -14,6 +14,9 @@ use core::ops::Range;
 pub struct SourceMap {
 	/// The range of each entity, by its key in the body.
 	pub spans: HashMap<EntityKey, Range<u32>>,
+	/// Where the fields of the root's components were written, by the name each
+	/// is keyed by in the body: those a frontmatter block declares.
+	pub fields: HashMap<SmolStr, WrittenFields>,
 }
 
 impl SourceMap {
@@ -27,6 +30,9 @@ impl SourceMap {
 	pub fn shift(&mut self, offset: u32) {
 		for span in self.spans.values_mut() {
 			*span = span.start + offset..span.end + offset;
+		}
+		for fields in self.fields.values_mut() {
+			fields.shift(offset);
 		}
 	}
 
@@ -70,6 +76,7 @@ impl SourceMap {
 						.map(|key| (key, span.start as u32..span.end as u32))
 				})
 				.collect(),
+			..default()
 		}
 	}
 }
@@ -178,6 +185,30 @@ impl DocumentPositions {
 		self.spans.get(key).map(|span| {
 			SourcePosition::new(self.path.as_ref(), &self.bytes, span.start)
 		})
+	}
+
+	/// Where the field at `path` of the component `component` of the entity
+	/// keyed `key` was written, as close as is known: the entity where only it
+	/// is.
+	pub fn field_position(
+		&self,
+		key: &EntityKey,
+		component: &str,
+		path: &FieldPath,
+	) -> Option<SourcePosition> {
+		match self
+			.spans
+			.fields
+			.get(component)
+			.filter(|_| *key == EntityKey::ROOT)
+			.and_then(|fields| fields.get(path))
+		{
+			Some(offset) => {
+				SourcePosition::new(self.path.as_ref(), &self.bytes, offset)
+					.xsome()
+			}
+			None => self.position(key),
+		}
 	}
 
 	/// The name of the tag the entity keyed `key` was written as, ie `Route`,
