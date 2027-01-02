@@ -254,6 +254,7 @@ test-all *args:
 	step just check-released
 	step just check-installs
 	step just check-embedded
+	step just check-alone
 	step just check-runtimes
 	step just test-core-native --no-fail-fast {{ args }}
 	step just test-core-wasm --no-fail-fast {{ args }}
@@ -648,6 +649,22 @@ check-released:
 	cargo check $(printf -- '-p %s ' {{ _core-pkgs }}) $feats
 	cargo test -p beet_core -p beet_scene --lib $(just _core-features "beet_core beet_scene") -- {{ test-threads }}
 	echo "PASS check-released"
+
+# Each crate compiled by itself at its default features, ie what depending on it
+# alone builds: its tests natively, its library for wasm. Every suite turns on
+# more, so code naming something behind a feature its crate never asked for
+# compiles in all of them and fails here. Every crate is checked, the failed
+# named at the end.
+check-alone:
+	#!/usr/bin/env bash
+	{{ _steps }}
+	for pkg in {{ _core-pkgs }} {{ _extra-pkgs }} beet-cli beet; do
+		step cargo check --tests --keep-going -p "$pkg"
+	done
+	for pkg in beet_async {{ _core-pkgs-wasm }} {{ _extra-pkgs-wasm }} beet; do
+		step cargo check --lib -p "$pkg" --target wasm32-unknown-unknown
+	done
+	end_steps && echo "PASS check-alone"
 
 # `beet-cli` installs from its crates as crates.io would serve them, and runs: the
 # `publish-crates` skill says what this finds that no build of the workspace does.
