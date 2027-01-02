@@ -260,52 +260,67 @@ fn may_read(reader: Reader) -> Vec<&'static str> {
 		.collect()
 }
 
-/// A page built for each request shows each reader what they may read, in
-/// whatever it is answered as and however it reads them.
+/// The page at `path`, built for each request, shows each reader what they
+/// may read, in whatever it is answered as and however it reads them.
 ///
 /// REGRESSION: it showed whoever asked every record of the package's own,
 /// whatever the records route refused them.
-#[beet_core::test]
-async fn a_page_shows_what_its_reader_may_read() {
+async fn assert_shows_what_its_reader_may_read(path: &str) {
 	let mut site = Site::new().await;
-	for path in [
-		"scene",
-		"layout",
-		"one",
-		"prefab",
-		"post",
-		"_server-islands/island/live",
-	] {
-		for reader in Reader::ALL {
-			for accept in [MediaType::Html, MediaType::Markdown] {
-				(
-					path,
-					reader,
-					accept.clone(),
-					site.words(reader, path, accept.clone()).await,
-				)
-					.xpect_eq((path, reader, accept, may_read(reader)));
-			}
-			// a page as data holds a list's template, and the record shown by
-			// itself
-			let data = match path {
-				"one" => may_read(reader),
-				_ => default(),
-			};
+	for reader in Reader::ALL {
+		for accept in [MediaType::Html, MediaType::Markdown] {
 			(
-				path,
 				reader,
-				site.words(reader, path, MediaType::Json).await,
+				accept.clone(),
+				site.words(reader, path, accept.clone()).await,
 			)
-				.xpect_eq((path, reader, data));
+				.xpect_eq((reader, accept, may_read(reader)));
 		}
+		// a page as data holds a list's template, and the record shown by
+		// itself
+		let data = match path {
+			"one" => may_read(reader),
+			_ => default(),
+		};
+		(reader, site.words(reader, path, MediaType::Json).await)
+			.xpect_eq((reader, data));
 	}
+}
+
+#[beet_core::test]
+async fn a_scene_shows_what_its_reader_may_read() {
+	assert_shows_what_its_reader_may_read("scene").await;
+}
+
+#[beet_core::test]
+async fn a_page_in_a_layout_shows_what_its_reader_may_read() {
+	assert_shows_what_its_reader_may_read("layout").await;
+}
+
+#[beet_core::test]
+async fn a_record_by_itself_shows_what_its_reader_may_read() {
+	assert_shows_what_its_reader_may_read("one").await;
+}
+
+#[beet_core::test]
+async fn a_prefab_shows_what_its_reader_may_read() {
+	assert_shows_what_its_reader_may_read("prefab").await;
+}
+
+#[beet_core::test]
+async fn a_post_shows_what_its_reader_may_read() {
+	assert_shows_what_its_reader_may_read("post").await;
+}
+
+#[beet_core::test]
+async fn an_island_shows_what_its_reader_may_read() {
+	assert_shows_what_its_reader_may_read("_server-islands/island/live").await;
 }
 
 /// A page holding an island says nothing of what the island shows, and one
 /// answered whole holds what its reader may read.
 #[beet_core::test]
-async fn an_island_shows_what_its_reader_may_read() {
+async fn a_page_with_an_island_shows_what_its_reader_may_read() {
 	let mut site = Site::new().await;
 	for reader in Reader::ALL {
 		site.words(reader, "island", MediaType::Html)

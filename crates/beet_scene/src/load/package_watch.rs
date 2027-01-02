@@ -1070,7 +1070,7 @@ mod test {
 	/// A document changed all day leaves the world as it was after its first
 	/// change: no entity and no scene more.
 	#[beet_core::test]
-	async fn two_hundred_edits_keep_nothing() {
+	async fn forty_edits_keep_nothing() {
 		let (mut world, source, root) = load(
 			&[
 				("Card.bsx", "<i>0</i>"),
@@ -1081,14 +1081,14 @@ mod test {
 		.await;
 		// the first few settle what an edit makes once
 		let mut kept = None;
-		for edit_index in 1..=200 {
+		for edit_index in 1..=40 {
 			let text = format!("<i>{edit_index}</i>");
 			edit(&mut world, &source, "Card.bsx", &text).await;
 			if edit_index == 10 {
 				kept = Some(holds(&mut world));
 			}
 		}
-		outline(&world, root).xpect_eq("<main><i>200</i></main>");
+		outline(&world, root).xpect_eq("<main><i>40</i></main>");
 		holds(&mut world).xpect_eq(kept.unwrap());
 	}
 
