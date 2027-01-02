@@ -1056,11 +1056,17 @@ impl HostedPds {
 			self.keep_file(&path, &blob).await
 		}
 		.await;
-		// one already held, or refused once its length and cid were known
-		if !matches!(&stored, Ok((_, true)))
-			&& let Err(err) = self.files.remove(&file).await
+		// one already held, or refused once its length and cid were known, or
+		// the damaged one this takes the place of
+		let unkept = match &stored {
+			Ok((_, unkept)) => unkept.clone(),
+			Err(_) => Some(path),
+		};
+		if let Some(unkept) = unkept
+			&& let Err(err) = self.files.remove(&FwdPath::new(&unkept)?).await
+			&& !BlobStore::is_not_found(&err)
 		{
-			debug!("an upload not kept was left at {file}: {err}");
+			debug!("a file not kept was left at {unkept}: {err}");
 		}
 		stored.map(|(blob, _)| blob)
 	}
@@ -1089,13 +1095,14 @@ impl HostedPds {
 	}
 
 	/// Count `blob` as a file of the account's, written at `path`, answering
-	/// what it is kept as and whether it is kept there: one held already
-	/// stays where it is.
+	/// what it is kept as and the path of any other copy, which is not kept:
+	/// one held already stays where it is, unless its bytes are gone or cut
+	/// short, when this one is kept in its place.
 	async fn keep_file(
 		&self,
 		path: &SmolStr,
 		blob: &BlobRef,
-	) -> Result<(BlobRef, bool)> {
+	) -> Result<(BlobRef, Option<SmolStr>)> {
 		let table = self.rows.table::<HostedBlob>();
 		ConflictRetry::default()
 			.run(|| async {
@@ -1121,13 +1128,29 @@ impl HostedPds {
 					new,
 					Timestamp::now(),
 				)?;
-				let kept_here = held.is_none();
+				let held = held.map(|held| held.path);
+				let kept_path = match &held {
+					Some(held)
+						if self
+							.files
+							.holds_blob(&FwdPath::new(held)?, blob)
+							.await? =>
+					{
+						held
+					}
+					_ => path,
+				};
+				let unkept = held
+					.iter()
+					.chain([path])
+					.find(|path| *path != kept_path)
+					.cloned();
 				batch.put(HostedBlob {
 					cid: blob.cid.clone(),
 					mime_type: mime_type.clone(),
 					size: blob.size,
-					// where it is, its time to be referenced renewed
-					path: held.map_or_else(|| path.clone(), |held| held.path),
+					path: kept_path.clone(),
+					// its time to be referenced renewed
 					uploaded: Timestamp::now(),
 				})?;
 				batch.land().await?;
@@ -1135,7 +1158,7 @@ impl HostedPds {
 					mime_type,
 					..blob.clone()
 				};
-				(kept, kept_here).xok()
+				(kept, unkept).xok()
 			})
 			.await
 	}
@@ -1616,10 +1639,12 @@ impl PdsProvider for HostedPds {
 	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
 		let this = self.clone();
 		Box::pin(async move {
-			this.file(&blob.cid)
-				.await?
-				.is_some_and(|(held, _)| held.size == blob.size)
-				.xok()
+			match this.file(&blob.cid).await? {
+				Some((_, source)) => {
+					this.files.holds_blob(source.path(), &blob).await
+				}
+				None => Ok(false),
+			}
 		})
 	}
 
@@ -2145,6 +2170,41 @@ mod test {
 			.await
 			.unwrap_err();
 		hosted.files.list().await.unwrap().len().xpect_eq(1);
+	}
+
+	/// A file whose bytes were lost or cut short is kept again when sent
+	/// again, in the room it had.
+	#[beet_core::test]
+	async fn a_lost_file_sent_again_is_kept() {
+		let hosted = HostedPds::temp().await.unwrap();
+		let pds = public(&hosted);
+		let blob = pds.upload_blob("words", MediaType::Text).await.unwrap();
+		pds.put_record(&collection(), picture("img", &blob))
+			.await
+			.unwrap();
+		let used =
+			async || hosted.account().await.unwrap().unwrap().spent.bytes();
+		let room = used().await;
+		for cut in [None, Some("wor")] {
+			let path = hosted.files.list().await.unwrap().remove(0);
+			hosted.files.remove(&path).await.unwrap();
+			if let Some(cut) = cut {
+				hosted.files.insert(&path, cut).await.unwrap();
+			}
+			pds.has_blob(&blob).await.unwrap().xpect_false();
+			pds.upload_blob("words", MediaType::Text)
+				.await
+				.unwrap()
+				.xpect_eq(blob.clone());
+			pds.has_blob(&blob).await.unwrap().xpect_true();
+			pds.get_blob(&blob.cid)
+				.await
+				.unwrap()
+				.unwrap()
+				.xpect_eq(Bytes::from("words"));
+			hosted.files.list().await.unwrap().len().xpect_eq(1);
+			used().await.xpect_eq(room);
+		}
 	}
 
 	/// Records, members and files share one account's room, given back as
