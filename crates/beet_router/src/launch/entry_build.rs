@@ -3118,7 +3118,8 @@ mod test {
 	/// had, the theme its user saved for it and what they allowed it going
 	/// too once they agree, and not before. A release named exactly, and one
 	/// whose new address does not read, open where they were.
-	#[cfg(feature = "compile")]
+	// uses MoveRequest and CarrySpace, which the records feature carries
+	#[cfg(all(feature = "compile", feature = "records"))]
 	#[beet_core::test]
 	async fn a_users_saved_theme_follows_a_moved_package() {
 		const ENTRY: &str = r#"<Package name="site" version="1.0.0"/>
