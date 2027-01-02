@@ -68,6 +68,10 @@ fn Handler(
 		.xok();
 	}
 
+	// No `Router` is spawned here, so this route's param space is lenient: an
+	// undeclared param like `name` is read straight off the request. Under a
+	// `Router` the space is strict and each param is declared with `RouteParams`
+	// (see the `router` example), which refuses any it was not told to take.
 	let name = request.get_param("name").unwrap_or("world");
 
 	// increment visitor count
