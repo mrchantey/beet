@@ -140,7 +140,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("RuntimeConfig.homepage");
 	}
 }

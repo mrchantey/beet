@@ -411,9 +411,8 @@ mod test {
 			"tables/conformance",
 		)
 		.await
-		.text()
+		.reason()
 		.await
-		.unwrap()
 		.xpect_contains("pass `--service-access=remote`")
 		.xpect_contains("or `--mount`");
 	}

@@ -114,7 +114,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("has nowhere to go until a release of");
 		drop(world);
 		drop(publish("garden").await);
@@ -147,7 +147,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("never a version or branch");
 	}
 }

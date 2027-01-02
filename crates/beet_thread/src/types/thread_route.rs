@@ -318,7 +318,7 @@ mod test {
 	) -> (StatusCode, String) {
 		let response =
 			app.world_mut().entity_mut(router).exchange(request).await;
-		(response.status(), response.text().await.unwrap())
+		(response.status(), response.reason().await)
 	}
 
 	/// The records under `path` in `store`.

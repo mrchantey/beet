@@ -165,9 +165,8 @@ mod test {
 			.id();
 		call(&mut world, homeless, "permissions/list")
 			.await
-			.text()
+			.reason()
 			.await
-			.unwrap()
 			.xpect_contains("designates the user's home");
 	}
 }

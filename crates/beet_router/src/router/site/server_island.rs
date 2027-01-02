@@ -424,7 +424,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 	}
 
 	/// The island address [`ServerIsland::address`] composes.

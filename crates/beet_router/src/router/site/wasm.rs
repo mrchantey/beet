@@ -1106,7 +1106,7 @@ mod page_test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("the package `todos` serves none");
 	}
 

@@ -442,6 +442,10 @@ impl Response {
 		}
 	}
 
+	/// What this says to whoever answers for it here, its body or an internal
+	/// error's report ([`HttpError::reason`]), which its client is never told.
+	pub async fn reason(self) -> String { self.into_error().await.reason() }
+
 	/// Adds a header to the response
 	pub fn with_header(mut self, key: &str, value: &str) -> Self {
 		self.parts.headers.set_raw(key, value);

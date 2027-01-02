@@ -932,6 +932,34 @@ pub(super) mod test {
 		drive_until(&mut app, connection, "Server").await;
 	}
 
+	/// An ssh peer whose page fails is told that it can't be shown, and never
+	/// why, which may name a file on the server's disk.
+	#[beet_core::test]
+	async fn a_peer_is_not_told_why_a_page_failed() {
+		let mut app = ssh_tui_app();
+		let server = app
+			.world_mut()
+			.spawn((
+				SshTuiServer::default(),
+				OpeningRoute(Url::coerce("alpha")),
+				children![(Router, children![route::exchange(
+					"alpha",
+					Action::<Request, PageRequest>::new_async(
+						async |_cx: ActionContext<Request>| -> Result<PageRequest> {
+							bevybail!("`/srv/kiln/posts/1.json` is not a row")
+						}
+					)
+				)])],
+			))
+			.flush();
+		let connection = open_connection(&mut app, server, UVec2::new(60, 12));
+		let painted = drive_until(&mut app, connection, "failed to load").await;
+		painted
+			.xpect_contains("something went wrong")
+			.xnot()
+			.xpect_contains("/srv/kiln");
+	}
+
 	/// Regression: a client that disconnects *while its opening page is still
 	/// building* leaves nothing behind either. The build finishes against a surface
 	/// that is already gone, so nothing ever binds it and no teardown can find it —

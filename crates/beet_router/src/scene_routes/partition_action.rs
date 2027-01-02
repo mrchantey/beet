@@ -666,7 +666,7 @@ mod test {
 			status.is_success().xpect_false();
 			match self.redacted {
 				true => {
-					text.xpect_eq("Internal Server Error");
+					text.xpect_eq(HttpError::INTERNAL_MESSAGE);
 				}
 				false => {
 					text.xpect_contains(expected);
@@ -729,7 +729,7 @@ mod test {
 		async fn send(&mut self, request: Request) -> (StatusCode, String) {
 			let response =
 				self.world.entity_mut(self.router).exchange(request).await;
-			(response.status(), response.text().await.unwrap())
+			(response.status(), response.reason().await)
 		}
 
 		/// The answer to `request` sent straight through the package's
@@ -742,7 +742,7 @@ mod test {
 						.await?
 						.call(request)
 						.await?;
-					(response.status(), response.text().await?).xok()
+					(response.status(), response.reason().await).xok()
 				})
 				.await
 				.unwrap()
@@ -838,16 +838,15 @@ mod test {
 	#[beet_core::test(timeout_ms = 120_000)]
 	async fn runs_through_a_mount() {
 		let dir = TempDir::new_ws().unwrap();
-		cases(Callers::http(&dir).await).await;
+		cases(Callers::http(&dir).await.redacted()).await;
 	}
 
 	/// In a Worker, each object's actions through a world of the Worker's
 	/// own entry: the fixture under `wrangler dev`, the Worker started from
 	/// the shell running this test (`partition_test::WORKER_ENTRY` has the
-	/// steps). The case set through the signed mount, a release build
-	/// redacting its refusals (each logged by the Worker), then a wire
-	/// write sent to an object during an action, from inside the Worker,
-	/// landing after it.
+	/// steps). The case set through the signed mount, its refusals redacted
+	/// (each logged by the Worker), then a wire write sent to an object during
+	/// an action, from inside the Worker, landing after it.
 	#[beet_core::test(timeout_ms = 300_000)]
 	#[ignore = "needs the fixture under `wrangler dev` on 127.0.0.1:8787"]
 	async fn runs_in_an_object() {
@@ -911,7 +910,7 @@ mod test {
 			if response.status().is_success() {
 				scope.commit().await.unwrap();
 			}
-			(response.status(), response.text().await.unwrap())
+			(response.status(), response.reason().await)
 		};
 		call("TABLES", "/count")
 			.await
@@ -1240,7 +1239,7 @@ mod test {
 			.unwrap();
 		let mut send = async |request: Request| {
 			let response = world.entity_mut(router).exchange(request).await;
-			(response.status(), response.text().await.unwrap())
+			(response.status(), response.reason().await)
 		};
 		let scoped = |path: &str| {
 			let mut request = Request::post(path);

@@ -75,7 +75,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("excluded from this build")
 			.xpect_contains("feature:infra && feature:extra");
 	}
@@ -96,7 +96,7 @@ mod test {
 			.into_result()
 			.await
 			.unwrap_err()
-			.to_string()
+			.reason()
 			.xpect_contains("feature:infra && feature:extra");
 	}
 
