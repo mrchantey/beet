@@ -39,6 +39,7 @@ pub(crate) struct LayoutNode<'a> {
 	focused: bool,
 	typing: bool,
 	caret: Option<&'a TextCaret>,
+	hint: Option<String>,
 }
 
 /// Whether a control's value is nothing typed: a null, or an empty string.
@@ -106,6 +107,14 @@ impl LayoutNode<'_> {
 	pub fn is_text_field(&self) -> bool {
 		self.is_control() && self.marker().is_none()
 	}
+
+	/// How far what an empty field asks for fades into what is beneath it.
+	pub const HINT_FADE: f32 = 0.55;
+
+	/// What a text field asks for, shown while nothing is typed in it: its
+	/// `placeholder`, else its `aria-label`, which names a field no text on the
+	/// page does.
+	pub fn hint(&self) -> Option<&str> { self.hint.as_deref() }
 
 	/// Whether a caret paints in this node's text, a text field holding focus.
 	pub fn takes_caret(&self) -> bool {
@@ -618,7 +627,17 @@ impl LayoutNodeQuery<'_, '_> {
 			let view = self.elements.get(entity).ok()?;
 			view.attribute("value").map(|attribute| attribute.value)
 		});
+		let hint = element
+			.filter(|element| element.displays_value() && marker.is_none())
+			.and_then(|_| self.elements.get(entity).ok())
+			.and_then(|element| {
+				["placeholder", "aria-label"]
+					.into_iter()
+					.map(|name| element.attribute_string(name))
+					.find(|hint| !hint.is_empty())
+			});
 		Ok(LayoutNode {
+			hint,
 			intrinsic_size,
 			layout_rect,
 			entity,

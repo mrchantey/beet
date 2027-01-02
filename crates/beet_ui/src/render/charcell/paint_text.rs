@@ -25,7 +25,9 @@ pub(super) fn paint_text(
 	let mut visual = node.visual_style().clone();
 	let Some((setting, lines)) = place_own_text(node, content_rect, surface)
 	else {
-		// nothing typed: the caret alone, in the cell [`measure_text`] reserves
+		// nothing typed: what is asked for, and the caret, in the cell
+		// [`measure_text`] reserves
+		paint_hint(node, content_rect, &visual, buffer, clip);
 		paint_caret(node, content_rect, surface, &visual, buffer, clip);
 		return Ok(());
 	};
@@ -107,6 +109,42 @@ pub(super) fn paint_text(
 	Ok(())
 }
 
+/// Paints what an empty text field asks for ([`LayoutNode::hint`]) on its first
+/// row, dimmed from the `visual` of its text, as a browser does.
+fn paint_hint(
+	node: &LayoutNode,
+	content_rect: IRect,
+	visual: &VisualStyle,
+	buffer: &mut impl AsBuffer,
+	clip: Clip,
+) {
+	let Some(hint) = node.hint() else {
+		return;
+	};
+	if content_rect.height() < 1 {
+		return;
+	}
+	let pos = content_rect.min;
+	let beneath = visual.background.or_else(|| background_at(pos, buffer));
+	let mut style = visual.clone();
+	style.foreground = style.foreground.map(|color| match beneath {
+		Some(beneath) => color.mix(&beneath, LayoutNode::HINT_FADE),
+		// a terminal dims a color more than half clear
+		None => color.with_alpha(1. - LayoutNode::HINT_FADE),
+	});
+	let width = content_rect.width().max(0) as usize;
+	let text = truncate_to_width(hint, width);
+	buffer.write_text(pos, text, style, node.entity, clip);
+}
+
+/// The color drawn at `pos`, if any is.
+fn background_at(pos: IVec2, buffer: &impl AsBuffer) -> Option<Color> {
+	buffer
+		.get(pos.max(IVec2::ZERO).as_uvec2())?
+		.style
+		.background
+}
+
 /// Paints where the next letter typed in a focused text field `node` lands, in
 /// the `visual` of its text: a [`CARET`] past the last letter, else the letter
 /// it goes before as a terminal's own block cursor shows it ([`under_caret`]),
@@ -129,17 +167,22 @@ fn paint_caret(
 	if pos.x >= content_rect.max.x || pos.y >= content_rect.max.y {
 		return;
 	}
-	if at_end {
-		buffer.write_text(pos, CARET, visual.clone(), node.entity, clip);
-		return;
-	}
 	// the glyph already painted there, as a run of spaces paints as one
-	let letter = clip
-		.cell(pos)
-		.and_then(|pos| buffer.get(pos)?.symbol.clone())
-		.unwrap_or_else(|| " ".into());
-	let style = under_caret(visual, pos, buffer);
-	buffer.write_text(pos, &letter, style, node.entity, clip);
+	let Some(beneath) = clip.cell(pos).and_then(|pos| buffer.get(pos).cloned())
+	else {
+		return;
+	};
+	match at_end && node.hint().is_none() {
+		true => {
+			buffer.write_text(pos, CARET, visual.clone(), node.entity, clip)
+		}
+		false => {
+			let letter = beneath.symbol.clone().unwrap_or_else(|| " ".into());
+			let style = under_caret(visual, pos, buffer);
+			buffer.write_text(pos, &letter, style, node.entity, clip);
+		}
+	}
+	buffer.mark_caret(pos, beneath, clip);
 }
 
 /// The `style` of the letter at `pos` with a caret before it: its color and the
@@ -150,12 +193,7 @@ fn under_caret(
 	pos: IVec2,
 	buffer: &impl AsBuffer,
 ) -> VisualStyle {
-	let beneath = style.background.or_else(|| {
-		buffer
-			.get(pos.max(IVec2::ZERO).as_uvec2())?
-			.style
-			.background
-	});
+	let beneath = style.background.or_else(|| background_at(pos, buffer));
 	match (style.foreground, beneath) {
 		(Some(foreground), Some(background)) => style
 			.clone()
@@ -213,11 +251,27 @@ pub(super) fn paint_inline_flow(
 			}
 			let avail = (content_rect.max.x - x).max(0) as usize;
 			let text = truncate_to_width(&span.text, avail);
-			let style = match span.is_under_caret {
-				true => under_caret(&span.style, IVec2::new(x, y), buffer),
-				false => span.style.clone(),
+			let pos = IVec2::new(x, y);
+			let cell_at = |buffer: &_| {
+				clip.cell(pos)
+					.and_then(|pos| AsBuffer::get(buffer, pos).cloned())
 			};
-			buffer.write_text(IVec2::new(x, y), text, style, span.entity, clip);
+			let before = cell_at(&*buffer);
+			buffer.write_text(pos, text, span.style.clone(), span.entity, clip);
+			if span.is_under_caret {
+				let beneath = match text == CARET {
+					true => before,
+					false => {
+						let letter = cell_at(&*buffer);
+						let style = under_caret(&span.style, pos, buffer);
+						buffer.write_text(pos, text, style, span.entity, clip);
+						letter
+					}
+				};
+				if let Some(beneath) = beneath {
+					buffer.mark_caret(pos, beneath, clip);
+				}
+			}
 			let span_width = text_ext::display_width(text) as i32;
 			// wrap the painted columns in this run's OSC-8 link (stdout only)
 			if let Some(link) = &span.link {

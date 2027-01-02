@@ -32,7 +32,7 @@ pub(crate) struct InlineRun {
 	link: Option<SmolStr>,
 	/// Whether it is a node's own [`Marker`], ie a bullet or a checkbox.
 	is_marker: bool,
-	/// Whether it is the letter a caret stands before.
+	/// Whether it is the letter a caret stands before, or the [`CARET`].
 	is_under_caret: bool,
 }
 
@@ -42,7 +42,7 @@ pub(crate) struct InlineSpan {
 	pub style: VisualStyle,
 	pub entity: Entity,
 	pub link: Option<SmolStr>,
-	/// Whether it is the letter a caret stands before.
+	/// Whether it is the letter a caret stands before, or the [`CARET`].
 	pub is_under_caret: bool,
 }
 
@@ -312,7 +312,7 @@ fn place_run_caret(
 		entity: node.entity,
 		link: None,
 		is_marker: false,
-		is_under_caret: false,
+		is_under_caret: at_end,
 	});
 }
 

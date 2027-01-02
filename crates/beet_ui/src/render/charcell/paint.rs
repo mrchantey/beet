@@ -162,11 +162,23 @@ fn paint_view_content(
 	match content {
 		ViewContent::Cells(grid) => {
 			for (position, cell) in grid.painted(node.entity, style.clone()) {
-				buffer.set_composite_clipped(
-					place.origin + position.as_ivec2(),
-					cell,
-					place.clip,
-				);
+				let pos = place.origin + position.as_ivec2();
+				// the cursor of the program shown is the user's own while the
+				// view has their keys
+				let beneath = (node.is_focused()
+					&& grid.cursor() == Some(position))
+				.then(|| {
+					let mut beneath = cell.clone();
+					core::mem::swap(
+						&mut beneath.style.foreground,
+						&mut beneath.style.background,
+					);
+					beneath
+				});
+				buffer.set_composite_clipped(pos, cell, place.clip);
+				if let Some(beneath) = beneath {
+					buffer.mark_caret(pos, beneath, place.clip);
+				}
 			}
 		}
 		ViewContent::Pixels(_) if graphics => {

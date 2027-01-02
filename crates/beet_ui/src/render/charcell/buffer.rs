@@ -61,6 +61,11 @@ pub trait AsBuffer {
 		}
 	}
 
+	/// Note that the cell just painted at `pos` shows a caret, `beneath` being
+	/// the cell without it, for a buffer whose surface has a cursor of its own
+	/// to place there instead ([`DoubleBuffer::lift_caret`]).
+	fn mark_caret(&mut self, _pos: IVec2, _beneath: Cell, _clip: Clip) {}
+
 	/// Reset all cells to [`Cell::BLANK`].
 	fn clear(&mut self);
 

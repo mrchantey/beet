@@ -26,6 +26,15 @@ pub struct DoubleBuffer {
 	/// [`take_needs_clear`](Self::take_needs_clear) to erase the screen before
 	/// the next draw.
 	needs_clear: bool,
+	/// The caret painted in the frame being drawn.
+	caret: Option<MarkedCaret>,
+}
+
+/// A caret painted in a cell, and that cell without it.
+struct MarkedCaret {
+	pos: UVec2,
+	painted: Cell,
+	beneath: Cell,
 }
 
 impl Default for DoubleBuffer {
@@ -48,6 +57,7 @@ impl DoubleBuffer {
 			buffers: [Buffer::new(size), Buffer::new(size)],
 			current: 0,
 			needs_clear: false,
+			caret: None,
 		}
 	}
 
@@ -56,6 +66,7 @@ impl DoubleBuffer {
 			buffers: [buffer.clone(), buffer],
 			current: 0,
 			needs_clear: false,
+			caret: None,
 		}
 	}
 
@@ -82,6 +93,23 @@ impl DoubleBuffer {
 	/// full erase stale glyphs survive wherever the new frame is blank.
 	pub fn take_needs_clear(&mut self) -> bool {
 		core::mem::take(&mut self.needs_clear)
+	}
+
+	/// Take the painted caret out of the frame being drawn, for a terminal to
+	/// place its own cursor at the position returned, which a screen reader
+	/// follows where it reads a painted one as a letter. `None` where there is
+	/// none, or something is drawn over it.
+	pub fn lift_caret(&mut self) -> Option<UVec2> {
+		let MarkedCaret {
+			pos,
+			painted,
+			beneath,
+		} = self.caret.take()?;
+		if self.get(pos) != Some(&painted) {
+			return None;
+		}
+		self.set(pos, beneath);
+		Some(pos)
 	}
 
 	/// The buffer currently being drawn into.
@@ -158,7 +186,20 @@ impl AsBuffer for DoubleBuffer {
 	fn set(&mut self, pos: UVec2, cell: Cell) {
 		self.current_buffer_mut().set(pos, cell);
 	}
-	fn clear(&mut self) { self.current_buffer_mut().clear(); }
+	fn mark_caret(&mut self, pos: IVec2, beneath: Cell, clip: Clip) {
+		let Some(pos) = clip.cell(pos) else {
+			return;
+		};
+		self.caret = self.get(pos).cloned().map(|painted| MarkedCaret {
+			pos,
+			painted,
+			beneath,
+		});
+	}
+	fn clear(&mut self) {
+		self.caret = None;
+		self.current_buffer_mut().clear();
+	}
 }
 
 #[cfg(test)]

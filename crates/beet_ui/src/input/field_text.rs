@@ -382,24 +382,6 @@ mod terminal_test {
 		host.step();
 	}
 
-	/// The letter painted under the caret: dark on light where the rest of
-	/// the field is light on dark.
-	fn under_caret(host: &TestHost) -> Option<String> {
-		let buffer = host
-			.app
-			.world()
-			.get::<DoubleBuffer>(host.host)
-			.unwrap()
-			.front_buffer();
-		let size = buffer.size();
-		(0..size.y)
-			.flat_map(|y| (0..size.x).map(move |x| UVec2::new(x, y)))
-			.filter_map(|pos| buffer.get(pos))
-			.find(|cell| cell.style.background == Some(Color::WHITE))
-			.and_then(|cell| cell.symbol.clone())
-			.map(|symbol| symbol.to_string())
-	}
-
 	fn scrolled(host: &mut TestHost) -> i32 {
 		let world = host.app.world_mut();
 		world
@@ -419,25 +401,26 @@ mod terminal_test {
 			.to_string()
 	}
 
-	/// The caret paints on the letter it goes before, and past the last.
+	/// The terminal's cursor stands on the letter the next typed goes before,
+	/// and past the last, nothing painted in its place.
 	#[beet_core::test]
 	fn paints_where_it_is() {
 		let mut host = page("milk");
-		host.frame_plain().xpect_contains("milk▏");
-		under_caret(&host).xpect_none();
-		press(&mut host, b"\x1b[D");
-		under_caret(&host).xpect_eq(Some("k".into()));
 		host.frame_plain()
 			.xpect_contains("milk")
 			.xnot()
 			.xpect_contains("▏");
+		let end = host.cursor().unwrap();
+		host.letter_at_cursor().xpect_none();
+		press(&mut host, b"\x1b[D");
+		host.letter_at_cursor().xpect_eq(Some("k".into()));
 		press(&mut host, b"\x1b[H");
-		under_caret(&host).xpect_eq(Some("m".into()));
+		host.letter_at_cursor().xpect_eq(Some("m".into()));
 		press(&mut host, b"\x1b[F");
-		host.frame_plain().xpect_contains("milk▏");
+		host.cursor().xpect_eq(Some(end));
 		// spaces typed together show as one, and hide no letter
 		press(&mut host, b"  s\x1b[D\x1b[D");
-		under_caret(&host).xpect_eq(Some("s".into()));
+		host.letter_at_cursor().xpect_eq(Some("s".into()));
 		host.frame_plain().xpect_contains("milk s");
 	}
 
@@ -448,9 +431,9 @@ mod terminal_test {
 		let mut host = page("one two three");
 		// "one two", "three"
 		press(&mut host, b"\x1b[A");
-		under_caret(&host).xpect_eq(Some("w".into()));
+		host.letter_at_cursor().xpect_eq(Some("w".into()));
 		press(&mut host, b"\x1b[B\x1b[D");
-		under_caret(&host).xpect_eq(Some("e".into()));
+		host.letter_at_cursor().xpect_eq(Some("e".into()));
 		press(&mut host, b"\x1b[B");
 		scrolled(&mut host).xpect_eq(0);
 

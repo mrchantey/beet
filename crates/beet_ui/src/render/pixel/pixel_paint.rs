@@ -262,7 +262,7 @@ impl PixelNodes<'_, '_> {
 			let (setting, spans) =
 				place_inline_spans(node, &self.nodes, content_rect, surface);
 			for placed in spans {
-				if placed.span.is_under_caret {
+				if placed.span.is_under_caret && placed.span.text != CARET {
 					paints.push(caret_paint(placed.rect, foreground));
 				}
 				text_paints(
@@ -280,6 +280,22 @@ impl PixelNodes<'_, '_> {
 			for (rect, line) in lines {
 				text_paints(&mut paints, rect.min, line, visual, setting, ink);
 			}
+		} else if let Some(hint) = node.hint() {
+			// what an empty field asks for, dimmed
+			let setting = TextSetting::of(visual, surface);
+			let columns = setting.columns(content_rect.width().max(0) as u32);
+			let mut style = visual.clone();
+			style.foreground =
+				Some(style.foreground.unwrap_or(foreground.into()))
+					.map(|color| color.with_alpha(1. - LayoutNode::HINT_FADE));
+			text_paints(
+				&mut paints,
+				content_rect.min,
+				truncate_to_width(hint, columns as usize).to_string(),
+				&style,
+				setting,
+				ink,
+			);
 		}
 		// a focused text field shows where the next letter lands
 		if let Some(caret) = place_caret(node, content_rect, surface) {

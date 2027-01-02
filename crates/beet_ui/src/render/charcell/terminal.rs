@@ -345,6 +345,17 @@ pub struct Terminal {
 	/// Configuration applied on init and used to restore previous state on exit.
 	config: TerminalConfig,
 	input_parser: InputParser,
+	/// The caret of the frame last drawn, where its page has one.
+	caret: Option<UVec2>,
+	cursor: TerminalCursor,
+}
+
+/// Where a terminal's own cursor is shown, `None` while it is hidden, and
+/// whether something has been written since, which leaves it anywhere.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct TerminalCursor {
+	shown: Option<UVec2>,
+	is_moved: bool,
 }
 
 impl Terminal {
@@ -364,6 +375,8 @@ impl Terminal {
 			writer: Box::new(writer),
 			config,
 			input_parser: InputParser::new(),
+			caret: None,
+			cursor: default(),
 		};
 		this.apply_config().unwrap();
 		this
@@ -424,8 +437,57 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// Mutable access to the underlying writer.
-	pub fn writer_mut(&mut self) -> &mut dyn Write { &mut *self.writer }
+	/// Mutable access to the underlying writer, its cursor hidden until it is
+	/// placed again.
+	pub fn writer_mut(&mut self) -> &mut dyn Write {
+		self.lift_cursor().ok();
+		&mut *self.writer
+	}
+
+	/// Where the terminal's own cursor is shown, `None` while it is hidden.
+	#[cfg(test)]
+	pub(crate) fn cursor(&self) -> Option<UVec2> { self.cursor.shown }
+
+	/// Whether the page has the terminal's cursor to itself, hidden but where
+	/// it is placed.
+	fn places_cursor(&self) -> bool { self.config.hide_cursor }
+
+	/// Hide the cursor while something is written, so it is never seen on its
+	/// way through the cells.
+	fn lift_cursor(&mut self) -> Result {
+		if self.cursor.shown.is_some() && !self.cursor.is_moved {
+			self.writer.write_all(escape::HIDE_CURSOR.as_bytes())?;
+		}
+		self.cursor.is_moved = true;
+		OK
+	}
+
+	/// Show the cursor at `pos`, or nowhere, writing nothing where it is there
+	/// already.
+	fn place_cursor(&mut self, pos: Option<UVec2>) -> Result {
+		if !self.places_cursor()
+			|| !self.cursor.is_moved && self.cursor.shown == pos
+		{
+			return OK;
+		}
+		match pos {
+			Some(pos) => {
+				escape::cursor_goto(&mut self.writer, pos)?;
+				if self.cursor.is_moved || self.cursor.shown.is_none() {
+					self.writer.write_all(escape::SHOW_CURSOR.as_bytes())?;
+				}
+			}
+			None if !self.cursor.is_moved => {
+				self.writer.write_all(escape::HIDE_CURSOR.as_bytes())?;
+			}
+			None => {}
+		}
+		self.cursor = TerminalCursor {
+			shown: pos,
+			is_moved: false,
+		};
+		OK
+	}
 
 	/// Read all pending input events without blocking.
 	pub fn read_events(&mut self) -> Result<Vec<TerminalEvent>> {
@@ -487,6 +549,9 @@ impl Terminal {
 			// a wide glyph's trailing half is drawn by the glyph itself
 			if cell.is_wide_continuation() {
 				continue;
+			}
+			if last_style.is_none() {
+				self.lift_cursor()?;
 			}
 			// Skip goto when the cursor already sits at the cell.
 			if cursor != Some(pos) {
@@ -566,12 +631,91 @@ pub(crate) fn render_terminal(
 		// a resize invalidates the on-screen content (the emulator reflows or
 		// pads it), so erase it before redrawing the full frame.
 		if double_buffer.take_needs_clear() {
+			terminal.lift_cursor()?;
 			terminal.clear()?;
+		}
+		if terminal.places_cursor() {
+			terminal.caret = double_buffer.lift_caret();
 		}
 		terminal.draw(double_buffer.diff())?;
 		double_buffer.swap_buffers();
 	}
 	Ok(())
+}
+
+/// Place each terminal's own cursor on what has the focus of its page, as a
+/// browser's reader is told of it: at the caret of a field, or of the program a
+/// view shows, else on the first letter of a control. A screen reader and a
+/// magnifier follow it with nothing to turn on, and it is hidden where nothing
+/// has the focus.
+pub(crate) fn place_terminal_cursors(
+	mut terminals: Query<(Entity, &mut Terminal, Ref<DoubleBuffer>)>,
+	focused: Query<Entity, With<Focus>>,
+	surfaces: SurfaceQuery,
+	tree: RenderTreeQuery,
+	views: Query<(), With<SubjectRef>>,
+) -> Result {
+	for (surface, mut terminal, buffer) in terminals.iter_mut() {
+		if !terminal.places_cursor() {
+			continue;
+		}
+		let focused = focused
+			.iter()
+			.find(|focused| surfaces.surface_of(*focused) == Some(surface));
+		// what has the focus is drawn again as it changes, and nothing else
+		// written moves it
+		if !buffer.is_changed() {
+			let pos = terminal.cursor.shown;
+			terminal.place_cursor(pos)?;
+			continue;
+		}
+		let pos = terminal.caret.or_else(|| {
+			// a program hiding its cursor has it hidden here
+			let focused =
+				focused.filter(|focused| !views.contains(*focused))?;
+			first_letter(buffer.front_buffer(), &|entity| {
+				tree.iter_ancestors_inclusive(entity)
+					.any(|ancestor| ancestor == focused)
+			})
+		});
+		terminal.place_cursor(pos)?;
+	}
+	Ok(())
+}
+
+/// The first letter on screen of what `is_part` picks, else its first glyph, ie
+/// a check box's.
+fn first_letter(
+	buffer: &Buffer,
+	is_part: &dyn Fn(Entity) -> bool,
+) -> Option<UVec2> {
+	let width = buffer.size().x;
+	// neighbors are mostly one entity's, which is asked of once
+	let mut last: Option<(Entity, bool)> = None;
+	let mut glyph = None;
+	for (i, cell) in buffer.cells().iter().enumerate() {
+		let (Some(entity), Some(symbol)) = (cell.entity, &cell.symbol) else {
+			continue;
+		};
+		let Some(ch) = symbol.chars().next().filter(|ch| !ch.is_whitespace())
+		else {
+			continue;
+		};
+		let is_picked = match last {
+			Some((last, is_picked)) if last == entity => is_picked,
+			_ => is_part(entity),
+		};
+		last = Some((entity, is_picked));
+		if !is_picked {
+			continue;
+		}
+		let pos = UVec2::new(i as u32 % width, i as u32 / width);
+		if ch.is_alphanumeric() {
+			return Some(pos);
+		}
+		glyph.get_or_insert(pos);
+	}
+	glyph
 }
 
 /// Flush all terminal writers in PostUpdate to avoid partial frames.
@@ -646,6 +790,53 @@ mod test {
 		resized[erase.unwrap()..]
 			.to_string()
 			.xpect_contains("hello");
+	}
+
+	/// The terminal's own cursor is on what has the focus, a control's first
+	/// letter or where the next typed goes, and nothing is written for it
+	/// while the page rests.
+	#[beet_core::test]
+	fn the_cursor_is_on_what_has_the_focus() {
+		let mut host = TestHost::new();
+		host.spawn_content(rsx! {
+			<main>
+				<p>"Our week"</p>
+				<button>"Remove"</button>
+				<input aria-label="Your handle"/>
+				<input type="checkbox"/>
+			</main>
+		});
+		host.step();
+		host.cursor().xpect_none();
+		host.letter_at_cursor().xpect_none();
+		let tab = |host: &mut TestHost| {
+			host.send_input(b"\t");
+			host.step();
+			host.step();
+			host.letter_at_cursor()
+		};
+		tab(&mut host).xpect_eq(Some("R".into()));
+		// what the field asks for, a caret painted nowhere
+		tab(&mut host).xpect_eq(Some("Y".into()));
+		host.frame_plain()
+			.xpect_contains("Your handle")
+			.xnot()
+			.xpect_contains("▏");
+		host.send_input(b"bea");
+		host.step();
+		host.step();
+		host.letter_at_cursor().xpect_none();
+		host.frame_plain()
+			.xpect_contains("bea")
+			.xnot()
+			.xpect_contains("Your handle");
+		// hidden on its way, and shown where it is left
+		let drawn = String::from_utf8_lossy(&host.frame_ansi()).into_owned();
+		drawn.ends_with(escape::SHOW_CURSOR).xpect_true();
+		drawn.as_str().xpect_contains(escape::HIDE_CURSOR);
+		host.step();
+		host.frame_ansi().xpect_empty();
+		tab(&mut host).is_some().xpect_true();
 	}
 
 	/// Drawing a wide glyph advances the cursor two columns, so the cell after

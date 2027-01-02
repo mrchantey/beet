@@ -37,15 +37,26 @@ pub(crate) fn measure_text(
 		}
 		false => UVec2::ZERO,
 	};
+	// what it asks for while empty, a box no narrower once it is typed in
+	let hint = node
+		.hint()
+		.map(|hint| {
+			let setting = TextSetting::of(node.visual_style(), surface);
+			let columns = text_ext::display_width(hint) as u32;
+			UVec2::new(setting.extent(UVec2::new(columns, 1)).x, 0)
+		})
+		.unwrap_or_default()
+		.min(UVec2::new(max_width, 0));
 	if value.is_empty() && node.marker().is_none() {
-		return caret;
+		return caret.max(hint);
 	}
 	let max_width = match max_width {
 		u32::MAX => u32::MAX,
 		max_width => max_width.saturating_sub(caret.x).max(caret.x),
 	};
-	measure_scaled(node.visual_style(), &value, max_width, surface)
-		+ UVec2::new(caret.x, 0)
+	(measure_scaled(node.visual_style(), &value, max_width, surface)
+		+ UVec2::new(caret.x, 0))
+	.max(hint)
 }
 
 /// How text at one style sets on a surface: the terminal's glyph scaling, or

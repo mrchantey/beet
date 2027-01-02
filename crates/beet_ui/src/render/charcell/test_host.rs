@@ -132,6 +132,30 @@ impl TestHost {
 			.render_plain()
 	}
 
+	/// Where the terminal's own cursor is shown.
+	pub fn cursor(&self) -> Option<UVec2> {
+		self.app
+			.world()
+			.get::<Terminal>(self.host)
+			.unwrap()
+			.cursor()
+	}
+
+	/// The glyph on screen where the terminal's cursor is, if it is on any.
+	pub fn letter_at_cursor(&self) -> Option<String> {
+		let pos = self.cursor()?;
+		self.app
+			.world()
+			.get::<DoubleBuffer>(self.host)
+			.unwrap()
+			.front_buffer()
+			.get(pos)?
+			.symbol
+			.as_ref()
+			.map(|symbol| symbol.to_string())
+			.filter(|symbol| !symbol.trim().is_empty())
+	}
+
 	/// Drain the raw ANSI output stream written to the terminal since the last
 	/// drain, for asserting on the emitted escape sequences.
 	pub fn frame_ansi(&mut self) -> Vec<u8> {

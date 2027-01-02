@@ -118,6 +118,8 @@ impl Plugin for CharcellPlugin {
 					flush_terminal_titles,
 					// write any pending OSC-52 clipboard copies before the flush.
 					flush_clipboard,
+					// last, as whatever is written moves the cursor
+					place_terminal_cursors,
 					flush_terminals,
 					restore_terminals
 						.run_if(common_conditions::on_message::<AppExit>),
