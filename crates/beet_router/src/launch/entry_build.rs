@@ -1934,7 +1934,7 @@ mod test {
 	/// What another process saves is shown by one that linked the package
 	/// before it, as that one claims the package and while it only follows.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 10_000)]
 	async fn what_another_process_saves_is_followed() {
 		for serves_beside in [false, true] {
 			let package = SharedPackage::new();
@@ -1992,22 +1992,44 @@ mod test {
 					None
 				}
 			};
-			run_for(&mut world, Duration::from_millis(1500)).await;
+			// read again each second, so shown as soon as it is next read
+			let path = DocPath::from(path);
+			world
+				.run_async_local_then(async move |world| {
+					poll_ext::poll_async(async || {
+						let path = path.clone();
+						let shown = world
+							.with(move |world: &mut World| {
+								let root = world
+									.query_filtered::<Entity, With<SourceCompile>>(
+									)
+									.single(world)
+									.unwrap_or(root);
+								let linked = world
+									.get::<LinkedPackage>(root)
+									.unwrap()
+									.clone();
+								let shown =
+									linked.held(world, &path).unwrap().unwrap();
+								format!(
+									"{:?}",
+									shown.body().to_value().unwrap()
+								)
+							})
+							.await;
+						Ok(match shown.contains("saved") {
+							true => ControlFlow::Break(()),
+							false => ControlFlow::Continue(()),
+						})
+					})
+					.await
+				})
+				.await
+				.unwrap();
 			world
 				.resource::<ServedPackages>()
 				.is_empty()
 				.xpect_eq(server.is_some());
-			let root = world
-				.query_filtered::<Entity, With<SourceCompile>>()
-				.single(&world)
-				.unwrap_or(root);
-			let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-			let shown = linked
-				.held(&mut world, &DocPath::from(path))
-				.unwrap()
-				.unwrap();
-			format!("{:?}", shown.body().to_value().unwrap())
-				.xpect_contains("saved");
 		}
 	}
 
