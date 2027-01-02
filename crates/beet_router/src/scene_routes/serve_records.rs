@@ -1141,6 +1141,54 @@ impl ServeRecords {
 	}
 }
 
+/// The package's records service as its own pages name it, a page opened on
+/// this machine being served at another address than its package's homepage.
+#[cfg(feature = "atproto")]
+#[derive(SystemParam)]
+pub(crate) struct OwnRecordsService<'w> {
+	config: Option<Res<'w, RuntimeConfig>>,
+	origin: Option<Res<'w, OriginRecords>>,
+}
+
+#[cfg(feature = "atproto")]
+impl OwnRecordsService<'_> {
+	/// The service an account's calls go to: that of wherever a page on this
+	/// machine was opened, whose client is described by what it asks alone,
+	/// else of the homepage, as a hosted client's metadata lists it.
+	pub fn called(&self) -> Option<SmolStr> {
+		self.local().or_else(|| {
+			self.homepage()
+				.and_then(|homepage| homepage.authority())
+				.map(RecordsClient::service)
+		})
+	}
+
+	/// The service its server proves an account by ([`ProveCaller`]), for a
+	/// token handed to it directly: the homepage's, one on this machine being
+	/// wherever its server listens rather than at the port its package was
+	/// compiled with. `None` where the package declares no homepage.
+	pub fn proven(&self) -> Option<SmolStr> {
+		let homepage = self.homepage()?;
+		self.local()
+			.filter(|_| homepage.is_loopback())
+			.or_else(|| homepage.authority().map(RecordsClient::service))
+	}
+
+	fn homepage(&self) -> Option<&Url> {
+		self.config.as_ref()?.homepage.as_ref()
+	}
+
+	/// That of the address on this machine the page was opened from.
+	fn local(&self) -> Option<SmolStr> {
+		self.origin
+			.as_ref()
+			.filter(|records| {
+				records.origin_url().is_some_and(|url| url.is_loopback())
+			})
+			.and_then(|records| records.service().cloned())
+	}
+}
+
 #[cfg(all(test, feature = "compile"))]
 mod test {
 	use crate::launch::test_package;

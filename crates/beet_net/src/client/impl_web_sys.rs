@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_core::web_utils::document_ext::LeavingPage;
 use bytes::Bytes;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -13,13 +14,21 @@ extern "C" {
 
 pub(super) async fn send_wasm(request: Request) -> Result<Response> {
 	let request: web_sys::Request = into_request(request)?;
-	let promise = global_fetch(&request);
-	let res = wasm_bindgen_futures::JsFuture::from(promise)
-		.await
-		.map_jserr()?;
+	LeavingPage::listen();
+	let res = answered(global_fetch(&request)).await?;
 	let res = res.dyn_into::<web_sys::Response>().map_jserr()?;
 
 	into_response(res).await
+}
+
+/// What the network answers `promise` with, a connection the browser broke off
+/// as the page was left never said to be lost ([`LeavingPage::outlast`]).
+async fn answered(promise: js_sys::Promise) -> Result<JsValue> {
+	let answer = wasm_bindgen_futures::JsFuture::from(promise).await;
+	if answer.is_err() {
+		LeavingPage::outlast().await;
+	}
+	answer.map_jserr()
 }
 
 #[cfg(feature = "atproto")]
@@ -143,11 +152,7 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 		Body::default()
 	} else if is_bytes {
 		// body is bytes
-		let js_array_buffer = wasm_bindgen_futures::JsFuture::from(
-			res.array_buffer().map_jserr()?,
-		)
-		.await
-		.map_jserr()?;
+		let js_array_buffer = answered(res.array_buffer().map_jserr()?).await?;
 		let array_buffer = js_sys::Uint8Array::new(&js_array_buffer);
 		let mut bytes_vec = vec![0; array_buffer.length() as usize];
 		array_buffer.copy_to(&mut bytes_vec);
@@ -183,9 +188,7 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 async fn read_chunk(
 	reader: &web_sys::ReadableStreamDefaultReader,
 ) -> Result<Option<Bytes>> {
-	let read = wasm_bindgen_futures::JsFuture::from(reader.read())
-		.await
-		.map_jserr()?;
+	let read = answered(reader.read()).await?;
 	let field =
 		|name: &str| js_sys::Reflect::get(&read, &name.into()).map_jserr();
 	if field("done")?.is_truthy() {

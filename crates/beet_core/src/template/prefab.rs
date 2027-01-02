@@ -117,7 +117,10 @@ impl Prefab {
 			builder
 				.deny::<(Children, Attributes, TemplateEntityMap, PrefabSource)>(
 				)
-				.deny_by_ids(derived.iter().copied());
+				// a component requiring a derived one is cloned all the same
+				.without_required_by_components(|builder| {
+					builder.deny_by_ids(derived.iter().copied());
+				});
 			if !nested {
 				builder.deny::<(Self, Held)>();
 			}
@@ -332,6 +335,34 @@ mod test {
 		(clones[0].root == clones[1].root).xpect_false();
 		// the prefab itself is untouched and still held
 		world.entity(prefab).contains::<Held>().xpect_true();
+	}
+
+	/// A component requiring a derived one is cloned with a derived one of its
+	/// own, never left out with it.
+	#[crate::test]
+	fn what_requires_derived_state_is_cloned() {
+		#[derive(Default, Clone, Component, Reflect)]
+		#[reflect(Component, Default)]
+		struct Counted(u32);
+		#[derive(Clone, Component)]
+		#[require(Counted)]
+		struct Counter;
+
+		let mut world = TemplatePlugin::world();
+		world.register_component::<Counter>();
+		{
+			let registry = world.resource::<AppTypeRegistry>();
+			let mut registry = registry.write();
+			registry.register::<Counted>();
+			registry.register_type_data::<Counted, ReflectDerived>();
+		}
+		let prefab = world.spawn((Prefab, Counter, Counted(3))).id();
+		let target = world.spawn_empty().id();
+		let clone =
+			Prefab::clone_under(&mut world, prefab, target, ()).unwrap();
+		let root = world.entity(clone.root);
+		root.contains::<Counter>().xpect_true();
+		root.get::<Counted>().unwrap().0.xpect_eq(0);
 	}
 
 	/// A prefab's subtree is of it before and after it is held, and a clone

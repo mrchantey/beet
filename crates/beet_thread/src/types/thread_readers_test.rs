@@ -275,7 +275,8 @@ fn holds_any(answer: &str) -> bool {
 
 /// Each way a page is answered shows its thread to whom its folder says reads
 /// it, and tells anybody else the same whether or not there is one.
-#[beet_core::test]
+// some seven hundred pages are built
+#[beet_core::test(timeout_ms = 120_000)]
 async fn a_page_shows_its_thread_to_whom_its_folder_says() {
 	let mut site = Site::new().await;
 	let asked = FOLDERS

@@ -91,7 +91,7 @@ use std::collections::BTreeSet;
 /// a choice lists its options and is answered from another window.
 #[derive(Debug, Default, Clone, Copy, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(ThreadRows)]
+#[require(ThreadRows, ThreadScroll)]
 #[component(on_add = thread_view_on_add)]
 pub struct ThreadView {
 	/// Draw the newest post first, ie a feed, rather than the oldest.
@@ -195,7 +195,6 @@ fn thread_view_on_add(mut world: DeferredWorld, cx: HookContext) {
 	// styled tree, so a set component would be clobbered.
 	world.commands().entity(cx.entity).insert(rsx! {
 		<div {(
-			ThreadScroll::default(),
 			ScrollPosition::default(),
 			transcript_style(),
 		)}/>
@@ -226,9 +225,10 @@ const ROW_GAP: style::Length = style::Length::Rem(1.);
 
 /// Marks a [`ThreadView`]'s transcript container, and carries the follow state
 /// `follow_thread_scroll` uses to keep the latest post in view and a scrolled
-/// up reader's place.
+/// up reader's place. Derived ([`ReflectDerived`]): each surface follows by
+/// what it lays out itself, so none is told how far another had got.
 #[derive(Debug, Clone, Copy, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, Derived)]
 pub struct ThreadScroll {
 	/// Whether the transcript tails the latest post. On by default, off while
 	/// the reader has scrolled up, back on when they return to the bottom.

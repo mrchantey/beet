@@ -572,7 +572,8 @@ if (answer) {
 ///   user, the one its runtime keeps their own records by, where it keeps any,
 ///   and each action run as the user
 ///   ([`PartitionAction::Account`]), and a shell of its machine's where one is
-///   opened to accounts ([`ShellAttach`]).
+///   opened to accounts ([`ShellAttach`]), which its server proves by the
+///   homepage wherever its page was opened from ([`OwnRecordsService`]).
 ///
 /// What acting as a group for who is in it takes
 /// ([`AtprotoOAuth::MANAGE_MEMBERS`]) is asked for as its user goes to, where
@@ -596,8 +597,7 @@ pub struct SignInScope<'w, 's> {
 	actions: Query<'w, 's, (&'static PathPattern, &'static PartitionAction)>,
 	#[cfg(feature = "shell")]
 	shells: Query<'w, 's, &'static super::shell::ShellDecl>,
-	config: Option<Res<'w, RuntimeConfig>>,
-	origin: Option<Res<'w, OriginRecords>>,
+	service: OwnRecordsService<'w>,
 	connected: AncestorQuery<'w, 's, (), With<ConnectedUser>>,
 }
 
@@ -775,10 +775,14 @@ impl SignInScope<'_, '_> {
 				.shells
 				.iter()
 				.any(|shell| shell.opened_to.is_to_accounts())
+			&& let Some(service) = self.service.proven()
 		{
-			methods.push(ShellAttach::METHOD);
+			scopes.push(
+				AtprotoOAuth::rpc_scope(&ShellAttach::METHOD, &service)
+					.to_string(),
+			);
 		}
-		let own = self.service();
+		let own = self.service.called();
 		if let Some(service) = &own {
 			methods.extend(account_methods.iter().cloned());
 			scopes.extend(methods.iter().map(|method| {
@@ -794,26 +798,6 @@ impl SignInScope<'_, '_> {
 			})
 		}));
 		scopes.join(" ").xok()
-	}
-
-	/// The records service the package's pages call: that of its homepage,
-	/// as a hosted client's metadata lists it, but of wherever a page on this
-	/// machine was opened, whose client is described by what it asks alone.
-	fn service(&self) -> Option<SmolStr> {
-		let local = self
-			.origin
-			.as_ref()
-			.filter(|records| {
-				records.origin_url().is_some_and(|url| url.is_loopback())
-			})
-			.and_then(|records| records.service().cloned());
-		local.or_else(|| {
-			self.config
-				.as_ref()
-				.and_then(|config| config.homepage.as_ref())
-				.and_then(|homepage| homepage.authority())
-				.map(RecordsClient::service)
-		})
 	}
 }
 
@@ -1319,6 +1303,49 @@ mod test {
 				.split(' ')
 				.any(|scope| scope == reads)
 				.xpect_true();
+		}
+	}
+
+	/// A shell's server proves who attaches by the package's homepage, so that
+	/// is who a page opened on this machine asks to be let into it by, and by
+	/// the port it was opened at where the homepage is on this machine too.
+	#[cfg(feature = "shell")]
+	#[beet_core::test]
+	async fn asks_for_a_shell_as_its_server_proves_it() {
+		const LOCAL: &str = "http://127.0.0.1:9000";
+		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
+		for (homepage, asked) in [
+			("https://garden.example", "garden.example"),
+			("http://127.0.0.1:8080", "127.0.0.1:9000"),
+		] {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			world.insert_resource(RuntimeConfig {
+				homepage: Some(Url::coerce(homepage)),
+				..default()
+			});
+			world.insert_resource(
+				OriginRecords::new(
+					RecordsClient::http(format!("{LOCAL}/xrpc")).unwrap(),
+				)
+				.with_service(RecordsClient::service("127.0.0.1:9000")),
+			);
+			let root = site(
+				&mut world,
+				&group,
+				r#"<Route path="shell"><Shell held="runtime" open="signed-in"/></Route>"#,
+			)
+			.await;
+			let attaches = AtprotoOAuth::rpc_scope(
+				&ShellAttach::METHOD,
+				&RecordsClient::service(asked),
+			);
+			world
+				.with_state::<SignInScope, _>(|scope| scope.get(root))
+				.unwrap()
+				.split(' ')
+				.filter(|scope| scope.contains(ShellAttach::METHOD.as_str()))
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![attaches.as_str()]);
 		}
 	}
 

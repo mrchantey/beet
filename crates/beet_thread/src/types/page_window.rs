@@ -1093,10 +1093,6 @@ mod test {
 				route,
 				..mount.clone()
 			}));
-		app.world_mut().entity_mut(surface).insert(UserAccount {
-			did: Some(Did::parse("did:web:bea.example").unwrap()),
-			..default()
-		});
 		let reopen = async |app: &mut App| {
 			app.world_mut()
 				.run_async_local_then(async move |world| {
@@ -1104,6 +1100,8 @@ mod test {
 				})
 				.await
 		};
+		// before anybody signs in, as `judge_readers` reopens it too once
+		// somebody has
 		reopen(&mut app).await.unwrap_err();
 		app.world()
 			.entity(window)
@@ -1112,6 +1110,10 @@ mod test {
 		app.world_mut()
 			.entity_mut(window)
 			.insert(super::ClosedWindow(mount));
+		app.world_mut().entity_mut(surface).insert(UserAccount {
+			did: Some(Did::parse("did:web:bea.example").unwrap()),
+			..default()
+		});
 		reopen(&mut app).await.unwrap();
 		app.world()
 			.entity(window)

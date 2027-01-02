@@ -131,9 +131,9 @@ mod test {
 	/// itself.
 	#[beet::test]
 	fn a_second_app_ends_no_process() {
-		let mut app = App::new();
-		CliApp::build(&mut app, LaunchPlugin);
-		app.is_plugin_added::<AppExitPlugin>().xpect_true();
+		// its plugins alone, since a process builds one event loop and
+		// `lists_what_each_feature_has` builds it
+		BeetPlugins.build().enabled::<AppExitPlugin>().xpect_true();
 		CliApp::second()
 			.is_plugin_added::<AppExitPlugin>()
 			.xpect_false();

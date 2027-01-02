@@ -107,35 +107,42 @@ fn quotes(page: &str, fence: &str, example: &str) {
 	}
 }
 
+/// What the site's own runtimes add on every surface: the deploy blocks, so
+/// its package tables bind, and its shapes and players, so the splash page's
+/// player renders.
+fn runtime_plugin(app: &mut App) {
+	app.add_plugins((InfraPlugin, VectorPlugin));
+}
+
 /// The site booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
-	TuiHost::boot(
+	TuiHost::boot_with(
 		BlobStore::new(ExampleStore::disk(ENTRY_DIR)),
 		ENTRY,
 		UVec2::new(120, 120),
+		runtime_plugin,
 	)
 	.await
 }
 
 /// The site's pages on pixels.
 async fn pixels() -> PixelHost {
-	PixelHost::boot(
+	PixelHost::boot_with(
 		BlobStore::new(ExampleStore::disk(ENTRY_DIR)),
 		ENTRY,
 		UVec2::new(1200, 3600),
+		runtime_plugin,
 	)
 	.await
 }
 
-/// The site served and a tab opened on nothing yet, with the deploy blocks
-/// the binary registers, so its package tables bind, and its shapes and
-/// players, so the splash page's player renders.
+/// The site served and a tab opened on nothing yet.
 async fn browser() -> BrowserHost {
 	BrowserHost::serve_with_plugins(
 		ExampleStore::disk(ENTRY_DIR),
 		ENTRY,
 		SERVE,
-		(InfraPlugin, VectorPlugin),
+		runtime_plugin,
 	)
 	.await
 }

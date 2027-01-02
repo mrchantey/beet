@@ -89,8 +89,9 @@ impl<S: PaintedSurface> EntryHost<S> {
 
 	/// Boot the entry at `entry` within `store` at a `size` viewport: load it as
 	/// the launch does, its package compiled and its entry activated onto a root
-	/// carrying the store, settle the async reads, and open its home on the
-	/// surface, as the session a served one is.
+	/// carrying the store as the runtime's own ([`PackageStore`]), so it reaches
+	/// the tables its package declares, settle the async reads, and open its
+	/// home on the surface, as the session a served one is.
 	///
 	/// The entry is built to be driven, not to boot: its `<CallOnReady>`
 	/// would start the real `TuiServer` inside the test process, giving a
@@ -140,7 +141,7 @@ impl<S: PaintedSurface> EntryHost<S> {
 					&world,
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
-					Inert,
+					(Inert, PackageStore),
 				)
 				.await
 			})

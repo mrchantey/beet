@@ -3,6 +3,8 @@ use crate::prelude::PeerTrust;
 use crate::sockets::*;
 use beet_core::prelude::Url;
 use beet_core::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use beet_core::web_utils::document_ext::LeavingPage;
 
 /// Keeps a client [`Socket`] connected to `url` for the life of the entity.
 ///
@@ -84,6 +86,8 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 	// the reader task signals every connection end into this channel
 	let (closed_send, closed_recv) = writer_channel::Sender::<()>::unbounded();
 	entity.insert(SocketClosedNotify(closed_send)).await?;
+	#[cfg(target_arch = "wasm32")]
+	LeavingPage::listen();
 	loop {
 		// dial until connected, backing off to the ceiling
 		let mut frames = config.backoff.iter();
@@ -127,6 +131,8 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 		AsyncSpawner::idle(closed_recv.recv())
 			.await
 			.ok_or_else(|| bevyhow!("socket closed channel dropped"))?;
+		#[cfg(target_arch = "wasm32")]
+		AsyncSpawner::idle(LeavingPage::outlast()).await;
 		warn!("socket closed: {}, reconnecting", config.url);
 		time_ext::sleep(*config.backoff.min()).await;
 	}

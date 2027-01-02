@@ -37,6 +37,8 @@
 //! ```
 
 use crate::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
 use futures_lite::future::race;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
@@ -65,6 +67,56 @@ pub fn shown_listener() -> HtmlEventListener<Event> {
 			!document().hidden()
 		})
 		.listen("online", window())
+}
+
+/// Whether the page is being left, as it is heard from the first
+/// [`listen`](Self::listen). A browser may break off a page's connections
+/// before the page is gone, ie Firefox its requests and its websockets, which
+/// is no fault of theirs.
+pub struct LeavingPage {
+	/// When the page last began to be left.
+	since: Rc<Cell<Option<Instant>>>,
+	_listener: Option<HtmlEventHandler>,
+}
+
+impl LeavingPage {
+	/// How long a page being left may take to be gone.
+	const GONE_WITHIN: Duration = Duration::from_secs(5);
+
+	/// Hear the page being left from now on, which a worker, having no page,
+	/// never is.
+	pub fn listen() { LEAVING_PAGE.with(|_| {}) }
+
+	/// Wait, where the page is being left, until it would be gone: what a lost
+	/// connection calls before saying so, a page that is gone never saying it
+	/// and one that stays after all, ie as a link downloads, saying it late.
+	pub async fn outlast() {
+		let left = LEAVING_PAGE
+			.with(|page| page.since.get())
+			.map(|since| Self::GONE_WITHIN.saturating_sub(since.elapsed()))
+			.filter(|left| !left.is_zero());
+		if let Some(left) = left {
+			time_ext::sleep(left).await;
+		}
+	}
+
+	fn new() -> Self {
+		let since = Rc::new(Cell::new(None));
+		let listener = web_sys::window().map(|window| {
+			let since = since.clone();
+			HtmlEventHandler::new("beforeunload", window, move |_| {
+				since.set(Some(Instant::now()))
+			})
+		});
+		Self {
+			since,
+			_listener: listener,
+		}
+	}
+}
+
+thread_local! {
+	static LEAVING_PAGE: LeavingPage = LeavingPage::new();
 }
 
 /// Return the browser `Window` global.

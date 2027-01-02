@@ -288,13 +288,17 @@ impl ShellAttach {
 	async fn token(route: &AsyncEntity) -> Result<Option<String>> {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
-				let host = ServeRecords::host(route).await?;
+				let service = route
+					.with_state::<OwnRecordsService, _>(|_, service| {
+						service.proven()
+					})
+					.await?;
 				let user = route
 					.with_world(|world, route| PdsQuery::resolve(world, route))
 					.await?;
-				match host {
-					Some(host) => user?
-						.service_token(&RecordsClient::service(&host), &Self::METHOD)
+				match service {
+					Some(service) => user?
+						.service_token(&service, &Self::METHOD)
 						.await?
 						.xsome(),
 					None => None,

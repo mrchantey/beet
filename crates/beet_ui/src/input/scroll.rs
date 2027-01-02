@@ -18,11 +18,12 @@ use bevy::math::UVec2;
 /// `offset` is how far the content has scrolled: a positive `y` moves content up
 /// (later rows come into view), a positive `x` moves it left. The paint and
 /// hit-test passes translate descendants by `-offset`. Auto-inserted on a node
-/// that becomes a scroll container.
+/// that becomes a scroll container. Derived ([`ReflectDerived`]): each surface
+/// keeps its own, so a page answered as data holds none.
 #[derive(
 	Debug, Default, Clone, Copy, PartialEq, Eq, Reflect, Component, Get, Set,
 )]
-#[reflect(Component)]
+#[reflect(Component, Derived)]
 pub struct ScrollPosition {
 	/// Scrolled distance in units from the content origin, per axis.
 	pub offset: IVec2,
