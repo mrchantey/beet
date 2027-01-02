@@ -17,6 +17,11 @@ pub use test_shell::*;
 mod held_elsewhere;
 #[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
 pub use held_elsewhere::*;
+/// What a test logs, read back by it.
+#[cfg(all(feature = "std", feature = "testing"))]
+mod logged_lines;
+#[cfg(all(feature = "std", feature = "testing"))]
+pub use logged_lines::*;
 /// Errors a test expects raised through a world's error handler.
 #[cfg(all(feature = "std", feature = "testing"))]
 mod raised_errors;

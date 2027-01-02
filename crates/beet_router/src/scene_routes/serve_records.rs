@@ -1417,12 +1417,16 @@ mod test {
 	}
 
 	/// A team's list served under no account has nobody for a member, which
-	/// its refusal says with what to declare, and its owner is let in.
+	/// its every refusal says with what to declare and the log once, and its
+	/// owner is let in.
 	#[beet_core::test]
 	async fn a_team_of_no_account_says_what_to_declare() {
 		let (mut world, router, owner) = site().await;
+		let logged = LoggedLines::record();
+		send(&mut world, router, by(&stranger(), list(TODO))).await;
 		let refused =
 			send(&mut world, router, by(&stranger(), list(TODO))).await;
+		logged.containing("AccountRef").len().xpect_eq(1);
 		refused.status().xpect_eq(StatusCode::FORBIDDEN);
 		let refused = refusal(refused).await;
 		let GrantRefusalKind::Unread { why, .. } = &refused.kind else {

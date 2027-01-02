@@ -2,6 +2,9 @@
 //! working tables knows it.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
 
 /// What each account is in a package's space, read by the runtime writing
 /// the package's working tables so a grant to `members` or a role is
@@ -33,6 +36,8 @@ pub struct SpaceMembers {
 	changed: Option<Timestamp>,
 	/// The time a reading is dated and judged by.
 	clock: fn() -> Timestamp,
+	/// Which spaces the log already says do not read.
+	unread: UnreadSpaces,
 }
 
 impl SpaceMembers {
@@ -48,7 +53,15 @@ impl SpaceMembers {
 			is_listed: false,
 			changed: None,
 			clock: Timestamp::now,
+			unread: default(),
 		}
+	}
+
+	/// These members, saying in the log what `unread` has not said already:
+	/// one made for a single request otherwise says it at every one.
+	pub fn with_unread(mut self, unread: UnreadSpaces) -> Self {
+		self.unread = unread;
+		self
 	}
 
 	/// These members, last told of a change at `changed`, a reading no
@@ -154,7 +167,13 @@ impl SpaceMembers {
 		let authority =
 			self.space.scope().space_ref().map(|space| &space.authority);
 		let (is_group, access) = match self.read(did).await {
-			Ok(read) => read,
+			Ok(read) => {
+				// its authority is answered whether or not anybody else is
+				if authority != Some(did) {
+					self.unread.forget(&self.space);
+				}
+				read
+			}
 			// an account is its own authority, whether or not it is asked
 			Err(_) if authority == Some(did) => {
 				return (
@@ -165,17 +184,22 @@ impl SpaceMembers {
 			}
 			// one that still stands answers, and is asked again next time
 			Err(err) if let Some(held) = held => {
-				warn!(
-					"who is in the package's space did not read again: {err}"
-				);
+				self.unread.say_once(&self.space, || {
+					warn!(
+						"who is in the package's space did not read again: \
+						 {err}"
+					)
+				});
 				return answer(held).xok();
 			}
 			Err(err) => {
 				// every member is refused by it, and none of them can mend it
-				warn!(
-					"who is in the package's space did not read, so what its \
-					 members and roles hold is refused: {err}"
-				);
+				self.unread.say_once(&self.space, || {
+					warn!(
+						"who is in the package's space did not read, so what \
+						 its members and roles hold is refused: {err}"
+					)
+				});
 				let unread = CallerAccess::Unread {
 					// told to whoever called, so never where in the code
 					why: BevyhowError::unlocated(&err.to_string())
@@ -305,6 +329,36 @@ impl SpaceMembers {
 		let age = now.millis().saturating_sub(asked.millis());
 		(0..bound.as_millis() as i64).contains(&age)
 			&& self.changed.is_none_or(|changed| changed < asked)
+	}
+}
+
+/// The package spaces whose members did not read, each said in the log once
+/// until it reads again, so whoever is refused by it cannot fill the log by
+/// asking over and over. One a runtime, shared by its every [`SpaceMembers`].
+#[derive(Debug, Default, Clone, Resource)]
+pub struct UnreadSpaces(Arc<Mutex<HashSet<SpaceRef>>>);
+
+impl UnreadSpaces {
+	/// Run `say` where `space` is not already said to be unread.
+	fn say_once(&self, space: &Pds, say: impl FnOnce()) {
+		let is_new = space
+			.scope()
+			.space_ref()
+			.is_none_or(|space| self.spaces().insert(space.clone()));
+		if is_new {
+			say();
+		}
+	}
+
+	/// `space` reads, so a later failure is said again.
+	fn forget(&self, space: &Pds) {
+		if let Some(space) = space.scope().space_ref() {
+			self.spaces().remove(space);
+		}
+	}
+
+	fn spaces(&self) -> MutexGuard<'_, HashSet<SpaceRef>> {
+		self.0.lock().unwrap_or_else(|err| err.into_inner())
 	}
 }
 
@@ -612,6 +666,43 @@ mod test {
 		why("did:web:group.example")
 			.await
 			.xpect_contains("not made yet");
+	}
+
+	/// However often a refused account asks, the log says why once, until
+	/// the space reads and fails again.
+	#[beet_core::test]
+	async fn says_an_unread_space_once() {
+		let host = Pds::new(EmulatorPds::new(
+			Did::parse(LinkedRepo::LOCAL_DID).unwrap(),
+			BlobStore::temp(),
+		));
+		let space = host.package_space("said-once").unwrap();
+		let unread = UnreadSpaces::default();
+		let logged = LoggedLines::record();
+		let ask = async |did: &Did| {
+			SpaceMembers::new(space.clone(), tables())
+				.with_unread(unread.clone())
+				.access(did)
+				.await
+				.unwrap()
+		};
+		let said = || logged.containing("AccountRef").len();
+		for _ in 0..2 {
+			matches!(ask(&ada()).await, CallerAccess::Unread { .. })
+				.xpect_true();
+			// its own account reads it, which mends nothing for anybody else
+			ask(host.did()).await.known().is_some().xpect_true();
+		}
+		said().xpect_eq(1);
+		space.create_space().await.unwrap();
+		space
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
+		ask(&ada()).await.known().is_some().xpect_true();
+		space.update_space(SpacePolicy::public()).await.unwrap();
+		ask(&ada()).await.known().is_none().xpect_true();
+		said().xpect_eq(2);
 	}
 
 	/// A space whose policy its reader may not read is unread, saying why,

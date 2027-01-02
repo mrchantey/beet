@@ -72,8 +72,16 @@ impl PackageCollections {
 		// asked only as the package's own rows are read here
 		if let Ok(space) = space {
 			let tables = tables.and_then(Result::ok);
+			let unread = entity
+				.world()
+				.with(|world: &mut World| {
+					world.get_resource_or_init::<UnreadSpaces>().clone()
+				})
+				.await;
 			records = records.with_space(
-				SpaceMembers::new(space, tables).with_collections(&collections),
+				SpaceMembers::new(space, tables)
+					.with_unread(unread)
+					.with_collections(&collections),
 			);
 		}
 		for decl in &collections.0 {
