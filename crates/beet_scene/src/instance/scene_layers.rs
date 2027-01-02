@@ -142,7 +142,7 @@ impl SceneLayers {
 		let records = Self::records(subject).await?;
 		records.put_patch(patch).await?;
 		UserSaved::tell(subject, records.patch_place()).await;
-		Self::read_again(subject.world(), records).await
+		Self::read_written(subject.world(), records).await
 	}
 
 	/// Discard the patch at `target` from the layer `subject`'s writes land
@@ -157,7 +157,7 @@ impl SceneLayers {
 	) -> Result {
 		let records = Self::records(subject).await?;
 		records.remove_patch(target).await?;
-		Self::read_again(subject.world(), records).await
+		Self::read_written(subject.world(), records).await
 	}
 
 	/// Lay what `change` makes of the patch at `target`, the place of
@@ -175,7 +175,7 @@ impl SceneLayers {
 		let records = Self::records_of(subject, holder).await?;
 		records.change_patch(target, change).await?;
 		UserSaved::tell(subject, records.patch_place()).await;
-		Self::read_again(subject.world(), records).await
+		Self::read_written(subject.world(), records).await
 	}
 
 	/// Write what `change` makes of the user's home record of `collection`, laid
@@ -360,7 +360,7 @@ impl SceneLayers {
 
 	/// Read every layer and each record shown again, for a write made by
 	/// another runtime.
-	fn follow(world: &mut World) {
+	pub(super) fn follow(world: &mut World) {
 		Self::refresh(world);
 		LayeredRecord::follow(world);
 	}
@@ -385,7 +385,21 @@ impl SceneLayers {
 		})
 	}
 
-	/// Read the patches `records` holds again and lay them.
+	/// Read the patches `records` holds again for a write made here, which
+	/// whatever follows the layers reads again for.
+	async fn read_written(world: &AsyncWorld, records: Records) -> Result {
+		Self::read_again(world, records).await?;
+		world
+			.with(|world: &mut World| {
+				world.get_resource_or_init::<Self>().set_changed();
+			})
+			.await;
+		OK
+	}
+
+	/// Read the patches `records` holds again and lay them. What they hold
+	/// was written before this was asked, so what follows the layers
+	/// ([`RecordRows`]) has read it or is told of the write itself.
 	async fn read_again(world: &AsyncWorld, records: Records) -> Result {
 		// an inline record's rows among them, each scene telling its own
 		let PatchRead {
@@ -401,6 +415,7 @@ impl SceneLayers {
 					world.handle_command_error::<Self>(bevyhow!("{layer}"));
 				}
 				let mut layers = world.get_resource_or_init::<Self>();
+				let layers = layers.bypass_change_detection();
 				let read = layers.read_mut(&records);
 				read.patches = Some(Arc::new(patches));
 				read.reading = None;
@@ -744,6 +759,7 @@ impl SceneLayers {
 						world.handle_command_error::<Self>(err);
 					}
 					let mut layers = world.resource_mut::<Self>();
+					let layers = layers.bypass_change_detection();
 					let read = layers.read_mut(&records);
 					for (collection, value) in answered {
 						read.asking.remove(&collection);
@@ -1633,6 +1649,11 @@ pub(super) mod test {
 			.await
 			.xpect_eq(Hue { hue: 300, depth: 2 });
 		world.entity(root).contains::<Loading>().xpect_false();
+		// nor does their landing, a list having read what they hold already
+		world
+			.resource_ref::<SceneLayers>()
+			.last_changed()
+			.xpect_eq(moved);
 	}
 
 	/// A home that does not answer is said, and the scene settles without

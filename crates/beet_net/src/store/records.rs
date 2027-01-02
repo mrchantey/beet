@@ -164,6 +164,18 @@ pub enum Layer {
 	Session,
 }
 
+/// A record of a collection as its list read it ([`Records::list_read`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowRead {
+	/// Its row as stored, a key its fields no longer declare among it
+	/// ([`Records::stored`]).
+	pub stored: Value,
+	/// What it reads as, over its fields' defaults ([`Records::complete`]).
+	pub value: Value,
+	/// Whether the session holds a write of it ([`Records::is_drafted`]).
+	pub is_drafted: bool,
+}
+
 /// Where a record stands across the layers: what a lister
 /// shows beside it, and what discarding it would restore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1671,6 +1683,21 @@ impl Records {
 		&self,
 		collection: &Nsid,
 	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
+		self.list_read(collection)
+			.await?
+			.into_iter()
+			.map(|(key, read)| (key, read.map(|read| read.value)))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Every record of `collection` as [`list`](Self::list) answers them,
+	/// each beside its row as stored, so what shows a list reads no record of
+	/// it again.
+	pub async fn list_read(
+		&self,
+		collection: &Nsid,
+	) -> Result<Vec<(Rkey, Result<RowRead, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
 		if self.is_signed_out(collection) {
 			return Vec::new().xok();
@@ -1726,8 +1753,10 @@ impl Records {
 				rows
 			}
 		};
+		let mut drafted = HashSet::<Rkey>::default();
 		if let Some(session) = self.session_of(&all)? {
 			for (key, over) in self.scan(session, collection).await? {
+				drafted.insert(key.clone());
 				match rows.iter_mut().find(|(held, _)| *held == key) {
 					Some((_, held)) => match over {
 						Ok(over) => {
@@ -1742,7 +1771,13 @@ impl Records {
 			}
 			rows.sort_by(|(a, _), (b, _)| a.cmp(b));
 		}
-		self.completed(collection, rows).await
+		let mut listed = self.completed(collection, rows).await?;
+		for (key, read) in &mut listed {
+			if let Ok(read) = read {
+				read.is_drafted = drafted.contains(key);
+			}
+		}
+		listed.xok()
 	}
 
 	/// Each of `rows` completed over its collection's defaults, as
@@ -1751,7 +1786,7 @@ impl Records {
 		&self,
 		collection: &Nsid,
 		rows: Vec<(Rkey, Result<Value, RecordFailure>)>,
-	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
+	) -> Result<Vec<(Rkey, Result<RowRead, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
 		let default = self
 			.fields(&all)
@@ -1760,13 +1795,18 @@ impl Records {
 		let mut listed = Vec::with_capacity(rows.len());
 		for (key, value) in rows {
 			let id = RecordId::named(collection.clone(), key.clone());
-			let value = match value {
-				Ok(value) => {
-					self.complete(&id, default.clone(), Some(value)).await
-				}
+			let read = match value {
+				Ok(stored) => self
+					.complete(&id, default.clone(), Some(stored.clone()))
+					.await
+					.map(|value| RowRead {
+						stored,
+						value,
+						is_drafted: false,
+					}),
 				Err(failure) => Err(failure),
 			};
-			listed.push((key, value));
+			listed.push((key, read));
 		}
 		listed.xok()
 	}

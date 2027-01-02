@@ -161,6 +161,15 @@ struct RenamingEntry {
 #[component(clone_behavior = Ignore)]
 pub(crate) struct RowsListed(u64);
 
+/// On a [`RecordRows`] whose latest listing has yet to end, so a change heard
+/// meanwhile waits for it ([`RecordRows::list_changed`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(clone_behavior = Ignore)]
+pub(crate) struct RowsListing {
+	/// Whether what is listed changed since it was asked.
+	is_changed: bool,
+}
+
 /// Marks a [`RecordRows`] whose rows were listed for whoever its page was for
 /// before ([`PageCaller`]), until it is listed again: a listing that fails
 /// meanwhile keeps none of them.
@@ -185,16 +194,25 @@ struct ListedFile {
 /// A record of a [`RecordRows`]'s collection as listed.
 struct ListedRecord {
 	key: Rkey,
-	value: Result<Value, RecordFailure>,
+	read: Result<RowRead, RecordFailure>,
 	mark: ListedMark,
 }
 
 /// Where a listed row's record lives, or why its layer would not say.
 type ListedMark = Result<RowMark, RecordFailure>;
 
-/// A collection's records as listed, the fields' default beside them, or why
-/// the layer would not list them.
-type ListedRecords = Result<(Value, Vec<ListedRecord>), RecordFailure>;
+/// A collection's records as listed, or why the layer would not list them.
+type ListedRecords = Result<ListedCollection, RecordFailure>;
+
+/// A collection as listed.
+struct ListedCollection {
+	/// The records listed through, which keep each row.
+	records: Records,
+	/// The fields' default.
+	default: Value,
+	/// Its records, in key order.
+	listed: Vec<ListedRecord>,
+}
 
 /// A page holding one boots its runtime at once, which lists the records.
 impl NeedsRuntime for RecordRows {}
@@ -353,7 +371,19 @@ impl RecordRows {
 		}
 	}
 
-	/// List the files and records `entity` holds again, reconciling its rows.
+	/// List `entity` again for a change somebody made of what it lists, once
+	/// the listing under way has ended, where one is: however many changes
+	/// arrive meanwhile, it shows what that one read and is listed once more.
+	#[cfg(feature = "records")]
+	pub(super) fn list_changed(world: &mut World, entity: Entity) {
+		match world.get_mut::<RowsListing>(entity) {
+			Some(mut listing) => listing.is_changed = true,
+			None => Self::list(world, entity),
+		}
+	}
+
+	/// List the files and records `entity` holds again, reconciling its rows,
+	/// in place of any listing under way.
 	pub(super) fn list(world: &mut World, entity: Entity) {
 		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 			return;
@@ -363,27 +393,61 @@ impl RecordRows {
 				.get::<RowsListed>()
 				.map_or(0, |listed| listed.0 + 1),
 		);
-		entity_mut.insert(generation);
+		entity_mut.insert((generation, RowsListing::default()));
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
-				let listed = Self::list_rows(&entity, generation).await;
-				// the later listing answers for itself, maybe for another user
-				if listed.is_err()
-					&& entity.get(|last: &RowsListed| *last).await.ok()
-						!= Some(generation)
-				{
-					return OK;
-				}
-				if listed.is_err() {
-					Self::drop_anothers(&entity, generation).await?;
-				}
-				if listed.is_err() && Self::is_linked(&entity).await {
-					// a page waiting on it is answered with the rows it has
-					Self::end_loading(&entity, generation).await?;
-				}
+				let listed = Self::list_or_drop(&entity, generation).await;
+				// the list may be gone, with nothing left to end
+				entity
+					.with_world(move |world, entity| {
+						Self::end_listing(world, entity, generation)
+					})
+					.await
+					.ok();
 				listed
 			},
 		);
+	}
+
+	/// End the listing `generation` of `entity`, the latest, listing it again
+	/// where what it lists changed meanwhile.
+	#[cfg(feature = "records")]
+	fn end_listing(world: &mut World, entity: Entity, generation: RowsListed) {
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			return;
+		};
+		if entity_mut.get::<RowsListed>() == Some(&generation)
+			&& entity_mut
+				.take::<RowsListing>()
+				.is_some_and(|listing| listing.is_changed)
+		{
+			Self::list(world, entity);
+		}
+	}
+
+	/// [`list`](Self::list)'s reading, one that fails keeping no row read for
+	/// somebody else.
+	#[cfg(feature = "records")]
+	async fn list_or_drop(
+		entity: &AsyncEntity,
+		generation: RowsListed,
+	) -> Result {
+		let listed = Self::list_rows(entity, generation).await;
+		// the later listing answers for itself, maybe for another user
+		if listed.is_err()
+			&& entity.get(|last: &RowsListed| *last).await.ok()
+				!= Some(generation)
+		{
+			return OK;
+		}
+		if listed.is_err() {
+			Self::drop_anothers(entity, generation).await?;
+		}
+		if listed.is_err() && Self::is_linked(entity).await {
+			// a page waiting on it is answered with the rows it has
+			Self::end_loading(entity, generation).await?;
+		}
+		listed
 	}
 
 	/// Despawn the record rows of the list `entity` read for somebody its page
@@ -651,8 +715,9 @@ impl RecordRows {
 			.find(|file| file.name == *name)
 			.map(|file| RowEntry::File(file.path.clone()));
 		file.or_else(|| {
-			let (_, listed) = records?.as_ref().ok()?;
-			listed
+			let records = records?.as_ref().ok()?;
+			records
+				.listed
 				.iter()
 				.find(|record| record.key.as_str() == name.as_str())
 				.map(|record| RowEntry::Record(record.key.clone()))
@@ -806,16 +871,21 @@ impl RecordRows {
 	) -> Result<Option<ListedRecords>> {
 		// a visitor's public repo holds nothing, its fields no one's to fetch
 		if resolved.records.is_signed_out(collection) {
-			return Some(Ok(default())).xok();
+			return Some(Ok(ListedCollection {
+				records: resolved.records.clone(),
+				default: default(),
+				listed: default(),
+			}))
+			.xok();
 		}
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
 		let fields = resolved.fields(entity, &all, collection).await?;
-		match resolved.records.list(collection).await {
+		match resolved.records.list_read(collection).await {
 			Ok(listed) => {
 				// the mark is where the saved record lives, never the draft's
 				let below = resolved.records.clone().without_session();
 				let mut records = Vec::with_capacity(listed.len());
-				for (key, value) in listed {
+				for (key, read) in listed {
 					let id = RecordId::named(collection.clone(), key.clone());
 					let mark =
 						below.state(&id).await.map(|state| match state {
@@ -825,9 +895,14 @@ impl RecordRows {
 								RowMark::Created
 							}
 						});
-					records.push(ListedRecord { key, value, mark });
+					records.push(ListedRecord { key, read, mark });
 				}
-				Some(Ok((fields.default_value(), records))).xok()
+				Some(Ok(ListedCollection {
+					records: resolved.records.clone(),
+					default: fields.default_value(),
+					listed: records,
+				}))
+				.xok()
 			}
 			Err(failure) if failure.kind == RecordFailureKind::Unauthorized => {
 				let request = resolved.request(collection, Some(&fields));
@@ -867,8 +942,9 @@ impl RecordRows {
 			.iter()
 			.map(|file| RowEntry::File(file.path.clone()))
 			.chain(records.iter().flat_map(|records| {
-				records.iter().flat_map(|(_, listed)| {
-					listed
+				records.iter().flat_map(|records| {
+					records
+						.listed
 						.iter()
 						.map(|record| RowEntry::Record(record.key.clone()))
 				})
@@ -912,23 +988,27 @@ impl RecordRows {
 			.map(|collection| RecordId::named(collection.clone(), Rkey::SELF));
 		let is_anothers =
 			world.entity_mut(entity).take::<RowsOfAnother>().is_some();
-		let (default, listed) = match records {
-			Some(Ok((default, listed))) => {
+		let (keeping, default, listed) = match records {
+			Some(Ok(ListedCollection {
+				records,
+				default,
+				listed,
+			})) => {
 				if let Some(all) = &all {
 					RecordFailures::clear(world, entity, all);
 				}
 				if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
 					entity_mut.remove::<PermissionRequest>();
 				}
-				(default, Some(listed))
+				(Some(records), default, Some(listed))
 			}
 			Some(Err(failure)) => {
 				let is_dropped =
 					is_anothers || failure.kind == RecordFailureKind::Refused;
 				LayeredRecord::fail(world, entity, failure);
-				(Value::Null, is_dropped.then(Vec::new))
+				(None, Value::Null, is_dropped.then(Vec::new))
 			}
-			None => (Value::Null, Some(Vec::new())),
+			None => (None, Value::Null, Some(Vec::new())),
 		};
 		// what stays: every file listed, and every record listed, or every
 		// record row as it was where the collection failed to list
@@ -993,27 +1073,27 @@ impl RecordRows {
 			};
 			Self::mark(world, row.root, file.mark);
 		}
+		// a url laid over a row is read with the row itself, as it is bound
+		let keeping = keeping.filter(|_| rows.row_params().is_none());
 		if let (Some(collection), Some(listed)) = (&collection, listed) {
-			for ListedRecord { key, value, mark } in listed {
+			for ListedRecord { key, read, mark } in listed {
 				let entry = RowEntry::Record(key.clone());
-				let is_read = value.is_ok();
-				let mut record = default.clone();
-				if let Ok(value) = value {
-					record.merge(value);
-				}
+				let id = RecordId::named(collection.clone(), key.clone());
 				if let Some(row) = row_of(&entry) {
-					if let Some(since) = since.get(&row).filter(|_| is_read) {
+					if let Some(since) = since.get(&row)
+						&& let Ok(read) = read
+					{
 						LayeredRecord::show_listed(
-							world,
-							row,
-							&RecordId::named(collection.clone(), key),
-							*since,
-							record,
+							world, row, &id, *since, read,
 						);
 					}
 					Self::mark(world, row, mark);
 					continue;
 				}
+				let value = match &read {
+					Ok(read) => read.value.clone(),
+					Err(_) => default.clone(),
+				};
 				let row = Prefab::clone_content_under(
 					world,
 					prefab,
@@ -1022,18 +1102,29 @@ impl RecordRows {
 						ReactiveChild,
 						Derived,
 						RecordRow {
-							name: SmolStr::new(key.as_str()),
+							name: key.as_str().into(),
 							entry,
 						},
 						Record {
-							id: Some(RecordId::named(collection.clone(), key)),
-							value: record,
+							id: Some(id.clone()),
+							value,
 							author: None,
 						},
 						// what it reads where nobody wrote, never what is listed
 						RecordDefault(default.clone()),
 					),
 				)?;
+				// one that did not read is asked for itself, which says why
+				if let (Some(records), Ok(read)) = (&keeping, read) {
+					NamedRecords::land_listed(
+						world,
+						row.root,
+						id,
+						records.clone(),
+						default.clone(),
+						read,
+					);
+				}
 				Self::mark(world, row.root, mark);
 			}
 		}
@@ -2967,11 +3058,12 @@ mod test {
 	async fn an_overtaken_listing_ends_no_wait() {
 		let mut world = boot_swatches(&Device::default()).await;
 		let list = list(&mut world);
+		let overtaken = *world.get::<RowsListed>(list).unwrap();
+		RecordRows::list(&mut world, list);
+		settle(&mut world).await;
 		let latest = *world.get::<RowsListed>(list).unwrap();
 		world.entity_mut(list).insert(Loading::Pending);
-		for (generation, waits) in
-			[(RowsListed::default(), true), (latest, false)]
-		{
+		for (generation, waits) in [(overtaken, true), (latest, false)] {
 			world
 				.run_async_local_then(async move |world| {
 					RecordRows::end_loading(&world.entity(list), generation)

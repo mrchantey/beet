@@ -569,6 +569,25 @@ impl NamedRecords {
 		entity_mut.insert(RecordDefault(kept));
 	}
 
+	/// Land `read`, the record `id` as its list read it, on the row `entity`
+	/// new to that list, which reads it no second time.
+	pub(super) fn land_listed(
+		world: &mut World,
+		entity: Entity,
+		id: RecordId,
+		records: Records,
+		default: Value,
+		read: RowRead,
+	) {
+		let RowRead {
+			stored,
+			value,
+			is_drafted,
+		} = read;
+		Self::land(world, entity, id, records, default, Some(stored), value);
+		LayeredRecord::mark_unsaved(world, entity, is_drafted);
+	}
+
 	/// Lay `read` over `default` on `entity`'s record, and keep it through
 	/// `records` from now on, `stored` its row as written.
 	fn land(

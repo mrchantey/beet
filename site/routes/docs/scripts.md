@@ -15,9 +15,9 @@ A script adds behavior a scene has no words for, without recompiling anything. I
 A script is not a second kind of file. It is an entity carrying `RunScript`, its program its own text and every descendant's, so it is stored, shared, edited and versioned exactly as any other scene. A javascript document is one such entity with its source as its text. In markup it is HTML's own `<script>` marked `bx:run`, a script run by beet rather than by a browser, so it works in a terminal and on a server as on a page, its body raw text by HTML's own rule and what it may reach a sibling spread:
 
 ```jsx
-<script bx:run {ScriptConfig{read:["com.example.guestbook#*"]}}>
+<script bx:run {ScriptConfig{read:["com.example.guestbook#*"]}}>{
 	const [entry] = await world.entities('com.example.guestbook#visits');
-</script>
+}</script>
 ```
 
 A route that is a script is one tag:
@@ -26,7 +26,7 @@ A route that is a script is one tag:
 <ScriptRoute path="greet" script="'hello ' + (input.params.name ? input.params.name[0] : 'stranger')"/>
 ```
 
-Every script is an async function body. It receives its `input` and what it returns is its answer, a string as plain text and anything else as JSON. An event on a page is a script of the same kind, `<script bx:event:click>` as a child of the element it answers for, so a saved page keeps its handlers and none of them is part of what the page shows. `bx:event:click="target.with_field('count', count => count + 1)"` is sugar for exactly that child, and `bx:event:<event>` for any other event. In a browser an event's script that only reads and writes its user's values runs with no wasm loaded, which [runtime tiers](/docs/runtime-tiers) specifies.
+Every script is an async function body, written as an arrow function's is: one expression answers with its value, and several statements are a block in braces, `{ .. }`, answering with `return`. It receives its `input`, and its answer is a string as plain text and anything else as JSON. An event on a page is a script of the same kind, `<script bx:event:click>` as a child of the element it answers for, so a saved page keeps its handlers and none of them is part of what the page shows. `bx:event:click="target.with_field('count', count => count + 1)"` is sugar for exactly that child, and `bx:event:<event>` for any other event. In a browser an event's script that only reads and writes its user's values runs with no wasm loaded, which [runtime tiers](/docs/runtime-tiers) specifies.
 
 ## No authority of its own
 

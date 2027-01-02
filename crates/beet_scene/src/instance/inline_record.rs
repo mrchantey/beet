@@ -297,9 +297,17 @@ impl LayeredRecord {
 	/// stored did, so a runtime hearing its own write moves nothing, and an
 	/// edit of its own, yet to land or landed as this read, stays: it is the
 	/// newer, and is what the others read next. One with an edit on its way is
-	/// read once that has landed.
+	/// read once that has landed. A record a list shows is read with its list
+	/// ([`RecordRows`]), never beside it.
 	pub(crate) fn follow(world: &mut World) {
-		let shown = Self::shown(world, |_, _| true);
+		let listed = world
+			.query_once::<(Entity, &RecordRow)>()
+			.into_iter()
+			.filter(|(_, row)| matches!(row.entry, RowEntry::Record(_)))
+			.map(|(entity, _)| entity)
+			.collect::<HashSet<_>>();
+		let mut shown = Self::shown(world, |_, _| true);
+		shown.retain(|shown| !listed.contains(&shown.entity));
 		Self::read_shown(world, shown);
 	}
 
@@ -448,22 +456,28 @@ impl LayeredRecord {
 			.then_some(since)
 	}
 
-	/// Show `listed`, the record `id` as its list read it over its default,
-	/// which showed what it did `since` before the list was read
+	/// Show `read`, the record `id` as its list read it, which showed what it
+	/// did `since` before the list was read
 	/// ([`show_stored`](Self::show_stored)). One in a draft keeps the draft.
 	pub(super) fn show_listed(
 		world: &mut World,
 		entity: Entity,
 		id: &RecordId,
 		since: Tick,
-		listed: Value,
+		read: RowRead,
 	) {
 		let is_drafted = world
 			.get::<Self>(entity)
 			.is_none_or(|layered| layered.in_draft(id));
 		if !is_drafted {
-			let stored = listed.clone().xsome();
-			Self::show_stored(world, entity, id, since, stored, listed);
+			Self::show_stored(
+				world,
+				entity,
+				id,
+				since,
+				Some(read.stored),
+				read.value,
+			);
 		}
 	}
 

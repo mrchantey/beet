@@ -72,16 +72,18 @@ impl FollowedCollection {
 	pub(crate) fn changed(ev: On<CollectionChange>, mut commands: Commands) {
 		let collection = ev.event().collection.clone();
 		commands.queue(move |world: &mut World| {
-			Self::read_again(world, |followed| {
-				followed.collection == collection
-			})
+			Self::read_again(
+				world,
+				|followed| followed.collection == collection,
+				RecordRows::list_changed,
+			)
 		});
 	}
 
 	/// Read every list and record followed again, ie for whatever changed
-	/// while nobody could say so.
+	/// while nobody could say so, a reading under way no answer to it.
 	pub fn read_all_again(world: &mut World) {
-		Self::read_again(world, |_| true);
+		Self::read_again(world, |_| true, RecordRows::list);
 	}
 
 	/// Read a page's records again as who it is for changes, so what was read
@@ -157,7 +159,13 @@ impl FollowedCollection {
 		})
 	}
 
-	fn read_again(world: &mut World, filter: impl Fn(&Self) -> bool) {
+	/// Read again what is followed where `filter` keeps it, a list by
+	/// `list_again`.
+	fn read_again(
+		world: &mut World,
+		filter: impl Fn(&Self) -> bool,
+		list_again: fn(&mut World, Entity),
+	) {
 		let (lists, records): (Vec<_>, Vec<_>) = world
 			.query_once::<(Entity, &Self, Has<RecordRows>)>()
 			.into_iter()
@@ -165,7 +173,7 @@ impl FollowedCollection {
 			.map(|(entity, _, is_list)| (entity, is_list))
 			.partition(|(_, is_list)| *is_list);
 		for (list, _) in lists {
-			RecordRows::list(world, list);
+			list_again(world, list);
 		}
 		let records = records
 			.into_iter()
@@ -300,6 +308,83 @@ mod test {
 		hear(&mut ben);
 		settle(&mut ben).await;
 		shown(&mut ben).0.xpect_empty();
+	}
+
+	/// The reads and scans of the tables where the list holds a todo for each
+	/// of `last`: as it is first shown, as somebody changes it, and as another
+	/// runtime of this origin writes.
+	async fn reads_of(last: &str) -> Vec<(usize, usize)> {
+		let tables = FaultyTableStore::new(InMemoryTableStore::default());
+		let records = Records::user(TableStore::new(tables.clone()))
+			.with_collection(TODO, Owner::User);
+		for last in last.chars() {
+			let key = Rkey::parse(&format!("3lf2a7kq3xc2{last}")).unwrap();
+			records
+				.put(&RecordId::named(TODO, key), value!({ "title": "plant" }))
+				.await
+				.unwrap();
+		}
+		let calls =
+			|| (tables.calls(TableOp::Get), tables.calls(TableOp::Scan));
+		let mut counted = vec![calls()];
+		let mut world = try_boot(
+			&[("main.bsx", ENTRY)],
+			(PackageTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
+		counted.push(calls());
+		shown(&mut world)
+			.0
+			.xpect_eq(vec!["plant, ".to_string(); last.len()]);
+		hear(&mut world);
+		settle(&mut world).await;
+		counted.push(calls());
+		SceneLayers::follow(&mut world);
+		settle(&mut world).await;
+		counted.push(calls());
+		counted
+			.windows(2)
+			.map(|pair| (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
+			.collect()
+	}
+
+	/// A list is read whole by its scan, no record of it read by itself
+	/// beside that, so nine cost what one does.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_longer_list_takes_no_more_reads() {
+		let one = reads_of("a").await;
+		reads_of("234567abc").await.xpect_eq(one);
+	}
+
+	/// Changes arriving faster than the list is read are shown as they come,
+	/// by one reading after another, never one for each.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_burst_of_changes_is_read_once_more() {
+		let kept = InMemoryTableStore::default();
+		let tables = FaultyTableStore::new(kept.clone());
+		let mut world = try_boot(
+			&[("main.bsx", ENTRY)],
+			(PackageTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
+		let scanned = tables.calls(TableOp::Scan);
+		let held = tables.hold();
+		for _ in 0..50 {
+			hear(&mut world);
+			world.update_local();
+		}
+		let plant = RecordId::named(TODO, Rkey::parse(PLANT).unwrap());
+		Records::user(TableStore::new(kept))
+			.with_collection(TODO, Owner::User)
+			.put(&plant, value!({ "title": "plant" }))
+			.await
+			.unwrap();
+		drop(held);
+		settle(&mut world).await;
+		shown(&mut world).0.xpect_eq(vec!["plant, ".to_string()]);
+		(tables.calls(TableOp::Scan) - scanned).xpect_eq(2);
 	}
 
 	/// Tables that stop answering leave a page what it showed, until it is
