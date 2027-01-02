@@ -238,8 +238,9 @@ impl CheckReport {
 	/// narrowed pass skips since no page edit changes them, on what each
 	/// [`PackageCheck`] finds wrong with that package, on each role a
 	/// collection grants a verb to that the package's account lacks, where
-	/// that account can be asked, on each folder left without a backup for
-	/// who would read it, and on the binary's registry, two stored types naming one def id an error.
+	/// that account can be asked, on each folder left without a backup for who
+	/// would read it or whose account may not keep one, and on the binary's
+	/// registry, two stored types naming one def id an error.
 	pub async fn check_routes(
 		world: &AsyncWorld,
 		root: Entity,
@@ -614,8 +615,8 @@ async fn derived_file_diagnostics(
 
 /// A [`RefusedBackup`](DiagnosticKind::RefusedBackup) diagnostic for each
 /// folder of the package at `root` whose backup somebody it refuses would
-/// read, saying what to write, and for each of which that cannot be told,
-/// which is then backed up no more than those.
+/// read, or whose account may not use the space it is kept in, saying what to
+/// write or who signs in again, and for each of which that cannot be told.
 #[cfg(feature = "dag_cbor")]
 async fn backup_diagnostics(
 	world: &AsyncWorld,

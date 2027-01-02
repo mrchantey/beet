@@ -155,6 +155,35 @@ impl TableStoreRow for BackupMark {
 	fn key(&self) -> TableKey { self.backup.clone().into() }
 }
 
+impl BackupMark {
+	/// Know the backup by `root` too, its record about to name it, `missing`
+	/// the blobs it is without.
+	fn begin(&mut self, root: Option<&Cid>, missing: &[Cid]) {
+		self.roots.retain(|known| Some(known) != root);
+		self.roots.extend(root.cloned());
+		self.add_missing(missing);
+		self.is_restoring = false;
+		self.is_given_up = false;
+	}
+
+	/// Know the backup by `root`, now its record names it, and by what another
+	/// run began since to name next.
+	fn end(&mut self, root: Option<&Cid>, missing: &[Cid]) {
+		match self.roots.iter().position(|known| Some(known) == root) {
+			Some(begun) => drop(self.roots.drain(..begun)),
+			None => self.roots = root.cloned().into_iter().collect(),
+		}
+		self.missing = missing.to_vec();
+	}
+
+	/// Know the backup to be without `missing` too, which its next run sends.
+	fn add_missing(&mut self, missing: &[Cid]) {
+		self.missing.extend_from_slice(missing);
+		self.missing.sort();
+		self.missing.dedup();
+	}
+}
+
 /// The files and blobs of a backup being made.
 #[derive(Default)]
 struct BackupFiles {
@@ -250,13 +279,20 @@ impl TableBackup {
 			)
 			.await?;
 		if found.is_some() && edit.root == latest.root {
+			if known.missing != report.missing {
+				self.change_mark(|mark| mark.missing = report.missing.clone())
+					.await?;
+			}
 			report.is_unchanged = true;
 			return report.xok();
 		}
 
-		// a run cut short after its record lands still knows it for its own
-		let roots = latest.root.iter().chain(&edit.root);
-		self.mark(roots, &report.missing).await?;
+		// a run cut short after its record lands still knows it for its own, as
+		// does one another process of the runtime's was faster than
+		self.change_mark(|mark| {
+			mark.begin(edit.root.as_ref(), &report.missing)
+		})
+		.await?;
 		let taken = Provenance::new([]);
 		let (body, precondition) = match found {
 			Some(found) => {
@@ -274,7 +310,8 @@ impl TableBackup {
 		folders
 			.swap::<BackupRecord>(body, &edit, precondition)
 			.await?;
-		self.mark(&edit.root, &report.missing).await?;
+		self.change_mark(|mark| mark.end(edit.root.as_ref(), &report.missing))
+			.await?;
 		report.xok()
 	}
 
@@ -374,7 +411,9 @@ impl TableBackup {
 	/// them is there whole.
 	///
 	/// ## Errors
-	/// Errors where there is none, and as [`assert_own`](Self::assert_own).
+	/// Errors where there is none, as [`assert_own`](Self::assert_own) does, and
+	/// where the repo has lost any, which the next [`run`](Self::run) sends
+	/// again.
 	pub async fn read_back(&self) -> Result {
 		let Some(latest) =
 			BackedUpTables::open(&self.pds, &self.folder).await?
@@ -382,21 +421,24 @@ impl TableBackup {
 			bevybail!("there is no backup at `{}`", self.uri());
 		};
 		self.assert_known(latest.root()).await?;
-		latest.read_back().await
+		let gone = latest.read_back().await?;
+		if gone.is_empty() {
+			return OK;
+		}
+		self.change_mark(|mark| mark.add_missing(&gone)).await?;
+		bevybail!(
+			"the backup at `{}` has lost {} of its files and blobs, which the \
+			 next one sends again",
+			self.uri(),
+			gone.len()
+		)
 	}
 
 	/// Know of no restore from this backup, one cut short included: these
 	/// tables have since had all of another.
 	pub(crate) async fn end_restoring(&self) -> Result {
-		let mark = self.marked().await?;
-		match mark.is_restoring {
-			true => {
-				self.write_mark(BackupMark {
-					is_restoring: false,
-					..mark
-				})
-				.await
-			}
+		match self.is_restoring().await? {
+			true => self.change_mark(|mark| mark.is_restoring = false).await,
 			false => OK,
 		}
 	}
@@ -446,9 +488,9 @@ impl TableBackup {
 		}
 		if !lacking.is_empty() {
 			bevybail!(
-				"the backup at `{}` is the last to hold {} blobs the store \
-				 beside {} lacks, so it is not removed until it is given up, \
-				 ie by `beet backup/adopt --folder={}`: {}",
+				"the backup at `{}` holds {} blobs the store beside {} lacks, \
+				 so it is not removed until it is given up, ie by `beet \
+				 backup/adopt --folder={}`: {}",
 				self.uri(),
 				lacking.len(),
 				self.tables.describe(),
@@ -524,6 +566,29 @@ impl TableBackup {
 			is_given_up: false,
 		})
 		.await
+	}
+
+	/// Change what this store remembers of the backup, from what another
+	/// process of its runtime left there meanwhile.
+	async fn change_mark(
+		&self,
+		change: impl Send + Sync + Fn(&mut BackupMark),
+	) -> Result {
+		let table = self.tables.table::<BackupMark>();
+		let uri = self.uri().to_string();
+		let (table, uri, change) = (&table, uri.as_str(), &change);
+		ConflictRetry::default()
+			.run(|| async move {
+				let found = table.get_with_cid(uri).await?;
+				let (mut mark, precondition) = match found {
+					Some((mark, cid)) => (mark, Precondition::Matches(cid)),
+					None => (self.marked().await?, Precondition::Absent),
+				};
+				change(&mut mark);
+				table.put_if(mark, precondition).await
+			})
+			.await?;
+		OK
 	}
 
 	async fn write_mark(&self, mark: BackupMark) -> Result {
@@ -751,14 +816,14 @@ mod test {
 		)
 	}
 
-	/// The package's space in `pds`.
+	/// The space of the package's backups in `pds`.
 	async fn space(pds: impl PdsProvider) -> Pds {
 		let space = Pds::new(pds).backup_space("todos").unwrap();
 		space.create_space().await.unwrap();
 		space
 	}
 
-	/// The package's space in a repo of its own.
+	/// The space of the package's backups in a repo of its own.
 	async fn temp() -> Pds { space(EmulatorPds::temp()).await }
 
 	fn id(id: &str) -> PartitionId { PartitionId::parse(id).unwrap() }
@@ -1230,6 +1295,47 @@ mod test {
 			.xpect_eq(missing);
 		let (_, kept) = restored(&pds).await;
 		kept.list().await.unwrap().len().xpect_eq(2);
+	}
+
+	/// Two processes over one store each know what the other backed up, whichever
+	/// was first.
+	#[beet_core::test]
+	async fn a_run_beaten_by_another_goes_on() {
+		let (pds, tables) = (temp().await, memory());
+		let blobs = threads(&tables).await;
+		let back = backup(&tables, &blobs, &pds);
+		let root = |text: &str| {
+			Some(BlobRef::of(text.as_bytes(), MediaType::Text).cid)
+		};
+		let begin = |root: Option<Cid>| {
+			let back = &back;
+			async move {
+				back.change_mark(|mark| mark.begin(root.as_ref(), &[]))
+					.await
+					.unwrap()
+			}
+		};
+		// beaten to the first backup, and to the one after
+		begin(root("beaten")).await;
+		back.run().await.unwrap();
+		back.marked().await.unwrap().roots.len().xpect_eq(1);
+		begin(root("beaten")).await;
+		post(&tables, "lobby", "9", "more", None).await;
+		back.run().await.unwrap();
+		back.marked().await.unwrap().roots.len().xpect_eq(1);
+
+		// another begun before this one ends is known still
+		let first = root("first");
+		begin(first.clone()).await;
+		begin(root("second")).await;
+		back.change_mark(|mark| mark.end(first.as_ref(), &[]))
+			.await
+			.unwrap();
+		back.marked()
+			.await
+			.unwrap()
+			.roots
+			.xpect_eq(vec![first.clone().unwrap(), root("second").unwrap()]);
 	}
 
 	/// A blob the repo lost is named by the restore and by every backup of

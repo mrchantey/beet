@@ -49,6 +49,8 @@ pub struct FolderBackupReport {
 	pub tables: TableBackupReport,
 	/// Why it is in the package's space still, `None` where it is not.
 	pub refused: Option<BackupSpaceRefused>,
+	/// Why the earlier one there is not removed, `None` where there is none.
+	pub left: Option<String>,
 }
 
 impl FolderBackup {
@@ -94,19 +96,18 @@ impl FolderBackup {
 			}
 			return Ok(None);
 		};
-		let (spaces, of) = (readers.spaces(), readers.folder());
-		Self {
-			backup: TableBackup::of_documents(
+		let (backups, package) =
+			(readers.spaces().backups(), readers.spaces().package());
+		let kept_in = |space: &Pds| {
+			TableBackup::of_documents(
 				documents,
-				spaces.backups().clone(),
-				of.clone(),
+				space.clone(),
+				readers.folder().clone(),
 			)
-			.with_earlier(spaces.package().clone()),
-			earlier: TableBackup::of_documents(
-				documents,
-				spaces.package().clone(),
-				of.clone(),
-			),
+		};
+		Self {
+			backup: kept_in(backups).with_earlier(package.clone()),
+			earlier: kept_in(package),
 			documents: documents.clone(),
 			readers,
 			every: folder.backup,
@@ -132,16 +133,22 @@ impl FolderBackup {
 	/// there is one.
 	///
 	/// ## Errors
-	/// Errors where there may be one and it cannot be had: a folder opened
-	/// without it would go on from nothing. An account refused the space
-	/// backups are kept in has none to be had, which is said aloud, and a
-	/// store that goes on from nothing never replaces one found there later
-	/// ([`BackupUnrelated`]).
+	/// Errors where there may be one and it cannot be had, ie for an account
+	/// signed in before a runtime asked for the space backups are kept in, or as
+	/// a role that may not use it: a folder opened without it would go on from
+	/// nothing.
 	pub(super) async fn begin(&self) -> Result<bool> {
 		let restored = Backoff::default()
 			.with_max_attempts(5)
-			.retry_async(|_| self.restore())
+			.retry_async(|_| async {
+				match self.restore().await {
+					// what it says changes with no wait
+					Err(err) if Self::is_refused(&err) => Ok(Err(err)),
+					restored => restored.map(Ok),
+				}
+			})
 			.await
+			.flatten()
 			.map_err(|err| {
 				bevyhow!(
 					"the folder `{}` has a new store, and whether a backup is \
@@ -163,6 +170,10 @@ impl FolderBackup {
 
 	/// Restore the latest backup, `None` where there is none: one begun before
 	/// is finished from where it began.
+	///
+	/// ## Errors
+	/// Errors with a [`BackupSpaceRefused`] where the account may not be told
+	/// whether there is one, unless an earlier one is in the package's.
 	async fn restore(&self) -> Result<Option<TableRestoreReport>> {
 		if self.earlier.is_restoring().await?
 			&& let Some(report) = Self::restore_from(&self.earlier).await?
@@ -174,26 +185,28 @@ impl FolderBackup {
 				self.earlier.end_restoring().await?;
 				return report.xsome().xok();
 			}
-			Ok(None) => None,
+			Ok(None) => return Self::restore_from(&self.earlier).await,
 			Err(err)
 				if Pds::is_unallowed(&err)
 					&& !self.backup.is_restoring().await? =>
 			{
-				Some(self.readers.space_refused(err).await)
+				err
 			}
 			Err(err) => return Err(err),
 		};
-		let report = Self::restore_from(&self.earlier).await?;
-		if let Some(refused) = refused
-			&& report.is_none()
-		{
-			warn!(
-				"the folder `{}` has a new store, and begins with no backup \
-				 of it: {refused}",
-				self.folder().path
-			);
+		let refused = self.readers.space_refused(refused).await?;
+		if refused.earlier.is_none() {
+			return Err(refused.into());
 		}
-		report.xok()
+		let Some(report) = Self::restore_from(&self.earlier).await? else {
+			return Err(refused.into());
+		};
+		warn!(
+			"the folder `{}` has a new store, restored from an earlier backup, \
+			 and may have a later one: {refused}",
+			self.folder().path
+		);
+		report.xsome().xok()
 	}
 
 	/// Restore `backup`, `None` where it or its space is not there.
@@ -216,28 +229,26 @@ impl FolderBackup {
 	/// whether or not the sweep after it does, or the removal of an earlier
 	/// one.
 	pub async fn run(&self) -> Result<FolderBackupReport> {
-		let refused = match self.make_space().await {
-			Ok(()) => None,
+		let made = async {
+			self.make_space().await?;
+			self.back_up().await
+		};
+		let report = match made.await {
+			Ok(report) => report,
 			Err(err) => {
-				let Some(mut refused) =
-					err.downcast_ref::<BackupSpaceRefused>().cloned()
-				else {
-					return Err(err);
-				};
-				// one begun in a space of its own goes on nowhere else
-				refused.goes_on &= !self.backup.is_begun().await?;
+				let refused = self.space_refused(err).await?;
 				if !refused.goes_on {
 					return Err(refused.into());
 				}
 				warn!("{refused}");
-				Some(refused)
+				FolderBackupReport {
+					tables: self.earlier.run().await?,
+					refused: refused.xsome(),
+					left: None,
+				}
 			}
 		};
-		let tables = match &refused {
-			Some(_) => self.earlier.run().await?,
-			None => self.back_up().await?,
-		};
-		self.warn_missing(&tables.missing);
+		self.warn_missing(&report.tables.missing);
 		let path = &self.folder().path;
 		match self.documents.sweep().await {
 			Ok(Some(swept)) => debug!(
@@ -250,30 +261,56 @@ impl FolderBackup {
 				warn!("the blobs of the folder `{path}` were not swept: {err}")
 			}
 		}
-		FolderBackupReport { tables, refused }.xok()
+		report.xok()
 	}
 
-	/// Hold the backup to what the folder says, and make its space where there
-	/// is none.
-	async fn make_space(&self) -> Result {
-		self.readers.check().await?;
-		match self.backup.pds().create_package_space().await {
-			Err(err) if Pds::is_unallowed(&err) => {
-				Err(self.readers.space_refused(err).await.into())
+	/// What to say of `err` where it is the account refused the space of the
+	/// backups: one begun there goes on nowhere else.
+	///
+	/// ## Errors
+	/// Errors with `err` where it is anything else.
+	async fn space_refused(
+		&self,
+		err: BevyError,
+	) -> Result<BackupSpaceRefused> {
+		let mut refused = match err.downcast_ref::<BackupSpaceRefused>() {
+			Some(refused) => refused.clone(),
+			None if Pds::is_unallowed(&err) => {
+				self.readers.space_refused(err).await?
 			}
-			made => made.map(|_| ()),
-		}
+			None => return Err(err),
+		};
+		refused.goes_on &= !match Self::is_in(&self.backup).await {
+			// as this store remembers, where it may not ask
+			Err(err) if Pds::is_unallowed(&err) => {
+				self.backup.is_begun().await?
+			}
+			is_in => is_in?,
+		};
+		refused.xok()
+	}
+
+	/// Hold the next backup to what the folder says, and make its space where
+	/// there is none.
+	async fn make_space(&self) -> Result {
+		self.readers.check_next().await?;
+		self.backup.pds().create_package_space().await?;
+		OK
 	}
 
 	/// Back the folder up to the space of its own, then remove the earlier
 	/// backup in its package's.
-	async fn back_up(&self) -> Result<TableBackupReport> {
+	async fn back_up(&self) -> Result<FolderBackupReport> {
 		let has_earlier = Self::is_in(&self.earlier).await?;
 		// what another store made there is no more this one's to replace here
 		if has_earlier && !Self::is_in(&self.backup).await? {
 			self.earlier.assert_own().await?;
 		}
-		let report = self.backup.run().await?;
+		let mut report = FolderBackupReport {
+			tables: self.backup.run().await?,
+			refused: None,
+			left: None,
+		};
 		if has_earlier {
 			let path = &self.folder().path;
 			match self.retire_earlier().await {
@@ -285,10 +322,14 @@ impl FolderBackup {
 				Ok(None) => {}
 				// another process of the runtime's was first
 				Err(err) if RecordConflict::of(&err).is_some() => {}
-				Err(err) => warn!(
-					"the earlier backup of the folder `{path}` in its \
-					 package's space is not removed: {err}"
-				),
+				Err(err) => {
+					let left = format!(
+						"the earlier backup of the folder `{path}` in its \
+						 package's space is not removed: {err}"
+					);
+					warn!("{left}");
+					report.left = Some(left);
+				}
 			}
 		}
 		report.xok()
@@ -315,18 +356,18 @@ impl FolderBackup {
 			.xok()
 	}
 
-	/// Give up each backup the folder has ([`TableBackup::adopt`]).
-	async fn adopt(&self) -> Result {
+	/// Give up each backup the folder has ([`TableBackup::adopt`]), answering
+	/// what refused the account that in the space of their own, if anything.
+	async fn adopt(&self) -> Result<Option<BackupSpaceRefused>> {
+		let mut refused = None;
 		for backup in [&self.earlier, &self.backup] {
 			match Self::is_in(backup).await {
 				Ok(true) => backup.adopt().await?,
 				Ok(false) => {}
-				// nothing is backed up there until the account may
-				Err(err) if Pds::is_unallowed(&err) => {}
-				Err(err) => return Err(err),
+				Err(err) => refused = self.space_refused(err).await?.xsome(),
 			}
 		}
-		OK
+		refused.xok()
 	}
 
 	/// Remove each backup the folder has ([`TableBackup::remove`]), a line for
@@ -383,22 +424,23 @@ impl FolderBackup {
 	/// none is made for it. Where that cannot be told, the backup it fails says
 	/// so.
 	pub(super) async fn warn_refused(&self) -> bool {
-		match self.readers.check().await {
-			Err(err)
-				if err.downcast_ref::<BackupRefused>().is_some()
-					|| err.downcast_ref::<BackupSpaceRefused>().is_some() =>
-			{
-				warn!("{err}");
-				Self::is_refused(&err)
-			}
-			_ => false,
-		}
+		let Err(err) = self.readers.check().await else {
+			return false;
+		};
+		let err = match self.space_refused(err).await {
+			Ok(refused) => refused.into(),
+			Err(err) if err.downcast_ref::<BackupRefused>().is_some() => err,
+			Err(_) => return false,
+		};
+		warn!("{err}");
+		Self::is_refused(&err)
 	}
 
 	/// Whether `err` is of a folder that goes without a backup until somebody
 	/// changes what it says, or who signs in for it.
 	fn is_refused(err: &BevyError) -> bool {
-		err.downcast_ref::<BackupRefused>().is_some()
+		err.downcast_ref::<BackupRefused>()
+			.is_some_and(|refused| refused.fate == RefusedBackupFate::NotMade)
 			|| err
 				.downcast_ref::<BackupSpaceRefused>()
 				.is_some_and(|refused| !refused.goes_on)
@@ -545,8 +587,8 @@ pub fn BackupVerbs() -> impl Bundle {
 }
 
 /// Back up each folder with a store of its own, or the one named, answering
-/// what each sent, and of one backed up in its package's space still, why. One
-/// that is not open, whose backup somebody it refuses would read
+/// what each sent, and of one with a backup in its package's space still, why.
+/// One that is not open, whose backup somebody it refuses would read
 /// ([`BackupReaders`]), or whose account is refused the space it is kept in,
 /// fails this once the rest are backed up.
 #[action]
@@ -582,6 +624,7 @@ pub async fn BackupNowVerb(
 			),
 		});
 		lines.extend(report.refused.map(|refused| refused.to_string()));
+		lines.extend(report.left);
 	}
 	if !shut.is_empty() {
 		lines.extend(shut);
@@ -591,9 +634,9 @@ pub async fn BackupNowVerb(
 }
 
 /// Give up the backup a folder has from another store, so this one's next
-/// replaces it, or [`BackupRemoveVerb`] removes it. What it holds and this
-/// store does not is then lost: to have it
-/// back instead, start the runtime with an empty store.
+/// replaces it, or [`BackupRemoveVerb`] removes it. What it holds and this store
+/// does not is then lost: to have it back instead, start the runtime with an
+/// empty store.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -608,23 +651,29 @@ pub async fn BackupAdoptVerb(
 	if !shut.is_empty() {
 		bevybail!("{}", shut.join("\n"));
 	}
+	let mut lines = Vec::new();
 	for backup in backups {
-		backup.adopt().await?;
+		lines.push(match backup.adopt().await? {
+			None => format!(
+				"the next backup of `{folder}` replaces the one there, and \
+				 `backup/remove` removes it"
+			),
+			Some(refused) => format!(
+				"any backup of `{folder}` in its package's space is given up, \
+				 and none in the space of their own: {refused}"
+			),
+		});
 	}
-	Response::ok_text(format!(
-		"the next backup of `{folder}` replaces the one there, and \
-		 `backup/remove` removes it"
-	))
-	.xok()
+	Response::ok_text(lines.join("\n")).xok()
 }
 
-/// Remove the backup of a folder wherever it is kept, with every file and
-/// blob nothing else there keeps, refused where the folder's store lacks what
-/// it holds and has not given it up ([`BackupAdoptVerb`]): its store is as it
-/// was, and a release made with `--freeze` keeps its copy. A folder asking for a backup is given
-/// another when one is next due, so the one removed for good is that of a
-/// folder that says `backup="0s"`, or that somebody it refuses would read
-/// ([`BackupReaders`]).
+/// Remove the backup of a folder wherever it is kept, with every file and blob
+/// nothing else there keeps, refused where the folder's store lacks what it
+/// holds and has not given it up ([`BackupAdoptVerb`]): its store is as it was,
+/// and a release made with `--freeze` keeps its copy. A folder asking for a
+/// backup is given another when one is next due, so the one removed for good is
+/// that of a folder that says `backup="0s"`, or that somebody it refuses would
+/// read ([`BackupReaders`]).
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -700,6 +749,7 @@ impl FolderBackup {
 
 #[cfg(test)]
 mod test {
+	use super::FolderState;
 	use crate::prelude::*;
 	use crate::store::document::doc_test::Words;
 	use crate::store::document::doc_test::words;
@@ -778,6 +828,11 @@ mod test {
 			})
 			.await
 			.unwrap();
+		if let Some(FolderState::Shut(reason)) =
+			world.query_once::<&FolderState>().first()
+		{
+			panic!("the folder is shut: {reason}");
+		}
 		let backup = world.query_once::<&FolderBackup>()[0].clone();
 		(world, root, documents, backup)
 	}
@@ -1288,6 +1343,15 @@ mod test {
 		backup.earlier.run().await.unwrap();
 		holds(&repo, "a periwinkle").await.xpect_eq((false, true));
 		holds(&repo, "foxglove").await.xpect_eq((false, true));
+		backup
+			.readers
+			.check()
+			.await
+			.unwrap_err()
+			.to_string()
+			.as_str()
+			.xpect_contains("an earlier backup of the folder `threads`")
+			.xpect_contains("beet backup/now");
 
 		for path in kept.1.list().await.unwrap() {
 			kept.1.remove(&path).await.unwrap();
@@ -1299,6 +1363,7 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq("threads: unchanged");
+		backup.readers.check().await.unwrap();
 
 		let (_world, _, documents, _) =
 			opened(&pds, &machine(), read_by("nobody")).await;
@@ -1320,28 +1385,34 @@ mod test {
 		let late = fwd_path!("threads/lobby/posts/3.md");
 		documents.set(&late, words("a late one")).await.unwrap();
 
-		// stopped once the new one was written, and a part of that lost
+		// stopped once the space was made, then once the new one was written,
+		// where a lost store begins from the later of the two
 		backup.backup.pds().create_package_space().await.unwrap();
 		backup.backup.run().await.unwrap();
-		let mut lost = Vec::new();
-		for path in holding(&repo, &SpaceRef::BACKUP, "foxglove").await {
-			lost.push((path.clone(), repo.get(&path).await.unwrap()));
-			repo.remove(&path).await.unwrap();
-		}
-		lost.len().xpect_eq(1);
-		back_up(&mut world, root).await.unwrap();
-		holds(&repo, "foxglove").await.xpect_eq((false, true));
-
-		for (path, bytes) in lost {
-			repo.insert(&path, bytes).await.unwrap();
-		}
-		// a lost store begins from the later of the two
 		let (_world, _, documents, _) =
 			opened(&pds, &machine(), read_by("nobody")).await;
 		documents.get::<Words>(&late).await.unwrap().xpect_some();
-		back_up(&mut world, root).await.unwrap();
+
+		// a part of it lost is sent again, the earlier one there until it is
+		for path in holding(&repo, &SpaceRef::BACKUP, "foxglove").await {
+			repo.remove(&path).await.unwrap();
+		}
+		back_up(&mut world, root)
+			.await
+			.unwrap()
+			.xpect_contains("is not removed");
+		holds(&repo, "foxglove").await.xpect_eq((false, true));
+		back_up(&mut world, root)
+			.await
+			.unwrap()
+			.xpect_eq("threads: unchanged");
 		holds(&repo, "foxglove").await.xpect_eq((true, false));
 		holds(&repo, "a periwinkle").await.xpect_eq((true, false));
+		let (_world, _, documents, _) =
+			opened(&pds, &machine(), read_by("nobody")).await;
+		for path in [POST, LONG, late] {
+			documents.get::<Words>(&path).await.unwrap().xpect_some();
+		}
 	}
 
 	/// A store the earlier backup is not of begins no other beside it, until an
@@ -1457,8 +1528,23 @@ mod test {
 			.join(" ");
 		let (before, _) = host.pds(&host.login_for(&garden, &scope).await);
 
-		// none begins where it may not be
+		// none begins where it may not be, nor does a new store that may have
+		// one
 		let kept = machine();
+		let (mut shut, shut_root) =
+			package_of(&before, &kept, read_by("members")).await;
+		back_up(&mut shut, shut_root)
+			.await
+			.unwrap_err()
+			.to_string()
+			.as_str()
+			.xpect_contains("cannot be told")
+			.xpect_contains("beet atproto/login");
+		opened(&before, &kept, DocFolder {
+			backup: default(),
+			..read_by("members")
+		})
+		.await;
 		let (mut world, root, documents, backup) =
 			opened(&before, &kept, read_by("members")).await;
 		plant(&documents).await;
@@ -1514,24 +1600,22 @@ mod test {
 			.xpect_contains("is backed up at");
 		places().await.xpect_eq((true, false));
 
-		// a store begun without it never replaces it
-		let (_world, _, documents, _) =
-			opened(&before, &machine(), read_by("nobody")).await;
-		documents.get::<Words>(&POST).await.unwrap().xpect_none();
-
 		// a member reads the package and no backup of it, nor does a role that
 		// releases it, acting as the group
 		let (member, _) = host.pds(&host.login_as(&bob).await);
 		let releasing = RoleId::parse("releasing").unwrap();
-		held.package()
-			.group_members(&garden)
-			.unwrap()
-			.put(&Rkeyed::new(releasing.rkey(), RoleRecord {
-				permissions: vec![GroupPolicy::RELEASE.into()],
-				..default()
-			}))
-			.await
-			.unwrap();
+		let members = held.package().group_members(&garden).unwrap();
+		let role = releasing.rkey();
+		let grant = async |permissions: Vec<SmolStr>| {
+			members
+				.put(&Rkeyed::new(role.clone(), RoleRecord {
+					permissions,
+					..default()
+				}))
+				.await
+				.unwrap();
+		};
+		grant(vec![GroupPolicy::RELEASE.into()]).await;
 		roster
 			.admit(&bob, vec![RoleId::MEMBER, releasing])
 			.await
@@ -1555,6 +1639,34 @@ mod test {
 				.is_ok_and(|backups| backups.len() == 1)
 				.xpect_eq(reads);
 		}
+
+		// nor does that role's new store begin as if there were none
+		let (mut world, root) =
+			package_of(&releaser, &machine(), read_by("nobody")).await;
+		back_up(&mut world, root)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("cannot be told");
+
+		// let in to read it, the role restores it and is told it writes none
+		let reading = format!(
+			"space:{}?skey=*&collection=*&action=read",
+			SpaceRef::BACKUP
+		);
+		grant(vec![GroupPolicy::RELEASE.into(), reading.into()]).await;
+		let (releaser, _) = host.pds(&host.login_as(&garden).await);
+		let (mut world, root, documents, _) =
+			opened(&releaser, &machine(), read_by("role:releasing")).await;
+		documents.get::<Words>(&POST).await.unwrap().xpect_some();
+		documents.set(&POST, words("a crocus")).await.unwrap();
+		back_up(&mut world, root)
+			.await
+			.unwrap_err()
+			.to_string()
+			.as_str()
+			.xpect_contains("`threads` is not backed up")
+			.xpect_contains(SpaceRef::BACKUP.as_str());
 	}
 
 	/// What `verb` answers a request for `path`.

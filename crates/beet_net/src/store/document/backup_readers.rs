@@ -40,15 +40,29 @@ pub struct BackupRefused {
 	pub readers: Vec<PackageReader>,
 	/// The backup already there, which they read.
 	pub earlier: Option<AtUri>,
-	/// Whether the folder asks for a backup, and goes without.
-	pub is_kept: bool,
+	/// What becomes of the folder's backup.
+	pub fate: RefusedBackupFate,
+}
+
+/// What becomes of a folder's backup that somebody the folder refuses would
+/// read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusedBackupFate {
+	/// The folder asks for one, and goes without.
+	NotMade,
+	/// The folder asks for none, and one made earlier is there until removed.
+	Left,
+	/// One made earlier in the package's space is there until the folder's next
+	/// backup moves it.
+	Moved,
 }
 
 impl core::fmt::Display for BackupRefused {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		let (folder, readers) =
 			(&self.folder, PackageReader::name_all(&self.readers));
-		if self.is_kept {
+		let is_made = self.fate != RefusedBackupFate::NotMade;
+		if !is_made {
 			write!(
 				f,
 				"the folder `{folder}` is not backed up: a backup in `{}` is \
@@ -62,19 +76,29 @@ impl core::fmt::Display for BackupRefused {
 		let Some(earlier) = &self.earlier else {
 			return Ok(());
 		};
-		match self.is_kept {
-			true => write!(f, ". An earlier one is there, read by them still")?,
-			false => write!(
+		match is_made {
+			false => {
+				write!(f, ". An earlier one is there, read by them still")?
+			}
+			true => write!(
 				f,
 				"an earlier backup of the folder `{folder}` is read by \
 				 {readers}, and the folder's `read` lets them read nothing"
 			)?,
 		}
-		write!(
-			f,
-			": `{earlier}`, which `beet backup/remove --folder={folder}` \
-			 removes, run where the package holds the `<BackupVerbs/>`"
-		)
+		match self.fate {
+			RefusedBackupFate::Moved => write!(
+				f,
+				": `{earlier}`, which the folder's next backup moves out of \
+				 that space, at once with `beet backup/now`"
+			)?,
+			_ => write!(
+				f,
+				": `{earlier}`, which `beet backup/remove --folder={folder}` \
+				 removes"
+			)?,
+		}
+		write!(f, ", run where the package holds the `<BackupVerbs/>`")
 	}
 }
 
@@ -111,7 +135,7 @@ impl core::fmt::Display for BackupSpaceRefused {
 			(Some(earlier), false) => write!(
 				f,
 				"the folder `{folder}` is not backed up: its backup goes to \
-				 `{}`, and the last one stays at `{earlier}`{}, which a lost \
+				 `{}`, and an earlier one stays at `{earlier}`{}, which a lost \
 				 store still comes back from",
 				self.space,
 				match self.readers.is_empty() {
@@ -228,38 +252,58 @@ impl BackupReaders {
 	/// Whether the folder asks to be backed up.
 	pub fn is_kept(&self) -> bool { self.is_kept }
 
-	/// Hold a backup of the folder to what it says, as the space it is kept in
+	/// Hold each backup the folder has, and the next of one that asks for any,
+	/// to what it says, as the spaces they are kept in are now.
+	///
+	/// ## Errors
+	/// Errors as [`check_next`](Self::check_next) does for a folder that asks to
+	/// be backed up, and with a [`BackupRefused`] where an earlier backup is in
+	/// a space that lets in somebody the folder refuses.
+	pub async fn check(&self) -> Result {
+		use RefusedBackupFate::*;
+		let (package, backups) = (self.spaces.package(), self.spaces.backups());
+		let (earlier, fate) = match self.is_kept {
+			true => {
+				self.check_next().await?;
+				(vec![package], Moved)
+			}
+			false => (vec![package, backups], Left),
+		};
+		for space in earlier {
+			match self.check_earlier(space, fate).await {
+				Err(err) if Pds::is_unallowed(&err) => {}
+				checked => checked?,
+			}
+		}
+		OK
+	}
+
+	/// Hold the folder's next backup to what it says, as the space it is kept in
 	/// is now.
 	///
 	/// ## Errors
 	/// Errors with a [`BackupRefused`] where the space lets in somebody the
-	/// folder refuses, for a folder asking for no backup only where an earlier
-	/// one is there, or in the package's space. Errors with a
-	/// [`BackupSpaceRefused`] where the account may not ask the space, and as
-	/// [`Pds::package_readers`] does where who reads it cannot be told.
-	pub async fn check(&self) -> Result {
+	/// folder refuses, with a [`BackupSpaceRefused`] where the account may not
+	/// ask who it lets in, and as [`Pds::package_readers`] does where that
+	/// cannot be told.
+	pub(super) async fn check_next(&self) -> Result {
 		let backups = self.spaces.backups();
-		if !self.is_kept {
-			for space in [self.spaces.package(), backups] {
-				match self.check_earlier(space).await {
-					Err(err) if Pds::is_unallowed(&err) => {}
-					checked => checked?,
-				}
+		let asked = async {
+			backups.get_space().await?;
+			self.refused_in(backups).await
+		};
+		let readers = match asked.await {
+			Err(err) if Pds::is_unallowed(&err) => {
+				return Err(self.space_refused(err).await?.into());
 			}
-			return OK;
-		}
-		if let Err(err) = backups.get_space().await
-			&& Pds::is_unallowed(&err)
-		{
-			return Err(self.space_refused(err).await.into());
-		}
-		let readers = self.refused_in(backups).await.map_err(|err| {
-			bevyhow!(
-				"who would read a backup of the folder `{}` cannot be told: \
-				 {err}",
-				self.folder.path
-			)
-		})?;
+			readers => readers.map_err(|err| {
+				bevyhow!(
+					"who would read a backup of the folder `{}` cannot be \
+					 told: {err}",
+					self.folder.path
+				)
+			})?,
+		};
 		match readers.is_empty() {
 			true => OK,
 			false => Err(BackupRefused {
@@ -267,14 +311,19 @@ impl BackupReaders {
 				space: backups.space_of("keep a backup")?.clone(),
 				readers,
 				earlier: self.earlier_in(backups).await?,
-				is_kept: true,
+				fate: RefusedBackupFate::NotMade,
 			}
 			.into()),
 		}
 	}
 
-	/// Hold the backup in `space` of a folder asking for none to what it says.
-	async fn check_earlier(&self, space: &Pds) -> Result {
+	/// Hold the backup already in `space` to what the folder says, `fate` what
+	/// becomes of it.
+	async fn check_earlier(
+		&self,
+		space: &Pds,
+		fate: RefusedBackupFate,
+	) -> Result {
 		let Some(earlier) = self.earlier_in(space).await? else {
 			return OK;
 		};
@@ -286,7 +335,7 @@ impl BackupReaders {
 				space: space.space_of("keep a backup")?.clone(),
 				readers,
 				earlier: Some(earlier),
-				is_kept: false,
+				fate,
 			}
 			.into()),
 		}
@@ -295,38 +344,45 @@ impl BackupReaders {
 	/// What to say of the backups' own space refused with `err`: the folder
 	/// goes on being backed up in its package's where it is already, by somebody
 	/// whom it lets read it there.
+	///
+	/// ## Errors
+	/// Errors where what the package's space holds cannot be told, unless the
+	/// account is refused that too.
 	pub(super) async fn space_refused(
 		&self,
 		err: BevyError,
-	) -> BackupSpaceRefused {
+	) -> Result<BackupSpaceRefused> {
 		let (backups, package) = (self.spaces.backups(), self.spaces.package());
-		// one that cannot be told of is none to go on with
-		let earlier = BackupSpaces::backup_in(package, &self.folder)
-			.await
-			.ok()
-			.flatten()
-			.map(|earlier| earlier.record.uri);
-		let readers = self.refused_in(package).await;
+		let earlier = match BackupSpaces::backup_in(package, &self.folder).await
+		{
+			Err(err) if Pds::is_unallowed(&err) => None,
+			earlier => earlier?.map(|earlier| earlier.record.uri),
+		};
+		// one whose readers it may not be told is none to go on with
+		let readers = match &earlier {
+			Some(_) => match self.refused_in(package).await {
+				Err(err) if Pds::is_unallowed(&err) => None,
+				readers => readers?.xsome(),
+			},
+			None => None,
+		};
 		BackupSpaceRefused {
 			folder: self.folder.path.clone(),
-			space: SpaceRef::clone(
-				backups.scope().space_ref().expect("a space's repo"),
-			),
+			space: backups.space_of("keep a backup")?.clone(),
 			reason: Self::reason(&err),
-			goes_on: earlier.is_some()
-				&& readers.as_ref().is_ok_and(Vec::is_empty),
+			goes_on: readers.as_ref().is_some_and(Vec::is_empty),
 			earlier,
 			readers: readers.unwrap_or_default(),
 		}
+		.xok()
 	}
 
 	/// Why `err` refuses the account a space, in a few words.
 	fn reason(err: &BevyError) -> String {
-		#[cfg(feature = "atproto")]
-		if XrpcError::is_ungranted(err) {
-			return "its sign in asked for none".into();
+		match Pds::is_ungranted(err) {
+			true => "its sign in was granted none".into(),
+			false => err.to_string().trim().into(),
 		}
-		err.to_string().trim().into()
 	}
 
 	/// Who `space` lets in that the folder does not.

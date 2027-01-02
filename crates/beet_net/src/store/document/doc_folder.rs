@@ -74,7 +74,8 @@ pub struct DocFolder {
 	/// nobody but the package's own process.
 	#[reflect(default)]
 	pub read: Option<SmolStr>,
-	/// How often the folder is backed up ([`FolderBackup`]), `0s` for never. Losing its store loses what came after the last.
+	/// How often the folder is backed up ([`FolderBackup`]), `0s` for never.
+	/// Losing its store loses what came after the last.
 	#[reflect(default = "DocFolder::daily")]
 	pub backup: Duration,
 }

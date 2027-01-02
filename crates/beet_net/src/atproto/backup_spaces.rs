@@ -56,7 +56,8 @@ impl BackupSpaces {
 	}
 
 	/// The latest backup of `folder` and the repo it is in: that in the backups'
-	/// own space, else one made before they had it.
+	/// own space, else one made before they had it, said aloud where the account
+	/// may not be told of a later one.
 	///
 	/// ## Errors
 	/// Errors where the account may not read the backups' own space, unless an
@@ -74,7 +75,16 @@ impl BackupSpaces {
 			Err(err) => return Err(err),
 		};
 		match (Self::backup_in(&self.package, folder).await?, refused) {
-			(Some(backup), _) => (self.package.clone(), backup).xsome().xok(),
+			(Some(backup), refused) => {
+				if let Some(err) = refused {
+					warn!(
+						"the folder `{}` may have a later backup than `{}`, in \
+						 a space this account may not read: {err}",
+						folder.path, backup.record.uri
+					);
+				}
+				(self.package.clone(), backup).xsome().xok()
+			}
 			(None, Some(err)) => Err(err),
 			(None, None) => Ok(None),
 		}

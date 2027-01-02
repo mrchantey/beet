@@ -822,15 +822,29 @@ impl Pds {
 	/// signs it in.
 	pub fn is_unallowed(err: &BevyError) -> bool {
 		#[cfg(feature = "atproto")]
-		if XrpcError::is_ungranted(err)
-			|| err
-				.downcast_ref::<XrpcError>()
-				.is_some_and(XrpcError::is_forbidden)
+		if err
+			.downcast_ref::<XrpcError>()
+			.is_some_and(XrpcError::is_forbidden)
 		{
 			return true;
 		}
-		err.downcast_ref::<PdsRefusal>()
-			.is_some_and(|refusal| refusal.status == StatusCode::FORBIDDEN)
+		Self::is_ungranted(err)
+			|| err
+				.downcast_ref::<PdsRefusal>()
+				.is_some_and(|refusal| refusal.status == StatusCode::FORBIDDEN)
+	}
+
+	/// Whether `err` is a server refusing a call its caller's session was never
+	/// granted, which signing in again may grant.
+	#[cfg_attr(not(feature = "atproto"), allow(unused_variables))]
+	pub fn is_ungranted(err: &BevyError) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				XrpcError::is_ungranted(err)
+			} else {
+				false
+			}
+		}
 	}
 
 	/// Whether this handle's account is a group: it keeps a members space.

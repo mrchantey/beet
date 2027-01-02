@@ -397,11 +397,16 @@ impl PackageReleaser {
 			}
 		}
 		body.remove(&DroppedFolders::DEF);
-		let copies = self
-			.frozen_backups(&package.name, &space, &compiled.backings)
+		let backups = self
+			.frozen_backups(&package.name, &compiled.backings)
 			.await?;
-		if !copies.0.is_empty() {
-			body.insert(&copies)?;
+		if !backups.is_empty() {
+			body.insert(&FrozenFolders(
+				backups
+					.iter()
+					.map(|(path, (_, root))| (path.clone(), root.clone()))
+					.collect(),
+			))?;
 		}
 
 		// path dependencies first, each pinned to its release, and every
@@ -423,6 +428,7 @@ impl PackageReleaser {
 			body,
 			files,
 			edit,
+			backups,
 			package,
 			dependencies,
 			newest,
@@ -430,9 +436,9 @@ impl PackageReleaser {
 		.xok()
 	}
 
-	/// The latest backup of each folder this keeps in a release of `package`,
-	/// one never written to left out, copied to the package's `space` from that
-	/// of its backups: a release names only what its own space holds.
+	/// The latest backup of each folder this keeps in a release of `package`, by
+	/// the repo it is in and the root of its files, one never written to left
+	/// out.
 	///
 	/// ## Errors
 	/// Errors where one has no store of its own among `backings`, where it was
@@ -440,10 +446,9 @@ impl PackageReleaser {
 	async fn frozen_backups(
 		&self,
 		package: &PackageName,
-		space: &Pds,
 		backings: &BTreeMap<FwdPath, FolderBacking>,
-	) -> Result<FrozenFolders> {
-		let mut frozen = FrozenFolders::default();
+	) -> Result<BTreeMap<FwdPath, (Pds, Cid)>> {
+		let mut frozen = BTreeMap::default();
 		let backups = BackupSpaces::of(&self.pds, package.as_str())?;
 		for path in &self.frozen_folders {
 			if !backings.contains_key(path) {
@@ -460,19 +465,9 @@ impl PackageReleaser {
 					 backup was removed, so there is no copy of it to release"
 				);
 			};
-			let Some(root) = backup.tree.root else {
-				continue;
-			};
-			if kept.scope() != space.scope() {
-				Self::copy_folders(
-					&kept,
-					space,
-					&root,
-					&mut ConvergeReport::default(),
-				)
-				.await?;
+			if let Some(root) = backup.tree.root {
+				frozen.insert(path.clone(), (kept, root));
 			}
-			frozen.0.insert(path.clone(), root);
 		}
 		frozen.xok()
 	}
@@ -573,6 +568,7 @@ impl PackageReleaser {
 			space,
 			folders,
 			edit,
+			backups,
 			mut package,
 			dependencies,
 			..
@@ -586,6 +582,13 @@ impl PackageReleaser {
 			dry_run: space.is_dry_run(),
 			..default()
 		};
+		// last of all, so no release refused leaves a copy where the package's
+		// readers find it, and a release names only what its own space holds
+		for (kept, root) in backups.values() {
+			if kept.scope() != space.scope() {
+				Self::copy_folders(kept, &space, root, &mut writes).await?;
+			}
+		}
 		let record = folders
 			.swap::<ReleaseRecord>(
 				release.into_body(),
@@ -607,9 +610,9 @@ impl PackageReleaser {
 		.xok()
 	}
 
-	/// Hold `release` to the `copies` it names, each read before it was
-	/// written and kept by it from then: one whose backup was removed between
-	/// is no release, so goes again.
+	/// Hold `release` to the `copies` it names, each in its space before it was
+	/// written and kept by it from then: one removed between is no release, so
+	/// goes again.
 	async fn assert_frozen(
 		space: &Pds,
 		release: &StrongRef,
@@ -630,8 +633,8 @@ impl PackageReleaser {
 					)
 					.await?;
 				bevybail!(
-					"the backup of `{path}` was removed as it was released, \
-					 so there is no release: {err}"
+					"the copy of `{path}` was removed as it was released, so \
+					 there is no release: {err}"
 				);
 			}
 		}
@@ -1414,6 +1417,9 @@ struct Frozen {
 	files: FileIndex,
 	/// The folders the release takes that its package record does not name.
 	edit: FolderEdit,
+	/// The backup of each folder the release keeps a copy of, by the repo it is
+	/// in and the root of its files.
+	backups: BTreeMap<FwdPath, (Pds, Cid)>,
 	/// The package as the record declares it.
 	package: Package,
 	/// Each path dependency's own release.
