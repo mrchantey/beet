@@ -683,6 +683,7 @@ mod test {
 		store_test::run(provider).await;
 	}
 
+	#[cfg(feature = "json")]
 	#[beet_core::test(browser, timeout_ms = 60_000)]
 	async fn table() {
 		table_test::run(
