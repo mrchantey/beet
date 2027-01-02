@@ -998,8 +998,8 @@ impl SiteLayers {
 						shown.clone(),
 						Arc::new(resolved.body().clone()),
 					)?;
-					if let Some(source) = base.source() {
-						prefab = prefab.with_source(source.clone());
+					if let Some(positions) = base.positions() {
+						prefab = prefab.with_positions(positions.clone());
 					}
 					world.resource_mut::<PrefabCache>().insert(prefab)
 				}

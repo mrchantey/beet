@@ -344,7 +344,10 @@ impl CheckReport {
 	///
 	/// It stands aside between routes while a package follows a change to its
 	/// store ([`PackageWatchPlugin::settle`]), so an edit made during a long
-	/// pass shows as soon as one made after it.
+	/// pass shows as soon as one made after it. It rests after each too, so a
+	/// frame passes: pages all in memory are awaited at once, and a pass over
+	/// thousands of them in one frame holds off every other task, its world
+	/// left with room for each component the pages removed.
 	pub async fn check_routes_in(
 		world: &AsyncWorld,
 		root: Entity,
@@ -429,6 +432,8 @@ impl CheckReport {
 				.await;
 			report.diagnostics.extend(diagnostics);
 			report.checked.push(path);
+			// a timer rather than a yield, which the running frame polls again
+			time_ext::sleep_millis(1).await;
 		}
 		for (layout, route, path) in layouts {
 			PackageWatchPlugin::settle(world).await;
@@ -1562,6 +1567,47 @@ mod test {
 		report.get().xpect_none();
 		ephemerals(&mut world).xpect_eq(0);
 		world.resource::<AsyncSpawner>().in_flight().xpect_eq(0);
+	}
+
+	/// A pass over many pages lets a frame end between them, however little
+	/// each awaits.
+	///
+	/// REGRESSION: a pass over a package already in memory ran whole within one
+	/// frame, and a runtime of two thousand pages kept 200 MB for the
+	/// components they removed.
+	#[beet_core::test]
+	async fn a_pass_lets_frames_end() {
+		const PAGES: usize = 50;
+		let mut world = check_world();
+		let router = world.spawn(Router).id();
+		for index in 0..PAGES {
+			world.spawn((
+				ChildOf(router),
+				render_action::async_route(
+					&format!("page-{index}"),
+					async |_cx: ActionContext<Request>| rsx! { <p>"sow"</p> },
+				),
+			));
+		}
+		world.flush();
+		let task = world.run_task(move |world| async move {
+			CheckReport::check_routes(&world, router).await.unwrap();
+		});
+		let mut checked = 0;
+		let mut most_in_a_frame = 0;
+		for _ in 0..10_000 {
+			world.update_local();
+			AsyncRunner::tick(&world).await;
+			let found = world.query_once::<&RouteFindings>().len();
+			most_in_a_frame = most_in_a_frame.max(found - checked);
+			checked = found;
+			if checked == PAGES {
+				break;
+			}
+		}
+		drop(task);
+		checked.xpect_eq(PAGES);
+		(most_in_a_frame < PAGES / 5).xpect_true();
 	}
 
 	/// A pass a reload's swap overtakes, the route in flight taken mid-build

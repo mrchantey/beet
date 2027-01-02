@@ -462,12 +462,12 @@ impl SceneDocument {
 						Arc::new(body),
 					)?;
 					// an entity the edit kept keeps the place it was written
-					if let Some(source) = world
+					if let Some(positions) = world
 						.resource::<PrefabCache>()
 						.get(&package, &path, &scene.cid)
-						.and_then(|original| original.source().cloned())
+						.and_then(|original| original.positions().cloned())
 					{
-						prefab = prefab.with_source(source);
+						prefab = prefab.with_positions(positions);
 					}
 					(plan, prefab).xok()
 				},

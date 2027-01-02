@@ -27,6 +27,7 @@
 use super::decode;
 use super::decode::Target;
 use crate::prelude::*;
+use alloc::sync::Arc;
 use bevy::reflect::NamedField;
 use bevy::reflect::TypeInfo;
 use bevy::reflect::Typed;
@@ -61,8 +62,9 @@ pub struct ParamPin {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamField {
 	/// The key (a field name, snake case), schema, whether required,
-	/// its default and description.
-	field: NamedFieldSchema,
+	/// its default and description. Shared, since each route holds every
+	/// param of the middleware above it.
+	field: Arc<NamedFieldSchema>,
 	/// Where the param lands in the resolved value: `[key]`, or the path
 	/// through each flattened group above it, ie `[markdown, frontmatter]`.
 	target: Vec<SmolStr>,
@@ -435,7 +437,7 @@ impl ParamContract {
 			fields: self
 				.fields
 				.iter()
-				.map(|field| field.field.clone())
+				.map(|field| field.field().clone())
 				.collect(),
 		}
 	}
@@ -452,7 +454,7 @@ impl ParamField {
 		field_name_ext::assert_valid(&field.key)?;
 		Self {
 			target: vec![field.key.clone()],
-			field,
+			field: field.into(),
 			short: None,
 			leaf: None,
 			path: None,
@@ -470,7 +472,7 @@ impl ParamField {
 		field_name_ext::assert_valid(name)?;
 		let info = T::type_info();
 		Self {
-			field: Self::reflected_schema(name, info),
+			field: Self::reflected_schema(name, info).into(),
 			target: vec![name.into()],
 			short: None,
 			leaf: Some(ParamType(info)),
@@ -496,7 +498,7 @@ impl ParamField {
 		field.required = false;
 		field.on_missing = None;
 		Self {
-			field,
+			field: field.into(),
 			target: vec![name.into()],
 			short: None,
 			leaf: Some(ParamType(info)),
@@ -513,7 +515,7 @@ impl ParamField {
 			false => String::type_info(),
 		};
 		Self {
-			field: Self::reflected_schema(name, info),
+			field: Self::reflected_schema(name, info).into(),
 			target: vec![name.into()],
 			short: None,
 			leaf: Some(ParamType(info)),
@@ -543,7 +545,7 @@ impl ParamField {
 			false => None,
 		};
 		let param = Self {
-			field: schema,
+			field: schema.into(),
 			target,
 			short: options.short,
 			leaf: field.type_info().map(ParamType),
@@ -724,13 +726,14 @@ impl ParamField {
 
 	/// This param defaulting to `value` when absent.
 	pub fn with_default(mut self, value: impl Into<Value>) -> Self {
-		self.field.on_missing = Some(OnMissing::Default(value.into()));
+		Arc::make_mut(&mut self.field).on_missing =
+			Some(OnMissing::Default(value.into()));
 		self
 	}
 
 	/// This param described.
 	pub fn with_description(mut self, description: impl Into<SmolStr>) -> Self {
-		self.field.description = Some(description.into());
+		Arc::make_mut(&mut self.field).description = Some(description.into());
 		self
 	}
 

@@ -132,6 +132,29 @@ struct CompiledPackages {
 	/// The folders of each repo it compiled into, by its account and scope, so
 	/// the next compile reads those that changed.
 	folders: HashMap<(Did, RepoScope), FolderStore>,
+	/// What the last compile of each package said of its documents, so the next
+	/// says what changed: a package followed for days compiles at every edit,
+	/// and one document nobody mends is no news.
+	told: HashMap<PackageEntry, HashSet<String>>,
+}
+
+impl CompiledPackages {
+	/// Which of `messages`, all a compile of `package` says, the last one did
+	/// not.
+	fn untold(
+		&mut self,
+		package: &PackageEntry,
+		messages: HashSet<String>,
+	) -> HashSet<String> {
+		let told = self
+			.told
+			.insert(package.clone(), messages.clone())
+			.unwrap_or_default();
+		messages
+			.into_iter()
+			.filter(|message| !told.contains(message))
+			.collect()
+	}
 }
 
 /// One package's compiled documents, by path and source cid, each reused
@@ -1098,11 +1121,23 @@ impl PackageCompiler {
 				declarations: derived_declarations,
 				warnings: derived_warnings,
 			} = derivation.settle(documents).await?;
-			for warning in &failed {
-				error!("{warning}");
+			let untold = self.compiled.lock().unwrap().untold(
+				&package_entry,
+				failed
+					.iter()
+					.map(ToString::to_string)
+					.chain(missing.messages())
+					.collect(),
+			);
+			for warning in failed.iter().map(ToString::to_string) {
+				if untold.contains(&warning) {
+					error!("{warning}");
+				}
 			}
 			for message in missing.messages() {
-				warn!("{message}");
+				if untold.contains(&message) {
+					warn!("{message}");
+				}
 			}
 			PatchedScenes::log(&derived_warnings);
 			warnings.extend(failed);
@@ -2355,6 +2390,8 @@ impl SourceMoved {
 
 #[cfg(all(test, feature = "bsx"))]
 pub(super) mod test {
+	use super::CompiledPackages;
+	use super::PackageEntry;
 	use super::PackageSource;
 	use crate::prelude::*;
 	use alloc::collections::BTreeMap;
@@ -4502,6 +4539,34 @@ pub(super) mod test {
 		// what the author wrote, never where beet refused it
 		.xnot()
 		.xpect_contains(".rs:");
+	}
+
+	/// What a compile says of a document is said once, and again once it says
+	/// something else or said nothing in between.
+	///
+	/// REGRESSION: a server following a package logged the one document that
+	/// did not compile at every edit of any other, hundreds of times over.
+	#[beet_core::test]
+	fn a_warning_is_told_once() {
+		let mut compiled = CompiledPackages::default();
+		let package =
+			PackageEntry::new(&BlobStore::temp(), &fwd_path!("main.bsx"));
+		let mut untold = |messages: &[&str]| {
+			let mut untold = compiled
+				.untold(
+					&package,
+					messages.iter().map(ToString::to_string).collect(),
+				)
+				.into_iter()
+				.collect::<Vec<_>>();
+			untold.sort();
+			untold.join(" ")
+		};
+		untold(&["a:1", "b:1"]).xpect_eq("a:1 b:1");
+		untold(&["a:1", "b:1"]).xpect_eq("");
+		untold(&["a:2", "b:1"]).xpect_eq("a:2");
+		untold(&["b:1"]).xpect_eq("");
+		untold(&["a:2", "b:1"]).xpect_eq("a:2");
 	}
 
 	/// Two documents alike beneath their frontmatter are two scenes, each

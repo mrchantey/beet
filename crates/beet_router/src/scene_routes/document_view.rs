@@ -4,7 +4,6 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
-use std::sync::Arc;
 
 /// `view <path>`: any document in the nearest ancestor [`BlobStore`], a file
 /// beet can parse, parsed as its media type per request and rendered as the
@@ -68,7 +67,7 @@ impl DocumentView {
 				move |world: &mut World| -> Result<DynamicTemplate> {
 					let source =
 						DocParsers::of(world).read(&bytes, Some(&path))?;
-					DynamicTemplate::read(world, Arc::new(source))
+					DynamicTemplate::read(world, source)
 				}
 			})
 			.await?;
