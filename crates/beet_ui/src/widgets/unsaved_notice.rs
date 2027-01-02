@@ -67,7 +67,7 @@ impl UnsavedNotice {
 		reasons: Query<&NewestUnsavedReason>,
 		notices: Query<(Entity, &UnsavedNotice, Has<Folded>)>,
 		parts: Query<(Entity, &UnsavedNoticePart, &ChildOf, Option<&Children>)>,
-		drafts: AncestorQuery<&Draft>,
+		drafts: AncestorQuery<(&Draft, Has<DraftSaveFailed>)>,
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 		mut commands: Commands,
 	) {
@@ -101,13 +101,13 @@ impl UnsavedNotice {
 	fn counts(
 		holders: &Query<(Entity, &Record), With<UnsavedRecord>>,
 		surfaces: &SurfaceQuery,
-		drafts: &AncestorQuery<&Draft>,
+		drafts: &AncestorQuery<(&Draft, Has<DraftSaveFailed>)>,
 	) -> HashMap<Entity, usize> {
 		let mut per_surface: HashMap<Entity, HashSet<RecordKey>> = default();
 		for (entity, record) in holders.iter() {
-			// a draft holds its edit on purpose, no unsaved save until one is
-			// tried and fails, so it is left out while the draft still holds it
-			if drafts.get_entity(entity).is_ok() {
+			// a draft holds its edit on purpose, left out until a save of it was
+			// tried and failed, when the draft carries DraftSaveFailed
+			if let Ok((_, false)) = drafts.get(entity) {
 				continue;
 			}
 			if let Some(surface) = surfaces.surface_of(entity) {
@@ -341,9 +341,10 @@ mod test {
 	}
 
 	/// A draft holds its edit on purpose, so a record it holds raises no notice
-	/// though it is marked unsaved, until a save is tried and fails.
+	/// though it is marked unsaved, until a save of it is tried and fails, when
+	/// the draft carries [`DraftSaveFailed`] and its records count.
 	#[beet_core::test]
-	fn a_draft_holding_an_edit_raises_no_notice() {
+	fn a_draft_counts_only_once_its_save_failed() {
 		let mut world =
 			(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin).into_world();
 		let surface = world.spawn_empty().id();
@@ -357,9 +358,16 @@ mod test {
 			Record::named(collection, key),
 			UnsavedRecord,
 		));
+		// held on purpose, so no notice
 		shown(&mut world)
 			.iter()
 			.any(|text| text.contains("unsaved edit"))
 			.xpect_false();
+		// a save of it was tried and failed, so now it counts
+		world.entity_mut(draft).insert(DraftSaveFailed);
+		shown(&mut world)
+			.iter()
+			.any(|text| text.contains("1 unsaved edit"))
+			.xpect_true();
 	}
 }
