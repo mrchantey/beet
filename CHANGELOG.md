@@ -2,7 +2,7 @@
 
 ## 0.0.9
 
-This is a release candidate, `0.0.9-rc.2`, which cargo only takes where asked for by name. Until 0.0.9 itself is out, a link to the docs of a crate that already had a 0.0.8, ie `https://docs.rs/beet_net`, opens the old ones. The candidate's are at `https://docs.rs/beet_net/0.0.9-rc.2`.
+This is a release candidate, `0.0.9-rc.2`, which cargo only takes where asked for by name. Until 0.0.9 itself is out, a link to the docs of a crate that already had a 0.0.8, ie `https://docs.rs/beet_net`, opens a page saying 0.0.8 failed to build. The candidate's docs are at `https://docs.rs/beet_net/0.0.9-rc.2`.
 
 - Installs from crates.io, where 0.0.8 and 0.0.9-rc.1 were published without a file they need and never compile.
 - Moves to Bevy 0.20. `beet_action` provides async actions as entities, including control flow for behaviors and workflows.
@@ -16,7 +16,7 @@ What to change depends on where you come from, [a program on 0.0.8](#coming-from
 
 ### Coming from 0.0.8
 
-Nearly every crate was rewritten, so expect to port a program rather than update it. Most tools no longer need a program of their own: they are a `main.bsx` that the `beet` command runs.
+Nearly every crate was rewritten, so expect to port a program rather than update it. Most tools no longer need a program of their own: they are a `main.bsx` that the `beet` command runs. Almost none of 0.0.8's docs built on docs.rs, so to look up an old name read 0.0.7's, the nearest there are, ie `https://docs.rs/beet_net/0.0.7`.
 
 | 0.0.8 crate | now |
 | --- | --- |
@@ -32,10 +32,11 @@ Nearly every crate was rewritten, so expect to port a program rather than update
 | An action as an observer of `On<GetOutcome>` | A function marked `#[action]` that returns an `Outcome`, `async` where it waits. `LogOnRun` is `Log` | nothing saved |
 | `ControlFlowPlugin` and `DebugFlowPlugin` | `ActionPlugin`, or `BeetPlugins` for everything | nothing saved |
 | `signal(0)` in a page | A field of a document, `FieldRef::new("count").with_init(0)`. Text in `rsx!` is quoted | nothing saved |
-| `HttpRouter` holding `EndpointBuilder::get().with_path("foo")` | `Router` holding `route::new("foo", ..)`, or in markup `<Router>` holding `<Route path="foo">` | nothing saved |
+| `HttpRouter` holding `EndpointBuilder::get().with_path("foo")` | `Router` holding `route::exchange("foo", MyAction)`, or in markup `<Router>` holding `<Route path="foo" {MyAction}/>`. A route answers by an action: `route::new` with markup or a value alone is `Not found` | nothing saved |
 | A server answering by an observer of `On<Insert, Request>` | An action from `Request` to `Response`, a child of `HttpServer` | nothing saved |
 | Pages turned into Rust by `beet_build` | Nothing is generated: `<RoutesFolder src="routes"/>` serves the files as they are | your files stay yours |
-| `Bucket` over an `FsBucketProvider`, `S3Provider` or `InMemoryProvider` | `BlobStore`, over an `FsStore`, `S3Store` or `InMemoryBlobStore` | read as it is: open an `FsStore` at the folder of the bucket, `<root>/<bucket>` |
+| `Bucket` over an `FsBucketProvider`, `S3Provider` or `InMemoryProvider` | `BlobStore` over an `FsStore`, `S3Store` or `InMemoryBlobStore`, ie `BlobStore::new(FsStore::new(AbsPath::new("buckets/notes")?))`, an `FsStore` taking no plain string | read as it is: open an `FsStore` at the folder of the bucket, `<root>/<bucket>` |
+| `bucket.list()` and `bucket.get(&RoutePath::new("a.txt"))` | `store.list()` and `store.get(&FwdPath::new("a.txt")?)`. `ListBlobs` is the same as an action, over the store above it | not touched |
 | `TableStore<T>`, a JSON file for each row or a DynamoDB table | `TableStore`, over a `JsonTableStore`, `SqliteStore` or `DynamoStore` | **not read as rows.** A file is still plain JSON, so read it and write the row again, and the same for what DynamoDB holds |
 | `OpenAiAgent`, `GeminiAgent` and `OllamaAgent` | `<Actor kind="Agent" {ModelStreamer{provider:OpenAi}}/>` in a `<Thread>` | nothing saved |
 | The commands built into `beet` | The routes of your own `main.bsx`. Run `beet --help` beside it to see them | nothing saved |
@@ -58,6 +59,7 @@ Made on the nightly of 31 December or an earlier one, a project that keeps recor
 | what it was | what to write now | what you saved |
 | --- | --- | --- |
 | A page asked for over http could hold records its reader may not read | Nothing. Where a list meant for everybody now shows empty, its collection wants `read="anyone"` | not touched |
+| A list with `read="members"` refuses its own members too, as it did on the nightly | Name the account the list belongs to on what serves it, `<CallOnReady {(HttpServer, AccountRef($entity:office))}>`, as [Who a list is for](https://github.com/mrchantey/beet/blob/main/site/routes/docs/scenes.md#who-a-list-is-for) shows whole | not touched |
 | `read="author"` listed nothing | Nothing. It lists the records whoever asks made | not touched |
 
 **Pages that no longer compile**
