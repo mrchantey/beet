@@ -1844,6 +1844,15 @@ impl XrpcError {
 		self
 	}
 
+	/// Whether a server asked for a file says it has none, rather than that
+	/// it could not answer. Not every one names that as the protocol does.
+	pub(super) fn is_of_lost_file(&self) -> bool {
+		self.error == "BlobNotFound"
+			|| (self.status == StatusCode::NOT_FOUND
+				&& !["", "RepoNotFound"].contains(&self.error.as_str()))
+			|| self.message.to_lowercase().contains("blob not found")
+	}
+
 	/// Whether `err` is a server saying it has no such method.
 	pub fn is_lacking(err: &BevyError) -> bool {
 		err.downcast_ref::<Self>().is_some_and(|error| {

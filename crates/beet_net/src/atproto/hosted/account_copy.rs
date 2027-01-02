@@ -1,5 +1,6 @@
 //! [`AccountCopy`]: everything an account is, kept where its person says.
 use super::account_move::AccountMove;
+use super::account_move::MoveCounts;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
@@ -91,7 +92,8 @@ impl CopiedAccount {
 		)
 	}
 
-	/// What is held, a line each of records, private spaces and files.
+	/// What is held, a line each of records, private spaces and files, and
+	/// each file the host had lost.
 	pub fn describe(&self) -> String {
 		let count = |count: usize, one: &str| match count {
 			1 => format!("1 {one}"),
@@ -112,14 +114,7 @@ impl CopiedAccount {
 			self.files.iter().map(|file| file.size).sum::<u64>(),
 			self.taken.format_iso8601_mins(),
 			self.host
-		) + &match self.missing.len() {
-			0 => String::new(),
-			lost => format!(
-				"\nlost            {} your records name and {} had not",
-				count(lost, "file"),
-				self.host
-			),
-		}
+		) + &MoveCounts::describe_missing(&self.missing, &self.host)
 	}
 }
 
@@ -131,6 +126,9 @@ pub struct RestoredAccount {
 	/// Whether that host had it before, as it was after the copy was taken,
 	/// so kept what it had.
 	pub is_later: bool,
+	/// The files the copy lacks, its host having lost them, none where the
+	/// new host kept what it had.
+	pub missing: Vec<Cid>,
 }
 
 /// What a did said before it named a key that speaks for its account, kept
@@ -351,20 +349,14 @@ impl AccountCopy {
 				});
 				continue;
 			}
-			let (bytes, media) = match AccountMove::file_bytes(
-				account,
-				space.as_ref(),
-				did,
-				&cid,
-			)
-			.await
-			{
-				Ok(file) => file,
-				Err(err) if Self::is_lost(&err) => {
+			let file =
+				AccountMove::file_bytes(account, space.as_ref(), did, &cid)
+					.await?;
+			let Some((bytes, media)) = file else {
+				if !missing.contains(&cid) {
 					missing.push(cid);
-					continue;
 				}
-				Err(err) => return Err(err),
+				continue;
 			};
 			if Cid::raw(&bytes) != cid {
 				bevybail!("the host answered another file as {cid}");
@@ -379,15 +371,6 @@ impl AccountCopy {
 			});
 		}
 		(files, missing).xok()
-	}
-
-	/// Whether `err` is a host saying it has no such file, rather than that
-	/// it could not answer.
-	fn is_lost(err: &BevyError) -> bool {
-		err.downcast_ref::<XrpcError>().is_some_and(|err| {
-			[StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND]
-				.contains(&err.status)
-		})
 	}
 
 	/// What it holds, every archive and file it names being here.
@@ -613,6 +596,10 @@ impl AccountCopy {
 			return RestoredAccount {
 				account: arrived,
 				is_later,
+				missing: match is_later {
+					true => Vec::new(),
+					false => held.missing,
+				},
 			}
 			.xok();
 		}
@@ -664,6 +651,7 @@ impl AccountCopy {
 		RestoredAccount {
 			account: arrived,
 			is_later: false,
+			missing: held.missing,
 		}
 		.xok()
 	}

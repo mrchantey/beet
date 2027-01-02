@@ -120,7 +120,7 @@ pub async fn GroupsMove(
 }
 
 /// Move `group` to `host` as the person `sign_in` signs in, saying what
-/// stayed behind.
+/// stayed behind and which files were lost already.
 async fn move_group(
 	world: &AsyncWorld,
 	sign_in: AtprotoSignIn,
@@ -160,6 +160,20 @@ async fn move_group(
 		None => said.push_str(
 			"neither host said whether its unanswered invitations came along\n",
 		),
+	}
+	match &moved.missing {
+		Some(missing) if missing.is_empty() => {}
+		Some(missing) => {
+			said.push_str(
+				"lost at the host it left, files its records name:\n",
+			);
+			for cid in missing {
+				said.push_str(&format!("{cid}\n"));
+			}
+		}
+		None => {
+			said.push_str("neither host said whether it had lost any file\n")
+		}
 	}
 	said.xok()
 }

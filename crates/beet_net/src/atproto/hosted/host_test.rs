@@ -689,6 +689,139 @@ async fn rebuilt_from_a_persons_own() {
 		.unwrap();
 }
 
+/// A file its host has lost stops neither a copy of an account nor its move,
+/// and each says which it was.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn goes_on_without_a_lost_file() {
+	let (first, second) = two_hosts().await;
+	let did = first
+		.host
+		.create_account("ada.pds.example", Vec::new())
+		.await
+		.unwrap();
+	let person = Person {
+		host: &first,
+		did: did.clone(),
+	};
+	let session = person.sign_in().await;
+	let pds = Pds::new(session.clone());
+	let space = pds.package_space("todos").unwrap();
+	space.create_space().await.unwrap();
+	let mut lost = Vec::new();
+	for repo in [&pds, &space] {
+		for name in ["kept", "lost"] {
+			let words = format!("{name} of {}", repo.describe());
+			let file = repo
+				.upload_blob(Bytes::from(words.clone()), MediaType::Text)
+				.await
+				.unwrap();
+			repo.put_record(&notes(), picture(name, &file))
+				.await
+				.unwrap();
+			if name == "lost" {
+				lost.push((repo, file, words));
+			}
+		}
+	}
+	let files = &first.host.options().files;
+	for path in files.list().await.unwrap() {
+		let bytes = files.get(&path).await.unwrap();
+		if lost.iter().any(|(.., words)| bytes == words.as_bytes()) {
+			files.remove(&path).await.unwrap();
+		}
+	}
+	// asked for over the network it is not there, so a copy sends it again
+	for (repo, file, _) in &lost {
+		repo.has_blob(file).await.unwrap().xpect_false();
+		repo.get_blob(&file.cid).await.unwrap().xpect_none();
+	}
+	let mut missing = lost
+		.iter()
+		.map(|(_, file, _)| file.cid.clone())
+		.collect::<Vec<_>>();
+	missing.sort();
+	let sorted = |mut cids: Vec<Cid>| {
+		cids.sort();
+		cids
+	};
+
+	let held = AccountCopy::new(BlobStore::temp())
+		.take(&session)
+		.await
+		.unwrap();
+	held.files.len().xpect_eq(2);
+	held.describe()
+		.xpect_contains("lost            2 files")
+		.xpect_contains(missing[0].as_str())
+		.xpect_contains(missing[1].as_str());
+	sorted(held.missing).xpect_eq(missing.clone());
+
+	let moving = AccountMove::begin(&session, &second.url, &MoveArrival {
+		handle: "ada.other.example".into(),
+		..default()
+	})
+	.await
+	.unwrap();
+	sorted(moving.carry().await.unwrap().missing).xpect_eq(missing);
+	// one sent again is carried by the next try
+	let (repo, file, words) = lost.remove(0);
+	repo.upload_blob(Bytes::from(words), MediaType::Text)
+		.await
+		.unwrap();
+	repo.has_blob(&file).await.unwrap().xpect_true();
+	moving
+		.carry()
+		.await
+		.unwrap()
+		.missing
+		.xpect_eq(vec![lost[0].1.cid.clone()]);
+	moving.switch(&person.code().await).await.unwrap();
+	second.plc.latest(&did).is_at(&second.url).xpect_true();
+}
+
+/// A store out of reach is its host's failure, and no file is said to be
+/// lost for it.
+#[beet_core::test]
+async fn a_store_out_of_reach_loses_no_file() {
+	let plc = TestPlc::spawn().await;
+	let dir = TempDir::new_ws().unwrap();
+	let files = dir.path().join("files");
+	let host = TestPds::spawn_with(
+		Did::parse("did:plc:mockmockmockmockmockmock").unwrap(),
+		plc,
+		|options| options.files = BlobStore::new(FsStore::new(files.clone())),
+	)
+	.await;
+	let did = host
+		.host
+		.create_account("ada.pds.example", Vec::new())
+		.await
+		.unwrap();
+	let session = Person { host: &host, did }.sign_in().await;
+	let pds = Pds::new(session.clone());
+	let file = pds
+		.upload_blob(Bytes::from_static(PNG), MediaType::Png)
+		.await
+		.unwrap();
+	pds.put_record(&notes(), picture("img", &file))
+		.await
+		.unwrap();
+	pds.has_blob(&file).await.unwrap().xpect_true();
+
+	// a disk not mounted leaves the folder it would be at
+	fs_ext::remove(&files).unwrap();
+	fs_ext::create_dir_all(&files).unwrap();
+	for err in [
+		pds.has_blob(&file).await.unwrap_err(),
+		AccountCopy::new(BlobStore::temp())
+			.take(&session)
+			.await
+			.unwrap_err(),
+	] {
+		XrpcError::is(&err, "InternalServerError").xpect_true();
+	}
+}
+
 /// Carried on at a host left since the copy was taken, an account keeps what
 /// it has there, which the copy does not hold.
 #[beet_core::test(timeout_ms = 60_000)]

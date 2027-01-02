@@ -62,8 +62,41 @@ impl GroupSource<'_> {
 		timeout: Duration::from_mins(10),
 	};
 
-	/// The answer to `part`, of the space or the file `of` names.
+	/// The answer to `part`, of the space `of` names.
 	async fn open(
+		&self,
+		part: &str,
+		of: Option<(&str, &str)>,
+	) -> Result<Response> {
+		let response = self.ask(part, of).await?;
+		match response.status().is_ok() {
+			true => response.xok(),
+			false => Err(Self::refused(part, response.status())),
+		}
+	}
+
+	/// The file `cid` as it arrives, `None` where that host has lost it.
+	async fn file(&self, cid: &Cid) -> Result<Option<Response>> {
+		let response = self.ask("blob", Some(("cid", cid.as_str()))).await?;
+		if response.status().is_ok() {
+			return Some(response).xok();
+		}
+		let status = response.status();
+		match XrpcError::read(GroupMoveMethod::EXPORT.as_str(), response)
+			.await
+			.is_of_lost_file()
+		{
+			true => Ok(None),
+			false => Err(Self::refused("blob", status)),
+		}
+	}
+
+	fn refused(part: &str, status: StatusCode) -> BevyError {
+		Self::unreadable(format!("it answered `{part}` with {status}"))
+	}
+
+	/// What the host says to `part`, a refusal among it.
+	async fn ask(
 		&self,
 		part: &str,
 		of: Option<(&str, &str)>,
@@ -80,19 +113,11 @@ impl GroupSource<'_> {
 		if let Some((name, value)) = of {
 			request = request.with_param(name, value);
 		}
-		let response = self
-			.host
+		self.host
 			.outbound()
 			.send(request)
 			.await
-			.map_err(Self::unreadable)?;
-		match response.status().is_ok() {
-			true => response.xok(),
-			false => Err(Self::unreadable(format!(
-				"it answered `{part}` with {}",
-				response.status()
-			))),
-		}
+			.map_err(Self::unreadable)
 	}
 
 	async fn pull(
@@ -386,7 +411,8 @@ impl PdsHost {
 					)
 					.into());
 				};
-				PdsAnswer::bytes(source.into_body(), blob.mime_type)
+				let body = group.file_body(&cid, source).await?;
+				PdsAnswer::bytes(body, blob.mime_type)
 			}
 			"requests" => {
 				let (requests, _) =
@@ -494,6 +520,7 @@ impl PdsHost {
 			"recommendedCreds": (self.recommended(&did).await?),
 			"records": (taken.records),
 			"blobs": (taken.files),
+			"missing": (Value::from_serde(&taken.missing)?),
 			"spaces": (snapshot.spaces.len() as u64),
 			"repos": (Value::from_serde(&snapshot.repos)?),
 		})
@@ -637,7 +664,7 @@ impl PdsHost {
 				.import_join_requests(answer["requests"].clone().into_serde()?)
 				.await?;
 		}
-		let files = self.take_files(&group, source).await?;
+		let (files, missing) = self.take_files(&group, source).await?;
 
 		group
 			.rows()
@@ -652,19 +679,21 @@ impl PdsHost {
 			records: group.rows().table::<HostedRecord>().list().await?.len()
 				as u64,
 			files,
+			missing,
 		}
 		.xok()
 	}
 
-	/// Pull every file the records of `group` name, answering how many.
+	/// Pull every file the records of `group` name, answering how many, and
+	/// each the host it leaves has not.
 	async fn take_files(
 		&self,
 		group: &HostedPds,
 		source: &GroupSource<'_>,
-	) -> Result<u64> {
-		let missing = group.missing_blobs().await?;
-		if missing.is_empty() {
-			return Ok(0);
+	) -> Result<(u64, Vec<Cid>)> {
+		let named = group.missing_blobs().await?;
+		if named.is_empty() {
+			return (0, Vec::new()).xok();
 		}
 		let types = source.pull_json("blobs").await?["blobs"]
 			.clone()
@@ -672,26 +701,29 @@ impl PdsHost {
 			.into_iter()
 			.map(|file| (file.cid, file.mime_type))
 			.collect::<HashMap<_, _>>();
-		for cid in &missing {
-			let Some(mime_type) = types.get(cid) else {
-				return Err(GroupSource::unreadable(format!(
-					"it does not have the file {cid}"
-				)));
+		let (mut taken, mut missing) = (0, Vec::new());
+		for cid in named {
+			// one it never had is as one it has lost
+			let Some(mime_type) = types.get(&cid) else {
+				missing.push(cid);
+				continue;
 			};
-			let body = source
-				.open("blob", Some(("cid", cid.as_str())))
-				.await?
-				.into_parts()
-				.1;
-			let file = group.store_file(body, mime_type.clone()).await?;
-			if &file.cid != cid {
+			let Some(file) = source.file(&cid).await? else {
+				missing.push(cid);
+				continue;
+			};
+			let file = group
+				.store_file(file.into_parts().1, mime_type.clone())
+				.await?;
+			if file.cid != cid {
 				return Err(GroupSource::unreadable(format!(
 					"the file {cid} arrived as {}",
 					file.cid
 				)));
 			}
+			taken += 1;
 		}
-		(missing.len() as u64).xok()
+		(taken, missing).xok()
 	}
 
 	/// Point the did of a group at the host that took it in, and close it
@@ -876,6 +908,8 @@ impl PdsHost {
 struct GroupTaken {
 	records: u64,
 	files: u64,
+	/// The files its records name that the host it leaves has not.
+	missing: Vec<Cid>,
 }
 
 /// What the did of a group moving is to name.

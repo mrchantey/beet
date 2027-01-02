@@ -43,6 +43,9 @@ pub struct GroupMoved {
 	/// take, an invitation nobody has taken up being one: it is made again
 	/// from there. `None` where neither host said.
 	pub left: Option<Vec<SpaceRef>>,
+	/// The files its records name that the host it left had not, so its new
+	/// one has not either. `None` where neither host said.
+	pub missing: Option<Vec<Cid>>,
 }
 
 /// What the host a group leaves answers.
@@ -64,6 +67,9 @@ struct Received {
 	/// beet's.
 	#[serde(default)]
 	repos: Vec<SpaceRef>,
+	/// The files it found lost where the group was, said by none but beet's.
+	#[serde(default)]
+	missing: Option<Vec<Cid>>,
 }
 
 impl PersonGroups {
@@ -96,8 +102,8 @@ impl PersonGroups {
 		let from: SmolStr =
 			self.resolver.resolve(group).await?.pds_endpoint()?.into();
 		// its did names it already where an earlier try got so far
-		let left = match from == host {
-			true => None,
+		let (left, missing) = match from == host {
+			true => (None, None),
 			false => self.hand_over(group, &from, host).await?,
 		};
 		let arriving = value!({ "did": (group.as_str()) });
@@ -121,18 +127,19 @@ impl PersonGroups {
 		GroupMoved {
 			host: host.into(),
 			left,
+			missing,
 		}
 		.xok()
 	}
 
 	/// Have `host` take `group` in and the one at `from` let it go, answering
-	/// what stayed behind.
+	/// what stayed behind and which files were lost there.
 	async fn hand_over(
 		&self,
 		group: &Did,
 		from: &str,
 		host: &str,
-	) -> Result<Option<Vec<SpaceRef>>> {
+	) -> Result<(Option<Vec<SpaceRef>>, Option<Vec<Cid>>)> {
 		let service = XrpcPds::host_did(host).await?;
 		for attempt in 1.. {
 			let prepared = self
@@ -181,13 +188,12 @@ impl PersonGroups {
 						&& attempt < Self::MOVE_TRIES => {}
 				completed => {
 					completed?;
-					return kept
-						.map(|kept| {
-							kept.into_iter()
-								.filter(|space| !received.repos.contains(space))
-								.collect()
-						})
-						.xok();
+					let left = kept.map(|kept| {
+						kept.into_iter()
+							.filter(|space| !received.repos.contains(space))
+							.collect()
+					});
+					return (left, received.missing).xok();
 				}
 			}
 		}
@@ -497,6 +503,47 @@ mod test {
 			.status
 			.xpect_eq(AccountStatus::Active);
 		new.host.account(&group()).await.unwrap_err();
+	}
+
+	/// A group moves without a file its host has lost, and is told which.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_group_moves_without_a_lost_file() {
+		let (old, new) = hosts(vec![ada()]).await;
+		let garden = old.repo(&group()).await;
+		let mut files = Vec::new();
+		for name in ["kept", "lost"] {
+			let file = garden.upload_blob(name, MediaType::Text).await.unwrap();
+			garden
+				.put_record(
+					&nsid!("com.example.file"),
+					Rkeyed::new(
+						Rkey::parse(name).unwrap(),
+						AtprotoValue::from_wire(value!({
+							"file": (Value::from_serde(&file).unwrap()),
+						}))
+						.unwrap(),
+					),
+				)
+				.await
+				.unwrap();
+			files.push(file);
+		}
+		let store = &old.host.options().files;
+		for path in store.list().await.unwrap() {
+			if store.get(&path).await.unwrap() == "lost" {
+				store.remove(&path).await.unwrap();
+			}
+		}
+		mover(&old, &ada())
+			.await
+			.move_group(&group(), &new.url)
+			.await
+			.unwrap()
+			.missing
+			.xpect_eq(Some(vec![files[1].cid.clone()]));
+		let garden = new.repo(&group()).await;
+		garden.has_blob(&files[0]).await.unwrap().xpect_true();
+		garden.has_blob(&files[1]).await.unwrap().xpect_false();
 	}
 
 	/// A group written to after it was pulled is not let go of until it is

@@ -1229,6 +1229,52 @@ impl HostedPds {
 		Some((blob, source)).xok()
 	}
 
+	/// The bytes of `source`, the file `cid`, its last part read before they
+	/// are answered: one the store has lost is refused as never here, so
+	/// whoever asked sends it again or goes on without it.
+	///
+	/// ## Errors
+	/// Errors as the host's own failure where its store cannot say.
+	pub(super) async fn file_body(
+		&self,
+		cid: &Cid,
+		source: BlobSource,
+	) -> Result<Body> {
+		let path = source.path().clone();
+		let opened = match source.open_body().await {
+			// with the account's folder gone too the store itself is out of
+			// reach, ie a disk not mounted, which says nothing of one file
+			Ok(None) if !self.files.store_exists().await.unwrap_or(false) => {
+				Err(bevyhow!("{} is not there", self.files.describe()))
+			}
+			opened => opened,
+		};
+		match opened {
+			Ok(Some(body)) => body.xok(),
+			Ok(None) => {
+				warn!(
+					"{} has lost `{path}`, the file {cid} of {}",
+					self.files.describe(),
+					self.did
+				);
+				Err(PdsRefusal::new(
+					"BlobNotFound",
+					format!("this host has lost the file {cid}"),
+				)
+				.into())
+			}
+			Err(err) => {
+				error!("`{path}` was not read: {err}");
+				Err(PdsRefusal::new(
+					"InternalServerError",
+					format!("the file {cid} cannot be read now"),
+				)
+				.with_status(StatusCode::INTERNAL_SERVER_ERROR)
+				.into())
+			}
+		}
+	}
+
 	/// Refuse a reference to a file never uploaded, or uploaded as another
 	/// type than `blob` says.
 	async fn check_file(&self, uri: &AtUri, blob: &BlobRef) -> Result {
@@ -2220,6 +2266,16 @@ mod test {
 				hosted.files.insert(&path, cut).await.unwrap();
 			}
 			pds.has_blob(&blob).await.unwrap().xpect_false();
+			if cut.is_none() {
+				// another repo copying it is told it is missing
+				pds.get_blob(&blob.cid).await.unwrap().xpect_none();
+				Pds::temp()
+					.copy_blob(&pds, &blob)
+					.await
+					.unwrap_err()
+					.is::<BlobMissing>()
+					.xpect_true();
+			}
 			pds.upload_blob("words", MediaType::Text)
 				.await
 				.unwrap()
