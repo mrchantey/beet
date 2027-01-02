@@ -116,13 +116,12 @@ impl DurableObjectStore {
 		allow(dead_code)
 	)]
 	pub(crate) const CHANGES: &'static str = "_changes";
-	/// The parameter a runtime joins with, each collection some read only in
-	/// part.
+	/// The parameter a runtime joins with, each collection anyone reads.
 	#[cfg_attr(
 		not(all(target_arch = "wasm32", feature = "cloudflare")),
 		allow(dead_code)
 	)]
-	pub(crate) const PARTLY_READ: &'static str = "partlyRead";
+	pub(crate) const READ_BY_ANYONE: &'static str = "readByAnyone";
 	/// What every object supports: a SQLite file's tables, and hosting
 	/// partition actions, now and at a time.
 	pub(crate) const CAPABILITIES: [Capability; 4] = [

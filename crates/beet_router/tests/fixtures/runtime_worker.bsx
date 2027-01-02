@@ -4,9 +4,9 @@
 The document a Worker built with `testing` serves to prove it keeps its users'
 records as a native runtime does (`runtime_records.bsx`): each account's in a
 Durable Object of their own, an action over them run there, and works for them
-while their devices are off, answering a vendor its test serves. The tasks its
-users share are its package's own, and whoever is looking at them is told as
-they change. It resolves its callers by a directory on this machine, so this
+while their devices are off, answering a vendor its test serves. The lists its
+users share are its package's own, and whoever may read one is told as it
+changes. It resolves its callers by a directory on this machine, so this
 document stays local.
 
 ## Usage
@@ -37,6 +37,16 @@ the PDS its callers come through, and runs the tests of `beet_router`'s
 		read="author" create="signed-in" set="author" delete="author">
 		<StringField name="title"/>
 	</Collection>
+	<Collection name="org.beet.beetmania.notice" owner="package" key="tid"
+		read="anyone" create="signed-in" set="author" delete="author">
+		<StringField name="title"/>
+	</Collection>
+	<Collection name="org.beet.beetmania.minute" owner="package" key="tid"
+		read="members" create="members" set="members" delete="members">
+		<StringField name="title"/>
+	</Collection>
+	<Collection name="org.beet.core.packageMember" owner="package"
+		read="signed-in" create="signed-in" delete="signed-in"/>
 	<ServeRecords/>
 	<ClientIoRoute/>
 	<Route path="xrpc/org.beet.beetmania.finish" {PartitionTestFinish}/>

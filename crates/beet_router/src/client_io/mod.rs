@@ -43,16 +43,17 @@
 //! [`CollectionChange`](beet_net::prelude::CollectionChange) and nothing of the
 //! change itself, and each runtime showing that collection reads it again by
 //! its own grants
-//! ([`FollowedCollection`](beet_scene::prelude::FollowedCollection)), so
-//! somebody who may not read it is refused as before, learning only that it
-//! moved. An edit of the user's own not yet stored stays.
+//! ([`FollowedCollection`](beet_scene::prelude::FollowedCollection)). An edit
+//! of the user's own not yet stored stays.
 //!
-//! Where some read only what they wrote, that it moved is already somebody
-//! else's business, so each client is told of such a collection as its user
-//! last read it ([`ClientHears`](beet_net::prelude::ClientHears)): a client is
-//! named as it joins and its page's reads carry the name, a socket proving
-//! nobody itself. As its user signs in or out it joins again under another, over
-//! a connection of its own, so what else its runtime hears there goes on.
+//! That a collection changed is already somebody else's business where not
+//! anyone reads it, so each client is told of such a one as its user last read
+//! it, and somebody refused it of nothing
+//! ([`ClientHears`](beet_net::prelude::ClientHears)): a client is named as it
+//! joins and its page's reads carry the name, a socket proving nobody itself.
+//! Being told uses that read up, so each change told has its user proved
+//! again. As its user signs in or out it joins again under another name, over a
+//! connection of its own, so what else its runtime hears there goes on.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -69,8 +70,8 @@
 //! such a collection, and reads each again as it joins, for what changed
 //! before. Tables of another kind have no holder, so there only
 //! [`ServeRecords`](crate::prelude::ServeRecords) says what a visitor changed,
-//! which a page open over ssh follows. A page with no runtime hears the change
-//! as a DOM event at most ([`ClientIoScript`]).
+//! which a page open over ssh follows. A page with no runtime proves nobody, so
+//! hears of what anyone reads alone, as a DOM event ([`ClientIoScript`]).
 mod client_io;
 pub use client_io::*;
 mod client_io_event;

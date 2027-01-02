@@ -457,7 +457,7 @@ impl ServeRecords {
 		// ahead of the read, so no change lands between the two unheard
 		#[cfg(feature = "client_io")]
 		if let Some(client) = param(RecordsClient::CLIENT)
-			.filter(|_| decl.grants.is_partly_read())
+			.filter(|_| !decl.grants.reads_publicly())
 		{
 			let reach =
 				match records.package_writer(&collection).await?.read_reach() {
