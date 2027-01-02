@@ -58,7 +58,9 @@ A page somebody opened before the change goes on writing `where`, and the new pa
 
 ## Make a field required
 
-Write `required` on it. From then on a new entry without it is refused, and the page that sent it is told which field is missing. Old entries aren't asked for it, so the page still has to show one that lacks it.
+Ask for it on the page first, with `required` on its box in the form. Once nobody has the old page open, write `required` on the field as well. From then on a new entry without it is refused, and an old page with no box for it could add nothing at all.
+
+Old entries aren't asked for it, so the page still has to show one that lacks it.
 
 An `<EnumField>` that isn't `required` is saved as its `default`, or its first word if it has none, when nobody chooses. Afterwards nothing tells that apart from a choice, so require it from the start if the difference matters.
 
