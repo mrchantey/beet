@@ -177,8 +177,12 @@ impl AwsExec {
 	async fn through_sso(
 		name: &str,
 	) -> Result<Option<(AwsCredentials, String)>> {
+		// a machine with no tmpfs to keep a sign in on holds none
+		let Ok(dir) = IdentityCenterSession::dir() else {
+			return None.xok();
+		};
 		AwsExec::through_sso_in(
-			&IdentityCenterSession::dir()?,
+			&dir,
 			name,
 			IdentityCenterSession::identity_center,
 		)

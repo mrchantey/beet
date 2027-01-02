@@ -409,6 +409,10 @@ include = [
 	"!/examples/ui/scene_editor/scene.json", "!/examples/thread/thread/", "!/examples/thread/thread_*/",
 ]
 
+# what the README names, past the default features
+[package.metadata.docs.rs]
+features = ["router"]
+
 [features]
 default = ["std", "ui", "libm"]
 

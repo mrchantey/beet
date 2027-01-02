@@ -181,8 +181,11 @@ impl AdminSession {
 
 	/// Where the session is written, in its [`dir`](Self::dir).
 	pub fn path() -> Result<PathBuf> {
-		Self::dir()?.join("admin-session").xok()
+		Self::dir()?.join(Self::SESSION_FILE).xok()
 	}
+
+	/// The session file's name in its [`dir`](Self::dir).
+	const SESSION_FILE: &'static str = "admin-session";
 
 	/// The private tmpfs directory the session, and the request that buys
 	/// one, are written to: `$XDG_RUNTIME_DIR/beet`.
@@ -204,7 +207,22 @@ impl AdminSession {
 	/// removed either way. "Your session ran out" and "you never had one" have
 	/// the same remedy but very different causes, and a caller that cannot tell
 	/// them apart cannot explain why a command that worked a minute ago stopped.
-	pub fn read() -> Result<AdminSessionState> { Self::read_at(Self::path()?) }
+	///
+	/// A machine with no tmpfs to keep one on, ie a server nobody logged in
+	/// to, has none.
+	pub fn read() -> Result<AdminSessionState> {
+		Self::read_in(fs_ext::runtime_dir())
+	}
+
+	/// [`read`](Self::read) beneath `runtime_dir`, where the machine has one.
+	fn read_in(runtime_dir: Option<PathBuf>) -> Result<AdminSessionState> {
+		match runtime_dir {
+			Some(dir) => {
+				Self::read_at(dir.join("beet").join(Self::SESSION_FILE))
+			}
+			None => AdminSessionState::None.xok(),
+		}
+	}
 
 	/// [`read`](Self::read) the session at `path`, the seam a test points at
 	/// a scratch directory: the real one may hold the operator's live grant.
@@ -392,6 +410,12 @@ mod test {
 		// and absence is None rather than an error
 		matches!(
 			AdminSession::read_at(&path).unwrap(),
+			AdminSessionState::None
+		)
+		.xpect_true();
+		// as it is on a machine with no tmpfs to keep one on
+		matches!(
+			AdminSession::read_in(None).unwrap(),
 			AdminSessionState::None
 		)
 		.xpect_true();

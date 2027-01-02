@@ -11,6 +11,20 @@ keywords = ["router", "request", "blob-store", "key-value-store", "action"]
 categories.workspace = true
 publish = true
 
+# what the README names, past the default features
+[package.metadata.docs.rs]
+features = [
+	"aws",
+	"background",
+	"page",
+	"pds_host",
+	"postcard",
+	"proxy",
+	"server",
+	"sqlite",
+	"vault",
+]
+
 [features]
 default = ["std", "serde", "fs", "http"]
 nightly = []

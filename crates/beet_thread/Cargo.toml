@@ -14,6 +14,10 @@ autotests = false
 categories.workspace = true
 keywords.workspace = true
 
+# what the README names, past the default features
+[package.metadata.docs.rs]
+features = ["ui"]
+
 [features]
 default = ["fs","action","agent","acp"]
 rustls-tls = ["beet_net/rustls-tls"]

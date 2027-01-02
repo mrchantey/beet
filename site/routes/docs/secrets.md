@@ -455,13 +455,13 @@ The two providers reach the line by different routes. AWS caps a credential with
 ```mermaid
 flowchart TB
     subgraph you["what the operator physically holds"]
-        phone["📱 phone: two MFA entries,<br/>pete and beet-agent"]
+        phone["📱 phone: two MFA entries,<br/>their own login's and beet-agent's"]
         age["🔑 one age key<br/>~/.config/beet/age/keys.txt<br/>restored by hand, never committed"]
         login["🌐 the Cloudflare dashboard login"]
     end
 
     subgraph sealed["what the age key opens · all of it recoverable"]
-        global["~/.config/beet/secrets.toml<br/>committed in arch-config, stowed<br/>beet-agent's pair, the account base email"]
+        global["~/.config/beet/secrets.toml<br/>the global document, one per person<br/>beet-agent's pair, the account base email"]
         doc["each entry's secrets.toml<br/>beside its main.bsx, committed, public"]
         ledger["a stack's export<br/>the sealed ledger of its secret store"]
     end
@@ -473,7 +473,7 @@ flowchart TB
     subgraph management["the management account · the Organization, and no workload"]
         agent["beet-agent · tier 0c<br/>ViewOnlyAccess + assume beet-admin<br/>+ each member's read role"]
         admin["beet-admin · tier 0a<br/>AdministratorAccess<br/>a session, 1h default, on tmpfs<br/>stored NOWHERE"]
-        pete["pete · the person<br/>console only: password + MFA<br/>permanent administrator, no access key<br/>break-glass, on no automation path"]
+        person["your own login<br/>console only: password + MFA<br/>permanent administrator, no access key<br/>break-glass, on no automation path"]
     end
 
     subgraph member["a package's own account · one member per package, named for it"]
@@ -504,7 +504,7 @@ flowchart TB
     ledger -->|"the pairs a store parks"| runtime
     ledger --> bucket
 
-    phone -.-> pete
+    phone -.-> person
 ```
 
 **A dotted edge is the human factor**, and it is the only thing on the diagram an agent cannot traverse. Every one lands on a credential that can mint any other: two come off the phone onto an AWS administrator, and one comes off the Cloudflare dashboard login onto the mint token. An elevated deploy is the run that crosses them, for the providers that need it and no others.
@@ -517,13 +517,13 @@ flowchart TB
 | 0c read | agents, constantly | constantly | `beet-agent`, sealed in the global document, and `beet-agent-read` inside each package's account, which it assumes | metadata disclosure |
 | 1 deploy | the operator and CI | every deploy | `<package>-deploy` (ie `beetmania-deploy`) at AWS, inside the package's own account, and at Cloudflare, both named for the entry and sealed in that entry's own document with what they were converged to grant | its own entry's stacks, recoverably |
 | 2 runtime | the servers | continuous | minted by an apply, by a deploy (a runtime key), or by an elevated deploy for an R2 bucket, or written from the entry's document by an apply as a write-only parameter (a `<SecretBlock/>`); parked in the stack's store, and in its sealed export where it has one | its own stack name's data; for a bucket's token, nothing younger than the bucket's lock |
-| break-glass | the operator, in the console | when 0a is broken | `pete`: password + MFA, no key | full admin, behind a phone and a browser |
+| break-glass | the operator, in the console | when 0a is broken | their own IAM user: password + MFA, no key | full admin, behind a phone and a browser |
 
 **The invariant: the age key unlocks everything that is recoverable, and nothing that is not.** Recoverable is a claim about every credential a document holds: it cannot mint a credential wider than itself, and the worst it can destroy is rebuilt from the declarations, a version or a backup. What it can read is a separate question, settled by holding the key at all: whoever holds it reads everything it opens, which is why the key belongs to one person and is backed up rather than shared.
 
 That is what decides which box a credential goes in. The AWS deploy credential cannot delete one of its stack name's buckets, delete an object version, suspend versioning, rewrite a bucket's lifecycle or delete a data volume outside the disposable `dev` stage without the code from the phone, so a bucket's history and a box's disk survive it; a deleted snapshot or volume stays restorable in the Recycle Bin for the days its account declares, under rules that are locked and that the credential may not unlock; a permissions boundary stops it creating anything more powerful than itself; and living in its package's own account, it reaches nothing of any other package. The Cloudflare deploy token holds exactly the groups its package's declarations ask for, at the scope Cloudflare grants each: one zone's records and settings, for a package that deploys a Worker the account's Workers, all of which the next deploy rebuilds, and for one that syncs into a bucket, that one bucket's objects. A bucket's configuration is the exception, since the group that writes it also lifts the bucket's lock, over every bucket in the account. So the deploy token only reads bucket configuration, and a deploy that would change it, or a bucket's history at AWS, is refused before it writes anything and runs elevated instead, under a credential that also holds the write, made for that one deploy behind the human factor and deleted when it exits. `beet-agent` can read metadata and nothing else.
 
-Administrator rights and the power to mint a Cloudflare token are not recoverable in that sense, so they live in no document at all. An elevated deploy, or `beet admin`, buys the first from a code, keeps it on tmpfs or in the one child process, and it dies with the session. The second is the mint token, which an elevated deploy asks for at the terminal after showing where to roll it: each roll kills the value from last time, and the fresh one is written to no file, so an agent holding the age key opens every document and still cannot mint. The `pete` user is the human's own break-glass, never on an automation path, and it holds no access key, so nothing on the machine can pick it up by accident.
+Administrator rights and the power to mint a Cloudflare token are not recoverable in that sense, so they live in no document at all. An elevated deploy, or `beet admin`, buys the first from a code, keeps it on tmpfs or in the one child process, and it dies with the session. The second is the mint token, which an elevated deploy asks for at the terminal after showing where to roll it: each roll kills the value from last time, and the fresh one is written to no file, so an agent holding the age key opens every document and still cannot mint. Your own IAM user is the break-glass, never on an automation path, and it holds no access key, so nothing on the machine can pick it up by accident.
 
 Cloudflare offers two more terms for a deploy token, a lifetime and an address filter. Neither is a boundary, and both are off unless an entry declares them, since each costs an elevated deploy by hand; the [`beet_infra` README](https://github.com/mrchantey/beet/blob/main/crates/beet_infra/README.md#the-cloudflare-deploy-token) says when each is worth it.
 
@@ -531,27 +531,64 @@ This is also why the sealed documents may live in public repositories. age's sec
 
 Seven flows, day to day:
 
-- **`just cli all/deploy`** opens the entry's document for the AWS deploy pair and the Cloudflare deploy token, checks both against the declarations of every stack the package lists, and deploys each, `tofu` minting the runtime identities wearing their boundary; `just cli mail/deploy` does the same for one stack. You, or CI holding the age key. `--dry-run` says, asking for nothing, whether it would need `--elevated`.
-- **`just cli all/deploy --elevated`** when the plain deploy refuses: a stack gained a service, a bucket was declared or its retention changed, the credential lives outside the declared account, or `--roll` is replacing a credential. It asks for the code, the dashboard login, or both, only as the credentials need them, converges the account and the credentials, and runs the same deploy. Rare, one code or one login.
+- **`beet all/deploy`** opens the entry's document for the AWS deploy pair and the Cloudflare deploy token, checks both against the declarations of every stack the package lists, and deploys each, `tofu` minting the runtime identities wearing their boundary; `beet mail/deploy` does the same for one stack. You, or CI holding the age key. `--dry-run` says, asking for nothing, whether it would need `--elevated`.
+- **`beet all/deploy --elevated`** when the plain deploy refuses: a stack gained a service, a bucket was declared or its retention changed, the credential lives outside the declared account, or `--roll` is replacing a credential. It asks for the code, the dashboard login, or both, only as the credentials need them, converges the account and the credentials, and runs the same deploy. Rare, one code or one login.
 - **`beet aws -- s3 ls`** opens the global document for `beet-agent`. Lists names, reads nothing. What an agent gets by default, and it says so on stderr. `--account=<package>` runs it inside that package's account, as its read role.
 - **`beet admin --duration=30m`** asks for a code and buys a session for account work that is no stack's deploy, ie rolling `beet-agent`'s own key; for that half hour `beet aws` runs as `beet-admin` and says so (inside a package's account with `--account`), and an elevated deploy or `beet admin -- <verb>` reuses the session rather than asking again.
 - **`beet sso login`** signs a person in through the browser (`--no-browser` for a url and a code from an ssh session). For the next hour `beet aws --account=<package>` runs as `beet-admin` in that account, and as `beet-read` after, for as long as Identity Center keeps the session; the access portal at the instance's start url opens each account's console. `beet sso invite <email>` adds a person to the operator group, as `beet admin`.
-- **`just cli close-account --elevated`** closes the package's accounts once every stack is destroyed: the most final act there is, so a package verb of its own rather than a side effect of a teardown.
-- **the console, as `pete`** with a password and a code, for the day `beet admin` is itself what is broken. Behind that, the account root user.
+- **`beet close-account --elevated`** closes the package's accounts once every stack is destroyed: the most final act there is, so a package verb of its own rather than a side effect of a teardown.
+- **the console, as yourself** with a password and a code, for the day `beet admin` is itself what is broken. Behind that, the account root user.
 
-### A fresh machine, start to finish
+### Your first machine
 
-Two files and nothing else. One is committed and one you restore by hand, and the asymmetry is the whole design: everything a machine can be handed is sealed, and the thing that opens it is the thing only a person has.
+AWS has to know you before any of this runs, and nothing in beet can do that part: it would need the administrator it exists to avoid. In a new AWS account, which becomes the management account and holds no workload, make three things in the console under IAM, once:
 
-1. **Clone arch-config** and run its `stow-symlinks` recipe. That links `~/.config/beet/secrets.toml`, the global document, committed and age-sealed, holding `beet-agent`'s pair. Nothing is decrypted yet.
-2. **Restore the age identity by hand** from its `vault/backup` file into `~/.config/beet/age/keys.txt`, mode 600. With beet installed that is `beet vault/restore-identity --file=<backup>`; without it, `age -d -o ~/.config/beet/age/keys.txt <backup>` and a `chmod 600`, since `age -d` writes world-readable and beet refuses an identity file that is. Never `keygen` here: a second identity reads nothing.
-3. **Clone the repos you deploy.** Each carries its own sealed `secrets.toml`, so the same one key opens every AWS deploy pair, every Cloudflare deploy token and every state passphrase. There is nothing per-package to fetch.
-4. **Check it**: `beet aws -- sts get-caller-identity` should answer as `beet-agent`, `beet aws --account=<package> -- sts get-caller-identity` as `beet-agent-read` inside a package's account, and `beet secrets/check` should pass in each package. At this point the machine can read the account and deploy every app, and it holds no plaintext credential anywhere.
-5. **An elevated deploy additionally wants the phone and the Cloudflare dashboard login**, and nothing more. The MFA device is registered against the `beet-agent` IAM user rather than against a machine, so a new machine inherits it: same six digits, same authenticator entry. The mint token is rolled on the dashboard for each elevated deploy, so there is nothing of it to install.
+1. **Your own login.** A user with a password, an MFA device and `AdministratorAccess`, and no access key. Use it for the rest of these steps, and put the root user away.
+2. **`beet-agent`.** A user named exactly that, with `ViewOnlyAccess`, an access key, and an MFA device that is also named `beet-agent`.
+3. **`beet-admin`.** A role named exactly that, with `AdministratorAccess`, a maximum session of 12 hours, and this trust policy, your account's id in place of the zeros:
 
-Two things deliberately absent. There is no `~/.aws`: nothing on the machine is ambiently authenticated. A package's records reach only a beet launch beside its document, and the global document's pair only the one child `beet aws` or `beet admin` opens it for. And there is no long-lived administrator to install: the only administrators are a role that needs a code and the `pete` console login, and the only Cloudflare credential that can mint is rolled on the dashboard for each run, so a fresh machine starts out unable to do irreversible damage and stays that way until someone types six digits or logs in.
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "AWS": "arn:aws:iam::000000000000:user/beet-agent" },
+    "Action": "sts:AssumeRole",
+    "Condition": { "Bool": { "aws:MultiFactorAuthPresent": "true" } }
+  }]
+}
+```
 
-One trap if you are editing the stow package rather than using it. `~/.config/beet` must already exist as a real directory before stowing, which the recipe's `mkdir -p` guarantees. Folded, stow would replace it with a symlink into the repo, and the next `vault/keygen` would write the age identity, the one key that opens every document in every repo, into version control. It is the same hazard `~/.ssh` has, with more to lose.
+The condition is the human factor: without a code from the phone, nobody becomes `beet-admin`.
+
+Next, mount the two verbs that use them, beside the others in your entry:
+
+```jsx
+<Route path="aws" {AwsExec}/>
+<Route path="admin" {AdminElevate}/>
+```
+
+Then seal the access key into the global document, which is a secrets document like the one you made above, only kept beside your identity rather than beside an entry. The third record is the address each package's account takes its root email from, a plain one with no `+` in it:
+
+```sh
+beet secrets/set BEET_AGENT_ACCESS_KEY_ID --role=env_var --document=~/.config/beet/secrets.toml
+beet secrets/set BEET_AGENT_SECRET_ACCESS_KEY --role=env_var --document=~/.config/beet/secrets.toml
+beet secrets/set AWS_ACCOUNT_BASE_EMAIL --document=~/.config/beet/secrets.toml
+```
+
+With the `aws` command line installed, `beet aws -- sts get-caller-identity` now answers as `beet-agent`, and `beet admin -- aws sts get-caller-identity` asks for a code and answers as `beet-admin`. The first elevated deploy of each package makes the rest.
+
+### Every machine after it
+
+Two files and nothing else, one you can copy anywhere and one you restore by hand: everything a machine can be handed is sealed, and the thing that opens it is the thing only a person has.
+
+1. **Copy the global document** to `~/.config/beet/secrets.toml`, from wherever you keep it. It is sealed, so a repository of your own configuration files is a fine place. Link that one file from there and never the whole `~/.config/beet` folder, or the next `vault/keygen` writes your identity, the one key that opens every document you have, into the repository.
+2. **Restore your identity** from its backup, as [above](#back-it-up), with `beet vault/restore-identity --file=<backup>`. Never `keygen` here: a second identity reads nothing.
+3. **Clone the repositories you deploy.** Each carries its own sealed `secrets.toml`, so the same one key opens every AWS deploy pair, every Cloudflare deploy token and every state passphrase. There is nothing per-package to fetch.
+4. **Check it**: `beet aws -- sts get-caller-identity` should answer as `beet-agent`, `beet aws --account=<package> -- sts get-caller-identity` as `beet-agent-read` inside a package's account, and `beet secrets/check` should pass in each package. At this point the machine can read the account and deploy everything, and it holds no plaintext credential but the identity itself.
+5. **An elevated deploy additionally wants the phone and the Cloudflare dashboard login**, and nothing more. The MFA device belongs to the `beet-agent` user rather than to a machine, so a new machine inherits it: same six digits, same authenticator entry. The mint token is rolled on the dashboard for each elevated deploy, so there is nothing of it to install.
+
+Two things are absent. There is no `~/.aws`: nothing on the machine is ambiently authenticated. A package's records reach only a beet launch beside its document, and the global document's pair only the one child `beet aws` or `beet admin` opens it for. And there is no long-lived administrator to install: the only administrators are a role that needs a code and your own console login, and the only Cloudflare credential that can mint is rolled on the dashboard for each run, so a fresh machine starts out unable to do irreversible damage and stays that way until someone types six digits or logs in.
 
 ## Where to go next
 

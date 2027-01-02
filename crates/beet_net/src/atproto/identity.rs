@@ -585,7 +585,7 @@ mod test {
 			.xpect_eq(vec!["alice.example"]);
 	}
 
-	/// Pete's did document as the PLC directory answered it.
+	/// A did document as the PLC directory answered it.
 	#[beet_core::test]
 	fn reads_a_did_document() {
 		let document = json_ext::from_str::<DidDocument>(
