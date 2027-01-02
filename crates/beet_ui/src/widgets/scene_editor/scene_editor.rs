@@ -544,16 +544,37 @@ mod test {
 	const PLOT_PAGE_EDITED: &str =
 		"<main><h1>Garden</h1><p {Plot{count:1}}/><h2>Beds</h2></main>";
 
+	/// A component edited by the parts of its one field.
+	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Tilt {
+		turn: Quat,
+	}
+
 	/// An editor over [`PLOT_PAGE`], `typed` in the plot's number field and
 	/// held there by the focus: `(world, field, source)`.
 	async fn typing_a_number(typed: i64) -> (World, Entity, BlobStore) {
+		typing(PLOT_PAGE, "count", Value::Int(typed)).await
+	}
+
+	/// An editor over `page`, `typed` in the field of its paragraph's whose
+	/// path ends with `name` and held there by the focus:
+	/// `(world, field, source)`.
+	async fn typing(
+		page: &str,
+		name: &str,
+		typed: Value,
+	) -> (World, Entity, BlobStore) {
 		let world = test_ext::editor_world();
-		world
-			.resource::<AppTypeRegistry>()
-			.write()
-			.register::<Plot>();
+		{
+			let mut types = world.resource::<AppTypeRegistry>().write();
+			types.register::<Plot>();
+			types.register::<Tilt>();
+			types.register::<EulerDegrees>();
+			types.register_type_data::<Quat, ReflectFieldView>();
+		}
 		let (mut world, host, source) =
-			test_ext::editor_compiling_in(world, PLOT_PAGE).await;
+			test_ext::editor_compiling_in(world, page).await;
 		let paragraph = test_ext::key(&world, host, " p");
 		test_ext::select(&mut world, &paragraph);
 		let field = world
@@ -561,13 +582,13 @@ mod test {
 			.iter(&world)
 			.find(|(_, element, path)| {
 				element.tag() == "input"
-					&& path.field_path.to_string().ends_with("count")
+					&& path.field_path.to_string().ends_with(name)
 			})
 			.map(|(entity, ..)| entity)
-			.expect("no number field");
+			.expect("no such field");
 		world.entity_mut(field).insert(Focus);
 		test_ext::settle(&mut world).await;
-		*world.get_mut::<Value>(field).unwrap() = Value::Int(typed);
+		*world.get_mut::<Value>(field).unwrap() = typed;
 		test_ext::settle(&mut world).await;
 		world.entity(field).contains::<WriteHeld>().xpect_true();
 		(world, field, source)
@@ -605,6 +626,50 @@ mod test {
 		rewrite(&mut world, &source, PLOT_PAGE_EDITED).await;
 		test_ext::render_charcell(&mut world).xpect_contains("\"Beds\"");
 		counts(&mut world).xpect_eq(vec![12]);
+	}
+
+	/// A part of a value being typed outlives a reload, the whole made of it
+	/// before the editor goes.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_part_being_typed_outlives_a_reload() {
+		let (mut world, _, source) = typing(
+			"<main><h1>Garden</h1><p {Tilt}/></main>",
+			"y",
+			Value::from(90.),
+		)
+		.await;
+		rewrite(
+			&mut world,
+			&source,
+			"<main><h1>Garden</h1><p {Tilt}/><h2>Beds</h2></main>",
+		)
+		.await;
+		world
+			.query_once::<&Tilt>()
+			.into_iter()
+			.map(|tilt| tilt.turn.parts().y.round())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![90.]);
+	}
+
+	/// A field of no scene keeps what is typed in it, and the focus, as the
+	/// scene an editor shows reloads.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_field_elsewhere_sits_out_a_reload() {
+		let (mut world, number, source) = typing_a_number(1).await;
+		world.entity_mut(number).remove::<Focus>();
+		let note = world
+			.spawn(Record::inline(value!({ "text": "Sow" })))
+			.with_child((
+				Element::new("input"),
+				Value::str("Sow the be"),
+				WriteHeld,
+				Focus,
+			))
+			.id();
+		rewrite(&mut world, &source, PLOT_PAGE_EDITED).await;
+		let field = world.get::<Children>(note).unwrap()[0];
+		world.entity(field).contains::<Focus>().xpect_true();
 	}
 
 	/// A number saved half typed by a reload is taken back by one undo, to the
@@ -664,6 +729,41 @@ mod test {
 		test_ext::open(&mut world, test_ext::PAGE_PATH.as_str()).await;
 		counts(&mut world).xpect_empty();
 		test_ext::render_charcell(&mut world).xpect_contains("not kept");
+	}
+
+	/// A number being typed outlives a reload of the entry holding the editor,
+	/// which the page itself sits out, and one renaming the package is followed
+	/// past the write it lands.
+	#[beet_core::test(timeout_ms = 15_000)]
+	async fn a_number_being_typed_outlives_a_reload_of_its_entry() {
+		for (package, name) in
+			[("", "package"), (r#"<Package name="todos"/>"#, "todos")]
+		{
+			let (mut world, _, source) = typing_a_number(12).await;
+			source
+				.insert(
+					&fwd_path!("main.bsx"),
+					format!(
+						r#"{package}<div><h2>Tools</h2><Instance document="./page"/><SceneEditor/></div>"#
+					),
+				)
+				.await
+				.unwrap();
+			for _ in 0..4 {
+				test_ext::settle(&mut world).await;
+			}
+			// an edit is of the package it was made in, never of one named
+			// otherwise
+			if package.is_empty() {
+				counts(&mut world).xpect_eq(vec![12]);
+			}
+			world
+				.query_once::<&LinkedPackage>()
+				.into_iter()
+				.map(|linked| linked.package().package().name.to_string())
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![name.to_string()]);
+		}
 	}
 
 	/// A reload of a page whose field has the focus and no edit lands none.

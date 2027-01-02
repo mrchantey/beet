@@ -2338,6 +2338,13 @@ async fn a_page_goes_on_saying_what_is_on_its_device_alone() {
 	// refused as the first was, so there are two
 	create(&mut phone, "water").await;
 	kept(&mut phone).refused.len().xpect_eq(2);
+	// and one deleted is on no device
+	let row = phone.query_filtered_once::<Entity, With<RecordRow>>()[0];
+	phone
+		.entity_mut(row)
+		.trigger(|entity| DeleteRecord { entity });
+	settle(&mut phone).await;
+	kept(&mut phone).refused.len().xpect_eq(1);
 }
 
 /// Asking for a sync is answered with what is on the device alone, refused

@@ -2086,6 +2086,80 @@ pub(super) mod test {
 		}
 	}
 
+	/// What another device saved as an edit here was on its way is shown once
+	/// that has ended, landed or not, one that did not kept where it was made.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_read_asked_during_an_edit_is_made_after_it() {
+		const STEPPED: &str =
+			"<div><p>{$record:count=0}</p><i>{$record:step=1}</i></div>";
+		for lands in [true, false] {
+			let device = Device::default();
+			let tables = FaultyTableStore::new(device.0.clone());
+			let mut world = try_boot(
+				&[("main.bsx", STEPPED)],
+				(UserTableStore, TableStore::new(tables.clone())),
+			)
+			.await
+			.unwrap();
+			set_count(&mut world, ROOT, 3).await;
+			// a second session's page where the edit's own keeps it
+			if !lands {
+				let linked = world.query_once::<&LinkedPackage>()[0].clone();
+				let root = world
+					.query_filtered_once::<Entity, With<LinkedPackage>>()[0];
+				let other = world.spawn(ChildOf(root)).id();
+				world
+					.run_async_local_then(async move |world| {
+						linked.build_entry(&world, other).await
+					})
+					.await
+					.unwrap();
+				settle(&mut world).await;
+			}
+			let held = tables.hold();
+			let edited = layered(&mut world, ROOT);
+			world
+				.get_mut::<Record>(edited)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("count")], 4)
+				.unwrap();
+			step(&mut world).await;
+
+			Records::user(TableStore::new(device.0.clone()))
+				.change(&RecordId::parse(ROOT).unwrap(), vec![RecordOp::Set {
+					value: value!({ "step": 2 }),
+				}])
+				.await
+				.unwrap();
+			LayeredRecord::follow(&mut world);
+			if !lands {
+				for op in [TableOp::Put, TableOp::Apply] {
+					tables.set_fault(op, Some(TableFault::Unavailable));
+				}
+			}
+			drop(held);
+			settle(&mut world).await;
+			RaisedErrors::take();
+			let steps = world
+				.query_once::<(Entity, &LayeredRecord, &Record)>()
+				.into_iter()
+				.map(|(entity, _, record)| {
+					let field = |name: &str| {
+						record
+							.read_field::<i64>(&FieldPath::parse(name))
+							.unwrap()
+					};
+					(entity == edited, field("count"), field("step"))
+				})
+				.collect::<Vec<_>>();
+			match lands {
+				true => steps.xpect_eq(vec![(true, 4, 2)]),
+				false => steps.xpect_eq(vec![(true, 4, 1), (false, 3, 2)]),
+			};
+		}
+	}
+
 	/// Run every task as far as it goes, one waiting on a held store left
 	/// where it is.
 	async fn step(world: &mut World) {

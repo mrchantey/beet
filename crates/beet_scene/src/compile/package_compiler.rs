@@ -2899,6 +2899,62 @@ pub(super) mod test {
 		held.branch_record.xpect_eq(other.branch_record);
 	}
 
+	/// A compile lets no other process write the package from its first read
+	/// to its last write, and a prune from what it lists to what it deletes.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn a_compile_and_a_prune_are_written_alone() {
+		let dir = TempDir::new().unwrap();
+		let source = BlobStore::new(FsStore::new(dir.path().clone()));
+		let entry = fwd_path!("main.bsx");
+		let parsers = DocParsers::of(&world());
+		let (pds, _lock) = PackageLoader::shared_pds(&source).await.unwrap();
+		// another process is another open file, which the kernel tells apart
+		let is_held = || {
+			std::fs::File::open(dir.path().join(".beet/pds.lock"))
+				.unwrap()
+				.try_lock()
+				.is_err()
+		};
+		let write = async |text: &str| {
+			source.insert(&entry, text.to_string()).await.unwrap();
+		};
+
+		write("<p>one</p>").await;
+		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
+		let compiler = PackageCompiler::new(parsers.clone(), gated);
+		let (compiled, _) = beet_core::exports::futures_lite::future::zip(
+			compiler.compile(&source, &entry),
+			async {
+				gate.arrived().await;
+				is_held().xpect_true();
+				gate.open();
+			},
+		)
+		.await;
+		let name = compiled.unwrap().package.name;
+		is_held().xpect_false();
+
+		write("<p>two</p>").await;
+		PackageCompiler::new(parsers.clone(), pds.clone())
+			.compile(&source, &entry)
+			.await
+			.unwrap();
+		let (gated, gate) = pds.gated(FolderRecord::COLLECTION);
+		let releaser = PackageReleaser::new(parsers, gated);
+		let (pruned, _) = beet_core::exports::futures_lite::future::zip(
+			releaser.prune(&name, 0),
+			async {
+				gate.arrived().await;
+				is_held().xpect_true();
+				gate.open();
+			},
+		)
+		.await;
+		pruned.unwrap().folders.is_empty().xpect_false();
+		is_held().xpect_false();
+	}
+
 	/// A file and a scene over the server's limit are both named, and nothing
 	/// of the package is sent, though its other files fit.
 	#[beet_core::test]

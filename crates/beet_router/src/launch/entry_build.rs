@@ -1774,6 +1774,25 @@ mod test {
 		lock.write().await.xpect_ok();
 	}
 
+	/// A server that ended as it waited for another to end claims nothing
+	/// once it has.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_server_gone_claims_nothing() {
+		let package = SharedPackage::new();
+		let (mut world, _root) = package.launch().await.unwrap();
+		let first = package.held("pds.serving");
+		let server = test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		world.entity_mut(server).despawn();
+		world.flush();
+		first.unlock().unwrap();
+		// past the next time it would have asked
+		run_for(&mut world, Duration::from_millis(1_300)).await;
+		world.resource::<ServedPackages>().is_empty().xpect_true();
+		first.try_lock().unwrap();
+	}
+
 	/// A watched launch beside the process serving its package checks every
 	/// page though its sources change meanwhile, which it leaves to that
 	/// process, and once that one ends takes over and shows the change.
@@ -1930,6 +1949,59 @@ mod test {
 		settle(&mut world).await;
 		world.resource::<ServedPackages>().is_empty().xpect_true();
 		name(&mut world).xpect_eq("todos".to_string());
+	}
+
+	/// A package another process renamed is followed by one that hears of no
+	/// change to its sources, as a launch watching none does not.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 10_000)]
+	async fn a_rename_unheard_of_is_followed() {
+		let package = SharedPackage::new();
+		let (mut world, _root) = package.launch().await.unwrap();
+		let _first = package.held("pds.serving");
+		test_server::serve_pages(&mut world, "http").await;
+		run_for(&mut world, Duration::from_millis(200)).await;
+		let (store, entry) = (package.store(), fwd_path!("main.bsx"));
+		store
+			.insert(
+				&entry,
+				r#"<Package name="todos"/><Router><Route path="first" {Status}/></Router>"#,
+			)
+			.await
+			.unwrap();
+		// the serving process's own handle on the folder, which this one's lock
+		// is no part of
+		PackageCompiler::new(
+			DocParsers::of(&world),
+			PackageLoader::local_pds(&store),
+		)
+		.compile(&store, &entry)
+		.await
+		.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				poll_ext::poll_async(async || {
+					let is_followed = world
+						.with(|world: &mut World| {
+							world
+								.query_filtered::<&LinkedPackage, With<SourceCompile>>(
+								)
+								.iter(world)
+								.any(|linked| {
+									linked.package().package().name.as_str()
+										== "todos"
+								})
+						})
+						.await;
+					Ok(match is_followed {
+						true => ControlFlow::Break(()),
+						false => ControlFlow::Continue(()),
+					})
+				})
+				.await
+			})
+			.await
+			.unwrap();
 	}
 
 	/// What another process saves is shown by one that linked the package

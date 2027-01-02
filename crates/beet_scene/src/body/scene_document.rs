@@ -1484,6 +1484,19 @@ mod test {
 		host
 	}
 
+	/// The scene the package linked on `root` holds at `path`.
+	fn held(
+		world: &mut World,
+		root: Entity,
+		path: &str,
+	) -> alloc::sync::Arc<InstancePrefab> {
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		linked
+			.held(world, &DocPath::from(FwdPath::new(path).unwrap()))
+			.unwrap()
+			.unwrap()
+	}
+
 	/// The instances of `path`, in tree order.
 	fn instances(world: &mut World, path: &str) -> Vec<Entity> {
 		world
@@ -1979,6 +1992,83 @@ mod test {
 			.xpect_none();
 	}
 
+	/// Why an edit was not kept waits for the editor opened next, as that
+	/// process ends meanwhile, and is gone once an edit is kept.
+	#[cfg(all(
+		feature = "compile",
+		feature = "std",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_refusal_waits_for_the_next_editor() {
+		let dir = TempDir::new().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let (mut world, _, root) = load_in(store, &TWO_CARDS).await;
+		let set = async |world: &mut World, host: Entity, health: u64| {
+			edit(world, host, move |scene| {
+				entities(scene)
+					.insert_component(key(B), &HEALTH, health)
+					.unwrap();
+			})
+			.unwrap();
+			for _ in 0..8 {
+				world.update_local();
+				AsyncRunner::settle_async_tasks(world).await;
+			}
+		};
+		let next = |world: &mut World| {
+			let host = open(world, root, "Card.bsx");
+			SceneDocument::adopt_refusal(world, host);
+			let refusal = world
+				.get::<SceneDocument>(host)
+				.unwrap()
+				.refusal()
+				.map(ToString::to_string);
+			(host, refusal)
+		};
+		let host = open(&mut world, root, "Card.bsx");
+		let server = held_elsewhere(dir.path().join(".beet/pds.serving"));
+		set(&mut world, host, 9).await;
+		server.unlock().unwrap();
+		set(&mut world, host, 5).await;
+		next(&mut world).1.xpect_none();
+
+		server.try_lock().unwrap();
+		set(&mut world, host, 9).await;
+		world.entity_mut(host).despawn();
+		server.unlock().unwrap();
+		SceneDocument::release_refusals(&mut world);
+		next(&mut world)
+			.1
+			.unwrap()
+			.xpect_contains("has ended since, so make it again");
+	}
+
+	/// A document opened again keeps why its own edit was refused, another
+	/// document opened in its place says nothing of it.
+	#[beet_core::test]
+	async fn a_document_opened_again_keeps_its_refusal() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let refusal = EditRefusal::Moved(vec!["a change".into()]);
+		world.get_mut::<SceneDocument>(host).unwrap().refusal =
+			Some(refusal.clone());
+		for (path, expected) in
+			[("Card.bsx", Some(refusal)), ("main.bsx", None)]
+		{
+			let previous =
+				world.entity_mut(host).take::<SceneDocument>().unwrap();
+			let prefab = held(&mut world, root, path);
+			SceneDocument::reopen(&mut world, host, &prefab, previous).unwrap();
+			world
+				.get::<SceneDocument>(host)
+				.unwrap()
+				.refusal()
+				.cloned()
+				.xpect_eq(expected);
+		}
+	}
+
 	/// An edit made from a scene another runtime has moved since is laid over
 	/// what that one saved, never written in its place.
 	#[beet_core::test(timeout_ms = 20_000)]
@@ -2070,6 +2160,72 @@ mod test {
 					world.get::<Health>(entity(&world, site, name)).unwrap().0
 				})
 				.xpect_eq([7, 2]);
+		}
+	}
+
+	/// A merged edit is undone in the scene it made alone: where another write
+	/// moved that too, an undo would take the other back with it.
+	#[beet_core::test]
+	async fn a_merged_edit_is_undone_in_its_own_scene_alone() {
+		for moves_again in [false, true] {
+			let (mut world, _, root) = two_cards().await;
+			let host = open(&mut world, root, "Card.bsx");
+			let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+			let parsers = DocParsers::of(&world);
+			let save = async |world: &mut World, a: u64, b: u64| {
+				let scene = parsers
+					.body(&MediaBytes::new_bsx(
+						CARD.replace("Health(1)", &format!("Health({a})"))
+							.replace("Health(2)", &format!("Health({b})")),
+					))
+					.unwrap();
+				let (linked, parsers) = (linked.clone(), parsers.clone());
+				world
+					.run_async_local_then(async move |_| {
+						linked
+							.write_patches(
+								&parsers,
+								&fwd_path!("Card.bsx"),
+								&scene,
+							)
+							.await
+					})
+					.await
+					.unwrap();
+			};
+			let settle = async |world: &mut World| {
+				for _ in 0..8 {
+					world.update_local();
+					AsyncRunner::settle_async_tasks(world).await;
+				}
+			};
+			save(&mut world, 7, 2).await;
+			// the reload of the merged scene waits
+			world.entity_mut(root).insert(PackageLoading);
+			edit(&mut world, host, |scene| {
+				entities(scene)
+					.insert_component(key(B), &HEALTH, 9u64)
+					.unwrap();
+			})
+			.unwrap();
+			settle(&mut world).await;
+			let previous =
+				world.entity_mut(host).take::<SceneDocument>().unwrap();
+			world.entity_mut(host).despawn();
+			if moves_again {
+				save(&mut world, 8, 9).await;
+			}
+			world.entity_mut(root).remove::<PackageLoading>();
+			settle(&mut world).await;
+
+			let prefab = held(&mut world, root, "Card.bsx");
+			let host = world.spawn(ChildOf(root)).id();
+			SceneDocument::reopen(&mut world, host, &prefab, previous).unwrap();
+			world
+				.get::<EditHistory>(host)
+				.unwrap()
+				.can_undo()
+				.xpect_eq(!moves_again);
 		}
 	}
 
