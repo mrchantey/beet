@@ -438,6 +438,8 @@ impl StoreBackend for BlobStore {
 
 	fn region(&self) -> Option<String> { self.provider.region() }
 
+	fn is_local(&self) -> bool { self.provider.is_local() }
+
 	fn browser_database(&self) -> Option<SmolStr> {
 		self.provider.browser_database()
 	}

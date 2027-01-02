@@ -10,7 +10,7 @@ visibility = "unlisted"
 
 This guide shows you how to change the fields of a list that already holds entries, while somebody may still have the old page open. It carries on from [how to share a list between devices](/docs/how-to/shared-list), and its examples are of the list made there.
 
-Beet doesn't rewrite what is saved when you change a `<Collection>`, and a list you serve from your own folder doesn't warn you of entries that no longer fit. What is saved is read by its field names, so:
+Beet doesn't rewrite what is saved when you change a `<Collection>`. What is saved is read by its field names, so:
 
 | You | An entry saved before |
 | --- | --- |
@@ -19,6 +19,14 @@ Beet doesn't rewrite what is saved when you change a `<Collection>`, and a list 
 | take a field out | keeps what it held, which a page no longer shows |
 | rename a field | is as if you took the old one out and added the new one, so the new name reads empty |
 | take a word out of an `<EnumField>`, or change a field's kind | keeps what it held, and takes no change until that field is set to something it allows |
+
+A server you start on your own folder says which of these left entries behind, a line for each field with how many entries, at every start until you have put them right:
+
+```txt
+200 entries of `org.example.bug` hold `title`, which is no longer one of its fields: no page shows it, and it is still answered to whoever may read the list
+```
+
+`beet check .` says the same before you start it, as long as the entries are kept on that machine. Nothing is lost and nothing stops. Going back to an older version of your files is the same change the other way, and says the same.
 
 ## Before you start
 

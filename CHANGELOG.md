@@ -59,6 +59,7 @@ Made on the nightly of 31 December or an earlier one, a project that keeps recor
 | what it was | what to write now | what you saved |
 | --- | --- | --- |
 | A page or a script changed beside a running server showed at once, and brought every other changed file with it | Start it with `--watch`. Without it the server goes on with the files it started with, and says how many wait | shown at once as before |
+| A field renamed or taken out of a list, or a word of it taken out, left the entries saved before it behind without a word | Nothing. A server of your own folder says at each start how many entries no longer fit which field, and `beet check` does for entries kept on that machine. [How to change what a list keeps](https://github.com/mrchantey/beet/blob/main/site/routes/docs/how-to/change-a-list.md) puts them right | not touched |
 
 **Who may read what**
 

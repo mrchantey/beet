@@ -63,7 +63,9 @@ use alloc::collections::BTreeMap;
 ///   is read and never rewritten by a read, a value they refuse failing the
 ///   whole record ([`RecordFailure`]); the fields change only by a release,
 ///   which refuses a change stranding stored records or the readers of its
-///   lexicon ([`ValueSchema::record_breaks_from`]).
+///   lexicon ([`ValueSchema::record_breaks_from`]), and a package served from
+///   its source files has no release, so its server says what a change left
+///   behind (`EntriesLeft`).
 /// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
 ///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
 ///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants

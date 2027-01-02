@@ -161,6 +161,10 @@ mod record_writer;
 pub use record_read::*;
 #[cfg(feature = "json")]
 pub use record_writer::*;
+#[cfg(feature = "json")]
+mod entries_left;
+#[cfg(feature = "json")]
+pub use entries_left::*;
 // an account's own records as its package's runtime keeps them
 #[cfg(feature = "json")]
 mod runtime;

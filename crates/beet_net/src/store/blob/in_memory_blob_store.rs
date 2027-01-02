@@ -278,6 +278,8 @@ impl StoreBackend for InMemoryBlobStore {
 
 	fn region(&self) -> Option<String> { None }
 
+	fn is_local(&self) -> bool { true }
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		let this = self.clone();
 		Box::pin(async move { this.inner.map.read().unwrap().is_some().xok() })

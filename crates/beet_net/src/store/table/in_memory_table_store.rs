@@ -79,6 +79,8 @@ impl StoreBackend for InMemoryTableStore {
 
 	fn region(&self) -> Option<String> { None }
 
+	fn is_local(&self) -> bool { true }
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		Box::pin(async { Ok(true) })
 	}

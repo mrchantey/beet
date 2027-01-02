@@ -1879,6 +1879,42 @@ mod test {
 		other.try_lock().unwrap();
 	}
 
+	/// A server reads a list's saved entries once for its fields, as it
+	/// starts, and keeps what they were beside the list.
+	#[cfg(all(
+		feature = "compile",
+		feature = "json",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_served_list_keeps_what_its_fields_were() {
+		let package = SharedPackage::new();
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let mut kept = Vec::new();
+		for field in ["title", "title", "summary"] {
+			fs_ext::write(
+				package.dir.join("main.bsx"),
+				format!(
+					r#"<Router/><Collection name="org.beet.beetmania.bug" owner="package"><StringField name="{field}"/></Collection>"#
+				),
+			)
+			.unwrap();
+			let (mut world, root) = package.launch().await.unwrap();
+			world.spawn((ChildOf(root), tables.clone(), PackageTableStore));
+			test_server::serve_pages(&mut world, "http").await;
+			until_claimed(&mut world, true).await;
+			run_for(&mut world, Duration::from_millis(50)).await;
+			let mut rows = tables
+				.scan_all("collection_fields", Scan::default())
+				.await
+				.unwrap();
+			rows.len().xpect_eq(1);
+			kept.push(rows.remove(0).cid().clone());
+		}
+		(kept[0] == kept[1]).xpect_true();
+		(kept[1] == kept[2]).xpect_false();
+	}
+
 	/// A process starting to serve a package another serves takes no edit
 	/// until that one ends, then claims it, still saying of an edit refused
 	/// meanwhile that it was not kept.

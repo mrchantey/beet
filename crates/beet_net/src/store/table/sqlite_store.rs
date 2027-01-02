@@ -356,6 +356,8 @@ impl StoreBackend for SqliteStore {
 
 	fn region(&self) -> Option<String> { None }
 
+	fn is_local(&self) -> bool { true }
+
 	/// Whether the database is there to open.
 	///
 	/// That is a file on disk, or for a database in memory, whose `path` is a

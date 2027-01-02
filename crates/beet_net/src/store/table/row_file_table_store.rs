@@ -313,6 +313,8 @@ impl StoreBackend for RowFileTableProvider {
 
 	fn region(&self) -> Option<String> { self.blobs.region() }
 
+	fn is_local(&self) -> bool { self.blobs.is_local() }
+
 	fn browser_database(&self) -> Option<SmolStr> {
 		self.blobs.browser_database()
 	}

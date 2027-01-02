@@ -166,6 +166,8 @@ impl Plugin for PackageWatchPlugin {
 		#[cfg(all(feature = "compile", feature = "std"))]
 		app.init_resource::<ServedPackages>()
 			.add_systems(Update, ServedPackages::follow_servers);
+		#[cfg(all(feature = "compile", feature = "json", feature = "std"))]
+		app.add_observer(PackageEntries::follow_reload);
 	}
 }
 

@@ -31,7 +31,7 @@ impl ServedPackages {
 	/// let them go once none does.
 	pub(super) fn follow_servers(
 		serves: ServesPages,
-		compiles: Query<&SourceCompile>,
+		compiles: Query<(Entity, &SourceCompile)>,
 		held: Query<
 			(Entity, &SourceCompile),
 			(With<HeldFiles>, Without<WatchDir>),
@@ -46,7 +46,7 @@ impl ServedPackages {
 		// a package is claimed once it is there to claim
 		let locks = compiles
 			.iter()
-			.filter_map(|compile| compile.lock.clone())
+			.filter_map(|(root, compile)| compile.lock.clone().map(|lock| (root, lock)))
 			.collect::<Vec<_>>();
 		if is_serving && locks.is_empty() {
 			return;
@@ -62,10 +62,13 @@ impl ServedPackages {
 				commands.entity(root).insert(watch);
 			}
 		}
-		for lock in locks.into_iter().filter(|_| is_serving) {
+		for (root, lock) in locks.into_iter().filter(|_| is_serving) {
 			commands.queue(move |world: &mut World| {
 				world.run_async_local(async move |world: AsyncWorld| {
-					Self::claim(&world, lock).await
+					Self::claim(&world, lock).await?;
+					#[cfg(feature = "json")]
+					PackageEntries::follow(&world, root, true).await?;
+					OK
 				});
 			});
 		}

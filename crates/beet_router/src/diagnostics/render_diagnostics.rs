@@ -127,6 +127,9 @@ pub enum DiagnosticKind {
 	/// backup of one, since the package's space would let in somebody the
 	/// folder refuses ([`BackupReaders`](beet_net::prelude::BackupReaders)).
 	RefusedBackup,
+	/// Saved entries of a list kept on this machine that no longer fit its
+	/// fields ([`PackageEntries`](beet_scene::prelude::PackageEntries)).
+	EntriesLeft,
 	/// What a check a plugin adds found wrong with the package
 	/// ([`PackageCheck`]).
 	PackageCheck,
@@ -222,6 +225,8 @@ pub struct RenderDiagnostics {
 	pub unknown_role: DiagnosticSeverity,
 	/// A folder not backed up, for who would read it. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub refused_backup: DiagnosticSeverity,
+	/// Saved entries a list's fields leave behind. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub entries_left: DiagnosticSeverity,
 	/// What a plugin's check found. Default [`Error`](DiagnosticSeverity::Error).
 	pub package_check: DiagnosticSeverity,
 	/// What a plugin's check says of a page. Default [`Warn`](DiagnosticSeverity::Warn).
@@ -250,6 +255,7 @@ impl Default for RenderDiagnostics {
 			breaking_release: DiagnosticSeverity::Warn,
 			unknown_role: DiagnosticSeverity::Warn,
 			refused_backup: DiagnosticSeverity::Warn,
+			entries_left: DiagnosticSeverity::Warn,
 			package_check: DiagnosticSeverity::Error,
 			page_check: DiagnosticSeverity::Warn,
 		}
@@ -279,6 +285,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::BreakingRelease => self.breaking_release,
 			DiagnosticKind::UnknownRole => self.unknown_role,
 			DiagnosticKind::RefusedBackup => self.refused_backup,
+			DiagnosticKind::EntriesLeft => self.entries_left,
 			DiagnosticKind::PackageCheck => self.package_check,
 			DiagnosticKind::PageCheck => self.page_check,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,

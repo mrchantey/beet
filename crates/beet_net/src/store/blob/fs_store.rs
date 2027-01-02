@@ -276,6 +276,8 @@ impl StoreBackend for FsStore {
 
 	fn region(&self) -> Option<String> { None }
 
+	fn is_local(&self) -> bool { true }
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		let root = self.effective_root();
 		Box::pin(async move { fs_ext::exists_async(root).await?.xok() })

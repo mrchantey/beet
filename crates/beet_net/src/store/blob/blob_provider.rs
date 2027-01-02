@@ -830,6 +830,8 @@ impl StoreBackend for Box<dyn BlobProvider> {
 
 	fn region(&self) -> Option<String> { self.as_ref().region() }
 
+	fn is_local(&self) -> bool { self.as_ref().is_local() }
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.as_ref().store_exists()
 	}

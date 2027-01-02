@@ -244,7 +244,8 @@ impl CheckReport {
 	/// [`PackageCheck`] finds wrong with that package, on each role a
 	/// collection grants a verb to that the package's account lacks, where
 	/// that account can be asked, on each folder left without a backup for
-	/// who would read it, and on the binary's registry, two stored types naming one def id an error.
+	/// who would read it, on the saved entries its lists' fields leave behind
+	/// where they are kept on this machine, and on the binary's registry, two stored types naming one def id an error.
 	pub async fn check_routes(
 		world: &AsyncWorld,
 		root: Entity,
@@ -270,6 +271,10 @@ impl CheckReport {
 		report
 			.diagnostics
 			.extend(backup_diagnostics(world, root).await?);
+		#[cfg(all(feature = "compile", feature = "json", feature = "std"))]
+		report
+			.diagnostics
+			.extend(entry_diagnostics(world, root).await?);
 		#[cfg(feature = "dag_cbor")]
 		report.diagnostics.extend(
 			world
@@ -662,6 +667,39 @@ async fn backup_diagnostics(
 		}
 	}
 	diagnostics.xok()
+}
+
+/// An [`EntriesLeft`](DiagnosticKind::EntriesLeft) diagnostic for each field
+/// the saved entries of a list of the package at `root` no longer fit.
+#[cfg(all(feature = "compile", feature = "json", feature = "std"))]
+async fn entry_diagnostics(
+	world: &AsyncWorld,
+	root: Entity,
+) -> Result<Vec<Diagnostic>> {
+	let severity = world
+		.with(|world: &mut World| {
+			world
+				.get_resource::<RenderDiagnostics>()
+				.cloned()
+				.unwrap_or_default()
+				.severity(DiagnosticKind::EntriesLeft)
+		})
+		.await;
+	if severity == DiagnosticSeverity::Off {
+		return Ok(Vec::new());
+	}
+	PackageEntries::check(world, root)
+		.await?
+		.into_iter()
+		.map(|left| {
+			Diagnostic::new(
+				DiagnosticKind::EntriesLeft,
+				severity,
+				left.to_string(),
+			)
+		})
+		.collect::<Vec<_>>()
+		.xok()
 }
 
 /// An [`UnknownRole`](DiagnosticKind::UnknownRole) diagnostic for each role
@@ -2411,6 +2449,47 @@ mod test {
 			.diagnostics
 			.is_empty()
 			.xpect_true();
+	}
+
+	/// An entry saved under a field since renamed is a warning, counted and
+	/// never quoted, and only where it is kept on this machine.
+	#[cfg(all(feature = "compile", feature = "json"))]
+	#[beet_core::test]
+	async fn reports_entries_a_changed_list_leaves() {
+		let mut world = check_world();
+		let store = test_package::store(&[(
+			"main.bsx",
+			r#"<Collection name="org.beet.beetmania.bug" owner="package"><StringField name="summary"/></Collection><Router/>"#,
+		)])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let collection = nsid!("org.beet.beetmania.bug");
+		let row = StoredRecord {
+			key: Rkey::SELF,
+			value: value!({ "title": "secret" }),
+			author: None,
+			labels: Vec::new(),
+		}
+		.into_row(&collection)
+		.unwrap();
+		tables
+			.put(collection.as_str(), row, Precondition::Absent)
+			.await
+			.unwrap();
+		world.spawn((ChildOf(root), tables, PackageTableStore));
+		let report = check(&mut world, root).await;
+		report.has_errors().xpect_false();
+		report
+			.diagnostics
+			.iter()
+			.find(|diagnostic| diagnostic.kind == DiagnosticKind::EntriesLeft)
+			.unwrap()
+			.message
+			.as_str()
+			.xpect_contains("1 entry of `org.beet.beetmania.bug` holds `title`")
+			.xnot()
+			.xpect_contains("secret");
 	}
 
 	/// An instance a branch's patches leave failing is reported, a warning

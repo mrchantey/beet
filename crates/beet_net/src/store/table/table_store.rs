@@ -250,6 +250,9 @@ impl TableStore {
 	/// (us-west-2)`, for any error naming it.
 	pub fn describe(&self) -> String { self.provider.describe() }
 
+	/// Whether the tables are on the machine this runs on.
+	pub fn is_local(&self) -> bool { self.provider.is_local() }
+
 	/// The row at `key` in `table`.
 	pub async fn get(
 		&self,

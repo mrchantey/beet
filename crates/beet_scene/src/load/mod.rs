@@ -37,6 +37,8 @@ mod home_sync;
 mod linked_package;
 mod package_loader;
 #[cfg(feature = "json")]
+#[cfg(all(feature = "compile", feature = "json", feature = "std"))]
+mod package_entries;
 mod package_moves;
 mod package_space;
 #[cfg(feature = "records")]
@@ -63,6 +65,8 @@ pub use draft_documents::*;
 #[cfg(feature = "records")]
 pub use home_sync::*;
 pub use linked_package::*;
+#[cfg(all(feature = "compile", feature = "json", feature = "std"))]
+pub use package_entries::*;
 pub use package_loader::*;
 #[cfg(feature = "json")]
 pub use package_moves::*;
