@@ -1181,11 +1181,6 @@ impl UserSignIn {
 					user.insert(space);
 				}
 			}
-			user.world_scope(|world| {
-				if let Some(origin) = world.get_resource::<OriginRecords>() {
-					origin.forget_accounts();
-				}
-			});
 			user.trigger(|entity| UserAccountChanged { entity });
 		})
 		.await
