@@ -2929,6 +2929,20 @@ mod test {
 			.with_frozen_folders([fwd_path!("threads")]);
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, true).await.unwrap();
+		// the verb says who reads the copy, whatever the folder does
+		for (is_published, readers) in [
+			(
+				false,
+				"its copy of `threads` is read by did:web:localhost alone",
+			),
+			(true, "anyone reads it"),
+		] {
+			releaser
+				.describe_copy_readers(&name, is_published)
+				.await
+				.unwrap()
+				.xpect_contains(readers);
+		}
 
 		// whoever runs it has none of the folder's blobs
 		let blobs = BlobStore::new(InMemoryBlobStore::named("fork-blobs"));

@@ -853,6 +853,51 @@ impl FolderStore {
 		swapped.xok()
 	}
 
+	/// Delete the `T` `record`, where it is as it was read, then every folder
+	/// of its tree, and each its edits dropped, that no other record reaches,
+	/// their blobs going with them. One that another keeps, ie a release that
+	/// froze it, stays whole.
+	///
+	/// ## Errors
+	/// A [`RecordConflict`] where the record moved, nothing then deleted.
+	pub async fn remove<T: EntityCollection>(
+		&self,
+		record: &TreeRecord,
+	) -> Result {
+		let mut listed = record
+			.body
+			.try_get::<DroppedFolders>()?
+			.unwrap_or_default()
+			.folders
+			.into_iter()
+			.collect::<HashSet<_>>();
+		if let Some(root) = &record.tree.root {
+			listed.extend(
+				self.records_of(root)
+					.await?
+					.iter()
+					.map(|folder| folder.cid()),
+			);
+		}
+		self.pds
+			.delete_record_if(
+				&T::COLLECTION,
+				record.record.uri.rkey(),
+				Precondition::Matches(record.record.cid.clone()),
+			)
+			.await?;
+		loop {
+			let folders = listed.iter().cloned().collect::<Vec<_>>();
+			let retiring = self.retirable(&folders, None).await?;
+			if retiring.deleted.is_empty() {
+				return OK;
+			}
+			// one written meanwhile is another's, whose record is to name it
+			listed.retain(|cid| retiring.kept.contains(cid));
+			self.retire(retiring).await?;
+		}
+	}
+
 	/// Write again each of `records` no longer here.
 	async fn restore(&self, records: &[Rkeyed<AtprotoValue>]) -> Result {
 		async_ext::try_join_all_bounded(

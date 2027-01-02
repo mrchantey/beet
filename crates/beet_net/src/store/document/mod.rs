@@ -11,6 +11,8 @@
 //!   [`DocStoreQuery`], the documents an entity's package has
 //! - [`FolderBackup`], a folder kept in its package's space every so often,
 //!   and [`BackupVerbs`], an operator's verbs over it
+//! - [`BackupReaders`], who would read that backup, held to who the folder
+//!   says reads it
 //! - [`DocIndexes`], the indexes a component asks of the folders holding it
 //! - [`DocBlobs`], where a component too large for its row goes
 //! - [`DocRequest`], the one question every read and write asks, of who may
@@ -24,6 +26,8 @@
 //! name where a caller needs it. What a package compiled to is only read, and
 //! found by no index: a folder written to as the package runs is given a store
 //! of its own.
+#[cfg(feature = "std")]
+mod backup_readers;
 mod doc_blobs;
 #[cfg(feature = "std")]
 mod doc_folder;
@@ -42,6 +46,8 @@ mod folder_backup;
 #[cfg(feature = "dag_cbor")]
 mod package_doc_store;
 mod table_doc_store;
+#[cfg(feature = "std")]
+pub use backup_readers::*;
 pub use doc_blobs::*;
 #[cfg(feature = "std")]
 pub use doc_folder::*;

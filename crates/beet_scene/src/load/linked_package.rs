@@ -583,7 +583,7 @@ impl LinkedPackage {
 	/// folders a release keeps.
 	///
 	/// ## Errors
-	/// Errors when those copies do not read.
+	/// Errors when those copies or the package's collections do not read.
 	pub fn repo(&self) -> Result<LinkedRepo> {
 		LinkedRepo::new(
 			self.loader.pds().clone(),
@@ -593,6 +593,13 @@ impl LinkedPackage {
 			self.package
 				.body()
 				.try_get::<FrozenFolders>()?
+				.unwrap_or_default(),
+		)
+		.with_collections(
+			&self
+				.package
+				.body()
+				.try_get::<Collections>()?
 				.unwrap_or_default(),
 		)
 		.xok()

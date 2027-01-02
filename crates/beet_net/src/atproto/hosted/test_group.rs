@@ -815,6 +815,58 @@ mod test {
 			.xpect_eq(1);
 	}
 
+	/// Who a group's package is said to let in is who its host lets read it.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_packages_readers_are_who_its_host_lets_in() {
+		let host = garden().await;
+		let garden = account(&host, &group()).await;
+		let space = package(&garden).await;
+		GroupRoster::new(garden.clone())
+			.admit(&bob(), vec![RoleId::MEMBER])
+			.await
+			.unwrap();
+		let cat = Did::parse("did:plc:dddddddddddddddddddddddd").unwrap();
+		host.add_account(&cat).await;
+		let package = garden.space(space.clone()).unwrap();
+		for (policy, readers) in [
+			(GroupPolicy::package(), vec![PackageReader::Role {
+				role: RoleId::MEMBER,
+				is_let_in: true,
+			}]),
+			(
+				GroupPolicy {
+					public_read: true,
+					..GroupPolicy::package()
+				},
+				vec![PackageReader::Anyone],
+			),
+		] {
+			package
+				.update_space(SpacePolicy::of_group(&policy))
+				.await
+				.unwrap();
+			package
+				.package_readers()
+				.await
+				.unwrap()
+				.xpect_eq(readers.clone());
+			for (did, reads) in [
+				(ada(), true),
+				(bob(), true),
+				(cat.clone(), readers == vec![PackageReader::Anyone]),
+			] {
+				account(&host, &did)
+					.await
+					.scoped(RepoScope::space(space.clone(), group()))
+					.unwrap()
+					.list_records(&BackupRecord::COLLECTION)
+					.await
+					.is_ok()
+					.xpect_eq(reads);
+			}
+		}
+	}
+
 	/// A sign in for a new account signs its founder in as the group made,
 	/// and a host making none that way says so.
 	#[beet_core::test(timeout_ms = 60_000)]

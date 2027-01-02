@@ -229,16 +229,7 @@ impl TableBackup {
 			.as_ref()
 			.map(|found| found.tree.clone())
 			.unwrap_or_default();
-		let known = self.marked().await?;
-		if let Some(root) = &latest.root
-			&& !known.roots.contains(root)
-		{
-			return Err(BackupUnrelated {
-				tables: self.tables.describe(),
-				backup: self.uri(),
-			}
-			.into());
-		}
+		let known = self.assert_known(latest.root.as_ref()).await?;
 
 		// everything the backup names, sent before anything names it
 		let made = self.back_up(&latest.files, &known.missing).await?;
@@ -340,6 +331,41 @@ impl TableBackup {
 		let backup = BackedUpTables::open(&self.pds, &self.folder).await?;
 		self.mark(backup.iter().filter_map(BackedUpTables::root), &[])
 			.await
+	}
+
+	/// Remove the latest backup, with every file and blob nothing else in the
+	/// repo keeps, answering where it was, `None` where there is none. What a
+	/// release froze of it stays, and these tables are as they were.
+	///
+	/// ## Errors
+	/// Errors with a [`BackupUnrelated`] where it is another store's, since
+	/// these tables may lack what it holds, and with a [`RecordConflict`]
+	/// where another run replaced it meanwhile.
+	pub async fn remove(&self) -> Result<Option<AtUri>> {
+		let folders = FolderStore::new(self.pds.clone());
+		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
+		else {
+			return Ok(None);
+		};
+		self.assert_known(found.tree.root.as_ref()).await?;
+		folders.remove::<BackupRecord>(&found).await?;
+		self.uri().xsome().xok()
+	}
+
+	/// Refuse a latest backup, its tree at `root`, that these tables neither
+	/// made nor were restored from, answering what they remember of it.
+	async fn assert_known(&self, root: Option<&Cid>) -> Result<BackupMark> {
+		let known = self.marked().await?;
+		if let Some(root) = root
+			&& !known.roots.contains(root)
+		{
+			return Err(BackupUnrelated {
+				tables: self.tables.describe(),
+				backup: self.uri(),
+			}
+			.into());
+		}
+		known.xok()
 	}
 
 	/// The backup's record.
@@ -1165,6 +1191,64 @@ mod test {
 		let restored = read(second).await;
 		restored.len().xpect_eq(5);
 		restored.xpect_eq(read(first.clone()).await);
+	}
+
+	/// A backup removed leaves nothing of it in the repo but what a release
+	/// froze, and its store goes on as it was.
+	#[beet_core::test]
+	async fn a_removed_backup_leaves_what_a_release_froze() {
+		let pds = temp().await;
+		let tables = memory();
+		let blobs = threads(&tables).await;
+		let backup = backup(&tables, &blobs, &pds);
+		backup.run().await.unwrap();
+		backup.remove().await.unwrap().xpect_some();
+		pds.list_refs().await.unwrap().xpect_empty();
+		pds.list_blobs().await.unwrap().xpect_empty();
+
+		backup.run().await.unwrap();
+		let frozen = BackedUpTables::open(&pds, &folder())
+			.await
+			.unwrap()
+			.unwrap()
+			.root()
+			.unwrap()
+			.clone();
+		pds.put_record(
+			&ReleaseRecord::COLLECTION,
+			Rkeyed::new(
+				Rkey::parse("todos:1.0.0").unwrap(),
+				EntityBodyRecord::new(ReleaseRecord::COLLECTION)
+					.with(&FrozenFolders(
+						[(fwd_path!("threads"), frozen.clone())].into(),
+					))
+					.unwrap()
+					.into(),
+			),
+		)
+		.await
+		.unwrap();
+		post(&tables, "lobby", "3", "since", None).await;
+		backup.run().await.unwrap();
+
+		backup.remove().await.unwrap().xpect_some();
+		backup.remove().await.unwrap().xpect_none();
+		BackedUpTables::open(&pds, &folder())
+			.await
+			.unwrap()
+			.xpect_none();
+		let (kept, spilled) = (memory(), BlobStore::temp());
+		self::backup(&kept, &spilled, &pds)
+			.restore_at(&frozen)
+			.await
+			.unwrap()
+			.missing
+			.xpect_empty();
+
+		// the next is a first one
+		backup.run().await.unwrap();
+		let (held, _) = restored(&pds).await;
+		agrees(&tables, &held).await.xpect_true();
 	}
 
 	/// A folder's rows never reach the public repo.

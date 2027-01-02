@@ -60,6 +60,29 @@ impl DocReaders {
 			|| self.0.iter().any(|grantee| grantee.admits(&cx))
 	}
 
+	/// Whether any of `readers` may not read it.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let readers = DocReaders::parse("members").unwrap();
+	/// readers.refuse(&PackageReader::Listed).xpect_false();
+	/// readers.refuse(&PackageReader::Anyone).xpect_true();
+	/// ```
+	pub fn refuse(&self, readers: &PackageReader) -> bool {
+		!self.0.iter().any(|grantee| readers.is_granted(grantee))
+	}
+
+	/// These without whoever is told by being in the package's space, for a
+	/// package whose members are not its space's.
+	pub(super) fn without_members(self) -> Self {
+		self.0
+			.into_iter()
+			.filter(|grantee| !grantee.needs_access())
+			.collect::<Vec<_>>()
+			.xmap(Self)
+	}
+
 	/// Whether who may read it turns on what an account is in the package's
 	/// space, so a caller is judged by their [`CallerAccess`].
 	pub fn needs_access(&self) -> bool {
