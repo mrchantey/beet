@@ -1167,6 +1167,7 @@ impl OwnRecordsService<'_> {
 	/// token handed to it directly: the homepage's, one on this machine being
 	/// wherever its server listens rather than at the port its package was
 	/// compiled with. `None` where the package declares no homepage.
+	#[cfg(feature = "shell")]
 	pub fn proven(&self) -> Option<SmolStr> {
 		let homepage = self.homepage()?;
 		self.local()
