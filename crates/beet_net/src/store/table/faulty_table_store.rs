@@ -82,6 +82,9 @@ pub enum TableFault {
 	Unavailable,
 	/// A [`TableError::Conflict`], which proves a write did not land.
 	Conflict,
+	/// A [`TableError::Limit`], the write refused as it is however often it
+	/// is tried.
+	Limit,
 }
 
 impl TableOp {
@@ -93,6 +96,7 @@ impl TableFault {
 		match code {
 			1 => Some(Self::Unavailable),
 			2 => Some(Self::Conflict),
+			3 => Some(Self::Limit),
 			_ => None,
 		}
 	}
@@ -102,6 +106,7 @@ impl TableFault {
 			None => 0,
 			Some(Self::Unavailable) => 1,
 			Some(Self::Conflict) => 2,
+			Some(Self::Limit) => 3,
 		}
 	}
 }
@@ -341,6 +346,13 @@ impl FaultyTableStore {
 				key: key.into(),
 				expected: Precondition::Any,
 				found: Some(Cid::raw(b"elsewhere")),
+			}
+			.into(),
+			TableFault::Limit => TableError::Limit {
+				backend: self.describe().into(),
+				what: "records".into(),
+				limit: 0,
+				found: 1,
 			}
 			.into(),
 		})

@@ -1,6 +1,6 @@
 //! [`HomeSync`]: a user's home on this device kept the same as their
-//! account's, and [`DeviceOffer`], what this device held before they signed in,
-//! offered to it.
+//! account's, [`HomeUnsynced`], what of it their account's server refuses, and
+//! [`DeviceOffer`], what this device held before they signed in, offered to it.
 use crate::instance::SpaceVerbs;
 use crate::prelude::*;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
@@ -77,6 +77,7 @@ impl HomeSync {
 					 {reason}"
 				);
 			}
+			HomeUnsynced::tell(entity, &report, synced.is_ok()).await?;
 			match synced {
 				Ok(is_kept) => {
 					if let Some(offer) = offer.take() {
@@ -117,6 +118,53 @@ impl HomeSync {
 			sync.sync_all_into(report).await?;
 		}
 		is_kept.xok()
+	}
+}
+
+/// On a [`HomeTableStore`] while any record of its account's home is on this
+/// device alone, the account's server refusing it as it is: kept here and
+/// shown as ever, and on no other device of the user's. Gone once each is
+/// synced, and with the account.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct HomeUnsynced {
+	/// Why, each reason once.
+	reasons: BTreeSet<SmolStr>,
+}
+
+impl HomeUnsynced {
+	/// Why any is on this device alone, each reason once.
+	pub fn reasons(&self) -> impl Iterator<Item = &SmolStr> {
+		self.reasons.iter()
+	}
+
+	/// Say on `entity` what the sync of `report` left here, one that
+	/// `is_whole` having tried every record, and one cut off taking back
+	/// nothing said before.
+	async fn tell(
+		entity: &AsyncEntity,
+		report: &LayerSyncReport,
+		is_whole: bool,
+	) -> Result {
+		let mut reasons = report
+			.refused
+			.iter()
+			.map(|(_, _, reason)| reason.clone())
+			.collect::<BTreeSet<_>>();
+		entity
+			.with(move |mut entity: EntityWorldMut| {
+				let told = entity.get::<Self>();
+				if let Some(told) = told.filter(|_| !is_whole) {
+					reasons.extend(told.reasons.iter().cloned());
+				}
+				if told.is_some_and(|told| told.reasons == reasons) {
+					return;
+				}
+				match reasons.is_empty() {
+					true => entity.remove::<Self>(),
+					false => entity.insert(Self { reasons }),
+				};
+			})
+			.await
 	}
 }
 
