@@ -116,6 +116,7 @@ impl Plugin for SceneStorePlugin {
 			.install_types::<AsyncPlugin>()
 			.install_types::<PackageWatchPlugin>()
 			.init_resource::<PrefabCache>()
+			.register_type::<SceneMemory>()
 			.add_observer(crate::instance::activate_on_insert)
 			.add_observer(crate::instance::release_held_reloads)
 			.add_observer(crate::instance::scope_slotted)

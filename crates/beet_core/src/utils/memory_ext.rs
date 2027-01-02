@@ -1,6 +1,8 @@
-//! How much memory this process has left to take, asked before work whose size
-//! is known ahead: refusing it names what it needed, where running out is a
-//! process killed with no reason given.
+//! How much memory this process has left to take ([`free`]), asked before work
+//! whose size is known ahead: refusing it names what it needed, where running
+//! out is a process killed with no reason given. And what a value takes, which
+//! a cache is bounded by: [`text_bytes`] for text, a type's own `heap_bytes`
+//! for the rest, ie [`Value::heap_bytes`](crate::prelude::Value::heap_bytes).
 
 /// How many bytes this process may still take, the least of what the machine,
 /// each control group holding the process and its address space limit leave
@@ -14,6 +16,19 @@ pub fn free() -> Option<u64> {
 	return linux::free();
 	#[cfg(not(all(feature = "std", target_os = "linux")))]
 	return None;
+}
+
+/// The heap `text` takes as a [`SmolStr`](crate::prelude::SmolStr), none where
+/// it is short enough to be held inline.
+pub fn text_bytes(text: &str) -> usize {
+	/// The longest text held inline.
+	const INLINE: usize = 23;
+	/// The counts an `Arc<str>` keeps before its text.
+	const COUNTS: usize = 2 * size_of::<usize>();
+	match text.len() {
+		0..=INLINE => 0,
+		len => len + COUNTS,
+	}
 }
 
 #[cfg(all(feature = "std", target_os = "linux"))]

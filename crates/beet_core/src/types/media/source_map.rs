@@ -168,6 +168,20 @@ impl DocumentPositions {
 	/// The document's path in its package, if it has one.
 	pub fn path(&self) -> Option<&FwdPath> { self.path.as_ref() }
 
+	/// The heap these take, the document's bytes among it, near enough to
+	/// bound a cache by.
+	pub fn heap_bytes(&self) -> usize {
+		let entry = size_of::<(EntityKey, Range<u32>, u8)>();
+		self.bytes.bytes().len()
+			+ self.spans.spans.capacity() * entry
+			+ self
+				.spans
+				.spans
+				.keys()
+				.map(|key| memory_ext::text_bytes(key.as_str()))
+				.sum::<usize>()
+	}
+
 	/// Whether nothing of the document is placed, its format having no
 	/// positions.
 	pub fn is_empty(&self) -> bool { self.spans.spans.is_empty() }

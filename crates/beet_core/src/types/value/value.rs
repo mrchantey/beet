@@ -123,6 +123,20 @@ impl Value {
 	/// Creates a new empty list value.
 	pub fn list() -> Self { Self::List(Vec::new()) }
 
+	/// The heap this value takes, near enough to bound a cache by.
+	pub fn heap_bytes(&self) -> usize {
+		match self {
+			Self::Bytes(bytes) => bytes.capacity(),
+			Self::Str(text) => memory_ext::text_bytes(text),
+			Self::Map(map) => map.heap_bytes(),
+			Self::List(list) => {
+				list.capacity() * size_of::<Self>()
+					+ list.iter().map(Self::heap_bytes).sum::<usize>()
+			}
+			_ => 0,
+		}
+	}
+
 	/// Returns `true` if this value is null.
 	pub fn is_null(&self) -> bool { matches!(self, Self::Null) }
 

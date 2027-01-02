@@ -152,6 +152,21 @@ impl SceneBody {
 	/// structured document carries to say it is one.
 	pub const DEF: DefId = ValueSchema::SCENE;
 
+	/// The heap this body takes, near enough to bound a cache by.
+	pub fn heap_bytes(&self) -> usize {
+		let entry = size_of::<(u64, EntityKey, EntityBody)>()
+			+ size_of::<(usize, u8)>();
+		self.resources.heap_bytes()
+			+ self.entities.capacity() * entry
+			+ self
+				.entities
+				.iter()
+				.map(|(key, body)| {
+					memory_ext::text_bytes(key.as_str()) + body.heap_bytes()
+				})
+				.sum::<usize>()
+	}
+
 	/// Whether `value` is a body: an object whose `$type` names one.
 	pub fn is_body(value: &Value) -> bool {
 		value

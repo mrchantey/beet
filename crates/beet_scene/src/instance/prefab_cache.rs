@@ -5,6 +5,8 @@ use beet_core::prelude::*;
 use bevy::ecs::entity_disabling::Disabled;
 use bevy::ecs::query::Allow;
 use bevy::ecs::reflect::AppTypeRegistry;
+use bevy::platform::sync::atomic::AtomicU64;
+use bevy::platform::sync::atomic::Ordering;
 
 /// A scene held to be instantiated: its body, which every instance builds from.
 ///
@@ -82,6 +84,16 @@ impl InstancePrefab {
 	pub fn with_positions(mut self, positions: Arc<DocumentPositions>) -> Self {
 		self.positions = Some(positions);
 		self
+	}
+
+	/// The heap this takes, near enough to bound a cache by.
+	fn heap_bytes(&self) -> usize {
+		self.body.heap_bytes()
+			+ self
+				.positions
+				.as_ref()
+				.map(|positions| positions.heap_bytes())
+				.unwrap_or_default()
 	}
 
 	/// The package the document is of, its [`LinkedPackage::key`].
@@ -229,14 +241,68 @@ impl InstancePrefab {
 	}
 }
 
-/// Every scene held, by its package, its document's path and its body's cid,
+/// How much memory the scenes nobody is using may take, a resource an entry
+/// declares where the default does not suit: `<SceneMemory mebibytes=256/>`.
+///
+/// A scene is loaded as its page is first read and then held, so the next
+/// reader waits for no load. Past this, those asked for longest ago are let go
+/// first, and a page whose scene was let go loads it again from the records its
+/// package has already fetched. Over 71 pages of a package of two thousand
+/// documents, that made a page of 64 milliseconds 4 longer at the median, 17 for
+/// one in ten and 59 at the worst. That package held 217 MB over its first
+/// answer with every page read at the default, 426 at 256 and 1,212 with no
+/// limit reached.
+///
+/// What is in use is held whatever its size, and counts toward the limit: a
+/// page somebody has open, and the layout around every page, asked for each
+/// time one is built.
+#[derive(Debug, Clone, PartialEq, Eq, Resource, Reflect)]
+#[reflect(Resource, Default)]
+pub struct SceneMemory {
+	/// The limit in mebibytes of what the scenes are counted to take, about
+	/// three quarters of what they do.
+	pub mebibytes: u32,
+}
+
+impl Default for SceneMemory {
+	/// 64, which a small machine can spare: about a hundred long documents.
+	fn default() -> Self { Self { mebibytes: 64 } }
+}
+
+impl SceneMemory {
+	/// The limit in bytes.
+	fn bytes(&self) -> usize {
+		(self.mebibytes as usize).saturating_mul(1024 * 1024)
+	}
+}
+
+/// What names a scene held: its package, its document's path and the cid of
+/// what it shows.
+type PrefabKey = (PackageKey, FwdPath, Cid);
+
+/// The scenes held, by package, their document's path and their body's cid,
 /// so a recompiled document is a new entry, none is ever stale, and one path
 /// in two packages is two entries. A reload drops the versions it replaced
-/// once nothing stands on them ([`Self::drop_replaced`]).
-#[derive(Default, Clone, Resource)]
-pub struct PrefabCache(
-	HashMap<(PackageKey, FwdPath, Cid), Arc<InstancePrefab>>,
-);
+/// once nothing stands on them ([`Self::drop_replaced`]), and those asked for
+/// longest ago go once all take more than [`SceneMemory`]
+/// ([`Self::trim`]).
+#[derive(Default, Resource)]
+pub struct PrefabCache {
+	prefabs: HashMap<PrefabKey, HeldPrefab>,
+	/// What every scene held takes together.
+	bytes: usize,
+	/// How many times a scene was asked for, which orders them by age.
+	asks: AtomicU64,
+}
+
+/// One scene of a [`PrefabCache`].
+struct HeldPrefab {
+	prefab: Arc<InstancePrefab>,
+	/// What it takes, [`InstancePrefab::heap_bytes`].
+	bytes: usize,
+	/// Which ask of the cache last answered it.
+	asked: AtomicU64,
+}
 
 impl PrefabCache {
 	/// The prefab of the document at `path` of the package keyed `package`
@@ -247,29 +313,99 @@ impl PrefabCache {
 		path: &FwdPath,
 		cid: &Cid,
 	) -> Option<Arc<InstancePrefab>> {
-		self.0
-			.get(&(package.clone(), path.clone(), cid.clone()))
-			.cloned()
+		let held =
+			self.prefabs
+				.get(&(package.clone(), path.clone(), cid.clone()))?;
+		held.asked.store(self.ask(), Ordering::Relaxed);
+		held.prefab.clone().xsome()
 	}
 
+	/// The place of this ask among every other.
+	fn ask(&self) -> u64 { self.asks.fetch_add(1, Ordering::Relaxed) }
+
 	/// How many scenes are held.
-	pub fn len(&self) -> usize { self.0.len() }
+	pub fn len(&self) -> usize { self.prefabs.len() }
 
 	/// Whether none is.
-	pub fn is_empty(&self) -> bool { self.0.is_empty() }
+	pub fn is_empty(&self) -> bool { self.prefabs.is_empty() }
 
 	/// Hold `prefab`.
 	pub fn insert(&mut self, prefab: InstancePrefab) -> Arc<InstancePrefab> {
+		let bytes = prefab.heap_bytes();
 		let prefab = Arc::new(prefab);
-		self.0.insert(
+		let replaced = self.prefabs.insert(
 			(
 				prefab.package.clone(),
 				prefab.path.clone(),
 				prefab.cid.clone(),
 			),
-			prefab.clone(),
+			HeldPrefab {
+				prefab: prefab.clone(),
+				bytes,
+				asked: self.ask().into(),
+			},
 		);
+		self.bytes += bytes;
+		self.bytes -= replaced.map(|held| held.bytes).unwrap_or_default();
 		prefab
+	}
+
+	/// Keep only the scenes `keep` answers true for.
+	fn retain(
+		&mut self,
+		mut keep: impl FnMut(&PrefabKey, &HeldPrefab) -> bool,
+	) {
+		let bytes = &mut self.bytes;
+		self.prefabs.retain(|key, held| {
+			let kept = keep(key, held);
+			if !kept {
+				*bytes -= held.bytes;
+			}
+			kept
+		});
+	}
+
+	/// Let go of the scenes asked for longest ago where all held take more than
+	/// the world's [`SceneMemory`], down to three quarters of it, so a run of
+	/// loads each past the limit looks for what to let go of once in many.
+	///
+	/// One that something stands on stays: an instance, an open page, its
+	/// layers or an editor names it, or a load holds it until it answers. One
+	/// let go is loaded again should its package be asked for it.
+	pub(crate) fn trim(world: &mut World) {
+		let limit = world
+			.get_resource::<SceneMemory>()
+			.cloned()
+			.unwrap_or_default()
+			.bytes();
+		if !world
+			.get_resource::<Self>()
+			.is_some_and(|cache| cache.bytes > limit)
+		{
+			return;
+		}
+		let named = Self::named(world);
+		let mut cache = world.resource_mut::<Self>();
+		let mut idle = cache
+			.prefabs
+			.iter()
+			.filter(|(key, held)| !held.is_in_use(key, &named))
+			.map(|(key, held)| {
+				(held.asked.load(Ordering::Relaxed), held.bytes, key.clone())
+			})
+			.collect::<Vec<_>>();
+		idle.sort_unstable_by_key(|(asked, ..)| *asked);
+		let mut over = cache.bytes.saturating_sub(limit / 4 * 3);
+		let let_go = idle
+			.into_iter()
+			.take_while(|(_, bytes, _)| {
+				let wanted = over > 0;
+				over = over.saturating_sub(*bytes);
+				wanted
+			})
+			.map(|(.., key)| key)
+			.collect::<HashSet<_>>();
+		cache.retain(|key, _| !let_go.contains(key));
 	}
 
 	/// Drop each version held of `documents` that nothing stands on, so a
@@ -286,16 +422,45 @@ impl PrefabCache {
 		world: &mut World,
 		documents: &HashSet<(PackageKey, FwdPath)>,
 	) {
-		let replaceable = |(package, path, _): &(PackageKey, FwdPath, Cid)| {
+		let replaceable = |(package, path, _): &PrefabKey| {
 			documents.contains(&(package.clone(), path.clone()))
 		};
 		if !world
 			.get_resource::<Self>()
-			.is_some_and(|cache| cache.0.keys().any(replaceable))
+			.is_some_and(|cache| cache.prefabs.keys().any(replaceable))
 		{
 			return;
 		}
-		let mut named = HashSet::<(PackageKey, FwdPath, Cid)>::default();
+		let mut named = Self::named(world);
+		// what each package shows
+		let mut packages = world
+			.query_filtered::<&LinkedPackage, (Allow<Held>, Allow<Disabled>)>();
+		for linked in packages.iter(world) {
+			for member in linked.graph() {
+				let key = member.key();
+				named.extend(
+					documents
+						.iter()
+						.filter(|(package, _)| package == &key)
+						.filter_map(|(package, path)| {
+							let (path, cid) = member
+								.package()
+								.scene(&DocPath::from(path.clone()))
+								.ok()?;
+							Some((package.clone(), path, cid))
+						}),
+				);
+			}
+		}
+		world.resource_mut::<Self>().retain(|key, held| {
+			!replaceable(key) || held.is_in_use(key, &named)
+		});
+	}
+
+	/// What every instance, live page, its layers and every editor in `world`
+	/// names.
+	fn named(world: &mut World) -> HashSet<PrefabKey> {
+		let mut named = HashSet::<PrefabKey>::default();
 		// what is built, an entity a query passes over by default among it
 		let mut built = world.query_filtered::<(
 			Option<&Activation>,
@@ -332,30 +497,15 @@ impl PrefabCache {
 				));
 			}
 		}
-		// what each package shows
-		let mut packages = world
-			.query_filtered::<&LinkedPackage, (Allow<Held>, Allow<Disabled>)>();
-		for linked in packages.iter(world) {
-			for member in linked.graph() {
-				let key = member.key();
-				named.extend(
-					documents
-						.iter()
-						.filter(|(package, _)| package == &key)
-						.filter_map(|(package, path)| {
-							let (path, cid) = member
-								.package()
-								.scene(&DocPath::from(path.clone()))
-								.ok()?;
-							Some((package.clone(), path, cid))
-						}),
-				);
-			}
-		}
-		world.resource_mut::<Self>().0.retain(|key, prefab| {
-			!replaceable(key)
-				|| named.contains(key)
-				|| Arc::strong_count(prefab) > 1
-		});
+		named
+	}
+}
+
+impl HeldPrefab {
+	/// Whether something stands on this, held as `key`: `named` holds what the
+	/// world names, and a load holds the [`Arc`] of what it loaded until it
+	/// answers.
+	fn is_in_use(&self, key: &PrefabKey, named: &HashSet<PrefabKey>) -> bool {
+		named.contains(key) || Arc::strong_count(&self.prefab) > 1
 	}
 }

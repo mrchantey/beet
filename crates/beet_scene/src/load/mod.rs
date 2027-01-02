@@ -23,6 +23,10 @@
 //!     link --> ready[Ready]
 //! ```
 //!
+//! Scenes stay held for the next reader up to [`SceneMemory`], past which those
+//! asked for longest ago are let go and loaded again when next read.
+//!
+//! [`SceneMemory`]: crate::prelude::SceneMemory
 //! [`BlobCache`]: beet_net::prelude::BlobCache
 #[cfg(feature = "records")]
 mod account_identities;

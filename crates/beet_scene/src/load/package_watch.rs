@@ -1122,6 +1122,81 @@ mod test {
 		}
 	}
 
+	/// Pages read one after another are held up to the world's [`SceneMemory`]
+	/// and no more, the one asked for longest ago let go first. The layout each
+	/// uses is asked for with it, so never goes, nor does a page left open, and
+	/// one let go loads again.
+	#[beet_core::test]
+	async fn scenes_are_held_to_a_limit() {
+		const PAGES: usize = 40;
+		let long = "sow in spring ".repeat(7_000);
+		let page = |index: usize| format!("page-{index}.bsx");
+		let sources = (0..PAGES)
+			.map(|index| {
+				(
+					page(index),
+					format!(
+						"<Instance document=\"./Shell\"/><p>{long}{index}</p>"
+					),
+				)
+			})
+			.chain([
+				("Shell.bsx".to_string(), "<i>shell</i>".to_string()),
+				("main.bsx".to_string(), "<main>entry</main>".to_string()),
+			])
+			.collect::<Vec<_>>();
+		let sources = sources
+			.iter()
+			.map(|(path, text)| (path.as_str(), text.as_str()))
+			.collect::<Vec<_>>();
+		let (mut world, _source, root) = load(&sources, Launched).await;
+		world.insert_resource(SceneMemory { mebibytes: 1 });
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		// reads a page as a request for it does, answering what was fetched
+		let read = async |world: &mut World, path: String| {
+			let linked = linked.clone();
+			world
+				.run_async_local_then(async move |world| {
+					linked.load(&world, &FwdPath::new(path).unwrap()).await
+				})
+				.await
+				.unwrap()
+		};
+		let is_held = |world: &mut World, path: &str| {
+			let document = DocPath::from(FwdPath::new(path).unwrap());
+			linked.held(world, &document).unwrap().is_some()
+		};
+		// a page left open from the first
+		read(&mut world, page(0)).await;
+		let (path, cid) = linked
+			.package()
+			.scene(&DocPath::from(FwdPath::new(page(0)).unwrap()))
+			.unwrap();
+		world.spawn(TransientScene {
+			package: linked.key(),
+			path,
+			cid,
+			keys: default(),
+		});
+		for index in 1..PAGES {
+			read(&mut world, page(index)).await.held.len().xpect_eq(1);
+			// read again at once, nothing is loaded
+			read(&mut world, page(index)).await.held.len().xpect_eq(2);
+		}
+		let held = (0..PAGES)
+			.filter(|index| is_held(&mut world, &page(*index)))
+			.collect::<Vec<_>>();
+		(held.len() < 11).xpect_true();
+		held[0].xpect_eq(0);
+		// the last few read, in a run
+		held[1..]
+			.to_vec()
+			.xpect_eq((PAGES + 1 - held.len()..PAGES).collect::<Vec<_>>());
+		is_held(&mut world, "Shell.bsx").xpect_true();
+		read(&mut world, page(1)).await;
+		is_held(&mut world, &page(1)).xpect_true();
+	}
+
 	/// What still stands on a replaced scene keeps it: a page showing it,
 	/// though hidden, and a load holding it. It goes with the first change
 	/// after the last of them.

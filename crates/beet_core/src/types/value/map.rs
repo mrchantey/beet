@@ -130,6 +130,22 @@ impl PartialOrd for Map {
 }
 
 impl Map {
+	/// The heap this map takes, its entries' own included, near enough to
+	/// bound a cache by.
+	pub fn heap_bytes(&self) -> usize {
+		// each entry beside its hash, and a slot of the table naming it
+		let entry =
+			size_of::<(u64, SmolStr, Value)>() + size_of::<(usize, u8)>();
+		self.0.capacity() * entry
+			+ self
+				.0
+				.iter()
+				.map(|(key, value)| {
+					memory_ext::text_bytes(key) + value.heap_bytes()
+				})
+				.sum::<usize>()
+	}
+
 	/// A map of `entries`, in order: `Map::new([("name", "ada")])`; values of
 	/// mixed types go in as [`Value`].
 	pub fn new<K: Into<SmolStr>, V: Into<Value>>(

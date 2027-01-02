@@ -1280,6 +1280,8 @@ impl LinkedPackage {
 						}
 					}
 				}
+				// `made` holds what this load is for
+				PrefabCache::trim(world);
 				Ok(made)
 			})
 			.await?;

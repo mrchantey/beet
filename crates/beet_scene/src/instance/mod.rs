@@ -45,6 +45,7 @@ pub use named_record::PackageCollections;
 pub use permission_request::*;
 pub use prefab_cache::InstancePrefab;
 pub use prefab_cache::PrefabCache;
+pub use prefab_cache::SceneMemory;
 pub(crate) use record_params::RecordParamsBinder;
 #[cfg(feature = "records")]
 pub(crate) use record_recovery::RecordRecovery;
