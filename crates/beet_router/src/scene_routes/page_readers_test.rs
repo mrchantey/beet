@@ -453,9 +453,19 @@ async fn a_fixed_page_asked_before_its_lists_are_read() {
 		.xpect_eq(vec!["Greeting"]);
 }
 
-/// The smallest package a real server can serve the cold-start scenario from: a
-/// fixed page over one `anyone` collection, its records in a durable store.
-const SERVE_DOC: &str = r#"<Router {(CacheHeaders, CacheHeadersMiddleware)}>
+/// The same page asked of a real server over http ([`ServedRuntime`]).
+#[cfg(all(
+	feature = "testing",
+	feature = "atproto",
+	feature = "http",
+	feature = "sqlite"
+))]
+mod served {
+	use super::*;
+
+	/// The smallest package a real server can serve the cold-start scenario from: a
+	/// fixed page over one `anyone` collection, its records in a durable store.
+	const SERVE_DOC: &str = r#"<Router {(CacheHeaders, CacheHeadersMiddleware)}>
 	<Package name="notes" version="0.1.0"/>
 	<Collection name="org.beet.beetmania.notice" owner="package"
 		read="anyone" create="role:admin"><StringField name="text"/></Collection>
@@ -464,112 +474,112 @@ const SERVE_DOC: &str = r#"<Router {(CacheHeaders, CacheHeadersMiddleware)}>
 	<Route path="fixed" {FixedPage}><Instance document="List2.bsx"/></Route>
 </Router>"#;
 
-const LIST2: &str = r#"<article><ul bx:for="$collection:org.beet.beetmania.notice"><li title=$record:text>{$record:text}</li></ul></article>"#;
+	const LIST2: &str = r#"<article><ul bx:for="$collection:org.beet.beetmania.notice"><li title=$record:text>{$record:text}</li></ul></article>"#;
 
-/// The fixed page, asked of a real server started on a store a previous run
-/// wrote and stopped, from the first moment it answers, over and over and on
-/// twenty fresh starts: it is whole or says it is not ready, never a cacheable
-/// empty `200`. A server attaches its store before its listener binds (a
-/// served runtime `with_dir`s before it signals it is up), so no request
-/// precedes the lists it reads.
-///
-/// REGRESSION: a fixed page asked as a server just up answered `200` with its
-/// lists empty under a cache that kept that the whole minute.
-#[beet_core::test(timeout_ms = 120_000)]
-async fn a_real_server_never_serves_a_cacheable_empty_fixed_page() {
-	let tables = TempDir::new_ws().unwrap();
-	let store = BlobStore::temp();
-	store
-		.insert(&fwd_path!("List2.bsx"), LIST2.to_string())
-		.await
-		.unwrap();
-	// one run writes the package's record to the store and stops
-	{
-		let run = ServedRuntime::spawn(
-			SERVE_DOC.to_string(),
-			&store,
-			&tables,
-			DidResolver::default(),
-		)
-		.await;
-		let owner = run
-			.router
-			.with_state::<LinkedPackageQuery, _>(|router, linked| {
-				linked.get(router).unwrap().loader().pds().did().clone()
-			})
+	/// The fixed page, asked of a real server started on a store a previous run
+	/// wrote and stopped, from the first moment it answers, over and over and on
+	/// twenty fresh starts: it is whole or says it is not ready, never a cacheable
+	/// empty `200`. A server attaches its store before its listener binds (a
+	/// served runtime `with_dir`s before it signals it is up), so no request
+	/// precedes the lists it reads.
+	///
+	/// REGRESSION: a fixed page asked as a server just up answered `200` with its
+	/// lists empty under a cache that kept that the whole minute.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_real_server_never_serves_a_cacheable_empty_fixed_page() {
+		let tables = TempDir::new_ws().unwrap();
+		let store = BlobStore::temp();
+		store
+			.insert(&fwd_path!("List2.bsx"), LIST2.to_string())
 			.await
 			.unwrap();
-		let ops = vec![RecordOp::Create {
-			value: value!({ "text": "Greeting" }),
-		}];
-		let mut request = Arrival::now().stamp(
-			Request::post(format!(
-				"{}/{}",
-				RecordsClient::PATH,
-				RecordsClient::CHANGE_RECORD
-			))
-			.with_param("collection", "org.beet.beetmania.notice")
-			.with_param("rkey", "kept")
-			.with_body(
-				MediaType::Json.serialize(&RecordChange::new(ops)).unwrap(),
-			)
-			.with_content_type(MediaType::Json),
-		);
-		request.extensions.insert(Caller::Account(owner.clone()));
-		run.router
-			.exchange(request)
-			.await
-			.status()
-			.xpect_eq(StatusCode::OK);
-		// the single writer has the record on disk before the run stops
-		PackageTableStore::resolve(&run.router)
-			.await
-			.unwrap()
-			.kept()
-			.await
-			.unwrap();
-		run.stop().await;
-	}
-	// twenty fresh starts on the same store, each asked at once
-	for start in 0..20 {
-		let run = ServedRuntime::spawn(
-			SERVE_DOC.to_string(),
-			&store,
-			&tables,
-			DidResolver::default(),
-		)
-		.await;
-		let response = run
-			.router
-			.exchange(
-				Arrival::now()
-					.stamp(Request::get("fixed").with_accept(MediaType::Html)),
+		// one run writes the package's record to the store and stops
+		{
+			let run = ServedRuntime::spawn(
+				SERVE_DOC.to_string(),
+				&store,
+				&tables,
+				DidResolver::default(),
 			)
 			.await;
-		let status = response.status();
-		let cache = format!(
-			"{}",
-			response
-				.headers
-				.get::<header::CacheControl>()
-				.and_then(Result::ok)
-				.unwrap_or_default()
-		);
-		let body = response.bytes().await.unwrap();
-		let body = String::from_utf8_lossy(&body);
-		let whole = body.contains("Greeting");
-		let not_ready = status == StatusCode::SERVICE_UNAVAILABLE
-			&& cache.contains("no-store");
-		(
-			start,
-			"whole or not-ready, never a cacheable empty 200",
-			whole || not_ready,
-		)
-			.xpect_eq((
+			let owner = run
+				.router
+				.with_state::<LinkedPackageQuery, _>(|router, linked| {
+					linked.get(router).unwrap().loader().pds().did().clone()
+				})
+				.await
+				.unwrap();
+			let ops = vec![RecordOp::Create {
+				value: value!({ "text": "Greeting" }),
+			}];
+			let mut request = Arrival::now().stamp(
+				Request::post(format!(
+					"{}/{}",
+					RecordsClient::PATH,
+					RecordsClient::CHANGE_RECORD
+				))
+				.with_param("collection", "org.beet.beetmania.notice")
+				.with_param("rkey", "kept")
+				.with_body(
+					MediaType::Json.serialize(&RecordChange::new(ops)).unwrap(),
+				)
+				.with_content_type(MediaType::Json),
+			);
+			request.extensions.insert(Caller::Account(owner.clone()));
+			run.router
+				.exchange(request)
+				.await
+				.status()
+				.xpect_eq(StatusCode::OK);
+			// the single writer has the record on disk before the run stops
+			PackageTableStore::resolve(&run.router)
+				.await
+				.unwrap()
+				.kept()
+				.await
+				.unwrap();
+			run.stop().await;
+		}
+		// twenty fresh starts on the same store, each asked at once
+		for start in 0..20 {
+			let run = ServedRuntime::spawn(
+				SERVE_DOC.to_string(),
+				&store,
+				&tables,
+				DidResolver::default(),
+			)
+			.await;
+			let response =
+				run.router
+					.exchange(Arrival::now().stamp(
+						Request::get("fixed").with_accept(MediaType::Html),
+					))
+					.await;
+			let status = response.status();
+			let cache = format!(
+				"{}",
+				response
+					.headers
+					.get::<header::CacheControl>()
+					.and_then(Result::ok)
+					.unwrap_or_default()
+			);
+			let body = response.bytes().await.unwrap();
+			let body = String::from_utf8_lossy(&body);
+			let whole = body.contains("Greeting");
+			let not_ready = status == StatusCode::SERVICE_UNAVAILABLE
+				&& cache.contains("no-store");
+			(
 				start,
 				"whole or not-ready, never a cacheable empty 200",
-				true,
-			));
-		run.stop().await;
+				whole || not_ready,
+			)
+				.xpect_eq((
+					start,
+					"whole or not-ready, never a cacheable empty 200",
+					true,
+				));
+			run.stop().await;
+		}
 	}
 }
