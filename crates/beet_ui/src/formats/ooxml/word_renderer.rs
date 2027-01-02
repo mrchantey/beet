@@ -2971,7 +2971,9 @@ mod test {
 	/// opening without a repair prompt, its headings and table intact.
 	/// Skips where `soffice` is absent.
 	#[cfg(not(target_arch = "wasm32"))]
-	#[beet_core::test]
+	// the first LibreOffice a machine starts reads itself from disk, which takes
+	// it seconds
+	#[beet_core::test(timeout_ms = 60_000)]
 	fn libreoffice_reads_a_written_file() {
 		if !has_soffice() {
 			return;

@@ -548,8 +548,10 @@ mod test {
 				</Header>
 			}
 		};
-		// wide: the nav links render in the bar
-		render_plain_sized(100, template()).xpect_contains("NavDocs");
+		// wide: the nav links render in the bar, as tall as its content
+		let wide = render_plain_sized(100, template());
+		wide.as_str().xpect_contains("NavDocs");
+		wide.lines().count().xpect_less_than(10);
 		// narrow: hidden, navigation lives in the drawer
 		render_plain_sized(40, template())
 			.xnot()

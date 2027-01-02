@@ -33,6 +33,11 @@ pub struct FlexBuffer {
 }
 
 impl FlexBuffer {
+	/// The tallest box filled before it has content, in rows. A taller one is as
+	/// tall as the viewport, whole or in part, ie less its border or the header
+	/// above it, and no page is that tall by its own content.
+	const MAX_FILL_HEIGHT: i32 = AUTO_GROW_VIEWPORT_HEIGHT as i32 / 4;
+
 	/// Create an empty auto-growing buffer of fixed `width`.
 	pub fn new(width: u32) -> Self {
 		Self {
@@ -149,14 +154,14 @@ impl AsBuffer for FlexBuffer {
 	///
 	/// A node paints its background before its content, so without growth a fill
 	/// that lands above the current high-water mark (eg the app bar, painted
-	/// pre-order before any text) would clamp to nothing. A sentinel-tall fill
-	/// (the root viewport) is left to lazy growth so it can't balloon the
-	/// allocation. Cells outside the clip (or above/left of the origin) are
-	/// dropped.
+	/// pre-order before any text) would clamp to nothing. A fill past
+	/// [`MAX_FILL_HEIGHT`](Self::MAX_FILL_HEIGHT) is left to lazy growth so it
+	/// can't balloon the allocation. Cells outside the clip (or above/left of
+	/// the origin) are dropped.
 	fn fill_rect(&mut self, rect: IRect, cell: Cell, clip: Clip) {
 		let rect = clip.intersect(rect);
 		let max_y = rect.max.y.max(0) as u32;
-		if max_y < AUTO_GROW_VIEWPORT_HEIGHT {
+		if rect.height() <= Self::MAX_FILL_HEIGHT {
 			self.ensure_rows(max_y);
 		}
 		let max_y = max_y.min(self.allocated_rows());
@@ -200,17 +205,18 @@ mod tests {
 			.xpect_eq("h");
 	}
 
+	/// A background as tall as the viewport, all of it, less a border or half,
+	/// is clamped to the rows already painted, none here.
 	#[beet_core::test]
-	fn sentinel_fill_does_not_grow() {
-		// a viewport-tall (sentinel) background must not balloon the allocation;
-		// such a fill is clamped to the rows already painted (none here).
-		let mut buf = FlexBuffer::new(4);
-		buf.fill_rect(
-			IRect::new(0, 0, 4, AUTO_GROW_VIEWPORT_HEIGHT as i32),
-			cell("x"),
-			Clip::NONE,
-		);
-		buf.allocated_rows().xpect_eq(0);
+	fn a_viewport_tall_fill_does_not_grow() {
+		let tall = AUTO_GROW_VIEWPORT_HEIGHT as i32;
+		for (top, bottom) in
+			[(0, tall), (0, tall - 1), (3, tall), (0, tall / 2)]
+		{
+			let mut buf = FlexBuffer::new(4);
+			buf.fill_rect(IRect::new(0, top, 4, bottom), cell("x"), Clip::NONE);
+			buf.allocated_rows().xpect_eq(0);
+		}
 	}
 
 	#[beet_core::test]
