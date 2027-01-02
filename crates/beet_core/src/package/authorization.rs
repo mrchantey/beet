@@ -1,6 +1,6 @@
 //! [`AuthorizationRecord`]: `org.beet.authorization`, the [`Permission`]s the
 //! user authorized one package, and the [`PermissionRefusal`] a package
-//! meets without them (design items 140 and 158).
+//! meets without them.
 use crate::prelude::*;
 
 /// `org.beet.authorization`, in the user's home: the [`Permission`]s they

@@ -2,7 +2,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// `container`: rootless podman, driven as a binary (design item 50). Its own
+/// `container`: rootless podman, driven as a binary. Its own
 /// tools from an image built off the environment's fragments, the machine's
 /// kernel, and the machine's own user inside (`--userns=keep-id`), so what it
 /// writes to a share is the operator's. It cannot map subordinate ids, which

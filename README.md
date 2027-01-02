@@ -81,6 +81,8 @@ let outcome = AsyncPlugin::world()
 | Crate                                            | Status | Description                                          |
 | ------------------------------------------------ | ------ | ---------------------------------------------------- |
 | [`beet-cli`](https://docs.rs/beet-cli)                    | 🐉      | The `beet` command-line runtime |
+| [`beet_project`](https://docs.rs/beet_project)            | 🐉      | A project's work as documents: a tree of issues and its board |
+| [`beet_factory`](https://docs.rs/beet_factory)            | 🐉      | The inbox of the software factory Beet is built in |
 | [`beet_extra`](https://docs.rs/beet_extra)                | 🐉      | Extra components and systems for high-level examples |
 
 ## Bevy Versions

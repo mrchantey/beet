@@ -2115,7 +2115,7 @@ impl PackageSource {
 	///   `gitignore`, the workspace's `.gitignore` by default, then its own
 	///   `paths`, which win;
 	/// - never a folder holding a manifest of its own, an entry (a second
-	///   entry is a package, design item 71, compiled on its own or as a
+	///   entry is a package, compiled on its own or as a
 	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
 	///
 	/// Each of `runtimes`, a declared runtime's build, is a file wherever it

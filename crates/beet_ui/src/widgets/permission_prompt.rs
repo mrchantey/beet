@@ -5,7 +5,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// The permission prompt (design item 158), drawn as a child of each element
+/// The permission prompt, drawn as a child of each element
 /// bound to a record of the user's a package is not authorized for, where
 /// its value would read: the package, the collection and what its lexicon
 /// says it is, the actions, and Allow and Not now, the same elements on

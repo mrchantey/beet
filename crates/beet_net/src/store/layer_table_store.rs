@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
 /// Designates the [`TableStore`] declared on this entity as a session layer
-/// for the subtree it wraps (design item 156): every record of its users
+/// for the subtree it wraps: every record of its users
 /// beneath it, inline or of a collection theirs, is written here and read
 /// over what they keep, so it lives and dies with the session while what
 /// they kept before shows through until it is changed. A package's own
@@ -126,7 +126,7 @@ impl ConnectedUser {
 pub struct UserlessPage;
 
 /// Designates the [`TableStore`] declared on this entity as the user's home on this
-/// device (design items 135 and 140): records that apply in every package
+/// device: records that apply in every package
 /// this runtime opens. A record whose collection is a component type's
 /// ([`DefId::collection`]) lays over every component of that type, ie
 /// `org.beet.ui.theme/self` holding `{ "scheme": "dark" }` over every

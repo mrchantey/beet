@@ -209,7 +209,7 @@ fn work(busy: Store<bool>) -> Action<(), Outcome> {
 
 A script takes one shape in a scene: an entity carrying `RunScript` (`beet_core`), its program the concatenation of its own `Value` and every descendant's, depth first, self first, stopping at a descendant carrying its own `RunScript`. A javascript document is one such entity with its source as its `Value`. In markup a script beet runs is HTML's `<script>` marked `bx:run`, run by beet rather than by the browser on load, its body the source by HTML's own raw text rule and its grant a sibling spread (`<script bx:run {ScriptConfig{..}}>`); a bare inline `<script>` doesn't compile, and `<script src="..">` is a script file, run by the browser alone. An event handler is `<script bx:event:click>` as a child of the element it answers for (`OnEvent` requires `RunScript`), which is what `bx:event:click` is sugar for. With scripting built in every `RunScript` requires `OutcomeScript`, the behavior-tree leaf.
 
-A [`Script`] is the program as a value, transforming `Input` into `Output`: what `ScriptAction` reads an entity's source into per call, and what a domain action runs directly. It holds a program, not an engine: the backend is chosen at compile time from the target and the `quickjs` feature, and a build with no usable backend errors when run rather than silently degrading. A browser build without `quickjs` runs a script in a worker inside a sandboxed frame, whose policy fetches nothing (`ScriptSandbox`, its docs naming each wall). The frame's document is one every router answers (beet_router), under a policy of its own, and inline in a world with no router, where a page whose own `Content-Security-Policy` forbids `eval` or inline script never starts it.
+A `Script` is the program as a value, transforming `Input` into `Output`: what `ScriptAction` reads an entity's source into per call, and what a domain action runs directly. It holds a program, not an engine: the backend is chosen at compile time from the target and the `quickjs` feature, and a build with no usable backend errors when run rather than silently degrading. A browser build without `quickjs` runs a script in a worker inside a sandboxed frame, whose policy fetches nothing (`ScriptSandbox`, its docs naming each wall). The frame's document is one every router answers (beet_router), under a policy of its own, and inline in a world with no router, where a page whose own `Content-Security-Policy` forbids `eval` or inline script never starts it.
 
 Every script is an *arrow function body*, so `await` is legal anywhere and the body answers the way an arrow does: a body whose trimmed source starts with `{` is a block and answers with `return`, any other body is an expression and answers with its own value. Being JavaScript's own rule, it comes with JavaScript's own workaround, an object literal is parenthesised: `({ name: "ada" })`. What the body answers is deserialized into `Output`; a `()` output discards it, and a typed output that never arrives is an error naming the body's shape.
 
@@ -232,3 +232,27 @@ The `read`/`write` halves of a config are `GlobFilter`s, open by default. A comp
 Because a schema can coerce, a script can hold bytes: JSON has no byte type, so they cross as a list of numbers and a `bytes` schema restores the type at the destination, the way every other coercion in beet works. `world.schema` therefore answers a runtime component with its declaration, which is a contract, where a registered component still gets a shallow `TypeInfo` sketch, which is a courtesy.
 
 The `world` JavaScript is one shared source every backend splices, naming one host hook per direction which the embedded engine and each host realm install their own way, so the transports cannot drift.
+
+[`Action`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.Action.html
+[`Sequence`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.Sequence.html
+[`ActionMeta`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.ActionMeta.html
+[`ActionOverload<In, Out>`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.ActionOverload.html
+[`RunningSet`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.RunningSet.html
+[`MaybeTyped`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.MaybeTyped.html
+[`RunGroup`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.RunGroup.html
+[`BypassRunningErrors`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.BypassRunningErrors.html
+[`RunClock`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.RunClock.html
+[`RunWake`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.RunWake.html
+[`EndInDuration`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.EndInDuration.html
+[`ActionCalls::is_settled`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.ActionCalls.html#method.is_settled
+[`CallTrace`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.CallTrace.html
+[`TracedCall`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.TracedCall.html
+[`AsyncTask`]: https://docs.rs/beet_core/latest/beet_core/bevy_utils/struct.AsyncTask.html
+[`CancelToken`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.CancelToken.html
+[`Race`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.Race.html
+[`Parallel`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.Parallel.html
+[`ControlFlowError::Interrupted`]: https://docs.rs/beet_action/latest/beet_action/prelude/enum.ControlFlowError.html#variant.Interrupted
+[`ActionCalls`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.ActionCalls.html
+[`EntityTasks`]: https://docs.rs/beet_core/latest/beet_core/bevy_utils/struct.EntityTasks.html
+[`Running`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.Running.html
+[`NoInterrupt`]: https://docs.rs/beet_action/latest/beet_action/prelude/struct.NoInterrupt.html

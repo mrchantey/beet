@@ -32,13 +32,13 @@ use beet_net::prelude::*;
 /// a second run reads `unchanged` throughout.
 ///
 /// A path dependency within the same account is released first, and the
-/// release pins it to that release, its did and its version (design item
-/// 25); a publish publishes it first, so a published release never depends
+/// release pins it to that release, its did and its version;
+/// a publish publishes it first, so a published release never depends
 /// on a private one. A path beside another account's address is the address
 /// for everyone else, so a release pins the release the address resolves
 /// to, refusing one whose scenes and files are not the path's. A dependency
 /// by address alone keeps the pin its compile wrote. Two refusals keep a
-/// release loadable (design item 107): a release refuses a `#branch`
+/// release loadable: a release refuses a `#branch`
 /// dependency, whose pin goes stale at its next compile, and a publish
 /// refuses a dependency on a release that is not itself published, which an
 /// anonymous runtime could not read.
@@ -1290,7 +1290,7 @@ impl PackageReleaser {
 	}
 
 	/// What the path dependency `key` of `package` resolved to, refused
-	/// when it is unresolved or of another account (design item 25).
+	/// when it is unresolved or of another account.
 	fn path_dependency<'a>(
 		&self,
 		package: &Package,

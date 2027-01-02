@@ -36,3 +36,6 @@ A `View` is an element showing something that lives outside its page, a program'
 ## Authoring
 
 Trees are written with the `rsx!` macro, and reusable widgets with `#[template]` function components used as capitalized tags. Styling uses semantic `Classes` resolved by a rule set rather than stringly-typed class names.
+
+[`Element`]: https://docs.rs/beet_ui/latest/beet_ui/prelude/struct.Element.html
+[`Value`]: https://docs.rs/beet_core/latest/beet_core/types/enum.Value.html

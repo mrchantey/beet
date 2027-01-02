@@ -9,10 +9,10 @@ use beet_net::prelude::*;
 /// account's through a [`PdsDirectory`], a published bucket or a local
 /// `.beet/pds/` read exactly as a hosted repo is.
 ///
-/// What is asked for decides where it resolves (design item 107):
+/// What is asked for decides where it resolves:
 ///
 /// - `@handle` alone names the account's home package, its home record read
-///   from the public repo (design item 104);
+///   from the public repo;
 /// - a version requirement, Cargo's grammar, resolves to the newest release
 ///   it matches, the public repo's first and then the package's space where
 ///   the resolver holds a credential for it; absent, to the release `latest`

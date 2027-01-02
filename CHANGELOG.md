@@ -1,13 +1,24 @@
 # Changelog
 
-
 ## 0.0.9
 
+- Installs from crates.io, where 0.0.8 and 0.0.9-rc.1 were published without a file they need and never compile.
 - Moves to Bevy 0.20. `beet_action` provides async actions as entities, including control flow for behaviors and workflows.
 - Adds `beet_scene` for loading BSX and other documents as scenes, and compiling package branches to scene and package records.
 - Makes `beet-cli` a runtime for data-driven entries. An entry declares its own commands, routes, and servers instead of relying on commands built into the binary.
 - Adds `beet_ui` for rendering entity trees to HTML, the browser DOM, and character-cell terminals.
 - Adds ATProto package records and storage, OpenTofu infrastructure declarations, and stored threads for people and agents.
+- Adds `beet_vector` for animated vector pictures, `beet_av` for audio devices and speech, `beet_browser` for a package as a browser extension, and `beet_project` for a project's work as documents.
+
+Crates of 0.0.8 that are gone:
+
+| 0.0.8 | now |
+| --- | --- |
+| `beet_flow` | `beet_action` |
+| `beet_rsx`, `beet_rsx_combinator`, `beet_dom`, `beet_design` | `beet_ui` |
+| `beet_parse`, `beet_build` | `beet_scene` |
+| `beet_agent` | `beet_thread` |
+| `beet_examples` | `beet_extra` |
 
 ## 0.0.8
 

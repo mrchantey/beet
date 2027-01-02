@@ -23,8 +23,8 @@ pub struct WrittenEdit {
 
 impl LinkedPackage {
 	/// Write `edited`, the document at `path` as edited, as the patches it
-	/// needs over the scene its source compiles to (design items 146 and
-	/// 155): patch records on this branch in the package's space, each made
+	/// needs over the scene its source compiles to:
+	/// patch records on this branch in the package's space, each made
 	/// against that scene, the source never written. Every patch the edit
 	/// spells is put where it says something new, every one it no longer
 	/// spells that applied is deleted, and one that did not apply (orphaned
@@ -287,7 +287,7 @@ impl LinkedPackage {
 	}
 
 	/// Write `patch` on this branch at its target, as the scene editor
-	/// writes one (design item 146): made against the scene its document
+	/// writes one: made against the scene its document
 	/// compiles to, a set merged over the set already held there as an
 	/// editor's second change to one component is, then everything the
 	/// package record derives from its scenes derived again. Answers the
@@ -495,7 +495,7 @@ impl LinkedPackage {
 	}
 
 	/// Adopt every patch the user's space keeps for this package into its branch,
-	/// its author taking a user's patches as their own (design item 109):
+	/// its author taking a user's patches as their own:
 	/// each written again under the branch, made against the scene its
 	/// document compiles to now, then discarded from the user's space, so every
 	/// scene shows the same and the next release resolves them in. An

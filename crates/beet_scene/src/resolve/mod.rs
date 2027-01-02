@@ -1,5 +1,5 @@
 //! Resolve: a scene's patches laid over its body as data, before anything
-//! spawns (design items 134 and 151).
+//! spawns.
 //!
 //! A scene record is never rewritten: every edit since its compile is a
 //! patch laid over it. Resolve is that laying over, a pure
@@ -46,8 +46,7 @@
 //! ([`BranchPatches::frozen`]).
 //!
 //! A scene's resources are changed as its entities are, the target naming a
-//! component with no place, ie `main.bsx#org.beet.ui#theme` (design item
-//! 153).
+//! component with no place, ie `main.bsx#org.beet.ui#theme`.
 #[cfg(doc)]
 use beet_core::prelude::*;
 

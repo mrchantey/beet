@@ -3,7 +3,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// `direct`: no isolation, its processes started directly on the machine as
-/// arch-config provisions it. Outside the gateway (design item 60), so it
+/// it is provisioned. Outside the gateway, so it
 /// carries every device and the operator's own subordinate ids, and can never
 /// close the network, hold a share read only or mask a path.
 ///

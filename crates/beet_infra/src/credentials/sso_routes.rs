@@ -13,7 +13,7 @@ use beet_router::prelude::*;
 /// beet sso login --no-browser    # a url and a code, from an ssh session
 /// beet sso status
 /// beet sso logout
-/// beet sso invite pete@example.com --given=Pete --family=Hayman
+/// beet sso invite ada@example.com --given=Ada --family=Lovelace
 /// ```
 ///
 /// A sign in is the human path into every member account the operator group

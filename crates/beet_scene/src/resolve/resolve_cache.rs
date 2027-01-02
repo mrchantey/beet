@@ -6,8 +6,8 @@ use beet_core::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 
 /// The [`ResolvedScene`]s this world was last asked for, each under its
-/// scene's cid and the cids of the patches laid over it (design item 134), so
-/// nothing in use is resolved again until the scene or one of its patches
+/// scene's cid and the cids of the patches laid over it, so nothing in use
+/// is resolved again until the scene or one of its patches
 /// moves. A cid names its content, so an entry never goes stale, it only stops
 /// being asked for: the one asked for longest ago is let go past
 /// [`MAX`](Self::MAX), and resolved again should it be asked for.
