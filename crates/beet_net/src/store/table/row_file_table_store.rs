@@ -187,14 +187,15 @@ impl RowFileTableProvider {
 		key: &TableKey,
 		bytes: &[u8],
 	) -> Result<StoredRow> {
-		core::str::from_utf8(bytes)
-			.map_err(BevyError::from)
+		MergeMarks::refuse(&MediaBytes::new(MediaType::Json, bytes.to_vec()))
+			.and_then(|_| core::str::from_utf8(bytes)?.xok())
 			.and_then(Row::parse_json)
 			.and_then(|row| StoredRow::new(key, row))
 			.map_err(|err| {
 				bevyhow!(
-					"`{file}` in `{}` is not a row: {err}",
-					self.blobs.describe()
+					"`{file}` in `{}` is not a row: {}",
+					self.blobs.describe(),
+					ParseError::from(err).locate(bytes, None)
 				)
 			})
 	}
@@ -860,7 +861,9 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(r#"{"text":"by hand"}"#.to_string());
-		for body in [conflicted, "[]"] {
+		for (body, reason) in
+			[(conflicted, "1:1: a merge is not settled"), ("[]", "")]
+		{
 			blobs.insert(&file, body).await.unwrap();
 			for err in [
 				tables.get("documents", "a").await.unwrap_err(),
@@ -875,7 +878,8 @@ mod test {
 			] {
 				err.to_string()
 					.xpect_contains("`@documents/a.json`")
-					.xpect_contains("is not a row");
+					.xpect_contains("is not a row")
+					.xpect_contains(reason);
 			}
 			blobs.get(&file).await.unwrap().xpect_eq(body.to_string());
 			// the others still answer

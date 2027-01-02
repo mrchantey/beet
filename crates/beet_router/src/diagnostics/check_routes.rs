@@ -67,9 +67,14 @@ impl CheckReport {
 			.count()
 	}
 
-	/// Log every problem through the `log` facade at its severity level.
+	/// Log every problem through the `log` facade at its severity level, but a
+	/// document that failed to compile, which its compile logged.
 	pub fn log(&self) {
-		for problem in self.problems() {
+		for problem in self
+			.problems()
+			.into_iter()
+			.filter(|problem| problem.kind() != DiagnosticKind::FailedDocument)
+		{
 			problem.log();
 		}
 	}

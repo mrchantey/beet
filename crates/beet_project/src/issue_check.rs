@@ -204,13 +204,42 @@ mod test {
 			.xpect_empty();
 	}
 
+	/// Where it is written, not where its file starts.
 	#[beet_core::test]
 	async fn refuses_a_missing_path() {
 		refusal(&[("issues/judging.md", &issue("waits = [\"./entries.md\"]"))])
 			.await
 			.as_str()
-			.xpect_contains("issues/judging.md")
+			.xpect_contains("issues/judging.md:3:11")
 			.xpect_contains("entries.md");
+	}
+
+	/// An issue whose block is never closed is said to be left open, rather
+	/// than to be no issue.
+	#[beet_core::test]
+	async fn refuses_a_block_left_open() {
+		refusal(&[("issues/judging.md", "+++\n[Issue]\n\nWho judges?\n")])
+			.await
+			.as_str()
+			.xpect_contains("issues/judging.md:1:1")
+			.xpect_contains("none closing it");
+	}
+
+	/// A merge Git left is named where it starts, whether among an issue's
+	/// fields or its words.
+	#[beet_core::test]
+	async fn refuses_an_unsettled_merge() {
+		let merge = "<<<<<<< HEAD\noutcome = \"completed\"\n=======\n>>>>>>> ada";
+		refusal(&[("issues/judging.md", &issue(merge))])
+			.await
+			.as_str()
+			.xpect_contains("issues/judging.md:3:1")
+			.xpect_contains("a merge is not settled");
+		refusal(&[("issues/judging.md", &format!("{ISSUE}\n{merge}\n"))])
+			.await
+			.as_str()
+			.xpect_contains("issues/judging.md:5:1")
+			.xpect_contains("a merge is not settled");
 	}
 
 	/// Which takes two files at one route, a mistake of theirs besides.

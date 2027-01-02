@@ -145,6 +145,29 @@ impl FrontmatterBlock {
 		}
 	}
 
+	/// Refuse a `source` whose leading `+++` is never closed: it reads as
+	/// words, so what it declares goes missing. A `---` is a rule across the
+	/// page as well, so one alone is left as that.
+	///
+	/// ## Errors
+	/// A [`SourceError`] where the block opens.
+	pub fn refuse_unclosed(source: &str) -> Result {
+		let trimmed = source.trim_start();
+		let is_open = trimmed
+			.strip_prefix("+++")
+			.is_some_and(|rest| rest.starts_with(['\r', '\n']));
+		if is_open && Self::leading_block(source).is_none() {
+			return Err(SourceError::located(
+				bevyhow!(
+					"the `+++` opening this block has none closing it: write \
+					 one on a line of its own after the last of its keys"
+				),
+				source.len() - trimmed.len(),
+			));
+		}
+		OK
+	}
+
 	/// The leading block of `source`, its format, where its content is and
 	/// where the block ends.
 	fn leading_block(source: &str) -> Option<(MediaType, Range<usize>, usize)> {

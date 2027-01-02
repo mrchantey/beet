@@ -112,6 +112,17 @@ impl CompiledDocument {
 	}
 }
 
+/// A reference of a document that resolves to no file, which its own place
+/// finds rather than its entity's.
+#[derive(Debug, thiserror::Error)]
+#[error("{reason}")]
+struct UnresolvedReference {
+	/// The reference, as written.
+	reference: DocPath,
+	/// Why it does not resolve, and what it is for.
+	reason: String,
+}
+
 /// Every name a document's references may take: this package's files and
 /// its derivations' output folders, each dependency's exported names under the
 /// prefix documents name it by, and the names a prelude gives unprefixed.
@@ -388,11 +399,17 @@ impl CompiledDocument {
 		let types = parsers.types().clone();
 		let def_ids = parsers.def_ids();
 		let registry = types.read();
-		let located =
-			|key: &EntityKey, err: BevyError| match positions.position(key) {
+		let located = |key: &EntityKey, err: BevyError| {
+			let position = match err.downcast_ref::<UnresolvedReference>() {
+				Some(unresolved) => positions
+					.value_position(key, &unresolved.reference.to_string()),
+				None => positions.position(key),
+			};
+			match position {
 				Some(position) => bevyhow!("{position}: {err}"),
 				None => bevyhow!("{path} at `{key}`: {err}"),
-			};
+			}
+		};
 
 		// resolve every reference, recording each edge
 		let mut imports = Imports::default();
@@ -802,15 +819,18 @@ impl CompiledDocument {
 			let mut found = |reference: &DocPath, text: Option<&mut Value>| {
 				let resolved =
 					namespace.complete(path, reference).map_err(|err| {
-						match &field {
-							Some(field) => bevyhow!(
-								"the field `{field}` takes the schema of \
-							 `{reference}`, which is not in the package"
-							),
-							None => bevyhow!(
-								"`{}`: {err}",
-								name.rsplit("::").next().unwrap_or(name)
-							),
+						UnresolvedReference {
+							reference: reference.clone(),
+							reason: match &field {
+								Some(field) => format!(
+									"the field `{field}` takes the schema of \
+									 `{reference}`, which is not in the package"
+								),
+								None => format!(
+									"`{}`: {err}",
+									name.rsplit("::").next().unwrap_or(name)
+								),
+							},
 						}
 					})?;
 				if let Some(text) = text {

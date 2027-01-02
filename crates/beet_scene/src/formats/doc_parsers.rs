@@ -265,18 +265,35 @@ impl DocParsers {
 	///
 	/// ## Errors
 	/// Errors naming `path:line:col` when the document does not read, as much
-	/// of it as is known.
+	/// of it as is known, and where it is
+	/// [unfinished](Self::refuse_unfinished).
 	pub fn read(
 		&self,
 		bytes: &MediaBytes,
 		path: Option<&FwdPath>,
 	) -> Result<DocumentSource, ParseError> {
-		match self.parse(bytes) {
+		match Self::refuse_unfinished(bytes)
+			.map_err(ParseError::from)
+			.and_then(|_| self.parse(bytes))
+		{
 			Ok(document) => {
 				DocumentSource::new(path.cloned(), bytes.clone(), document)
 					.xok()
 			}
 			Err(error) => Err(error.locate(bytes, path)),
+		}
+	}
+
+	/// Refuse a document left half done, which a parser reads as something
+	/// else: an unsettled merge ([`MergeMarks`]) and a markdown page whose
+	/// frontmatter is never closed.
+	fn refuse_unfinished(bytes: &MediaBytes) -> Result {
+		MergeMarks::refuse(bytes)?;
+		match bytes.media_type() {
+			MediaType::Markdown | MediaType::Mdx => {
+				FrontmatterBlock::refuse_unclosed(core::str::from_utf8(bytes)?)
+			}
+			_ => OK,
 		}
 	}
 
@@ -304,8 +321,9 @@ impl DocParsers {
 	) -> Result<EntityBody> {
 		match self.choose(bytes.media_type()) {
 			Ok(parser) => {
-				let body = parser
-					.parse(bytes, self, None)
+				let body = Self::refuse_unfinished(bytes)
+					.map_err(ParseError::from)
+					.and_then(|_| parser.parse(bytes, self, None))
 					.map_err(|error| error.locate(bytes, path))?
 					.body;
 				SceneMetaHoist::root(&body)

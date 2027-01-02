@@ -419,6 +419,9 @@ impl<'a> Problem<'a> {
 		problems
 	}
 
+	/// What kind of problem it is.
+	pub fn kind(&self) -> DiagnosticKind { self.0[0].kind }
+
 	/// How severe it is.
 	pub fn severity(&self) -> DiagnosticSeverity { self.0[0].severity }
 

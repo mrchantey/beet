@@ -18,8 +18,6 @@ use beet::prelude::*;
 /// ([`DataPage`]): markdown piped, a terminal's ANSI, and with
 /// `--accept=application/json` the list of [`Diagnostic`]s, each `{ kind,
 /// severity, message, position, route }`, an empty list for a clean package.
-/// Each is logged to stderr as well, so a terminal shows them as they are
-/// found.
 ///
 /// ```sh
 /// beet check examples/beetmania                           # exit 0 if clean, non-zero on an error
@@ -35,7 +33,6 @@ pub async fn Check(
 	let root = package.load(&cx.caller).await?;
 	let mut report = CheckReport::check_routes(&cx.world(), root).await?;
 	report.check_release(&cx.world(), root).await;
-	report.log();
 	// an error-level diagnostic fails the command (non-zero exit); a clean
 	// run, or warnings only, succeeds
 	let status = match report.has_errors() {

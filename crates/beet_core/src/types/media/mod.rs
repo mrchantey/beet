@@ -5,7 +5,9 @@ pub mod media_serde;
 #[cfg(feature = "serde")]
 pub use media_serde::*;
 mod media_type;
+mod merge_marks;
 pub use media_type::*;
+pub use merge_marks::*;
 mod post_parse_tree;
 pub use post_parse_tree::*;
 #[cfg(feature = "serde")]

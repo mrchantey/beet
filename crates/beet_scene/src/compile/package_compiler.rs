@@ -118,6 +118,31 @@ pub struct PackageCompiler {
 	/// What each package compiled so far left to compile it again from, shared
 	/// by clones.
 	compiled: Arc<Mutex<CompiledPackages>>,
+	/// What was logged of each package's failed documents.
+	logged: LoggedFailures,
+}
+
+/// The failed documents last logged of each package, by its entry in its
+/// source directory: a launch, a verb and every save compile a package again,
+/// and one failing as it did is no news. Shared by every [`PackageCompiler`]
+/// of a world.
+#[derive(Default, Clone, Resource)]
+struct LoggedFailures(Arc<Mutex<HashMap<PackageEntry, Vec<CompileWarning>>>>);
+
+impl LoggedFailures {
+	/// Log each of `failed`, the documents of the package at `entry`, that did
+	/// not fail alike the last time.
+	fn log(&self, entry: &PackageEntry, failed: &[CompileWarning]) {
+		let last = self
+			.0
+			.lock()
+			.unwrap()
+			.insert(entry.clone(), failed.to_vec())
+			.unwrap_or_default();
+		for warning in failed.iter().filter(|warning| !last.contains(warning)) {
+			error!("{warning}");
+		}
+	}
 }
 
 /// What a [`PackageCompiler`] holds of each package it compiled, by the
@@ -171,6 +196,13 @@ impl PackageCompiler {
 				world.get_resource_or_init::<PublishedLexicons>().clone(),
 			)
 			.with_registration(CrateRegistration::primary(world))
+			.with_logged(world.get_resource_or_init::<LoggedFailures>().clone())
+	}
+
+	/// Log what is not in `logged` already.
+	fn with_logged(mut self, logged: LoggedFailures) -> Self {
+		self.logged = logged;
+		self
 	}
 
 	/// A compiler reading documents through `parsers`, whose types are the
@@ -189,6 +221,7 @@ impl PackageCompiler {
 			authority: None,
 			author: None,
 			compiled: default(),
+			logged: default(),
 		}
 	}
 
@@ -1098,9 +1131,7 @@ impl PackageCompiler {
 				declarations: derived_declarations,
 				warnings: derived_warnings,
 			} = derivation.settle(documents).await?;
-			for warning in &failed {
-				error!("{warning}");
-			}
+			self.logged.log(&package_entry, &failed);
 			for message in missing.messages() {
 				warn!("{message}");
 			}

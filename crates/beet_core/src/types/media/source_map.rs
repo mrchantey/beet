@@ -173,6 +173,42 @@ impl DocumentPositions {
 		})
 	}
 
+	/// Where the entity keyed `key` writes `text` as a quoted value, its first
+	/// where it does more than once, and where the entity itself was written
+	/// when it is found nowhere in it.
+	pub fn value_position(
+		&self,
+		key: &EntityKey,
+		text: &str,
+	) -> Option<SourcePosition> {
+		let span = self.spans.get(key)?;
+		let quoted = self
+			.bytes
+			.as_utf8()
+			.ok()
+			.and_then(|source| {
+				source.get(span.start as usize..span.end as usize)
+			})
+			.and_then(|written| {
+				['"', '\'']
+					.into_iter()
+					.filter_map(|quote| {
+						written.find(&format!("{quote}{text}{quote}"))
+					})
+					.min()
+			});
+		match quoted {
+			// less its quote
+			Some(quoted) => SourcePosition::new(
+				self.path.as_ref(),
+				&self.bytes,
+				span.start + quoted as u32 + 1,
+			)
+			.xsome(),
+			None => self.position(key),
+		}
+	}
+
 	/// The name of the tag the entity keyed `key` was written as, ie `Route`,
 	/// `None` when the format says nothing of it or writes no tag there.
 	pub fn tag(&self, key: &EntityKey) -> Option<SmolStr> {
