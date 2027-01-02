@@ -95,6 +95,9 @@ mod permission_prompt;
 // which settings are on this device alone, `beet_scene`'s `HomeUnsynced`
 #[cfg(feature = "records")]
 mod home_notice;
+// how many edits on a surface are not saved, `beet_core`'s `UnsavedRecord`
+#[cfg(feature = "records")]
+mod unsaved_notice;
 // what a runtime asks its user, `beet_scene`'s `UserRequest`
 #[cfg(feature = "scene")]
 mod request_prompt;

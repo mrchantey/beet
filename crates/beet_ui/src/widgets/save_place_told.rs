@@ -48,7 +48,9 @@ impl SaveFailureTold {
 	const NOT_ALLOWED: &'static str =
 		"you don't have permission to do that here";
 
-	/// Observer: say so on the surface the save was made on.
+	/// Observer: say so on the surface the save was made on, a transient toast
+	/// where there are no records, their standing [`UnsavedNotice`] otherwise.
+	#[cfg(not(feature = "records"))]
 	pub(super) fn tell(
 		ev: On<UserSaveFailed>,
 		surfaces: SurfaceQuery,
@@ -60,6 +62,7 @@ impl SaveFailureTold {
 	}
 
 	/// What a person is told of a save not made for `error`.
+	#[cfg(any(test, not(feature = "records")))]
 	fn message(error: &BevyError) -> String {
 		format!("Not saved: {}", Self::reason(error))
 	}
