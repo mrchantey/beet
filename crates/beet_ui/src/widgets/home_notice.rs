@@ -1,12 +1,10 @@
-//! [`HomeNotice`]: the box saying which of a user's settings are on this device
-//! alone, over the page.
-use super::toast::overlay_style;
+//! [`HomeNotice`]: the [`Notice`] saying which of a user's settings are on this
+//! device alone.
 use crate::prelude::*;
-use crate::style::Length;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// Over the page on every surface its runtime shows while the account's server
+/// A [`Notice`] on every surface its runtime shows while the account's server
 /// refuses any of the user's settings ([`HomeUnsynced`]), which work here and
 /// reach no other device of theirs. It goes once each is synced, never for a
 /// sync alone, or as the user closes it, until the next page.
@@ -17,10 +15,12 @@ use beet_scene::prelude::*;
 pub(super) struct HomeNotice {
 	/// The home it speaks of.
 	home: Entity,
+	/// The surface it is shown on.
+	surface: Entity,
 }
 
 impl HomeNotice {
-	/// The class the box carries.
+	/// The class it carries.
 	const CLASS: ClassName = ClassName::new_static("home-notice");
 
 	/// Observer: say so on every surface shown, in place of what was said.
@@ -43,14 +43,14 @@ impl HomeNotice {
 	fn surface_bound(
 		ev: On<Insert<SurfaceRefs>>,
 		homes: Query<(Entity, &HomeUnsynced)>,
-		notices: Query<(&Self, &ChildOf)>,
+		notices: Query<&Self>,
 		mut commands: Commands,
 	) {
 		let surface = ev.event_target();
 		for (home, unsynced) in homes.iter().filter(|(home, _)| {
-			!notices.iter().any(|(notice, parent)| {
-				notice.home == *home && parent.parent() == surface
-			})
+			!notices
+				.iter()
+				.any(|notice| notice.home == *home && notice.surface == surface)
 		}) {
 			Self::draw(&mut commands, surface, home, unsynced);
 		}
@@ -83,20 +83,16 @@ impl HomeNotice {
 		home: Entity,
 		unsynced: &HomeUnsynced,
 	) {
-		commands.spawn((
-			ChildOf(surface),
-			Self { home },
-			overlay_style((
-				crate::style::properties::InsetLeft,
-				Length::Rem(1.),
-			)),
-			rsx! {
+		Notice::show(
+			commands,
+			surface,
+			(Self { home, surface }, rsx! {
 				<div role="status" {Classes::new([Self::CLASS])}>
 					<p>{Self::message(unsynced)}</p>
 					<button type="button" {OnSpawn::observe(Self::close)}>"Close"</button>
 				</div>
-			},
-		));
+			}),
+		);
 	}
 
 	fn message(unsynced: &HomeUnsynced) -> String {
