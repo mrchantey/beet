@@ -3,7 +3,7 @@ use beet_core::prelude::*;
 
 /// One patch rooted at a scene, making one op at its
 /// [`target`](Self::target): set fields of a component, remove a component
-/// or an entity, insert an entity or move one (design item 151). Never a
+/// or an entity, insert an entity or move one. Never a
 /// patch of the whole scene: a scene has as many as it has patched targets,
 /// one per target per layer. A patch record's content, held in memory and
 /// read from a [`PatchRecord`] (`try_from`), so [`ResolvedScene::resolve`](crate::prelude::ResolvedScene::resolve)

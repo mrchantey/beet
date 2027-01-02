@@ -141,7 +141,7 @@ impl DocumentSource {
 	pub fn positions(&self) -> &DocumentPositions { &self.positions }
 
 	/// The scene the document is, and where it was written, for a reader that
-	/// changes the scene and still places its errors.
+	/// changes the scene and still places its errors, or keeps the places alone.
 	pub fn into_parts(self) -> (SceneBody, DocumentPositions) {
 		let Self {
 			body,
@@ -165,6 +165,13 @@ pub struct DocumentPositions {
 }
 
 impl DocumentPositions {
+	/// The document's path in its package, if it has one.
+	pub fn path(&self) -> Option<&FwdPath> { self.path.as_ref() }
+
+	/// Whether nothing of the document is placed, its format having no
+	/// positions.
+	pub fn is_empty(&self) -> bool { self.spans.spans.is_empty() }
+
 	/// Where the entity keyed `key` was written, `None` when the format says
 	/// nothing of it.
 	pub fn position(&self, key: &EntityKey) -> Option<SourcePosition> {

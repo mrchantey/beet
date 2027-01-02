@@ -186,7 +186,7 @@ pub struct SceneRef {
 
 /// `org.beet.scene#link`: one exact scene record, the member of a standard
 /// site document's open `links` union naming the scene its post compiled
-/// into, beside the post itself inline in its `content` (design item 101).
+/// into, beside the post itself inline in its `content`.
 /// A strong ref under beet's own `$type`, so a reader of the union knows what
 /// it points at.
 ///

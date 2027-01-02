@@ -10,7 +10,6 @@
 //! body's first entity onto the target itself instead.
 
 use crate::prelude::*;
-use alloc::sync::Arc;
 use beet_core::prelude::*;
 
 /// Reads document bytes into the world and builds the result.
@@ -69,7 +68,7 @@ impl<'a> TemplateLoader<'a> {
 	pub fn read(&self, bytes: &MediaBytes) -> Result<DynamicTemplate> {
 		let source =
 			DocParsers::of(self.world).read(bytes, self.path.as_ref())?;
-		DynamicTemplate::read(self.world, Arc::new(source))
+		DynamicTemplate::read(self.world, source)
 	}
 
 	/// Builds `body`, retaining its file keys on its first spawned root, so a

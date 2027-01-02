@@ -4,8 +4,8 @@
 use crate::prelude::*;
 
 /// An [atproto permission](https://atproto.com/specs/permission) string, the
-/// unit a package requests and the user authorizes (design items 140 and
-/// 158), spelled as the protocol spells it so a runtime's OAuth session can
+/// unit a package requests and the user authorizes,
+/// spelled as the protocol spells it so a runtime's OAuth session can
 /// request the same strings. A package requests two resources:
 ///
 /// - `repo:<collection>`, the collection in the user's public repo, its

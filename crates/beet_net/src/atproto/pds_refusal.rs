@@ -69,9 +69,16 @@ impl PdsRefusal {
 	/// The refusal `err` carries, if it is one.
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 
+	/// What somebody is told of what their sign in doesn't reach.
+	#[cfg(feature = "atproto")]
+	const UNGRANTED: &'static str = "your sign in here doesn't reach this: \
+		where the page has begun to ask for it, sign out and in again";
+
 	/// What to tell whoever asked and was refused with `err`: the message
 	/// alone of a refusal, this one's or a server's (`XrpcError`), and any
-	/// other error without where in the code it was raised.
+	/// other error without where in the code it was raised. What their sign in
+	/// was never granted is said as that, the server's own words naming
+	/// scopes.
 	///
 	/// ```
 	/// # use beet_net::prelude::*;
@@ -81,6 +88,10 @@ impl PdsRefusal {
 	/// PdsRefusal::words(&bevyhow!("no such file")).xpect_eq("no such file");
 	/// ```
 	pub fn words(err: &BevyError) -> String {
+		#[cfg(feature = "atproto")]
+		if XrpcError::is_ungranted(err) {
+			return Self::UNGRANTED.into();
+		}
 		let message = Self::of(err).map(|refusal| refusal.message.as_str());
 		#[cfg(feature = "atproto")]
 		let message = message.or_else(|| {
@@ -96,5 +107,27 @@ impl PdsRefusal {
 	/// Whether `err` is the refusal `name`.
 	pub fn is(err: &BevyError, name: &str) -> bool {
 		Self::of(err).is_some_and(|refusal| refusal.name == name)
+	}
+}
+
+#[cfg(all(test, feature = "atproto"))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A person is told of no scope and no command, which are for whoever
+	/// wrote the page.
+	#[beet_core::test]
+	fn an_ungranted_call_is_said_plainly() {
+		let err = BevyError::from(XrpcError {
+			method: "org.atgrp.listMembers".into(),
+			status: StatusCode::FORBIDDEN,
+			error: "ScopeMissing".into(),
+			message: "sign in again with `beet atproto/login`".into(),
+		});
+		PdsRefusal::words(&err)
+			.xpect_contains("sign out and in again")
+			.xnot()
+			.xpect_contains("atproto/login");
 	}
 }

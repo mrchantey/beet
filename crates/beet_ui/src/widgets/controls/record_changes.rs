@@ -7,7 +7,7 @@ use beet_net::prelude::*;
 
 /// The record of the [`RecordParams`] it binds as its changes from the fields'
 /// defaults, one param per line as a command line spells it, the same changes
-/// a share link encodes (design item 309): `--stem.height=0.8`, `--label:=`.
+/// a share link encodes: `--stem.height=0.8`, `--label:=`.
 ///
 /// Editing the text lays its params over the defaults, an edit of the record
 /// like any other, so its url follows. Text that does not read, half typed or

@@ -2,7 +2,7 @@
 
 Cross-platform foundations shared by every other beet crate.
 
-`beet_core` is `no_std` by default and re-exports the types and extension traits beet leans on, so most crates only need `use beet_core::prelude::*`. Highlights:
+`beet_core` is `no_std` without its default features and re-exports the types and extension traits beet leans on, so most crates only need `use beet_core::prelude::*`. Highlights:
 
 - **Cross-platform std replacements**: `fs_ext`, `env_ext`, `time_ext` and friends that work the same on native, wasm and embedded targets.
 - **Method-chaining extensions**: the `xtend` traits (`xmap`, `xtap`, `xok`, ...) for fluent code, plus fast `HashMap`/`HashSet`/`Instant` re-exports tuned for beet.
@@ -30,3 +30,5 @@ assert_eq!(total, 6);
 | `rand` | Random number generation |
 | `secrets` | age identities, recipients, the identity file and the passphrase envelope (`secrets`) |
 | `nightly` | Nightly-only features like `Fn` trait impls |
+
+[`beet_async`]: https://docs.rs/beet_async

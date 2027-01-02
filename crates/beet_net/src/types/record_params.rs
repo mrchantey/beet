@@ -3,8 +3,8 @@ use super::props_projection::PropsProjection;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Binds the [`Record`] on its entity to the query of the page showing it
-/// (design items 309 and 345): the url's params seed the record as the page
+/// Binds the [`Record`] on its entity to the query of the page showing it:
+/// the url's params seed the record as the page
 /// is built, and an edit of it replaces them, with no navigation, no route
 /// invoked and nothing saved.
 ///
@@ -137,6 +137,9 @@ pub enum RecordParamsFaultKind {
 	Malformed,
 	/// The selection names no record of the user's.
 	Missing,
+	/// The url is laid over a record the package keeps, not the user's, which
+	/// no url may lay over.
+	Package,
 }
 
 impl RecordParamsFaultKind {
@@ -145,6 +148,7 @@ impl RecordParamsFaultKind {
 		match self {
 			Self::Malformed => "malformed",
 			Self::Missing => "missing",
+			Self::Package => "package",
 		}
 	}
 
@@ -153,6 +157,7 @@ impl RecordParamsFaultKind {
 		ClassName::new_static(match self {
 			Self::Malformed => "record-params-malformed",
 			Self::Missing => "record-params-missing",
+			Self::Package => "record-params-package",
 		})
 	}
 }

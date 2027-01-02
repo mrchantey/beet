@@ -5,11 +5,12 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 
-/// Every [`ResolvedScene`] this world resolved, each under its scene's cid
-/// and the cids of the patches laid over it (design item 134), so nothing
-/// is resolved again until the scene or one of its patches moves. A cid
-/// names its content, so an entry never goes stale, it only stops being
-/// asked for.
+/// The [`ResolvedScene`]s this world was last asked for, each under its
+/// scene's cid and the cids of the patches laid over it, so nothing in use
+/// is resolved again until the scene or one of its patches
+/// moves. A cid names its content, so an entry never goes stale, it only stops
+/// being asked for: the one asked for longest ago is let go past
+/// [`MAX`](Self::MAX), and resolved again should it be asked for.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -23,10 +24,10 @@ use bevy::ecs::reflect::AppTypeRegistry;
 /// ```
 #[derive(Debug, Default, Resource, Get)]
 pub struct ResolveCache {
-	/// Each resolve by its [`shown`](Self::shown) cid.
+	/// Each resolve by its [`shown`](Self::shown) cid, the last asked for last.
 	#[get(skip)]
-	resolved: HashMap<Cid, Arc<ResolvedScene>>,
-	/// How many resolves ran, one per key first asked for.
+	resolved: Vec<(Cid, Arc<ResolvedScene>)>,
+	/// How many resolves ran.
 	#[get(copy)]
 	resolves: usize,
 	/// How many asks were answered from the cache.
@@ -35,6 +36,10 @@ pub struct ResolveCache {
 }
 
 impl ResolveCache {
+	/// How many resolves are held, each a whole scene: what a page being
+	/// edited goes back and forth between, never every step it took.
+	pub const MAX: usize = 32;
+
 	/// The content id of `scene` with `layers` laid over it, a function of
 	/// the scene's cid and each patch's: `scene` itself where no layer holds
 	/// a patch, so an unpatched scene is named by its body as it always
@@ -91,16 +96,22 @@ impl ResolveCache {
 		resolver: SchemaResolver,
 	) -> Arc<ResolvedScene> {
 		let key = Self::shown(scene, layers);
-		if let Some(resolved) = self.resolved.get(&key) {
-			self.hits += 1;
-			return resolved.clone();
-		}
-		self.resolves += 1;
-		ResolvedScene::resolve(body.clone(), layers, resolver)
-			.xmap(Arc::new)
-			.xtap(|resolved| {
-				self.resolved.insert(key, resolved.clone());
-			})
+		let held = self.resolved.iter().position(|(held, _)| held == &key);
+		let resolved = match held {
+			Some(index) => {
+				self.hits += 1;
+				self.resolved.remove(index).1
+			}
+			None => {
+				self.resolves += 1;
+				if self.resolved.len() == Self::MAX {
+					self.resolved.remove(0);
+				}
+				Arc::new(ResolvedScene::resolve(body.clone(), layers, resolver))
+			}
+		};
+		self.resolved.push((key, resolved.clone()));
+		resolved
 	}
 }
 
@@ -135,5 +146,25 @@ mod test {
 		// a patch in a layer of its own is another input
 		ask(&scene, &[vec![], vec![hue(2)]]).xpect_eq((4, 1));
 		ask(&scene, &[vec![hue(2)]]).xpect_eq((4, 2));
+	}
+
+	/// A scene edited all day is held as the few versions last asked for, and
+	/// one asked for throughout is never let go.
+	#[beet_core::test]
+	fn holds_the_last_asked_for() {
+		let body = SceneBody::root(default());
+		let scene = Cid::raw(b"one");
+		let mut cache = ResolveCache::default();
+		let mut ask = |index: u32| {
+			cache.resolve(&scene, &body, &[vec![hue(index)]], default());
+			(cache.resolved.len(), cache.resolves())
+		};
+		for index in 1..=200 {
+			ask(index);
+			ask(0);
+		}
+		ask(0).xpect_eq((ResolveCache::MAX, 201));
+		// let go long since, so resolved again
+		ask(1).xpect_eq((ResolveCache::MAX, 202));
 	}
 }

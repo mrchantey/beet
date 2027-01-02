@@ -10,29 +10,26 @@ use beet_core::prelude::*;
 #[derive(Debug, Component)]
 #[component(clone_behavior = Ignore)]
 pub struct SceneSource {
-	source: Arc<DocumentSource>,
+	positions: Arc<DocumentPositions>,
 	keys: TemplateEntityMap,
 }
 
 impl SceneSource {
-	/// The document.
-	pub fn source(&self) -> &DocumentSource { &self.source }
-
-	/// Land `source` on `root`, what it built under `keys`.
+	/// Land `positions` on `root`, what it built under `keys`.
 	pub(super) fn land(
 		world: &mut World,
 		root: Entity,
-		source: Arc<DocumentSource>,
+		positions: Arc<DocumentPositions>,
 		keys: impl IntoIterator<Item = (EntityKey, Entity)>,
 	) {
 		// a format with no positions answers nothing
-		if source.spans().spans.is_empty() {
+		if positions.is_empty() {
 			return;
 		}
 		let keys = TemplateEntityMap::from_pairs(keys);
 		// a build tearing its own root down has nowhere to answer from
 		if let Ok(mut root) = world.get_entity_mut(root) {
-			root.insert(Self { source, keys });
+			root.insert(Self { positions, keys });
 		}
 	}
 
@@ -41,14 +38,14 @@ impl SceneSource {
 	pub fn position(&self, entity: Entity) -> Option<SourcePosition> {
 		self.keys
 			.get_file_key(entity)
-			.and_then(|key| self.source.position(key))
+			.and_then(|key| self.positions.position(key))
 	}
 
 	/// The tag `entity` was written as, if this document wrote it as one.
 	pub fn tag(&self, entity: Entity) -> Option<SmolStr> {
 		self.keys
 			.get_file_key(entity)
-			.and_then(|key| self.source.positions().tag(key))
+			.and_then(|key| self.positions.tag(key))
 	}
 }
 
@@ -104,7 +101,6 @@ impl SourceQuery<'_, '_> {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use alloc::sync::Arc;
 	use beet_core::prelude::*;
 
 	/// The positions of every element `source`, the document at `path`, built,
@@ -513,11 +509,11 @@ mod test {
 			.insert("ReactiveChildren", Value::str("nope"));
 		DynamicTemplate::read(
 			&world,
-			Arc::new(DocumentSource::new(
+			DocumentSource::new(
 				Some(fwd_path!("a.bsx")),
 				source.bytes().clone(),
 				document,
-			)),
+			),
 		)
 		.map(|_| ())
 		.unwrap_err()

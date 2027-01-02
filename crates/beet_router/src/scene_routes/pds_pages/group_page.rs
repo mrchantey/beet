@@ -90,7 +90,7 @@ impl GroupPage {
 
 	pub async fn render(
 		visitor: &PdsVisitor,
-		message: PdsNotice,
+		message: &PdsNotice,
 	) -> Result<impl Bundle + use<>> {
 		let groups = Self::check(visitor)?;
 		if let Some(uri) = visitor.request_uri() {
@@ -126,7 +126,7 @@ impl GroupPage {
 			})
 			.transpose()?;
 		let host = visitor.host.name().to_string();
-		let message = notice(&message);
+		let message = notice(message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
 				<h1>"Make a group"</h1>

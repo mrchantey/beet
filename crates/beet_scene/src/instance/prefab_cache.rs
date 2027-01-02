@@ -23,9 +23,11 @@ pub struct InstancePrefab {
 	/// The content id of the scene it holds, the content it shows.
 	cid: Cid,
 	body: Arc<SceneBody>,
-	/// The document as it was read, where its sources are at hand, so what an
-	/// instance builds names where it was written.
-	source: Option<Arc<DocumentSource>>,
+	/// Where the document was written, where its sources are at hand, so what
+	/// an instance builds names it. Never the scene as it was read, which is
+	/// [`body`](Self::body) before its references resolved and would hold
+	/// each document twice.
+	positions: Option<Arc<DocumentPositions>>,
 	/// The document's schema, hoisted from its fields as its scene record's
 	/// is, `None` for a document declaring no field.
 	schema: Option<DocumentSchema>,
@@ -68,17 +70,17 @@ impl InstancePrefab {
 			path,
 			cid,
 			body,
-			source: None,
+			positions: None,
 			schema,
 			refused,
 		}
 		.xok()
 	}
 
-	/// With the document `source` was read from, which an instance's entities then
+	/// With where the document was written, which an instance's entities then
 	/// answer their positions from.
-	pub fn with_source(mut self, source: Arc<DocumentSource>) -> Self {
-		self.source = Some(source);
+	pub fn with_positions(mut self, positions: Arc<DocumentPositions>) -> Self {
+		self.positions = Some(positions);
 		self
 	}
 
@@ -119,11 +121,11 @@ impl InstancePrefab {
 	/// ## Errors
 	/// Errors when the body no longer reads against `world`'s registry.
 	pub fn reflect(&self, world: &World) -> Result<DynamicTemplate> {
-		match &self.source {
-			Some(source) => DynamicTemplate::reflect_sourced(
+		match &self.positions {
+			Some(positions) => DynamicTemplate::reflect_sourced(
 				world,
 				&self.body,
-				source.clone(),
+				positions.clone(),
 			),
 			None => DynamicTemplate::reflect_document(
 				world,
@@ -221,9 +223,9 @@ impl InstancePrefab {
 	/// The scene as compiled, builders and all.
 	pub fn body(&self) -> &SceneBody { &self.body }
 
-	/// The document as it was read, where its sources are at hand.
-	pub fn source(&self) -> Option<&Arc<DocumentSource>> {
-		self.source.as_ref()
+	/// Where the document was written, where its sources are at hand.
+	pub fn positions(&self) -> Option<&Arc<DocumentPositions>> {
+		self.positions.as_ref()
 	}
 }
 

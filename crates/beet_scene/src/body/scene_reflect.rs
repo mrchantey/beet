@@ -61,30 +61,27 @@ impl DynamicTemplate {
 
 	/// [`reflect`](Self::reflect) a document as it was read, the template
 	/// answering for where its entities were written ([`SceneSource`]).
-	pub fn read(world: &World, source: Arc<DocumentSource>) -> Result<Self> {
-		let mut template = Self::reflect_placed(
-			world,
-			source.body(),
-			source.path(),
-			Some(&source),
-		)?;
-		template.source = Some(source);
-		template.xok()
+	pub fn read(world: &World, source: DocumentSource) -> Result<Self> {
+		let (body, positions) = source.into_parts();
+		Self::reflect_sourced(world, &body, positions.into())
 	}
 
-	/// [`reflect`](Self::reflect) `body`, the compiled form of the document
-	/// `source` was read from, the template answering for where `source` says
-	/// its entities were written ([`SceneSource`]): a compile keeps every
+	/// [`reflect`](Self::reflect) `body`, a document or its compiled form, the
+	/// template answering for where `positions` says its entities were written ([`SceneSource`]): a compile keeps every
 	/// entity's key, so a scene loaded from its record still names
 	/// `path:line:col`.
 	pub fn reflect_sourced(
 		world: &World,
 		body: &SceneBody,
-		source: Arc<DocumentSource>,
+		positions: Arc<DocumentPositions>,
 	) -> Result<Self> {
-		let mut template =
-			Self::reflect_placed(world, body, source.path(), Some(&source))?;
-		template.source = Some(source);
+		let mut template = Self::reflect_placed(
+			world,
+			body,
+			positions.path(),
+			Some(&positions),
+		)?;
+		template.positions = Some(positions);
 		template.xok()
 	}
 
@@ -98,13 +95,13 @@ impl DynamicTemplate {
 		Self::reflect_placed(world, body, path, None)
 	}
 
-	/// Reflect `body`, an error in an entity naming where `source` says it was
+	/// Reflect `body`, an error in an entity naming where `positions` says it was
 	/// written, else its key.
 	fn reflect_placed(
 		world: &World,
 		body: &SceneBody,
 		path: Option<&FwdPath>,
-		source: Option<&DocumentSource>,
+		positions: Option<&DocumentPositions>,
 	) -> Result<Self> {
 		let app_registry = world
 			.get_resource::<AppTypeRegistry>()
@@ -146,7 +143,7 @@ impl DynamicTemplate {
 					);
 					if let Some(report) = report
 						&& let Some(position) =
-							source.and_then(|source| source.position(key))
+							positions.and_then(|positions| positions.position(key))
 					{
 						report.report(&registry, name, &position);
 					}
@@ -160,7 +157,7 @@ impl DynamicTemplate {
 					on_unregistered,
 				)
 				.map_err(|err| {
-					match source.and_then(|source| source.position(key)) {
+					match positions.and_then(|positions| positions.position(key)) {
 						Some(position) => bevyhow!("{position}: {err}"),
 						None => bevyhow!("entity `{key}`: {err}"),
 					}
@@ -171,7 +168,7 @@ impl DynamicTemplate {
 		let mut template = Self {
 			resources,
 			entities,
-			source: None,
+			positions: None,
 		};
 		if let Some(path) = path {
 			template.resolve_paths(path)?;

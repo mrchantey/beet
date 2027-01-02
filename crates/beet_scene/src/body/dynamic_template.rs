@@ -65,8 +65,8 @@ pub struct DynamicTemplate {
 	/// Entities in build order. The first entity becomes the root, building into the
 	/// context entity; the rest spawn.
 	pub entities: Vec<DynamicTemplateEntity>,
-	/// What it was read from, so what it builds answers where it was written.
-	pub source: Option<Arc<DocumentSource>>,
+	/// Where its entities were written, so what it builds answers it.
+	pub positions: Option<Arc<DocumentPositions>>,
 }
 
 // `DynamicTemplate` is not `Clone` (a boxed `PartialReflect` is not), so it
@@ -343,11 +343,11 @@ impl DynamicTemplate {
 			);
 			world.insert_resource(sink);
 		}
-		if let Some(source) = &self.source {
+		if let Some(positions) = &self.positions {
 			SceneSource::land(
 				world,
 				root,
-				source.clone(),
+				positions.clone(),
 				self.entities
 					.iter()
 					.map(|entity| entity.key.clone())
@@ -1249,7 +1249,7 @@ mod test {
 		let mut world = world();
 		let template = DynamicTemplate {
 			resources: vec![],
-			source: None,
+			positions: None,
 			entities: vec![entity(0, vec![value(TemplateScore(7))])],
 		};
 		let root = world.spawn_template(template).unwrap().id();
@@ -1275,7 +1275,7 @@ mod test {
 		let root = world
 			.spawn_template(DynamicTemplate {
 				resources: vec![],
-				source: None,
+				positions: None,
 				entities,
 			})
 			.unwrap()
@@ -1303,7 +1303,7 @@ mod test {
 		// when entity 1 builds.
 		let template = DynamicTemplate {
 			resources: vec![],
-			source: None,
+			positions: None,
 			entities: vec![
 				entity(0, vec![value(Target(DynamicTemplate::reference(1)))]),
 				entity(1, vec![value(Name::new("referent"))]),
@@ -1328,7 +1328,7 @@ mod test {
 		patch.insert("text", "deferred".to_string());
 		let template = DynamicTemplate {
 			resources: vec![],
-			source: None,
+			positions: None,
 			entities: vec![entity(0, vec![ComponentSlot::Template(
 				DeferredTemplate {
 					name: "Label".into(),

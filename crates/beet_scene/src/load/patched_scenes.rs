@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 use bevy_reflect::TypeRegistry;
 
 /// Each patched document of a branch resolved and hoisted again, and what
-/// resolve found of each patch (design item 155). The package record names
+/// resolve found of each patch. The package record names
 /// the scenes the sources compile to, and everything else it derives (the
 /// load sets, the package meta, each scene's frontmatter) is derived from
 /// these, so what a runtime reads off the record agrees with what it shows.

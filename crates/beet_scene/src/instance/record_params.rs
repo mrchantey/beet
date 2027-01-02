@@ -5,8 +5,8 @@ use super::named_record::PackageCollections;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Lays a [`RecordParams`]'s url over the record on its entity as it lands
-/// (design items 345 and 208), once per build of the page, before its first
+/// Lays a [`RecordParams`]'s url over the record on its entity as it lands,
+/// once per build of the page, before its first
 /// render.
 ///
 /// - **Unselected**, an inline record, or a named one whose url selects
@@ -90,7 +90,7 @@ impl RecordParamsBinder {
 		};
 		// only the url's own selection reads a stored record, never the id
 		// its author wrote, so a link never lays over a recipient's record
-		// unasked (design item 345)
+		// unasked
 		let selected = match (&collection, &selection) {
 			(Some(collection), Ok(Some(key))) => {
 				RecordId::named(collection.clone(), key.clone()).xsome()
@@ -281,9 +281,25 @@ impl RecordParamsBinder {
 			return OK;
 		};
 		if records.owner(id)? != Owner::User {
-			bevybail!(
-				"a `RecordParams` lays its url over a record of the user's, and `{id}` is the package's"
-			);
+			// a url over a record the package keeps, not the user's, reads
+			// nothing: a warning on the record, never a panic, since any url
+			// that does not read is its page's problem and the server carries on
+			let id = id.clone();
+			entity
+				.with_world(move |world, entity| {
+					Self::fault(
+						world,
+						entity,
+						RecordParamsFault::new(
+							RecordParamsFaultKind::Package,
+							format!(
+								"a `RecordParams` lays its url over `{id}`, a record the package keeps, not the user's"
+							),
+						),
+					);
+				})
+				.await?;
+			return OK;
 		}
 		let below = records.clone().without_session();
 		// a record that does not read is marked by the read that follows
@@ -593,6 +609,25 @@ mod test {
 		RaisedErrors::take()
 			.xfmt_debug()
 			.xpect_contains("names no record");
+	}
+
+	/// A url laid over a record the package keeps, not the user's, is marked
+	/// with a warning rather than panicking the task, the server carrying on.
+	///
+	/// REGRESSION: the seed raised this as a panicked task, once for each
+	/// request, leaving the reader their page and the author a filling log.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_url_over_a_package_record_is_marked_not_panicked() {
+		let device = Device::default();
+		let entry = logo_entry(false)
+			.replace(r#"key="tid">"#, r#"key="tid" owner="package">"#);
+		let mut world =
+			boot_at(&entry, &format!("design={SAVED}&hue=green"), &device)
+				.await;
+		fault(&mut world).xpect_eq(Some(RecordParamsFaultKind::Package));
+		RaisedErrors::take()
+			.xfmt_debug()
+			.xpect_contains("a record the package keeps");
 	}
 
 	/// A param that does not read is marked, the record its base, the url

@@ -1217,12 +1217,14 @@ impl LinkedPackage {
 					}
 				}
 				let parsers = DocParsers::of(world).clone();
-				let mut sources = sources
+				let mut positions = sources
 					.into_iter()
 					.filter_map(|(path, bytes)| {
 						parsers
 							.read(&bytes, Some(&path))
-							.map(|source| (path, Arc::new(source)))
+							.map(|source| {
+								(path, Arc::new(source.into_parts().1))
+							})
 							.ok()
 					})
 					.collect::<HashMap<_, _>>();
@@ -1262,9 +1264,9 @@ impl LinkedPackage {
 								body,
 							)?;
 							if key == own
-								&& let Some(source) = sources.remove(&path)
+								&& let Some(positions) = positions.remove(&path)
 							{
-								prefab = prefab.with_source(source);
+								prefab = prefab.with_positions(positions);
 							}
 							prefab.locate(
 								&mut world

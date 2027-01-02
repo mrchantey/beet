@@ -119,7 +119,6 @@ impl UnregisteredReport {
 #[cfg(all(test, feature = "bsx"))]
 mod test {
 	use crate::prelude::*;
-	use alloc::sync::Arc;
 	use beet_core::prelude::*;
 
 	#[derive(Default, Component, Reflect)]
@@ -175,7 +174,7 @@ mod test {
 					Some(&fwd_path!("main.bsx")),
 				)
 				.unwrap();
-			DynamicTemplate::read(&world, Arc::new(source)).unwrap();
+			DynamicTemplate::read(&world, source).unwrap();
 		}
 		world.resource::<UnregisteredReport>().messages()
 	}

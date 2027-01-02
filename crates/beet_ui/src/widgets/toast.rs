@@ -4,7 +4,8 @@
 //! Popped imperatively with [`Toast::show`] (eg "Copied to clipboard" after a
 //! clipboard write). The overlay paints on top via [`toast_style`]'s
 //! [`Position::Fixed`] + high z-index, and a [`DespawnAfter`] timer removes it
-//! after [`Toast::DURATION`].
+//! after [`Toast::DURATION`]. A screen reader says one as it pops, in the
+//! [`ToastRegion`] its surface holds.
 use crate::prelude::*;
 use crate::style::material::*;
 use crate::style::properties::*;
@@ -20,6 +21,35 @@ use beet_core::prelude::*;
 #[reflect(Component, Default)]
 #[require(Element = Element::new("div"))]
 pub struct Toast;
+
+/// Where a surface's toasts pop, one a screen reader speaks out of: a reader
+/// says what is added to a `status` it already knows of, and may say nothing
+/// of one that arrives with its words in it, so the surface's host places one
+/// ahead of any toast. A surface without one, ie a terminal, pops them itself.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(Element = Element::new("div"))]
+pub struct ToastRegion;
+
+impl ToastRegion {
+	/// The region, for the host of a surface to hold.
+	pub fn bundle() -> impl Bundle {
+		(Self, Attribute::bundle("role", "status"))
+	}
+
+	/// The region `surface` holds.
+	fn of(
+		surface: Entity,
+		children: &Query<&Children>,
+		regions: &Query<(), With<Self>>,
+	) -> Option<Entity> {
+		children
+			.get(surface)
+			.ok()?
+			.iter()
+			.find(|child| regions.contains(*child))
+	}
+}
 
 impl Toast {
 	/// How long a toast lingers before [`despawn_after`] removes it.
@@ -38,13 +68,15 @@ impl Toast {
 		action: impl Bundle,
 	) {
 		commands.run_system_cached_with(despawn_toasts, surface);
-		commands.spawn((
-			ChildOf(surface),
-			Toast,
-			toast_style(),
-			DespawnAfter::new(Self::ACTION_DURATION),
-			children![Value::str(message.into()), action],
-		));
+		let toast = commands
+			.spawn((
+				Toast,
+				toast_style(),
+				DespawnAfter::new(Self::ACTION_DURATION),
+				children![Value::str(message.into()), action],
+			))
+			.id();
+		commands.run_system_cached_with(place_toast, (surface, toast));
 	}
 
 	/// Pop a toast under `surface` (the buffer-root host carrying the
@@ -59,13 +91,15 @@ impl Toast {
 		// clear the surface's existing toast first, so the next show replaces it
 		// rather than stacking a second.
 		commands.run_system_cached_with(despawn_toasts, surface);
-		commands.spawn((
-			ChildOf(surface),
-			Toast,
-			toast_style(),
-			DespawnAfter::new(Self::DURATION),
-			children![Value::str(message.into())],
-		));
+		let toast = commands
+			.spawn((
+				Toast,
+				toast_style(),
+				DespawnAfter::new(Self::DURATION),
+				children![Value::str(message.into())],
+			))
+			.id();
+		commands.run_system_cached_with(place_toast, (surface, toast));
 	}
 
 	/// Pop a toast under `surface` as [`show`](Self::show) does, saying
@@ -123,22 +157,38 @@ pub(super) fn overlay_style(side: impl IntoDeclaration) -> impl Bundle {
 	]
 }
 
-/// Despawn every existing [`Toast`] child of `surface`, so a fresh toast is the
-/// only one on that surface.
+/// Despawn every existing [`Toast`] of `surface`, in its [`ToastRegion`] or
+/// not, so a fresh toast is the only one on that surface.
 fn despawn_toasts(
 	surface: In<Entity>,
 	mut commands: Commands,
 	children: Query<&Children>,
+	regions: Query<(), With<ToastRegion>>,
 	toasts: Query<(), With<Toast>>,
 ) {
-	for child in children
-		.get(*surface)
+	let region = ToastRegion::of(*surface, &children, &regions);
+	for child in [Some(*surface), region]
 		.into_iter()
+		.flatten()
+		.filter_map(|parent| children.get(parent).ok())
 		.flat_map(Children::iter)
 		.filter(|child| toasts.contains(*child))
 	{
 		commands.entity(child).despawn();
 	}
+}
+
+/// Pop `toast` in the [`ToastRegion`] of `surface`, else on the surface
+/// itself.
+fn place_toast(
+	In((surface, toast)): In<(Entity, Entity)>,
+	mut commands: Commands,
+	children: Query<&Children>,
+	regions: Query<(), With<ToastRegion>>,
+) {
+	let parent =
+		ToastRegion::of(surface, &children, &regions).unwrap_or(surface);
+	commands.entity(toast).insert(ChildOf(parent));
 }
 
 /// Registers the [`Toast`] component as a name-resolved tag and the
@@ -152,6 +202,7 @@ impl Plugin for ToastPlugin {
 		// time source (an authoring/test `ui_world`), where there is nothing to
 		// tick and `Res<Time>` would otherwise fail parameter validation.
 		app.register_type::<Toast>()
+			.register_type::<ToastRegion>()
 			.add_message::<RequestFrame>()
 			.add_systems(Update, despawn_after.run_if(resource_exists::<Time>));
 	}
@@ -293,6 +344,27 @@ mod test {
 
 		// a second show replaces the first: still exactly one
 		show(&mut world, surface, "second");
+		toast_count(&mut world, surface).xpect_eq(1);
+	}
+
+	/// A toast pops in the region its surface holds, which a screen reader
+	/// speaks out of, and the next takes its place there. What went wrong is
+	/// an `alert` of its own, so beside it.
+	#[beet_core::test]
+	fn pops_in_the_surfaces_region() {
+		let mut world = CharcellPlugin::world();
+		let surface = world.spawn(children![ToastRegion::bundle()]).id();
+		let region = world.get::<Children>(surface).unwrap()[0];
+		show(&mut world, surface, "first");
+		show(&mut world, surface, "second");
+		toast_count(&mut world, region).xpect_eq(1);
+		toast_count(&mut world, surface).xpect_eq(0);
+
+		world.commands().queue(move |world: &mut World| {
+			Toast::alert(&mut world.commands(), surface, "Not saved")
+		});
+		world.flush();
+		toast_count(&mut world, region).xpect_eq(0);
 		toast_count(&mut world, surface).xpect_eq(1);
 	}
 

@@ -6,7 +6,7 @@ use bevy::reflect::TypeInfo;
 
 /// Which fields of a root schema an adapter reads as params: every field
 /// narrowed by `only` and `except`, the pinned paths left out, and the whole
-/// root under `key` where it is set (design items 308 and 309).
+/// root under `key` where it is set.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PropsProjection<'a> {
 	/// The top level fields read, every field when empty.

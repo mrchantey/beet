@@ -9,6 +9,8 @@ repository.workspace = true
 license.workspace = true
 keywords.workspace = true
 categories.workspace = true
+# python tools for comparing it with other libraries
+exclude = ["/gym"]
 
 [features]
 default = ["wgpu"]

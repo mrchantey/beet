@@ -65,9 +65,18 @@ impl BackedUpTables {
 	/// where it was never backed up there.
 	pub async fn open(pds: &Pds, folder: &BackupOf) -> Result<Option<Self>> {
 		let folders = FolderStore::new(pds.clone());
-		let Some(found) = Self::read(&folders, folder).await? else {
-			return Ok(None);
-		};
+		match Self::read(&folders, folder).await? {
+			Some(found) => Self::of_record(pds, found),
+			None => Ok(None),
+		}
+	}
+
+	/// The backup `found` is the record of in `pds`, `None` for one
+	/// [`is_going`](BackupOf::is_going).
+	pub(super) fn of_record(
+		pds: &Pds,
+		found: TreeRecord,
+	) -> Result<Option<Self>> {
 		if BackupOf::is_going(&found.body) {
 			return Ok(None);
 		}

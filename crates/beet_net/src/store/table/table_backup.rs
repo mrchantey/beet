@@ -134,8 +134,16 @@ struct BackupMark {
 	/// The backup's record.
 	backup: SmolStr,
 	/// The roots its record may name for being this store's: the one it last
-	/// named, and one being written.
+	/// named, and each being written.
 	roots: Vec<Cid>,
+	/// How many runs, restores and [`adopt`](TableBackup::adopt)s have begun,
+	/// so each can tell whether another did since.
+	#[serde(default)]
+	begun: u64,
+	/// How many restores have ended, each leaving these tables with what the
+	/// backup held, so a run reading them as one did knows neither whole.
+	#[serde(default)]
+	restored: u64,
 	/// Whether the store is being restored from it, so holds a part of it
 	/// where nothing is restoring it now.
 	#[serde(default)]
@@ -159,21 +167,23 @@ impl BackupMark {
 	/// Know the backup by `root` too, its record about to name it, `missing`
 	/// the blobs it is without.
 	fn begin(&mut self, root: Option<&Cid>, missing: &[Cid]) {
-		self.roots.retain(|known| Some(known) != root);
-		self.roots.extend(root.cloned());
+		self.know(root);
+		self.begun += 1;
 		self.add_missing(missing);
 		self.is_restoring = false;
 		self.is_given_up = false;
 	}
 
-	/// Know the backup by `root`, now its record names it, and by what another
-	/// run began since to name next, or ended.
-	fn end(&mut self, root: Option<&Cid>, missing: &[Cid]) {
-		match self.roots.iter().position(|known| Some(known) == root) {
-			Some(begun) => drop(self.roots.drain(..begun)),
-			None => self.roots.extend(root.cloned()),
+	/// Know the backup by `root`, now its record names it: by that alone where
+	/// nothing began since this did, the `begun`th. Whatever began before then
+	/// is beaten to the record, where the repo checks the swap and nothing
+	/// removed the backup since, and whatever began since may have it.
+	fn end(&mut self, begun: u64, root: Option<&Cid>, missing: &[Cid]) {
+		if self.begun == begun {
+			self.roots.clear();
+			self.missing = missing.to_vec();
 		}
-		self.missing = missing.to_vec();
+		self.know(root);
 	}
 
 	/// Know the backup to be without `missing` too, which its next run sends.
@@ -181,6 +191,15 @@ impl BackupMark {
 		self.missing.extend_from_slice(missing);
 		self.missing.sort();
 		self.missing.dedup();
+	}
+
+	/// Know the backup by `root` too, where it holds any file.
+	fn know(&mut self, root: Option<&Cid>) {
+		if let Some(root) = root
+			&& !self.roots.contains(root)
+		{
+			self.roots.push(root.clone());
+		}
 	}
 }
 
@@ -243,8 +262,9 @@ impl TableBackup {
 	///
 	/// ## Errors
 	/// Errors with a [`BackupUnrelated`] where the latest is another store's,
-	/// with a [`RecordConflict`] where another run finished first, and as the
-	/// reads and the uploads do. The latest backup is then as it was.
+	/// with a [`RecordConflict`] where another run finished first, where the
+	/// tables were restored meanwhile, and as the reads and the uploads do. The
+	/// latest backup is then as it was.
 	pub async fn run(&self) -> Result<TableBackupReport> {
 		if self.tables.is_records_only() {
 			bevybail!(
@@ -262,12 +282,11 @@ impl TableBackup {
 			);
 		}
 		let folders = FolderStore::new(self.pds.clone());
-		let found = BackedUpTables::read(&folders, &self.folder).await?;
+		let (found, known) = self.read_known(&folders).await?;
 		let latest = found
 			.as_ref()
 			.map(|found| found.tree.clone())
 			.unwrap_or_default();
-		let known = self.assert_known(latest.root.as_ref()).await?;
 
 		// everything the backup names, sent before anything names it
 		let made = self.back_up(&latest.files, &known.missing).await?;
@@ -288,11 +307,21 @@ impl TableBackup {
 		}
 
 		// a run cut short after its record lands still knows it for its own, as
-		// does one another process of the runtime's was faster than
-		self.change_mark(|mark| {
-			mark.begin(edit.root.as_ref(), &report.missing)
-		})
-		.await?;
+		// does one that another process of the runtime's beat to it
+		let mark = self
+			.change_mark(|mark| {
+				if mark.restored == known.restored {
+					mark.begin(edit.root.as_ref(), &report.missing);
+				}
+			})
+			.await?;
+		if mark.restored != known.restored {
+			bevybail!(
+				"{} was restored while it was backed up, so the next run backs \
+				 it up as it now is",
+				self.tables.describe()
+			);
+		}
 		let taken = Provenance::new([]);
 		let (body, precondition) = match found {
 			Some(found) => {
@@ -310,8 +339,15 @@ impl TableBackup {
 		folders
 			.swap::<BackupRecord>(body, &edit, precondition)
 			.await?;
-		self.change_mark(|mark| mark.end(edit.root.as_ref(), &report.missing))
-			.await?;
+		// restored since, these tables may lack what was just backed up, so it
+		// is not known for theirs
+		let begun = mark.begun;
+		self.change_mark(|mark| {
+			if mark.restored == known.restored {
+				mark.end(begun, edit.root.as_ref(), &report.missing);
+			}
+		})
+		.await?;
 		report.xok()
 	}
 
@@ -348,11 +384,7 @@ impl TableBackup {
 		if let (true, Some(documents)) = (mark.is_restoring, &self.documents) {
 			documents.remove_copies().await?;
 		}
-		self.write_mark(BackupMark {
-			is_restoring: true,
-			..mark
-		})
-		.await?;
+		self.change_mark(|mark| mark.is_restoring = true).await?;
 		let backup = backup.with_indexed(self.indexed.clone());
 		let report =
 			backup.copy_into(&self.tables, self.blobs.as_ref()).await?;
@@ -360,7 +392,15 @@ impl TableBackup {
 		if let Some(documents) = &self.documents {
 			documents.copy_indexes().await?;
 		}
-		self.mark(backup.root(), &report.missing).await?;
+		// by this alone, since what another process backed up meanwhile may
+		// hold what these tables no longer do
+		self.change_mark(|mark| {
+			mark.roots.clear();
+			mark.missing.clear();
+			mark.begin(backup.root(), &report.missing);
+			mark.restored += 1;
+		})
+		.await?;
 		report.xok()
 	}
 
@@ -375,18 +415,13 @@ impl TableBackup {
 	/// what it holds and they do not is then lost.
 	pub async fn adopt(&self) -> Result {
 		let backup = BackedUpTables::open(&self.pds, &self.folder).await?;
-		self.write_mark(BackupMark {
-			backup: self.uri().to_string().into(),
-			roots: backup
-				.iter()
-				.filter_map(BackedUpTables::root)
-				.cloned()
-				.collect(),
-			is_restoring: false,
-			missing: Vec::new(),
-			is_given_up: true,
+		let root = backup.as_ref().and_then(BackedUpTables::root);
+		self.change_mark(|mark| {
+			mark.begin(root, &[]);
+			mark.is_given_up = true;
 		})
-		.await
+		.await?;
+		OK
 	}
 
 	/// Whether these tables have made the backup here or were restored from it,
@@ -400,9 +435,7 @@ impl TableBackup {
 	/// ## Errors
 	/// Errors with a [`BackupUnrelated`].
 	pub async fn assert_own(&self) -> Result {
-		let latest = BackedUpTables::open(&self.pds, &self.folder).await?;
-		self.assert_known(latest.as_ref().and_then(BackedUpTables::root))
-			.await?;
+		self.read_known(&FolderStore::new(self.pds.clone())).await?;
 		OK
 	}
 
@@ -415,12 +448,15 @@ impl TableBackup {
 	/// where the repo has lost any, which the next [`run`](Self::run) sends
 	/// again.
 	pub async fn read_back(&self) -> Result {
-		let Some(latest) =
-			BackedUpTables::open(&self.pds, &self.folder).await?
+		let folders = FolderStore::new(self.pds.clone());
+		let (found, _) = self.read_known(&folders).await?;
+		let Some(latest) = found
+			.map(|found| BackedUpTables::of_record(&self.pds, found))
+			.transpose()?
+			.flatten()
 		else {
 			bevybail!("there is no backup at `{}`", self.uri());
 		};
-		self.assert_known(latest.root()).await?;
 		let gone = latest.read_back().await?;
 		if gone.is_empty() {
 			return OK;
@@ -438,10 +474,10 @@ impl TableBackup {
 	/// tables have since had all of another.
 	#[cfg(feature = "postcard")]
 	pub(crate) async fn end_restoring(&self) -> Result {
-		match self.is_restoring().await? {
-			true => self.change_mark(|mark| mark.is_restoring = false).await,
-			false => OK,
+		if self.is_restoring().await? {
+			self.change_mark(|mark| mark.is_restoring = false).await?;
 		}
+		OK
 	}
 
 	/// Remove the latest backup once another holds all these tables do, so
@@ -453,11 +489,9 @@ impl TableBackup {
 	#[cfg(feature = "postcard")]
 	pub(crate) async fn retire(&self) -> Result<Option<AtUri>> {
 		let folders = FolderStore::new(self.pds.clone());
-		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
-		else {
+		let (Some(found), _) = self.read_known(&folders).await? else {
 			return Ok(None);
 		};
-		self.assert_known(found.tree.root.as_ref()).await?;
 		self.remove_found(&folders, found).await?.xsome().xok()
 	}
 
@@ -473,11 +507,9 @@ impl TableBackup {
 	/// run replaced it meanwhile.
 	pub async fn remove(&self) -> Result<Option<AtUri>> {
 		let folders = FolderStore::new(self.pds.clone());
-		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
-		else {
+		let (Some(found), known) = self.read_known(&folders).await? else {
 			return Ok(None);
 		};
-		let known = self.assert_known(found.tree.root.as_ref()).await?;
 		let mut lacking = Vec::new();
 		for (path, file) in
 			found.tree.files.0.iter().filter(|_| !known.is_given_up)
@@ -515,24 +547,46 @@ impl TableBackup {
 		self.uri().xok()
 	}
 
-	/// Refuse a latest backup, its tree at `root`, that these tables neither
-	/// made nor were restored from, answering what they remember of it.
-	async fn assert_known(&self, root: Option<&Cid>) -> Result<BackupMark> {
-		let known = self.marked().await?;
-		if let Some(root) = root
-			&& !known.roots.contains(root)
-		{
-			return Err(BackupUnrelated {
-				tables: self.tables.describe(),
-				backup: self.uri(),
+	/// The latest backup, and what these tables remember of it.
+	///
+	/// ## Errors
+	/// Errors with a [`BackupUnrelated`] where they neither made it nor were
+	/// restored from it.
+	async fn read_known(
+		&self,
+		folders: &FolderStore,
+	) -> Result<(Option<TreeRecord>, BackupMark)> {
+		let mut found = BackedUpTables::read(folders, &self.folder).await?;
+		loop {
+			let known = self.marked().await?;
+			let Some(root) =
+				found.as_ref().and_then(|found| found.tree.root.as_ref())
+			else {
+				return (found, known).xok();
+			};
+			if known.roots.contains(root) {
+				return (found, known).xok();
 			}
-			.into());
+			// the record is known before it names anything of theirs, so one
+			// that has not moved since is another's, and one that has was
+			// another process of the runtime's to move
+			let latest = BackedUpTables::read(folders, &self.folder).await?;
+			let cid = |found: &Option<TreeRecord>| {
+				found.as_ref().map(|found| found.record.cid.clone())
+			};
+			if cid(&latest) == cid(&found) {
+				return Err(BackupUnrelated {
+					tables: self.tables.describe(),
+					backup: self.uri(),
+				}
+				.into());
+			}
+			found = latest;
 		}
-		known.xok()
 	}
 
 	/// The backup's record.
-	fn uri(&self) -> AtUri {
+	pub(crate) fn uri(&self) -> AtUri {
 		self.pds.uri(&BackupRecord::COLLECTION, &self.folder.rkey())
 	}
 
@@ -547,6 +601,8 @@ impl TableBackup {
 			.unwrap_or_else(|| BackupMark {
 				backup,
 				roots: Vec::new(),
+				begun: 0,
+				restored: 0,
 				is_restoring: false,
 				missing: Vec::new(),
 				is_given_up: false,
@@ -554,48 +610,27 @@ impl TableBackup {
 			.xok()
 	}
 
-	/// Know the backup by `roots` alone, `missing` the blobs it is without.
-	async fn mark(
-		&self,
-		roots: impl IntoIterator<Item = &Cid>,
-		missing: &[Cid],
-	) -> Result {
-		self.write_mark(BackupMark {
-			backup: self.uri().to_string().into(),
-			roots: roots.into_iter().cloned().collect(),
-			is_restoring: false,
-			missing: missing.to_vec(),
-			is_given_up: false,
-		})
-		.await
-	}
-
 	/// Change what this store remembers of the backup, from what another
-	/// process of its runtime left there meanwhile.
+	/// process of its runtime left there meanwhile, answering it as it then is.
 	async fn change_mark(
 		&self,
 		change: impl Send + Sync + Fn(&mut BackupMark),
-	) -> Result {
+	) -> Result<BackupMark> {
 		let table = self.tables.table::<BackupMark>();
 		let uri = self.uri().to_string();
 		let (table, uri, change) = (&table, uri.as_str(), &change);
 		ConflictRetry::default()
 			.run(|| async move {
-				let found = table.get_with_cid(uri).await?;
-				let (mut mark, precondition) = match found {
-					Some((mark, cid)) => (mark, Precondition::Matches(cid)),
-					None => (self.marked().await?, Precondition::Absent),
-				};
+				let (mut mark, precondition) =
+					match table.get_with_cid(uri).await? {
+						Some((mark, cid)) => (mark, Precondition::Matches(cid)),
+						None => (self.marked().await?, Precondition::Absent),
+					};
 				change(&mut mark);
-				table.put_if(mark, precondition).await
+				table.put_if(mark.clone(), precondition).await?;
+				mark.xok()
 			})
-			.await?;
-		OK
-	}
-
-	async fn write_mark(&self, mark: BackupMark) -> Result {
-		self.tables.table::<BackupMark>().put(mark).await?;
-		OK
+			.await
 	}
 
 	/// The partitions the folder's own table lists.
@@ -794,8 +829,12 @@ impl TableBackup {
 		let Some(earlier) = &self.earlier else {
 			return Ok(None);
 		};
-		if !earlier.has_blob(blob).await? {
-			return Ok(None);
+		match earlier.has_blob(blob).await {
+			Ok(true) => {}
+			Ok(false) => return Ok(None),
+			// none there is this account's to copy
+			Err(err) if Pds::is_unallowed(&err) => return Ok(None),
+			Err(err) => return Err(err),
 		}
 		self.pds.copy_blob(earlier, blob).await?;
 		report.sent_blobs += 1;
@@ -860,6 +899,11 @@ mod test {
 			)
 			.await
 			.unwrap();
+	}
+
+	/// The root of a tree of its own for each `text`.
+	fn root(text: &str) -> Cid {
+		BlobRef::of(text.as_bytes(), MediaType::Text).cid
 	}
 
 	/// Where the blobs of the lobby keep `blob`.
@@ -1319,58 +1363,161 @@ mod test {
 		kept.list().await.unwrap().len().xpect_eq(2);
 	}
 
-	/// Two processes over one store each know what the other backed up, whichever
-	/// was first.
+	/// Two processes over one store each know what the other backed up, whether
+	/// it was backed up after this one asked what the store knows or before:
+	/// both had read the backup before that.
 	#[beet_core::test]
 	async fn a_run_beaten_by_another_goes_on() {
-		let (pds, tables) = (temp().await, memory());
-		let blobs = threads(&tables).await;
-		let back = backup(&tables, &blobs, &pds);
-		let root = |text: &str| {
-			Some(BlobRef::of(text.as_bytes(), MediaType::Text).cid)
-		};
-		let begin = |root: Option<Cid>| {
-			let back = &back;
-			async move {
-				back.change_mark(|mark| mark.begin(root.as_ref(), &[]))
-					.await
-					.unwrap()
-			}
-		};
-		// beaten to the first backup, and to the one after
-		begin(root("beaten")).await;
-		back.run().await.unwrap();
-		back.marked().await.unwrap().roots.len().xpect_eq(1);
-		begin(root("beaten")).await;
-		post(&tables, "lobby", "9", "more", None).await;
-		back.run().await.unwrap();
-		back.marked().await.unwrap().roots.len().xpect_eq(1);
+		for is_after in [true, false] {
+			let (pds, rows) = (temp().await, InMemoryTableStore::new());
+			let tables = TableStore::new(rows.clone());
+			let blobs = threads(&tables).await;
+			let first = backup(&tables, &blobs, &pds);
+			first.run().await.unwrap();
 
-		// another begun before this one ends is known still
-		let first = root("first");
-		begin(first.clone()).await;
-		begin(root("second")).await;
-		back.change_mark(|mark| mark.end(first.as_ref(), &[]))
+			let slow = FaultyTableStore::new(rows);
+			let held = match is_after {
+				true => slow.answer_late(TableOp::Get),
+				false => slow.hold(),
+			};
+			let second = backup(&TableStore::new(slow.clone()), &blobs, &pds);
+			let (beaten, _) = future::zip(second.run(), async {
+				while slow.calls(TableOp::Get) == 0 {
+					future::yield_now().await;
+				}
+				post(&tables, "lobby", "8", "eight", None).await;
+				first.run().await.unwrap();
+				post(&tables, "lobby", "9", "nine", None).await;
+				drop(held);
+			})
+			.await;
+			match is_after {
+				true => {
+					RecordConflict::of(&beaten.unwrap_err()).xpect_some();
+				}
+				false => {
+					beaten.unwrap().is_unchanged.xpect_false();
+				}
+			}
+
+			first.run().await.unwrap();
+			post(&tables, "lobby", "10", "ten", None).await;
+			second.run().await.unwrap();
+			first.marked().await.unwrap().roots.len().xpect_eq(1);
+		}
+	}
+
+	/// What the store remembers is changed from what another process left there
+	/// meanwhile.
+	#[beet_core::test]
+	async fn no_change_of_a_mark_is_lost() {
+		let (pds, rows) = (temp().await, InMemoryTableStore::new());
+		let blobs = BlobStore::temp();
+		let first = backup(&TableStore::new(rows.clone()), &blobs, &pds);
+		let slow = FaultyTableStore::new(rows);
+		let second = backup(&TableStore::new(slow.clone()), &blobs, &pds);
+		let (last, one, two) = (root("last"), root("one"), root("two"));
+		first
+			.change_mark(|mark| mark.begin(Some(&last), &[]))
 			.await
 			.unwrap();
-		back.marked()
+		let held = slow.answer_late(TableOp::Get);
+		future::zip(
+			async {
+				second
+					.change_mark(|mark| mark.begin(Some(&two), &[]))
+					.await
+					.unwrap()
+			},
+			async {
+				while slow.calls(TableOp::Get) == 0 {
+					future::yield_now().await;
+				}
+				first
+					.change_mark(|mark| mark.begin(Some(&one), &[]))
+					.await
+					.unwrap();
+				drop(held);
+			},
+		)
+		.await;
+		first
+			.marked()
 			.await
 			.unwrap()
 			.roots
-			.xpect_eq(vec![first.clone().unwrap(), root("second").unwrap()]);
+			.xpect_eq(vec![last, one, two]);
+	}
 
-		// nor is one that ended before this one forgotten
-		let second = root("second");
-		for ended in [&second, &first] {
-			back.change_mark(|mark| mark.end(ended.as_ref(), &[]))
-				.await
-				.unwrap();
-		}
-		back.marked()
+	/// A store restored as another process backs it up never knows that backup
+	/// for its own, which may hold what it no longer does.
+	#[beet_core::test]
+	async fn a_run_is_cut_off_by_a_restore() {
+		let (pds, rows) = (temp().await, InMemoryTableStore::new());
+		let tables = TableStore::new(rows.clone());
+		let blobs = threads(&tables).await;
+		let first = backup(&tables, &blobs, &pds);
+		post(&tables, "lobby", "9", "nine", None).await;
+		first.run().await.unwrap();
+
+		// restored before its record is written
+		let slow = FaultyTableStore::new(rows);
+		let held = slow.answer_late(TableOp::Get);
+		let second = backup(&TableStore::new(slow.clone()), &blobs, &pds);
+		let (cut, _) = future::zip(second.run(), async {
+			while slow.calls(TableOp::Get) == 0 {
+				future::yield_now().await;
+			}
+			first.restore().await.unwrap();
+			post(&tables, "lobby", "9", "more", None).await;
+			drop(held);
+		})
+		.await;
+		cut.unwrap_err()
+			.to_string()
+			.xpect_contains("was restored while it was backed up");
+		first.run().await.unwrap();
+
+		// and as it is
+		post(&tables, "lobby", "9", "nine", None).await;
+		let (gated, gate) = pds.gated(BackupRecord::COLLECTION);
+		let second = backup(&tables, &blobs, &gated);
+		let (landed, _) = future::zip(second.run(), async {
+			gate.arrived().await;
+			post(&tables, "lobby", "9", "more", None).await;
+			first.restore().await.unwrap();
+			gate.open();
+		})
+		.await;
+		landed.unwrap();
+		first
+			.run()
 			.await
-			.unwrap()
-			.roots
-			.xpect_eq(vec![second.unwrap(), first.unwrap()]);
+			.unwrap_err()
+			.downcast_ref::<BackupUnrelated>()
+			.xpect_some();
+	}
+
+	/// A run forgets nothing another began since, which may have the record.
+	#[beet_core::test]
+	async fn a_run_forgets_no_later_one() {
+		let store = backup(&memory(), &BlobStore::temp(), &temp().await);
+		let (last, first, second) =
+			(root("last"), root("first"), root("second"));
+		let mut mark = store.marked().await.unwrap();
+		mark.begin(Some(&last), &[]);
+		mark.begin(Some(&first), std::slice::from_ref(&last));
+		let mut alone = mark.clone();
+		alone.end(2, Some(&first), &[]);
+		alone.roots.xpect_eq(vec![first.clone()]);
+		alone.missing.xpect_empty();
+
+		// one that ended since, and one of the same rows begun after that
+		mark.begin(Some(&second), &[]);
+		mark.end(3, Some(&second), &[]);
+		mark.begin(Some(&first), &[]);
+		mark.end(2, Some(&first), &[]);
+		mark.roots.xpect_eq(vec![second, first]);
 	}
 
 	/// A blob the repo lost is named by the restore and by every backup of
@@ -1405,6 +1552,13 @@ mod test {
 		spill(&blobs, "a long text").await;
 		post(&tables, "did:plc:alice", "4", "more", None).await;
 		back.run().await.unwrap().missing.xpect_empty();
+
+		// nor by a run of the same rows
+		back.change_mark(|mark| mark.missing = gone.clone())
+			.await
+			.unwrap();
+		back.run().await.unwrap().is_unchanged.xpect_true();
+		back.marked().await.unwrap().missing.xpect_empty();
 		restored(&pds).await;
 	}
 

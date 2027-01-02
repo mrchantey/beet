@@ -92,6 +92,9 @@ mod panes;
 // a package's `PermissionRequest` for a record of the user's, `beet_scene`'s
 #[cfg(feature = "scene")]
 mod permission_prompt;
+// which settings are on this device alone, `beet_scene`'s `HomeUnsynced`
+#[cfg(feature = "records")]
+mod home_notice;
 // what a runtime asks its user, `beet_scene`'s `UserRequest`
 #[cfg(feature = "scene")]
 mod request_prompt;

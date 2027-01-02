@@ -3,7 +3,7 @@
 //! [`ContentRows`], a list nothing is picked from.
 use crate::prelude::*;
 
-/// Where a listed row's record lives (design item 348), marking the row's
+/// Where a listed row's record lives, marking the row's
 /// element, which carries its [`class`](Self::class) on the web and leads
 /// with its [word](Self::as_str), ie `[changed]`, on a terminal, so a rule
 /// reaches what sits in it by `within`.

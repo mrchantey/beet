@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// `org.beet.upstream`, key `self`: the package a space follows, written
 /// with the first record the space holds, so a visit that writes nothing
-/// creates no space (design items 139 and 154). What it follows is the
+/// creates no space. What it follows is the
 /// address's own grammar, the one a dependency uses: `@did:plc:abc/site`
 /// follows `latest`, `@did:plc:abc/site@1.2` a requirement, `#main` a
 /// branch.

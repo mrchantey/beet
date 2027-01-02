@@ -160,7 +160,7 @@ impl StalwartPlan {
 	/// So reordering the tags in an entry, or deleting the first one, moves
 	/// the server's identity and re-orders an ACME request. That is why
 	/// `infra/mail.bsx` declares the apex directly after the staging domain it
-	/// replaces rather than last: when phase 12 deletes the staging block, the
+	/// replaces rather than last: once the staging block is removed, the
 	/// primary falls through to the apex instead of to the newsletter domain.
 	pub fn new(
 		mail_box: &StalwartBlock,

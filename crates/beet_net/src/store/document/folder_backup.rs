@@ -309,6 +309,10 @@ impl FolderBackup {
 					 package's space cannot be told: {err}",
 					self.folder().path
 				);
+				// the first there may be of a store that went its own way
+				if !self.backup.is_begun().await? {
+					warn!("{left}");
+				}
 				(false, Some(left))
 			}
 			has_earlier => (has_earlier?, None),
@@ -367,51 +371,91 @@ impl FolderBackup {
 			.xok()
 	}
 
-	/// Give up each backup the folder has ([`TableBackup::adopt`]), answering
-	/// what refused the account that in the space of their own, if anything.
-	async fn adopt(&self) -> Result<Option<BackupSpaceRefused>> {
-		match Self::is_in(&self.earlier).await {
-			Ok(true) => self.earlier.adopt().await?,
-			Ok(false) => {}
-			// none there is this account's to replace
-			Err(err) if Pds::is_unallowed(&err) => {}
-			Err(err) => return Err(err),
-		}
-		match Self::is_in(&self.backup).await {
-			Ok(true) => self.backup.adopt().await?.xmap(|_| None),
-			Ok(false) => None,
-			Err(err) => self.space_refused(err).await?.xsome(),
-		}
-		.xok()
+	/// Give up each backup the folder has ([`TableBackup::adopt`]), a line for
+	/// each.
+	///
+	/// ## Errors
+	/// Errors as [`remove`](Self::remove) does.
+	async fn adopt(&self) -> Result<Vec<String>> {
+		let path = &self.folder().path;
+		self.each(
+			async |backup| {
+				backup.adopt().await?;
+				format!(
+					"gave up the backup of `{path}` at `{}`: the next one \
+					 replaces it, and `backup/remove` removes it",
+					backup.uri()
+				)
+				.xsome()
+				.xok()
+			},
+			"given up",
+		)
+		.await
 	}
 
 	/// Remove each backup the folder has ([`TableBackup::remove`]), a line for
 	/// each.
+	///
+	/// ## Errors
+	/// Errors where one may not be, and where the account is refused the space
+	/// of each there may be: where it is refused one alone, a line says so.
 	async fn remove(&self) -> Result<Vec<String>> {
 		let path = &self.folder().path;
-		let mut lines = Vec::new();
+		self.each(
+			async |backup| {
+				backup
+					.remove()
+					.await?
+					.map(|removed| {
+						format!("removed the backup of `{path}` at `{removed}`")
+					})
+					.xok()
+			},
+			"removed",
+		)
+		.await
+	}
+
+	/// What `change` says of each backup the folder has, `changed` by it, going
+	/// on past one in a space the account is refused.
+	async fn each(
+		&self,
+		change: impl AsyncFn(&TableBackup) -> Result<Option<String>>,
+		changed: &str,
+	) -> Result<Vec<String>> {
+		let path = &self.folder().path;
+		let (mut lines, mut refused) = (Vec::new(), Vec::new());
 		for backup in [&self.earlier, &self.backup] {
-			let removed = async {
+			let line = async {
 				match Self::is_in(backup).await? {
-					true => backup.remove().await,
+					true => change(backup).await,
 					false => Ok(None),
 				}
-			}
-			.await;
-			match removed {
-				Ok(Some(removed)) => lines.push(format!(
-					"removed the backup of `{path}` at `{removed}`"
+			};
+			match line.await {
+				Ok(line) => lines.extend(line),
+				Err(err) if Pds::is_unallowed(&err) => refused.push(format!(
+					"a backup of `{path}` at `{}`, if there is one, is not \
+					 {changed}: {err}",
+					backup.uri()
 				)),
-				Ok(None) => {}
-				Err(err) if lines.is_empty() => return Err(err),
+				Err(err) if lines.is_empty() && refused.is_empty() => {
+					return Err(err);
+				}
 				Err(err) => {
+					lines.extend(refused);
 					lines.push(err.to_string());
 					bevybail!("{}", lines.join("\n"));
 				}
 			}
 		}
+		if lines.is_empty() && !refused.is_empty() {
+			bevybail!("{}", refused.join("\n"));
+		}
+		lines.extend(refused);
 		if lines.is_empty() {
-			lines.push(format!("`{path}` has no backup to remove"));
+			lines.push(format!("`{path}` has no backup to be {changed}"));
 		}
 		lines.xok()
 	}
@@ -670,16 +714,7 @@ pub async fn BackupAdoptVerb(
 	}
 	let mut lines = Vec::new();
 	for backup in backups {
-		lines.push(match backup.adopt().await? {
-			None => format!(
-				"the next backup of `{folder}` replaces the one there, and \
-				 `backup/remove` removes it"
-			),
-			Some(refused) => format!(
-				"any backup of `{folder}` in its package's space is given up, \
-				 and none in the space of their own: {refused}"
-			),
-		});
+		lines.extend(backup.adopt().await?);
 	}
 	Response::ok_text(lines.join("\n")).xok()
 }
@@ -1512,7 +1547,7 @@ mod test {
 		answer(&mut world, remove, "remove?folder=threads")
 			.await
 			.unwrap()
-			.xpect_contains("no backup to remove");
+			.xpect_contains("no backup to be removed");
 	}
 
 	/// A group's backups on a server: an account signed in before a runtime
@@ -1623,6 +1658,48 @@ mod test {
 			.unwrap()
 			.xnot()
 			.xpect_contains("is backed up at");
+		places().await.xpect_eq((true, false));
+
+		// an account let use the backups' space alone backs up there, naming a
+		// blob it lost, and is told of the package's
+		let scope = AtprotoOAuth::SCOPE
+			.split_whitespace()
+			.filter(|scope| !scope.contains(SpaceRef::PACKAGE.as_str()))
+			.collect::<Vec<_>>()
+			.join(" ");
+		let (alone, _) = host.pds(&host.login_for(&garden, &scope).await);
+		let (mut world, root, documents, backup) =
+			opened(&alone, &kept, read_by("nobody")).await;
+		documents
+			.set(&LONG, words("marigold ".repeat(20_000)))
+			.await
+			.unwrap();
+		for path in kept.1.list().await.unwrap() {
+			kept.1.remove(&path).await.unwrap();
+		}
+		let report = backup.run().await.unwrap();
+		report.tables.missing.len().xpect_eq(1);
+		report.left.unwrap().xpect_contains("cannot be told");
+		for (verb, says) in [
+			(
+				world.spawn((ChildOf(root), BackupAdoptVerb)).id(),
+				["gave up the backup of `threads`", "is not given up"],
+			),
+			(
+				world.spawn((ChildOf(root), BackupRemoveVerb)).id(),
+				["removed the backup of `threads`", "is not removed"],
+			),
+		] {
+			answer(&mut world, verb, "?folder=threads")
+				.await
+				.unwrap()
+				.as_str()
+				.xpect_contains(says[0])
+				.xpect_contains(says[1]);
+		}
+		places().await.xpect_eq((false, false));
+		documents.set(&LONG, words("foxglove ".repeat(20_000))).await.unwrap();
+		backup.run().await.unwrap();
 		places().await.xpect_eq((true, false));
 
 		// a member reads the package and no backup of it, nor does a role that

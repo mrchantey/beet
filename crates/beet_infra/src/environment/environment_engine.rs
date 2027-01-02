@@ -31,8 +31,8 @@ pub struct EnvironmentEngine {
 type DescribeEngineFn =
 	dyn 'static + Send + Sync + Fn(&TypeRegistry) -> Result<DescribedComponent>;
 
-/// What an engine implements, the linked and the driven alike (design item
-/// 58). Its futures own what they read, so a provider clones the
+/// What an engine implements, the linked and the driven alike.
+/// Its futures own what they read, so a provider clones the
 /// [`EnvironmentSpec`] parts it needs.
 pub trait EnvironmentEngineProvider: 'static + Send + Sync {
 	/// Names the engine, ie `direct`, `sandbox`, `container`.

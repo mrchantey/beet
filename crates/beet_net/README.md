@@ -204,3 +204,7 @@ App::new()
 | `background` | A package's runtime working for an account whose devices are off, let in at the account's own PDS (`BackgroundClient`, `BackgroundAccount`), and what a vendor posts for it (`CallbackGate`), see Tables above |
 | `pds_host` | A PDS of beet's own: `PdsHost` over a `TableStore` and a `BlobStore`, declared as `<PdsService/>` and served by `<ServePds/>`, its people's sign ups and sign ins, and their own copy, key and move between any two hosts (`<AccountVerbs/>`). With `{GroupHost}` on it, an atmosphere group host too, its moderation queue among it, see `src/atproto/hosted/mod.rs` |
 | `dpop` | `Es256Key` and `DpopProof`: ES256 JSON Web Tokens and DPoP proofs over `p256` |
+
+[`CallOnReady`]: https://docs.rs/beet_net/latest/beet_net/prelude/struct.CallOnReady.html
+[`Inert`]: https://docs.rs/beet_core/latest/beet_core/types/struct.Inert.html
+[`CallOnStart`]: https://docs.rs/beet_net/latest/beet_net/prelude/struct.CallOnStart.html

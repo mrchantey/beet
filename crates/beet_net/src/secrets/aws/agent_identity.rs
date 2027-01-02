@@ -8,8 +8,8 @@ use std::path::PathBuf;
 /// The global document and the one pair it holds: **this machine's own AWS
 /// identity**, tier 0c of the credential model.
 ///
-/// It lives at `~/.config/beet/secrets.toml`, stowed there by arch-config, so a
-/// fresh machine gets it from one `stow` and one restored age key. It is
+/// It lives at `~/.config/beet/secrets.toml`, sealed, so a fresh machine gets it
+/// from one copied file and one restored age key. It is
 /// declared by no entry and nothing auto-loads it: [`AwsExec`] and
 /// [`AdminSession`] open it on demand, signing in-process with the pair, or
 /// mapping it onto the standard variable names for one child.
@@ -51,10 +51,10 @@ impl AgentIdentity {
 		if !fs_ext::exists(&path)? {
 			bevybail!(
 				"no global document at `{}`, so this machine has no aws \
-				identity of its own: clone arch-config and `just \
-				stow-symlinks` puts one there, then restore the age key that \
-				opens it",
-				path.display()
+				identity of its own: copy the one that holds `{}` there, then \
+				restore the age key that opens it",
+				path.display(),
+				Self::KEY_ID
 			);
 		}
 		SecretsHandle::from_uri(&path.to_string_lossy())

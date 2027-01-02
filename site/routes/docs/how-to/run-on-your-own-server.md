@@ -10,7 +10,7 @@ visibility = "unlisted"
 
 This guide shows you how to take a project you have built, ie the list from [share a list between devices](/docs/how-to/shared-list), off your laptop and onto a small Linux server of your own: served to your network, kept running across a reboot, copied somewhere safe, and put behind HTTPS. Nothing here needs a cloud account, a domain or a certificate authority.
 
-You need a Linux machine you reach over `ssh`, and the `beet` binary on it, which [the download for Linux](/docs/crates/beet-cli) gives. Everything below is run on the server. The project is a folder with a `main.bsx`, which keeps what people save under `.records` beside it.
+You need a Linux machine you reach over `ssh`, and the `beet` binary on it, which [the download for Linux](/docs/crates/beet-cli) gives. Most steps run on the server; the backup and restore run from your own machine, and say so. The project is a folder with a `main.bsx`, which keeps what people save under `.records` beside it.
 
 ## Give it a user of its own
 
@@ -20,14 +20,15 @@ Run the server as a user that owns nothing else, so a fault in it reaches only i
 sudo useradd --system --create-home --home-dir /srv/bugs --shell /usr/sbin/nologin bugs
 sudo chmod 700 /srv/bugs
 sudo install -m755 beet /usr/local/bin/beet
-sudo -u bugs cp -r bugs /srv/bugs/bugs    # your project folder
+sudo cp -r bugs /srv/bugs/bugs            # your project folder
+sudo chown -R bugs:bugs /srv/bugs/bugs
 ```
 
-`700` on the home keeps it readable by `bugs` alone, so `.records`, which holds everything people save in the clear, is read by no other user on the machine.
+`700` on the home keeps it readable by `bugs` alone, so `.records`, which holds everything people save in the clear, is read by no other user on the machine. The copy runs as you, since a system user cannot read your home, then hands the files to `bugs`.
 
 ## Run it as a service
 
-A service keeps the server running and brings it back after a reboot. Write this unit, which runs `beet` as `bugs`, reachable on your network, and confined to its own folder:
+A service keeps the server running and brings it back after a reboot. Write this unit, which runs `beet` as `bugs`, answering its own machine alone, and confined to its own folder:
 
 ```ini
 # /etc/systemd/system/bugs.service
@@ -40,7 +41,7 @@ Wants=network-online.target
 User=bugs
 Group=bugs
 WorkingDirectory=/srv/bugs/bugs
-ExecStart=/usr/local/bin/beet --server=http --host=0.0.0.0
+ExecStart=/usr/local/bin/beet --server=http
 Restart=on-failure
 ProtectSystem=strict
 ReadWritePaths=/srv/bugs/bugs
@@ -54,15 +55,19 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl enable --now bugs
 systemctl status bugs
+curl http://127.0.0.1:8080/
 ```
 
-`enable` is what brings it back after a reboot, and `--host=0.0.0.0` is what opens it beyond the machine itself. Without that flag the server answers its own machine alone. The status line names the address to open from another device on the network, ie `http://192.168.1.20:8080`. If a device waits and gets nothing, a firewall on the server is the usual reason. `ProtectSystem=strict` with one `ReadWritePaths` keeps the service able to write only its own folder.
+`enable` is what brings it back after a reboot, and the `curl` shows it answering on the machine itself. `ProtectSystem=strict` with one `ReadWritePaths` keeps the service able to write only its own folder. The server answers its own machine alone, so reaching it from another device is a deliberate next step, and which one depends on whether you want a password:
+
+- On a trusted home network, to let everyone on it read and change the list with no password, add `--host=0.0.0.0` to the `ExecStart` line and reload with `sudo systemctl daemon-reload && sudo systemctl restart bugs`. The status line then names the address to open from a phone, ie `http://192.168.1.20:8080`, and what they send is in the clear, which suits a home and not a cafe. If a device waits and gets nothing, a firewall on the server is the usual reason. [Share a list between devices](/docs/how-to/shared-list) is that setup in full.
+- To reach it from anywhere, or to let in only people you choose, leave it answering its own machine alone and put a reverse proxy in front, next.
 
 ## Put HTTPS and a password in front
 
-On an open network everyone who reaches the port can read and change the list, and what they send is in the clear. Put a reverse proxy in front to terminate TLS, and a shared password on it to let in only the people you give it to. Beet speaks plain http and needs nothing told to it, so long as the proxy passes the `Host` header and websockets through.
+To reach the list from beyond a trusted home network, or to let in only people you choose, put a reverse proxy in front to terminate TLS, and a shared password on it. beet already answers its own machine alone, which is where the proxy reaches it, and needs nothing told to it so long as the proxy passes the `Host` header and websockets through. If you opened it to a network with `--host=0.0.0.0`, take that back off the `ExecStart` line and reload, so the proxy is the only door.
 
-Make a certificate on the spot, in a folder of its own, with your server's own address inside it so a browser opening it by address is satisfied. With no domain it is self-signed, so browsers warn once and you accept it; a certificate an authority signs needs a domain, which [how to host a PDS](/docs/how-to/host-a-pds) covers. The second line sets the shared password, which `openssl passwd` asks you to type.
+Make a certificate on the spot, in a folder of its own, with your server's own address inside it so a browser opening it by address is satisfied. With no domain it is self-signed, so browsers warn once and you accept it; a certificate an authority signs needs a domain, which [how to host a PDS](/docs/how-to/host-a-pds) covers. The password line sets the shared password, which `openssl passwd` asks you to type.
 
 ```sh
 sudo install -d /etc/bugs-tls
@@ -70,9 +75,11 @@ sudo openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
   -keyout /etc/bugs-tls/key.pem -out /etc/bugs-tls/cert.pem \
   -subj "/CN=$(hostname)" -addext "subjectAltName=IP:$(hostname -I | awk '{print $1}')"
 sudo sh -c 'printf "team:%s\n" "$(openssl passwd -apr1)" > /etc/bugs-tls/passwd'
+sudo chown root:www-data /etc/bugs-tls/key.pem /etc/bugs-tls/passwd
+sudo chmod 640 /etc/bugs-tls/key.pem /etc/bugs-tls/passwd
 ```
 
-With [nginx](https://nginx.org):
+The key and the password file are then readable by root and nginx alone (`www-data` is nginx's user on Debian and Ubuntu). Write the [nginx](https://nginx.org) site:
 
 ```nginx
 # /etc/nginx/sites-enabled/bugs
@@ -94,44 +101,37 @@ server {
 }
 ```
 
+If nginx came with a default site, remove it so nothing answers unencrypted, then test and reload:
+
 ```sh
+sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-If nginx came with a default site, it answers on plain http and does not clash with this one on 443; remove `/etc/nginx/sites-enabled/default` if you want nothing answering unencrypted. Everyone shares the one password, so this gates who reaches the list, not who did what within it. To tell people apart, each needs an account, which is [a good deal more to set up](#who-can-reach-it).
+The proxy on 443 is now the only way in. From another machine, `https://your-server/` asks for the password and `http://your-server:8080/` refuses to connect. Everyone shares the one password, so this gates who reaches the list, not who did what within it. To tell people apart, each needs an account, which is [a good deal more to set up](#who-can-reach-it).
 
 ## Keep a copy at home
 
-Everything people save is under `.records`, plain readable JSON. On the server, pack it up somewhere readable like `/tmp`:
-
-```sh
-sudo -u bugs tar czf /tmp/bugs-records.tgz -C /srv/bugs/bugs .records
-```
-
-Then from your own machine, where `you@your-server` is its ssh login, pull a dated copy down and keep it somewhere the loss of the server does not reach:
+Everything people save is under `.records`, plain readable JSON. The service user owns it, so read it with `sudo`. From your own machine, where `you@your-server` is its ssh login, have the server pack the copy into your home there, fetch it, and remove it:
 
 ```sh
 mkdir -p ~/backups
-scp you@your-server:/tmp/bugs-records.tgz ~/backups/bugs-$(date +%F).tgz
+ssh -t you@your-server 'sudo tar czf ~/bugs-records.tgz -C /srv/bugs/bugs .records && sudo chown "$USER" ~/bugs-records.tgz'
+scp you@your-server:bugs-records.tgz ~/backups/bugs-$(date +%F).tgz
+ssh you@your-server 'rm bugs-records.tgz'
+chmod 600 ~/backups/bugs-$(date +%F).tgz
+tar tzf ~/backups/bugs-$(date +%F).tgz
 ```
 
-That copy is everything people wrote, unsealed, so keep it as you would your own letters, off the server and off anything you serve.
+The `-t` lets `sudo` ask for your password. The archive is written to a file and fetched with `scp`, never streamed back through the terminal, which would quietly corrupt it. The last line lists what the copy holds, since a backup nobody has opened is not yet one. You can take it while people are saving, each save lands in one write, so the copy catches every save made up to the moment and never half of one. That copy is everything people wrote, unsealed, so keep it as you would your own letters, readable by you alone, off the server and off anything you serve.
 
 ## Bring it back on another machine
 
-Set the new machine up as above, with the project but no `.records` yet. Copy the backup onto it:
+Set the new machine up as above, with the project but no `.records` yet. From your own machine, send the copy up, then stop the service, unpack it, hand it to the service user, start again, and remove the copy from the server:
 
 ```sh
-scp ~/backups/bugs-2027-01-02.tgz you@your-server:/tmp/
-```
-
-Then on the server, stop the service, unpack the copy into the project, and hand it to the service user, since the copy is yours to read and the list is the service's to own:
-
-```sh
-sudo systemctl stop bugs
-sudo tar xzf /tmp/bugs-2027-01-02.tgz -C /srv/bugs/bugs
-sudo chown -R bugs:bugs /srv/bugs/bugs/.records
-sudo systemctl start bugs
+scp ~/backups/bugs-2027-01-02.tgz you@your-server:bugs-records.tgz
+ssh -t you@your-server 'sudo systemctl stop bugs && sudo tar xzf bugs-records.tgz -C /srv/bugs/bugs && sudo chown -R bugs:bugs /srv/bugs/bugs/.records && sudo systemctl start bugs && rm bugs-records.tgz'
 ```
 
 Everything in the copy is there again. Whatever was saved between the copy and the loss is not, so copy as often as you would mind losing.

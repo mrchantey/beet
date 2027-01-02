@@ -609,6 +609,8 @@ impl UserSignIn {
 		if let Some(session) = fresh.session().await? {
 			signed_in.keep(session, package).await?;
 		}
+		// another begun here and given up on is asked for no more
+		signed_in.connection()?.let_go(|_| true).await?;
 		signed_in.xok()
 	}
 
@@ -1245,9 +1247,16 @@ impl UserSignIn {
 		}
 	}
 
-	/// Let go of each sign in begun and never finished.
+	/// Let go of each sign in begun too long ago to be finished.
 	async fn sweep(&self) -> Result {
 		let now = (self.clock)();
+		self.let_go(|begun| begun + Self::PENDING_LIFETIME < now)
+			.await
+	}
+
+	/// Let go of each sign in under way that `is_over` says is, given when it
+	/// began.
+	async fn let_go(&self, is_over: impl Fn(Timestamp) -> bool) -> Result {
 		for entry in self.store.list().await? {
 			if !entry.secret.label().starts_with(Self::PENDING) {
 				continue;
@@ -1256,11 +1265,7 @@ impl UserSignIn {
 				continue;
 			};
 			match KeptSignIn::parse(&kept) {
-				Some(kept)
-					if kept.pending.begun() + Self::PENDING_LIFETIME >= now =>
-				{
-					continue;
-				}
+				Some(kept) if !is_over(kept.pending.begun()) => continue,
 				Some(kept) => kept.pending.abandon().await?,
 				None => {}
 			}
@@ -1892,6 +1897,8 @@ mod test {
 		};
 
 		let (visitor, other) = (connect(), connect());
+		// one they turned down and began again
+		begin(&visitor).await;
 		let answer = begin(&visitor).await;
 		visitor.is_under_way().await.unwrap().xpect_true();
 		other
@@ -1907,6 +1914,8 @@ mod test {
 		signed_in.restore(&user).await.unwrap();
 		account(&world).await.0.did.xpect_eq(Some(host.did.clone()));
 		kept.list().await.unwrap().xpect_empty();
+		// REGRESSION: what they turned down was still asked of them
+		visitor.is_under_way().await.unwrap().xpect_false();
 		// an answer is good once
 		visitor.finish_pasted(&answer, true).await.xpect_err();
 

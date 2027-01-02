@@ -1,6 +1,5 @@
 //! [`ParseContext`]: a document parsed into a world.
 use crate::prelude::*;
-use alloc::sync::Arc;
 use beet_core::prelude::*;
 
 /// A parse into a world: the bytes, the entity they land on and the package
@@ -78,7 +77,7 @@ impl<'a, 'w> ParseContext<'a, 'w> {
 			parsers = parsers.with_metadata_type(metadata_type);
 		}
 		let source = parsers.read(bytes, path.as_ref())?;
-		DynamicTemplate::read(entity.world(), Arc::new(source))?
+		DynamicTemplate::read(entity.world(), source)?
 			.build_document(entity)?;
 		Ok(())
 	}

@@ -55,6 +55,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::RequestPromptPlugin<beet_scene::prelude::DeviceOffer>,
 		super::RequestPromptPlugin<beet_scene::prelude::LateRecords>,
 	)>();
+	#[cfg(feature = "records")]
+	app.install_types::<super::home_notice::HomeNoticePlugin>();
 	// where the runtime keeps what its user saves, told as they do
 	#[cfg(feature = "scene")]
 	app.add_observer(super::SavePlaceTold::tell);

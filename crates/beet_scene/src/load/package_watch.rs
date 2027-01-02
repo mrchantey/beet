@@ -1067,6 +1067,39 @@ mod test {
 		linked.package().scene(&document).unwrap().1
 	}
 
+	/// A document changed all day leaves the world as it was after its first
+	/// change: no entity and no scene more.
+	#[beet_core::test]
+	async fn two_hundred_edits_keep_nothing() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<i>0</i>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		// the first few settle what an edit makes once
+		let mut kept = None;
+		for edit_index in 1..=200 {
+			let text = format!("<i>{edit_index}</i>");
+			edit(&mut world, &source, "Card.bsx", &text).await;
+			if edit_index == 10 {
+				kept = Some(holds(&mut world));
+			}
+		}
+		outline(&world, root).xpect_eq("<main><i>200</i></main>");
+		holds(&mut world).xpect_eq(kept.unwrap());
+	}
+
+	/// How many entities and scenes `world` holds.
+	fn holds(world: &mut World) -> (usize, usize) {
+		(
+			world.iter_entities().count(),
+			world.resource::<PrefabCache>().len(),
+		)
+	}
+
 	/// A document changed over and over is held as it is now, never once a
 	/// change, and an unchanged one stays.
 	#[beet_core::test]
