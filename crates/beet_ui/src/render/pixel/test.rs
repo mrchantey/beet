@@ -474,7 +474,7 @@ fn every_change_reaches_a_still_page() {
 		}),
 	];
 	#[cfg(feature = "keyboard")]
-	changes.extend::<[(&str, fn(&mut World, Entity)); 3]>([
+	changes.extend::<[(&str, fn(&mut World, Entity)); 6]>([
 		("number", |world, _| {
 			let main = tagged(world, "main");
 			world
@@ -491,6 +491,18 @@ fn every_change_reaches_a_still_page() {
 		("no draft", |world, _| {
 			let field = number(world);
 			world.entity_mut(field).remove::<NumberDraft>();
+		}),
+		("focus", |world, _| {
+			let field = number(world);
+			world.entity_mut(field).insert(Focus);
+		}),
+		("caret", |world, _| {
+			let field = number(world);
+			world.entity_mut(field).insert(TextCaret::new("52", 1));
+		}),
+		("no caret", |world, _| {
+			let field = number(world);
+			world.entity_mut(field).remove::<TextCaret>();
 		}),
 	]);
 	let mut world = world(vec![
@@ -540,6 +552,45 @@ fn a_still_page_changes_painter() {
 		buffer.bytes().is_empty().xpect_eq(!is_rastered);
 		(raster(&world, root) == still).xpect_true();
 	}
+}
+
+/// A focused field's caret is a bar at the left edge of the letter it goes
+/// before, or past the last.
+#[cfg(feature = "keyboard")]
+#[beet_core::test]
+fn paints_a_caret_within() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(200, 80), rsx! {
+		<input {(Value::str("milk"), Focus)}/>
+	});
+	let field = tagged(&mut world, "input");
+	// the columns of text before a bar two pixels wide
+	let column = |world: &World| {
+		let list = world.get::<PixelBuffer>(root).unwrap();
+		let paints = list
+			.display_list()
+			.unwrap()
+			.paints()
+			.map(|paint| &paint.primitive)
+			.collect::<Vec<_>>();
+		let bar = paints.iter().find_map(|paint| match paint {
+			Primitive::Rect { rect, .. }
+				if rect.size() == IVec2::new(2, 20) =>
+			{
+				Some(rect.min.x)
+			}
+			_ => None,
+		});
+		let text = paints.iter().find_map(|paint| match paint {
+			Primitive::Glyphs { origin, .. } => Some(origin.x),
+			_ => None,
+		});
+		(bar.unwrap() - text.unwrap()) / 10
+	};
+	column(&world).xpect_eq(4);
+	world.entity_mut(field).insert(TextCaret::new("milk", 2));
+	world.run_schedule(PostParseTree);
+	column(&world).xpect_eq(2);
 }
 
 /// A point on a link's words resolves to the link's text, flowed inline by

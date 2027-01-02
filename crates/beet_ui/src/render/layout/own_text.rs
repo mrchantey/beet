@@ -26,18 +26,14 @@ pub(crate) fn place_own_text(
 	let text = own_text(node)?;
 	let visual = node.visual_style();
 	let setting = TextSetting::of(visual, surface);
-	let space = match setting.font_scale {
-		FontScale::Block => return Some((setting, Vec::new())),
-		FontScale::Wide => FULLWIDTH_SPACE,
-		FontScale::Normal => ' ',
-	};
-	let text = match setting.font_scale {
-		FontScale::Wide => to_fullwidth(&text),
-		_ => text,
-	};
-	let columns = setting.columns(content_rect.width().max(0) as u32);
+	if setting.font_scale == FontScale::Block {
+		return Some((setting, Vec::new()));
+	}
+	let width = content_rect.width().max(0) as u32;
+	let columns = setting.columns(width);
 	let cell = setting.extent(UVec2::ONE).as_ivec2();
-	let lines = word_wrap(&text, columns, space)
+	let lines = TextWrap::of(node, width, setting)
+		.rows(&text)
 		.into_iter()
 		.enumerate()
 		.map(|(row, line)| {

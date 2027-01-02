@@ -238,6 +238,7 @@ impl Plugin for FocusPlugin {
 			app.install_types::<crate::prelude::ViewInputPlugin>();
 			app.install_types::<crate::prelude::SurfaceKeyPlugin>()
 				.add_observer(super::NumberDraft::drop_on_blur)
+				.add_observer(super::TextCaret::drop_on_blur)
 				.add_systems(
 					Update,
 					(

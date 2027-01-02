@@ -220,7 +220,6 @@ impl PixelNodes<'_, '_> {
 			box_model.content_rect(layout_rect),
 			-node.scroll_offset(),
 		);
-		let mut caret = None;
 		if node.view_content().is_some() {
 			// painted within its own clip by `view_paints`
 		} else if let Some(picture) = node.picture() {
@@ -263,6 +262,9 @@ impl PixelNodes<'_, '_> {
 			let (setting, spans) =
 				place_inline_spans(node, &self.nodes, content_rect, surface);
 			for placed in spans {
+				if placed.span.is_under_caret {
+					paints.push(caret_paint(placed.rect, foreground));
+				}
 				text_paints(
 					&mut paints,
 					placed.rect.min,
@@ -275,27 +277,13 @@ impl PixelNodes<'_, '_> {
 		} else if let Some((setting, lines)) =
 			place_own_text(node, content_rect, surface)
 		{
-			caret = lines
-				.last()
-				.map(|(rect, _)| IVec2::new(rect.max.x, rect.min.y));
 			for (rect, line) in lines {
 				text_paints(&mut paints, rect.min, line, visual, setting, ink);
 			}
 		}
-		// a focused text control shows where the next character lands
-		if node.takes_caret() {
-			let cell = TextSetting::of(visual, surface)
-				.extent(UVec2::ONE)
-				.as_ivec2();
-			let min = caret.unwrap_or(content_rect.min);
-			let max = min + IVec2::new((cell.x / 5).max(1), cell.y);
-			if max.x <= content_rect.max.x {
-				paints.push(Primitive::Rect {
-					rect: IRect::from_corners(min, max),
-					radii: [0.; 4],
-					color: foreground,
-				});
-			}
+		// a focused text field shows where the next letter lands
+		if let Some(caret) = place_caret(node, content_rect, surface) {
+			paints.push(caret_paint(caret.rect, foreground));
 		}
 
 		// 5. a scroll container's track and thumb, fixed in its gutter
@@ -491,6 +479,21 @@ fn scrollbar_paints(
 			radii: [thumb_breadth as f32 / 2.; 4],
 			color: thumb,
 		});
+	}
+}
+
+/// The bar of a caret at the left edge of `cell`.
+fn caret_paint(cell: IRect, color: Rgba8) -> Primitive {
+	let width = (cell.width() / 5).max(1);
+	Primitive::Rect {
+		rect: IRect::new(
+			cell.min.x,
+			cell.min.y,
+			cell.min.x + width,
+			cell.max.y,
+		),
+		radii: [0.; 4],
+		color,
 	}
 }
 

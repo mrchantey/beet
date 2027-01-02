@@ -4,8 +4,8 @@
 //!
 //! Each key is a [`Control`] of its surface named for it ([`write_key_controls`]),
 //! so it means what the cascade binds it to, by default what a surface's
-//! [`Keyboard`] ships ([`KeyBindings`]). Typing edits the focused
-//! [`Value`] ([`write_focus_input`]). All of it reads bevy's
+//! [`Keyboard`] ships ([`KeyBindings`]). Typing edits the focused [`Value`]
+//! where its [`TextCaret`] is ([`write_focus_input`]). All of it reads bevy's
 //! [`KeyboardInput`] stream, which is why it sits behind the `keyboard`
 //! feature: a browser's native controls own their text, caret and IME, so
 //! the web composes the [`focus`](super::focus) model without this half.
@@ -18,7 +18,10 @@
 //! or [`FieldRef`](beet_core::prelude::FieldRef): it only writes
 //! `Changed<Value>` on the focused entity. The bidi sync chain carries that
 //! change into the document.
+use super::field_text::FieldText;
+use super::field_text::KeyEdit;
 use crate::prelude::*;
+use crate::render::layout::TextWraps;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
@@ -128,28 +131,23 @@ pub(crate) struct FocusedText<'w, 's> {
 	focused: Query<'w, 's, Entity, (With<Focus>, Without<NoTextEntry>)>,
 	elements: ElementQuery<'w, 's>,
 	surfaces: SurfaceQuery<'w, 's>,
+	wraps: TextWraps<'w, 's>,
 }
 
 impl FocusedText<'_, '_> {
-	/// Whether `key` pressed with `modifiers` types or moves the caret in the
+	/// Whether `key` pressed with `modifiers` edits or moves the caret in the
 	/// text control focused on its surface, so means nothing else there.
 	fn takes(&self, key: &KeyboardInput, modifiers: Modifiers) -> bool {
-		let is_typing = modifiers.types_text()
-			&& matches!(
-				key.logical_key,
-				Key::Character(_)
-					| Key::Space | Key::Backspace
-					| Key::Delete | Key::ArrowLeft
-					| Key::ArrowRight
-			);
-		is_typing
-			&& self.focused.iter().any(|entity| {
+		KeyEdit::of(key, modifiers).is_some_and(|edit| {
+			self.focused.iter().any(|entity| {
 				self.surfaces.matches(entity, key.window)
 					&& self
 						.elements
 						.get(entity)
 						.is_ok_and(|view| super::is_text_control(&view))
+					&& (!edit.needs_rows() || self.wraps.has_rows(entity))
 			})
+		})
 	}
 }
 
@@ -322,56 +320,45 @@ pub(crate) fn pasted_text(key: &KeyboardInput) -> Option<&str> {
 		.flatten()
 }
 
-/// Turns buffered key presses, a paste among them, into text edits on the focused
-/// entity's [`Value`], scoped per surface so each session types into its own focused field.
+/// Turns buffered key presses, a paste among them, into edits of the focused
+/// entity's [`Value`] where its [`TextCaret`] is, and moves of that caret,
+/// scoped per surface so each session types into its own focused field.
 ///
 /// Only acts on a press (repeats flow through so held keys repeat), never on a
-/// [`NoTextEntry`] focusable, whose keys are its own, and never on a character
-/// of a chord, ie the `z` of ctrl+z. With no focused entity, no `Value`, or no editing keys this turn,
-/// it is a no-op and never marks `Changed`. A key's edits reach the focused
-/// element whose surface matches the key's `window`. `pub` so consumers can
-/// order against it (eg form submit runs after, so a one-frame input batch's
-/// chars land before its Enter gathers them).
+/// [`NoTextEntry`] focusable, whose keys are its own, and never on a key that
+/// means nothing in a text field ([`KeyEdit::of`]), ie the `z` of ctrl+z. With no
+/// focused entity, no `Value`, or no editing keys this turn, it is a no-op and
+/// never marks `Changed`. A key's edits reach the focused element whose surface
+/// matches the key's `window`. `pub` so consumers can order against it (eg form
+/// submit runs after, so a one-frame input batch's chars land before its Enter
+/// gathers them).
 pub(crate) fn write_focus_input(
 	mut keys: MessageReader<SurfaceKey>,
-	mut focused: Query<
-		(Entity, &mut Value, Option<&Element>, Option<&NumberDraft>),
-		(With<Focus>, Without<NoTextEntry>),
-	>,
+	// a wrap reads the values the fields and drafts write
+	mut params: ParamSet<(
+		TextWraps,
+		Query<
+			(Entity, &mut Value, Option<&Element>, Option<&NumberDraft>),
+			(With<Focus>, Without<NoTextEntry>),
+		>,
+		Query<&mut Value, Without<Focus>>,
+	)>,
+	focused: Query<Entity, (With<Focus>, Without<NoTextEntry>)>,
 	cells: Query<(Entity, &CellEdit), With<Focus>>,
-	mut drafts: Query<&mut Value, Without<Focus>>,
+	carets: Query<&TextCaret>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
 	// collect editing keys grouped by their source surface (window).
 	let mut edits_by_window = HashMap::<Entity, Vec<KeyEdit>>::default();
 	for SurfaceKey { key, modifiers } in keys.read() {
-		let edit = match &key.logical_key {
-			// a chord's character, which a window names as it does typing
-			Key::Character(_) if !modifiers.types_text() => None,
-			// normal typing, terminals also map space to a ' ' character
-			Key::Character(chars) => Some(KeyEdit::Insert(chars.to_string())),
-			// some backends send space distinctly
-			Key::Space => Some(KeyEdit::Insert(" ".to_string())),
-			Key::Backspace => Some(KeyEdit::Backspace),
-			Key::Paste => {
-				pasted_text(key).map(|text| KeyEdit::Paste(text.to_string()))
-			}
-			// Enter, arrows, Tab, Escape, etc belong to navigation/shortcuts, and
-			// Delete takes what follows the caret, which at the end is nothing
-			_ => None,
-		};
-		if let Some(edit) = edit {
+		if let Some(edit) = KeyEdit::of(key, *modifiers) {
 			edits_by_window.entry(key.window).or_default().push(edit);
 		}
 	}
 	if edits_by_window.is_empty() {
 		return;
 	}
-
-	// apply each surface's edits to its own focused element. A `<select>`'s
-	// value is a chosen option, never typed text: typing on one refines its
-	// dropdown instead (the charcell `SelectPlugin`).
 	let edits_of = |entity: Entity| {
 		edits_by_window
 			.iter()
@@ -379,110 +366,131 @@ pub(crate) fn write_focus_input(
 			.flat_map(|(_, edits)| edits.iter().cloned())
 			.collect::<Vec<_>>()
 	};
+	let caret_of =
+		|entity: Entity| carets.get(entity).copied().unwrap_or_default();
+
 	// a table cell's draft is its text node's value, not its own
 	for (cell, edit) in cells.iter() {
 		let edits = edits_of(cell);
 		if !edits.is_empty()
-			&& let Ok(draft) = drafts.get_mut(edit.text())
+			&& let Ok(draft) = params.p2().get_mut(edit.text())
+			&& let Some(text) = typed_text(&draft)
 		{
-			apply_text_edits(draft, edits, false);
+			let field = FieldText {
+				text,
+				caret: caret_of(cell),
+				wrap: default(),
+				multiline: false,
+			};
+			if let Some(caret) = edit_text(draft, field, edits) {
+				commands.entity(cell).try_insert(caret);
+			}
 		}
 	}
-	for (entity, value, element, draft) in focused.iter_mut() {
-		if element.is_some_and(|element| element.tag() == "select") {
-			continue;
-		}
+
+	let wraps = focused
+		.iter()
+		.map(|entity| (entity, params.p0().of(entity)))
+		.collect::<HashMap<_, _>>();
+	for (entity, value, element, draft) in params.p1().iter_mut() {
+		// a `<select>`'s value is a chosen option, never typed text: typing on
+		// one refines its dropdown instead (the charcell `SelectPlugin`).
+		let tag = element.map(|element| element.tag());
 		let edits = edits_of(entity);
-		if edits.is_empty() {
+		if tag == Some("select") || edits.is_empty() {
 			continue;
 		}
-		if !matches!(*value, Value::Int(_) | Value::Uint(_) | Value::Float(_)) {
-			let multiline =
-				element.is_some_and(|element| element.tag() == "textarea");
-			apply_text_edits(value, edits, multiline);
+		let shown = draft.and_then(|draft| draft.over(&value));
+		let Some(text) = typed_text(shown.unwrap_or(&value)) else {
+			continue;
+		};
+		let field = FieldText {
+			text,
+			caret: caret_of(entity),
+			wrap: wraps.get(&entity).copied().unwrap_or_default(),
+			multiline: tag == Some("textarea"),
+		};
+		let mut entity = commands.entity(entity);
+		if matches!(*value, Value::Str(_) | Value::Null) {
+			if let Some(caret) = edit_text(value, field, edits) {
+				entity.try_insert(caret);
+			}
 			continue;
 		}
-		match apply_number_edits(value, draft.cloned(), edits) {
+		let (caret, next) = edit_number(value, draft.cloned(), field, edits);
+		if let Some(caret) = caret {
+			entity.try_insert(caret);
+		}
+		match next {
 			Some(draft) => {
-				commands.entity(entity).try_insert(draft);
+				entity.try_insert(draft);
 			}
 			None if draft.is_some() => {
-				commands.entity(entity).try_remove::<NumberDraft>();
+				entity.try_remove::<NumberDraft>();
 			}
 			None => {}
 		}
 	}
 }
 
-/// Apply text `edits` to a focused [`Value`] through change-detection bypass, so a
-/// non-text sink or no-op never dirties `Changed`; flags `Changed` once if an edit
-/// actually landed. A paste keeps its line breaks where the field is `multiline`
-/// and has spaces for them where it is not, so no two words run together.
-fn apply_text_edits(
-	mut value: Mut<Value>,
-	edits: Vec<KeyEdit>,
-	multiline: bool,
-) {
-	let bypass = value.bypass_change_detection();
-	let changed = edits.into_iter().fold(false, |changed, edit| {
-		let did_edit = bypass
-			.edit_text(|text| edit.apply(text, multiline))
-			// what holds no text, ie a bool, is not edited
-			.unwrap_or(false);
-		changed || did_edit
-	});
-	if changed {
-		value.set_changed();
+/// What a field of `value` shows as typed, `None` for what holds no text, ie a
+/// bool, which is not edited.
+fn typed_text(value: &Value) -> Option<String> {
+	match value {
+		Value::Null => Some(String::new()),
+		Value::Str(_) | Value::Int(_) | Value::Uint(_) | Value::Float(_) => {
+			Some(value.to_string())
+		}
+		_ => None,
 	}
 }
 
-/// Apply `edits` to the number a focused field holds, returning what is typed
-/// over it where the number does not spell it. An edit that starts no number,
-/// ie a letter, is refused, and the value is marked changed only as it changes.
-fn apply_number_edits(
+/// Makes `edits` to `field`, the text of `value`, which is marked changed only
+/// as its text is, returning where the caret then is, `None` where they did
+/// nothing.
+fn edit_text(
+	mut value: Mut<Value>,
+	mut field: FieldText,
+	edits: Vec<KeyEdit>,
+) -> Option<TextCaret> {
+	let before = field.clone();
+	field.apply_all(&edits);
+	let caret = field.caret_since(&before);
+	if field.text != before.text {
+		*value = Value::str(field.text);
+	}
+	caret
+}
+
+/// Makes `edits` to `field`, the text of the number `value` with `draft` typed
+/// over it, returning where the caret then is, `None` where they did nothing,
+/// and what is typed over the number where it does not spell it. An edit that
+/// starts no number, ie a letter, is refused, and the value is marked changed
+/// only as it changes.
+fn edit_number(
 	mut value: Mut<Value>,
 	mut draft: Option<NumberDraft>,
+	mut field: FieldText,
 	edits: Vec<KeyEdit>,
-) -> Option<NumberDraft> {
-	for edit in edits {
-		if let Some((number, next)) =
-			NumberDraft::edit(&value, draft.as_ref(), |text| {
-				edit.apply(text, false)
-			}) {
+) -> (Option<TextCaret>, Option<NumberDraft>) {
+	let before = field.clone();
+	for edit in &edits {
+		let mut next = field.clone();
+		next.apply(edit);
+		if next.text != field.text {
+			let Some((number, typed)) =
+				NumberDraft::edit(&value, draft.as_ref(), |text| {
+					*text = next.text.clone()
+				})
+			else {
+				continue;
+			};
 			value.set_if_neq(number);
-			draft = next;
+			draft = typed;
 		}
+		field = next;
 	}
-	draft
-}
-
-/// A single resolved keyboard edit applied to the focused text.
-#[derive(Clone)]
-enum KeyEdit {
-	/// Append the given characters at the end.
-	Insert(String),
-	/// Append pasted text at the end.
-	Paste(String),
-	/// Remove the last character a reader sees, however many make it.
-	Backspace,
-}
-
-impl KeyEdit {
-	/// Make the edit to `text`, a paste's line breaks being spaces but where
-	/// the field is `multiline`, one ending it none.
-	fn apply(self, text: &mut String, multiline: bool) {
-		match self {
-			Self::Insert(chars) => text.push_str(&chars),
-			Self::Paste(pasted) if multiline => text.push_str(&pasted),
-			Self::Paste(pasted) => {
-				text.push_str(&pasted.trim_end_matches('\n').replace('\n', " "))
-			}
-			Self::Backspace => {
-				let last = TextLength::last_grapheme(text).len();
-				text.truncate(text.len() - last);
-			}
-		}
-	}
+	(field.caret_since(&before), draft)
 }
 
 #[cfg(test)]
@@ -612,7 +620,10 @@ mod test {
 		KeyboardInput {
 			key_code: code,
 			logical_key: match code {
+				KeyCode::KeyU => char_key("u"),
+				KeyCode::KeyW => char_key("w"),
 				KeyCode::KeyZ => char_key("z"),
+				KeyCode::Backspace => Key::Backspace,
 				KeyCode::ShiftLeft => Key::Shift,
 				_ => Key::Control,
 			},
@@ -867,13 +878,94 @@ mod test {
 		value_of(&app, entity).xpect_eq(Value::str("to peel and boil"));
 	}
 
-	/// The caret is past the last letter, so there is nothing for it to take.
+	/// The caret starts past the last letter, where there is nothing to take.
 	#[beet_core::test]
 	fn delete_takes_nothing_before_the_caret() {
 		let mut app = app();
 		let (window, entity) = on_surface(&mut app, (Focus, Value::str("hi")));
 		type_keys(&mut app, window, [Key::Delete]);
 		value_of(&app, entity).xpect_eq(Value::str("hi"));
+	}
+
+	/// A key acts where the caret is, and moves of it alone are no change to
+	/// the value.
+	#[beet_core::test]
+	fn edits_where_the_caret_is() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::str("mik")));
+		app.update(); // clear the spawn-time Changed tick
+		type_keys(&mut app, window, [Key::ArrowLeft]);
+		changed_count(&mut app).xpect_eq(0);
+		type_keys(&mut app, window, [char_key("l")]);
+		value_of(&app, entity).xpect_eq(Value::str("milk"));
+		type_keys(&mut app, window, [Key::Home, char_key("a"), Key::Space]);
+		value_of(&app, entity).xpect_eq(Value::str("a milk"));
+		type_keys(&mut app, window, [Key::Delete, Key::End, char_key("s")]);
+		value_of(&app, entity).xpect_eq(Value::str("a ilks"));
+		// what the focus left is at its end again
+		type_keys(&mut app, window, [Key::Home]);
+		app.world_mut().entity_mut(entity).remove::<Focus>();
+		app.update();
+		app.world_mut().entity_mut(entity).insert(Focus);
+		type_keys(&mut app, window, [char_key("!")]);
+		value_of(&app, entity).xpect_eq(Value::str("a ilks!"));
+	}
+
+	/// The chords a shell takes a word and a line by, `Ctrl+Backspace` beside
+	/// them, take no letter of their own.
+	#[beet_core::test]
+	fn chords_take_a_word_and_a_line() {
+		let mut app = app();
+		let (window, entity) =
+			on_surface(&mut app, (Focus, Value::str("two red apples")));
+		let mut chord = |key: KeyCode| {
+			for (code, state) in [
+				(KeyCode::ControlLeft, ButtonState::Pressed),
+				(key, ButtonState::Pressed),
+				(key, ButtonState::Released),
+				(KeyCode::ControlLeft, ButtonState::Released),
+			] {
+				app.world_mut().write_message(edge(window, code, state));
+			}
+			app.update();
+			value_of(&app, entity)
+		};
+		chord(KeyCode::KeyW).xpect_eq(Value::str("two red "));
+		chord(KeyCode::Backspace).xpect_eq(Value::str("two "));
+		chord(KeyCode::KeyU).xpect_eq(Value::str(""));
+	}
+
+	/// A value written by anything else leaves the caret within it.
+	#[beet_core::test]
+	fn a_value_set_elsewhere_keeps_the_caret_within() {
+		let mut app = app();
+		let (window, entity) =
+			on_surface(&mut app, (Focus, Value::str("apples")));
+		// five bytes in, past the end of the first, and part way through what
+		// the second shows as one letter
+		for (text, typed) in [("fig", "figs"), ("a👍🏽", "as👍🏽"), ("", "s")]
+		{
+			app.world_mut()
+				.entity_mut(entity)
+				.insert((TextCaret::new("apples", 5), Value::str(text)));
+			type_keys(&mut app, window, [char_key("s")]);
+			value_of(&app, entity).xpect_eq(Value::str(typed));
+		}
+	}
+
+	/// A number is typed in where the caret is, what makes none refused there.
+	#[beet_core::test]
+	fn a_number_is_typed_in_within() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Int(13)));
+		type_keys(&mut app, window, [
+			Key::ArrowLeft,
+			char_key("x"),
+			char_key("2"),
+		]);
+		value_of(&app, entity).xpect_eq(Value::Int(123));
+		type_keys(&mut app, window, [Key::Delete, Key::Home, char_key("-")]);
+		value_of(&app, entity).xpect_eq(Value::Int(-12));
 	}
 
 	#[beet_core::test]

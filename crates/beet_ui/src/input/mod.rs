@@ -12,6 +12,8 @@ mod control;
 pub use control::*;
 #[cfg(feature = "surface_input")]
 mod disclosure;
+#[cfg(feature = "keyboard")]
+mod field_text;
 #[cfg(feature = "surface_input")]
 mod finger;
 #[cfg(feature = "surface_input")]
@@ -95,6 +97,8 @@ pub use surface::*;
 mod surface_keys;
 #[cfg(feature = "keyboard")]
 pub use surface_keys::*;
+mod text_caret;
+pub use text_caret::*;
 #[cfg(feature = "serde")]
 mod text_control;
 #[cfg(feature = "serde")]

@@ -611,6 +611,57 @@ mod test {
 		text(world, "D2").xpect_eq("10");
 	}
 
+	/// The caret of a cell typed in is on the letter it goes before, and its
+	/// column is no wider or narrower for it.
+	#[cfg(feature = "keyboard")]
+	#[beet_core::test]
+	fn paints_its_caret() {
+		use crate::style::DecorationLine;
+		use bevy::math::UVec2;
+		let mut world = (CharcellPlugin, |app: &mut App| {
+			app.install_types::<(TemplatePlugin, RecordPlugin, ParsePlugin)>();
+		})
+			.into_world();
+		let surface = world
+			.spawn(Buffer::new(UVec2::new(50, 10)).into_double_buffer())
+			.id();
+		let root = world.spawn(ChildOf(surface)).id();
+		ParseContext::new(
+			&mut world.entity_mut(root),
+			&MediaBytes::new_str(MediaType::Markdown, EXPENSES),
+		)
+		.parse()
+		.unwrap();
+		world.entity_mut(root).insert(EditableCells);
+		RecordSync::settle(&mut world);
+		focus(&mut world, "A2");
+		// the painted page, and the letter underlined in it
+		let paint = |world: &mut World| {
+			world.run_schedule(PostParseTree);
+			let buffer = world.get::<DoubleBuffer>(surface).unwrap();
+			let buffer = buffer.current_buffer();
+			let underlined = (0..50)
+				.flat_map(|x| (0..10).map(move |y| UVec2::new(x, y)))
+				.filter_map(|pos| buffer.get(pos))
+				.find(|cell| {
+					cell.style.decoration_line == DecorationLine::underline()
+				})
+				.and_then(|cell| cell.symbol.clone())
+				.map(|symbol| symbol.to_string());
+			(buffer.render_plain(), underlined)
+		};
+		let cell = cell(&mut world, "A2");
+		let size = |world: &World| world.get::<IntrinsicSize>(cell).unwrap().0;
+		let (at_end, _) = paint(&mut world);
+		at_end.as_str().xpect_contains("Beets▏");
+		let at_end_size = size(&world);
+		world.entity_mut(cell).insert(TextCaret::new("Beets", 2));
+		let (within, letter) = paint(&mut world);
+		letter.xpect_eq(Some("e".into()));
+		within.xpect_eq(at_end.replace('▏', ""));
+		size(&world).xpect_eq(at_end_size);
+	}
+
 	/// The line a key ends goes on in the next row's cell a person may type
 	/// in.
 	#[beet_core::test]
