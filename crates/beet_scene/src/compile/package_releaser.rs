@@ -432,15 +432,16 @@ impl PackageReleaser {
 					 frozen by name"
 				)
 			})?;
-			let backup = folders
+			let backup = match folders
 				.read(&BackupRecord::COLLECTION, &backing.backup)
 				.await?
-				.ok_or_else(|| {
-					bevyhow!(
-						"`{path}` of `{package}` was never backed up, so \
-						 there is no copy of it to release"
-					)
-				})?;
+			{
+				Some(backup) if !BackupOf::is_going(&backup.body) => backup,
+				_ => bevybail!(
+					"`{path}` of `{package}` was never backed up, or its \
+					 backup was removed, so there is no copy of it to release"
+				),
+			};
 			if let Some(root) = backup.tree.root {
 				frozen.0.insert(path.clone(), root);
 			}
@@ -549,6 +550,10 @@ impl PackageReleaser {
 			..
 		} = frozen;
 		package.version = version;
+		let copies = release
+			.body()
+			.try_get::<FrozenFolders>()?
+			.unwrap_or_default();
 		let mut writes = ConvergeReport {
 			dry_run: space.is_dry_run(),
 			..default()
@@ -560,6 +565,7 @@ impl PackageReleaser {
 				Precondition::Absent,
 			)
 			.await?;
+		Self::assert_frozen(&space, &record, &copies).await?;
 		writes.created.push(record.clone());
 		Self::converge_latest(&space, &space, &package, value, &mut writes)
 			.await?;
@@ -571,6 +577,37 @@ impl PackageReleaser {
 			dependencies,
 		}
 		.xok()
+	}
+
+	/// Hold `release` to the `copies` it names, each read before it was
+	/// written and kept by it from then: one whose backup was removed between
+	/// is no release, so goes again.
+	async fn assert_frozen(
+		space: &Pds,
+		release: &StrongRef,
+		copies: &FrozenFolders,
+	) -> Result {
+		if space.is_dry_run() {
+			return OK;
+		}
+		// read anew, never as they were held
+		let folders = FolderStore::new(space.clone());
+		for (path, root) in &copies.0 {
+			if let Err(err) = folders.tree(Some(root)).await {
+				space
+					.delete_record_if(
+						&ReleaseRecord::COLLECTION,
+						release.uri.rkey(),
+						Precondition::Matches(release.cid.clone()),
+					)
+					.await?;
+				bevybail!(
+					"the backup of `{path}` was removed as it was released, \
+					 so there is no release: {err}"
+				);
+			}
+		}
+		OK
 	}
 
 	/// Answer the release `existing` of `repo`, which `frozen` already is,

@@ -858,8 +858,9 @@ impl FolderStore {
 	/// their blobs going with them. One that another keeps, ie a release that
 	/// froze it, stays whole.
 	///
-	/// The record goes last, holding what is deleted until it is, so one cut
-	/// short is finished by another.
+	/// The record goes last, listing what is deleted until it is, so one cut
+	/// short is finished by another, as far as a record lists folders
+	/// (`MAX_LISTED`).
 	///
 	/// ## Errors
 	/// A [`RecordConflict`] where the record moved.

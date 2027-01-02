@@ -221,23 +221,29 @@ impl BackupReaders {
 	/// does.
 	async fn refused(&self) -> Result<Vec<PackageReader>> {
 		let path = &self.folder.path;
+		let untold = |err: BevyError| {
+			bevyhow!(
+				"who would read a backup of the folder `{path}` cannot be \
+				 told: {err}"
+			)
+		};
+		let readers = self.space.policy_readers().await.map_err(untold)?;
 		// where every role is let in none need be asked for, which an account
 		// that only releases may not
 		let readers = match self.folder_readers.take_in_accounts()
 			|| self.backup_readers.take_in_accounts()
 			|| self.backup_readers.take_in_members()
 		{
-			true => self.space.policy_readers().await,
-			false => self.space.package_readers().await,
-		}
-		.map_err(|err| {
-			bevyhow!(
-				"who would read a backup of the folder `{path}` cannot be \
-				 told: {err}. Where whoever the package's space lets in may \
-				 read it, say so: `<DocFolder path=\"{path}\" \
-				 backup_read=\"members\"/>`"
-			)
-		})?;
+			true => readers,
+			false => self.space.package_readers().await.map_err(|err| {
+				bevyhow!(
+					"{}. Where whoever the package's space lets in may read \
+					 it, say so: `<DocFolder path=\"{path}\" \
+					 backup_read=\"members\"/>`",
+					untold(err)
+				)
+			})?,
+		};
 		readers
 			.into_iter()
 			.filter(|reader| {

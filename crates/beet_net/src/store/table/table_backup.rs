@@ -140,6 +140,10 @@ struct BackupMark {
 	/// it was last written or restored, which naming them does not bring back.
 	#[serde(default)]
 	missing: Vec<Cid>,
+	/// Whether the backup was given up, so what it holds and the store does
+	/// not is no reason to keep it.
+	#[serde(default)]
+	is_given_up: bool,
 }
 
 impl TableStoreRow for BackupMark {
@@ -325,12 +329,22 @@ impl TableBackup {
 	}
 
 	/// Give up the latest backup for these tables, which the next
-	/// [`run`](Self::run) replaces it with: what it holds and they do not is
-	/// lost.
+	/// [`run`](Self::run) replaces and a [`remove`](Self::remove) removes:
+	/// what it holds and they do not is then lost.
 	pub async fn adopt(&self) -> Result {
 		let backup = BackedUpTables::open(&self.pds, &self.folder).await?;
-		self.mark(backup.iter().filter_map(BackedUpTables::root), &[])
-			.await
+		self.write_mark(BackupMark {
+			backup: self.uri().to_string().into(),
+			roots: backup
+				.iter()
+				.filter_map(BackedUpTables::root)
+				.cloned()
+				.collect(),
+			is_restoring: false,
+			missing: Vec::new(),
+			is_given_up: true,
+		})
+		.await
 	}
 
 	/// Remove the latest backup, with every file and blob nothing else in the
@@ -340,17 +354,21 @@ impl TableBackup {
 	/// ## Errors
 	/// Errors with a [`BackupUnrelated`] where it is another store's, since
 	/// these tables may lack what it holds, where the blob store beside them
-	/// lacks a blob it holds, each then as it was, and with a
-	/// [`RecordConflict`] where another run replaced it meanwhile.
+	/// lacks a blob it holds, each then as it was unless they
+	/// [gave it up](Self::adopt), and with a [`RecordConflict`] where another
+	/// run replaced it meanwhile.
 	pub async fn remove(&self) -> Result<Option<AtUri>> {
 		let folders = FolderStore::new(self.pds.clone());
-		let Some(found) = BackedUpTables::read(&folders, &self.folder).await?
+		let Some(mut found) =
+			BackedUpTables::read(&folders, &self.folder).await?
 		else {
 			return Ok(None);
 		};
-		self.assert_known(found.tree.root.as_ref()).await?;
+		let known = self.assert_known(found.tree.root.as_ref()).await?;
 		let mut lacking = Vec::new();
-		for (path, file) in &found.tree.files.0 {
+		for (path, file) in
+			found.tree.files.0.iter().filter(|_| !known.is_given_up)
+		{
 			if let Some(path) = path.strip_prefix(BackedUpTables::BLOBS)
 				&& self.local_blob(&path, &file.blob).await?.is_none()
 			{
@@ -360,14 +378,16 @@ impl TableBackup {
 		if !lacking.is_empty() {
 			bevybail!(
 				"the backup at `{}` is the last to hold {} blobs the store \
-				 beside {} lacks, so it is not removed. A new store begins \
-				 with all of it: {}",
+				 beside {} lacks, so it is not removed until it is given up, \
+				 ie by `beet backup/adopt --folder={}`: {}",
 				self.uri(),
 				lacking.len(),
 				self.tables.describe(),
+				self.folder.path,
 				lacking.join(", ")
 			);
 		}
+		found.body.remove(&Provenance::DEF);
 		folders.remove::<BackupRecord>(&found).await?;
 		self.uri().xsome().xok()
 	}
@@ -406,6 +426,7 @@ impl TableBackup {
 				roots: Vec::new(),
 				is_restoring: false,
 				missing: Vec::new(),
+				is_given_up: false,
 			})
 			.xok()
 	}
@@ -421,6 +442,7 @@ impl TableBackup {
 			roots: roots.into_iter().cloned().collect(),
 			is_restoring: false,
 			missing: missing.to_vec(),
+			is_given_up: false,
 		})
 		.await
 	}
@@ -1299,9 +1321,13 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("is not removed");
+			.xpect_contains("is not removed until it is given up");
 		let (held, _) = restored(&pds).await;
 		agrees(&tables, &held).await.xpect_true();
+		let backup = backup(&tables, &blobs, &pds);
+		backup.adopt().await.unwrap();
+		backup.remove().await.unwrap().xpect_some();
+		pds.list_blobs().await.unwrap().xpect_empty();
 	}
 
 	/// A removal cut short is finished by another.
@@ -1323,6 +1349,11 @@ mod test {
 		)
 		.await;
 		pds.list_blobs().await.unwrap().is_empty().xpect_false();
+		// what is left of it is no backup
+		BackedUpTables::open(&pds, &folder())
+			.await
+			.unwrap()
+			.xpect_none();
 		whole.remove().await.unwrap().xpect_some();
 		pds.list_refs().await.unwrap().xpect_empty();
 		pds.list_blobs().await.unwrap().xpect_empty();

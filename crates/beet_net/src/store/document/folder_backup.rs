@@ -367,7 +367,8 @@ pub async fn BackupNowVerb(
 }
 
 /// Give up the backup a folder has from another store, so this one's next
-/// replaces it. What it holds and this store does not is lost: to have it
+/// replaces it, or [`BackupRemoveVerb`] removes it. What it holds and this
+/// store does not is then lost: to have it
 /// back instead, start the runtime with an empty store.
 #[action]
 #[derive(Component, Reflect)]
@@ -387,15 +388,16 @@ pub async fn BackupAdoptVerb(
 		backup.backup.adopt().await?;
 	}
 	Response::ok_text(format!(
-		"the next backup of `{folder}` replaces the one there"
+		"the next backup of `{folder}` replaces the one there, and \
+		 `backup/remove` removes it"
 	))
 	.xok()
 }
 
 /// Remove the backup of a folder from its package's space, with every file and
 /// blob nothing else there keeps, refused where the folder's store lacks what
-/// it holds: its store is as it was, and a release made
-/// with `--freeze` keeps its copy. A folder asking for a backup is given
+/// it holds and has not given it up ([`BackupAdoptVerb`]): its store is as it
+/// was, and a release made with `--freeze` keeps its copy. A folder asking for a backup is given
 /// another when one is next due, so the one removed for good is that of a
 /// folder that says `backup="0s"`, or that somebody it refuses would read
 /// ([`BackupReaders`]).

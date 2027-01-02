@@ -163,6 +163,7 @@ impl Pds {
 	///
 	/// ## Errors
 	/// Errors where this handle's account may not read the policy.
+	#[cfg(feature = "std")]
 	pub(crate) async fn policy_readers(&self) -> Result<Vec<PackageReader>> {
 		self.package_policy()
 			.await?
