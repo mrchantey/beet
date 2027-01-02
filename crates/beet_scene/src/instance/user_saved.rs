@@ -48,14 +48,23 @@ pub struct UserSaveFailed {
 
 impl UserSaveFailed {
 	/// Say `entity`'s save failed as `error`, and hand `error` to the world's
-	/// error handler as any other.
+	/// error handler as a warning: its user is told, and the runtime goes on, a
+	/// panic taking a terminal from whoever is at it.
 	pub(crate) fn raise(world: &mut World, entity: Entity, error: BevyError) {
 		let error = CloneError::new(error);
 		world.trigger(Self {
 			entity,
 			error: error.clone(),
 		});
-		world.handle_command_error::<Self>(error.into());
+		Self::warn(world, error);
+	}
+
+	/// Hand `error`, which its user is told, to the world's error handler.
+	pub(crate) fn warn(world: &World, error: CloneError) {
+		world.handle_command_error::<Self>(
+			BevyError::from(error)
+				.with_severity(bevy::ecs::error::Severity::Warning),
+		);
 	}
 
 	/// `save`, its failure raised as one of `entity`'s user's.
@@ -81,6 +90,21 @@ mod test {
 	use super::super::inline_record::test::*;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+
+	/// A save that failed ends nothing else, in a runtime with the handler it
+	/// has by default.
+	///
+	/// REGRESSION: it was raised as a panic, which gave the terminal of whoever
+	/// made it back to their shell, the page on it dead.
+	#[beet_core::test]
+	fn a_failed_save_is_no_panic() {
+		let mut world = World::new();
+		UserSaveFailed::raise(
+			&mut world,
+			Entity::PLACEHOLDER,
+			bevyhow!("refused"),
+		);
+	}
 
 	/// A change, a new record and a removal the server refuses are each told
 	/// as the refusal, what was typed still shown.
