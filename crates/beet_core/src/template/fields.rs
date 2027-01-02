@@ -42,7 +42,9 @@
 //! A [`Collection`]'s named fields are its record's schema, and each takes
 //! the grant saying who may set it, its collection's `set` where unwritten. A
 //! [`CounterField`] is set by no one, its grants `increment` and `decrement`,
-//! so a count is only ever moved. A document whose fields a collection takes
+//! so a count is only ever moved. An entry leaving out an [`EnumField`] or a
+//! number would be saved as its first word or 0 and read as an answer, so
+//! each there is `required` or names its `default`. A document whose fields a collection takes
 //! (its `fields`) writes them the same way, and a grant anywhere else is refused.
 //!
 //! ```html

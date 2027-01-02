@@ -58,7 +58,8 @@ impl PackageCompiler {
 	///
 	/// ## Errors
 	/// Errors when the document is no document of the package or declares
-	/// no field, where it grants what is a user's own, and where a collection
+	/// no field, where a field says nothing of an entry leaving it out
+	/// ([`CollectionDecl::check_answered`]), where it grants what is a user's own, and where a collection
 	/// labels none the package keeps.
 	pub(super) fn fill_collection_fields(
 		scenes: &SceneSet,
@@ -144,6 +145,11 @@ impl PackageCompiler {
 					);
 				}
 				decl.grants.fill_fields(&fields, &written);
+			}
+			// a type's own fields hold its own defaults
+			if decl.is_package_defined() && decl.labels.is_none() {
+				decl.check_answered(&fields)
+					.map_err(|err| bevyhow!("`{path}`: {err}"))?;
 			}
 			decl.fields = Some(fields);
 		}
@@ -371,7 +377,7 @@ mod test {
 	async fn grants_a_documents_fields() {
 		let fields = r#"<StringField name="title"/>
 <StringField name="reviewed" set="nobody"/>
-<GroupField name="size"><U32Field name="serves"/><U32Field name="grams" set="nobody"/></GroupField>
+<GroupField name="size"><U32Field name="serves" required/><U32Field name="grams" default=0 set="nobody"/></GroupField>
 <CounterField name="likes" increment="signed-in"/>"#;
 		let source = source(&[
 			("todos/main.bsx", RECIPES),
@@ -415,6 +421,68 @@ mod test {
 		] {
 			change(&user, set(refused)).unwrap_err();
 		}
+		// a group's required field is asked for as any other
+		let fields = recipes.fields.as_ref().unwrap();
+		recipes
+			.check_required(fields, &value!({"title": "Borscht"}))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`size.serves`");
+		recipes
+			.check_required(fields, &value!({"size": {"serves": 4}}))
+			.unwrap();
+	}
+
+	/// A choice of words and a number each say what is saved where nobody
+	/// answers, in a group and in a document the collection takes its fields
+	/// from too, while a counter's 0 is an answer and a form's fields are as
+	/// they were.
+	#[beet_core::test]
+	async fn refuses_a_field_answering_for_nobody() {
+		let compiled = async |entry: &str, fields: &str| {
+			let source = source(&[
+				("todos/main.bsx", entry),
+				("todos/Recipe.bsx", fields),
+			])
+			.await;
+			compile(&source).await.map(|_| ())
+		};
+		let collection = |fields: &str| {
+			format!(
+				r#"<Collection name="org.beet.beetmania.recipe" owner="package">{fields}</Collection>"#
+			)
+		};
+		const TONE: &str =
+			r#"<EnumField name="tone" variants=["plain", "loud"]/>"#;
+		const SERVES: &str =
+			r#"<GroupField name="size"><U32Field name="serves"/></GroupField>"#;
+		for (entry, fields, file, says) in [
+			(collection(TONE), "<p/>", "todos/main.bsx", [
+				"`tone`",
+				"`plain`",
+				"default=\"plain\"",
+			]),
+			(collection(SERVES), "<p/>", "todos/main.bsx", [
+				"`size.serves`",
+				"`0`",
+				"default=0",
+			]),
+			(RECIPES.to_string(), TONE, "todos/Recipe.bsx", [
+				"`tone`",
+				"`required`",
+				"org.beet.beetmania.recipe",
+			]),
+		] {
+			let error = compiled(&entry, fields).await.unwrap_err().to_string();
+			error.as_str().xpect_contains(file);
+			for say in says {
+				error.as_str().xpect_contains(say);
+			}
+		}
+		let answered = r#"<EnumField name="tone" variants=["plain", "loud"] default="loud"/>
+<U32Field name="serves" required/><F64Field name="salt" nullable/>
+<CounterField name="likes" increment="anyone"/>"#;
+		compiled(&collection(answered), TONE).await.unwrap();
 	}
 
 	/// A collection anyone with an account changes is told of, by verb, and

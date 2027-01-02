@@ -73,6 +73,8 @@ Made on the nightly of 31 December or an earlier one, a project that keeps recor
 
 | what it was | what to write now | what you saved |
 | --- | --- | --- |
+| An `<EnumField>` or a number in a `<Collection>`, or in the document its `fields` names, with no `default` was saved as its first word or 0 when nobody filled it in | Write `required` on it, or the value to save as its `default`, ie `default="annoying"` or `default=0`, which is what it did. Until then the whole project doesn't start, and the message names the field | not touched |
+| A `required` field inside a `<GroupField>` of a list could be left out | Send it. An entry without it is refused | not touched |
 | A tag left open, or a closing tag of nothing | Close each tag by its own name, and each `<!--` with `-->` | not touched |
 | An inline `<script>`, an `onclick` or any other `on*`, a `srcdoc` or a `javascript:` address | `bx:event:click=".."` for an event, `<script bx:run>` to run one in the sandbox, or `<script src="/scripts/tree.js">` for a file of your package | the same in a record is left out of the page, and the record is not touched |
 | `<script src="https://example.org/tree.js">` with nothing else said | Name the site on its router, `<Router {AllowedHosts{hosts:["example.org"]}}>`. Until then the whole project doesn't start | not touched |

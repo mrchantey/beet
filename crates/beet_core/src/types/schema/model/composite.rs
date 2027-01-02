@@ -59,6 +59,11 @@ impl NamedFieldSchema {
 		self.required = false;
 		self
 	}
+
+	/// Whether a value leaving it out reads one its author wrote.
+	pub fn has_default(&self) -> bool {
+		matches!(self.on_missing, Some(OnMissing::Default(_)))
+	}
 }
 
 /// A field within a [`TupleSchema`].

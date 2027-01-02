@@ -615,6 +615,10 @@ impl<'a> Lowering<'a> {
 		}
 		property.shape_mut().missing = Some(match missing {
 			OnMissing::Zero => LexiconMissing::Zero,
+			// a zero its author wrote is the kind's, said in the same words
+			OnMissing::Default(value) if *value == schema.default_value() => {
+				LexiconMissing::Zero
+			}
 			OnMissing::Default(value) => LexiconMissing::Default(value.clone()),
 			_ => LexiconMissing::Error,
 		});

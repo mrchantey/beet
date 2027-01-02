@@ -70,7 +70,11 @@ Ask for it on the page first, with `required` on its box in the form. Once nobod
 
 Old entries aren't asked for it, so the page still has to show one that lacks it.
 
-An `<EnumField>` that isn't `required` is saved as its `default`, or its first word if it has none, when nobody chooses. Afterwards nothing tells that apart from a choice, so require it from the start if the difference matters.
+An `<EnumField>` and a number each say what is saved when nobody answers: `required`, so an entry without it is refused, or the `default` to save. A list with one that says neither doesn't start. Nothing later tells a `default` apart from a choice, so if the difference matters, require the field from the start or give it a word of its own:
+
+```jsx
+<EnumField name="severity" variants=["unsaid", "annoying", "bad", "broken"] default="unsaid"/>
+```
 
 ## Stop keeping a field
 

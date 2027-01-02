@@ -55,6 +55,9 @@ use alloc::collections::BTreeMap;
 ///   refusing a document whose value is no object, since a record holds
 ///   named fields. Each is granted what `set` says, or what it writes itself
 ///   there ([`DocumentGrants`]).
+///   Each choice of words and each number says what an entry leaving it out
+///   holds, `required` or a `default`
+///   ([`CollectionDecl::check_answered`]).
 /// - `key` is the lexicon's record key kind, `any` by default, `tid` or
 ///   `literal:self`.
 /// - `seed` is a file of the package holding the collection's first records
@@ -775,7 +778,8 @@ impl CollectionDecl {
 	}
 
 	/// Refuse a created `value` omitting one of the `fields` a record of it
-	/// requires: a required field is never stored as its kind's zero.
+	/// requires, a group's own among them: a required field is never stored as
+	/// its kind's zero.
 	///
 	/// ## Errors
 	/// Errors naming the field.
@@ -784,21 +788,121 @@ impl CollectionDecl {
 		fields: &ValueSchema,
 		value: &Value,
 	) -> Result {
-		let ValueSchema::Struct(schema) = fields else {
+		let ValueSchema::Struct(fields) = fields else {
 			return OK;
 		};
-		match schema
-			.fields
-			.iter()
-			.find(|field| field.required && value.get(&field.key).is_none())
-		{
+		match Self::omitted(fields, Some(value), "") {
 			Some(field) => bevybail!(
-				"a record of `{}` is created without its required field `{}`",
+				"a record of `{}` is created without its required field \
+				 `{field}`",
 				self.name,
-				field.key
 			),
 			None => OK,
 		}
+	}
+
+	/// The first field of `schema` that is required and not in `value`, its
+	/// path below `prefix`.
+	fn omitted(
+		schema: &StructSchema,
+		value: Option<&Value>,
+		prefix: &str,
+	) -> Option<SmolStr> {
+		schema.fields.iter().find_map(|field| {
+			let path = Self::below(prefix, &field.key);
+			match value.and_then(|value| value.get(&field.key)) {
+				None if field.required => Some(path),
+				held => Self::group(&field.schema)
+					.and_then(|group| Self::omitted(group, held, &path)),
+			}
+		})
+	}
+
+	/// The fields of `schema` where it is a group, an object naming no type
+	/// and no document, whose own answer for what they leave out.
+	fn group(schema: &ValueSchema) -> Option<&StructSchema> {
+		match schema {
+			ValueSchema::Struct(schema) if schema.name.is_none() => {
+				Some(schema)
+			}
+			_ => None,
+		}
+	}
+
+	/// The path of the field `key` below `prefix`.
+	fn below(prefix: &str, key: &str) -> SmolStr {
+		match prefix {
+			"" => key.into(),
+			prefix => format!("{prefix}.{key}").into(),
+		}
+	}
+
+	/// Refuse a choice of words or a number of the collection's `fields`
+	/// that says nothing of a record leaving it out, which would be saved as
+	/// the first word or 0 and read as an answer somebody gave. Any other
+	/// kind's zero, ie no text, reads as no answer, and a counter's 0 is one.
+	///
+	/// ## Errors
+	/// Errors naming the field and what to write.
+	pub fn check_answered(&self, fields: &ValueSchema) -> Result {
+		let ValueSchema::Struct(fields) = fields else {
+			return OK;
+		};
+		let Some((field, schema)) = self.unanswered(fields, "") else {
+			return OK;
+		};
+		let (saved, example) = match &schema {
+			ValueSchema::Enum(words) => {
+				let word = words
+					.variants
+					.first()
+					.map(|variant| variant.name.clone())
+					.unwrap_or_default();
+				(format!("its first word, `{word}`"), format!("\"{word}\""))
+			}
+			schema => {
+				let zero = schema.default_value();
+				(format!("`{zero}`"), zero.to_string())
+			}
+		};
+		bevybail!(
+			"the field `{field}` of the collection `{}` doesn't say what an \
+			 entry holds where nobody fills it in, which would be saved as \
+			 {saved} and read as their answer. Write `required` on it, so an \
+			 entry without it is refused, or the value to save as its \
+			 `default`, ie `default={example}`",
+			self.name
+		)
+	}
+
+	/// The first field of `schema` [`check_answered`](Self::check_answered)
+	/// refuses, its path below `prefix`.
+	fn unanswered(
+		&self,
+		schema: &StructSchema,
+		prefix: &str,
+	) -> Option<(SmolStr, ValueSchema)> {
+		schema
+			.fields
+			.iter()
+			.filter(|field| !field.required && !field.has_default())
+			.find_map(|field| {
+				let path = Self::below(prefix, &field.key);
+				match &field.schema {
+					ValueSchema::Enum(_)
+					| ValueSchema::I64(_)
+					| ValueSchema::U64(_)
+					| ValueSchema::F64(_) => {
+						let counts =
+							self.grants.fields.get(&path).is_some_and(
+								|grants| grants.increment.is_some(),
+							);
+						(!counts).then(|| (path, field.schema.clone()))
+					}
+					schema => Self::group(schema)
+						.and_then(|group| self.unanswered(group, &path)),
+				}
+			})
 	}
 
 	/// The key a created record takes: `self` where the kind is literal,

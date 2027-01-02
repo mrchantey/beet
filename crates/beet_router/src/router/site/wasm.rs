@@ -1201,7 +1201,7 @@ mod page_test {
 		] {
 			let main = format!(
 				r#"{}
-<Collection name="org.beet.beetmania.visits"><U32Field name="count"/></Collection>
+<Collection name="org.beet.beetmania.visits"><U32Field name="count" default=0/></Collection>
 <Collection name="org.beet.profile" from="home" key="literal:self"/>"#,
 				thin_main(&format!("{FULL}{THIN}"))
 			);
