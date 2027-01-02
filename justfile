@@ -651,10 +651,11 @@ check-released:
 	echo "PASS check-released"
 
 # Each crate compiled by itself at its default features, ie what depending on it
-# alone builds: its tests natively, its library for wasm. Every suite turns on
-# more, so code naming something behind a feature its crate never asked for
-# compiles in all of them and fails here. Every crate is checked, the failed
-# named at the end.
+# alone builds: its tests natively, its library for wasm, then its tests there
+# where it runs any. A test build turns on what its dev-dependencies ask for, so
+# it stands in for no library's. Every suite turns on more, so code naming
+# something behind a feature its crate never asked for compiles in all of them
+# and fails here. Every crate is checked, the failed named at the end.
 check-alone:
 	#!/usr/bin/env bash
 	{{ _steps }}
@@ -663,6 +664,9 @@ check-alone:
 	done
 	for pkg in beet_async {{ _core-pkgs-wasm }} {{ _extra-pkgs-wasm }} beet; do
 		step cargo check --lib -p "$pkg" --target wasm32-unknown-unknown
+	done
+	for pkg in {{ _core-pkgs-wasm }} {{ _extra-pkgs-wasm }}; do
+		step cargo check --lib --profile test -p "$pkg" --target wasm32-unknown-unknown
 	done
 	end_steps && echo "PASS check-alone"
 
