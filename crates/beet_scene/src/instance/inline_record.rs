@@ -213,6 +213,15 @@ impl LayeredRecord {
 		});
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
+				// another user's by now
+				if !entity
+					.with_world(move |world, entity| {
+						reading.is_latest(world, entity)
+					})
+					.await?
+				{
+					return OK;
+				}
 				let read = async {
 					Ok::<_, RecordFailure>((
 						records.stored(&id).await?,
@@ -399,6 +408,14 @@ impl LayeredRecord {
 			}
 			world.entity_mut(entity).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
+					// read from its start meanwhile, maybe for another user
+					if !entity
+						.get(|layered: &Self| layered.loaded)
+						.await
+						.unwrap_or_default()
+					{
+						return OK;
+					}
 					let stored = records.stored(&id).await?;
 					let shown =
 						records.complete(&id, default, stored.clone()).await?;
