@@ -1,0 +1,154 @@
++++
+title = "How to run your project on your own server"
+description = "Take a project you have built onto a small Linux server of your own: a service that comes back after a reboot, a copy kept at home, HTTPS in front, and no cloud account."
+
+[RouteMeta]
+visibility = "unlisted"
++++
+
+# How to run your project on your own server
+
+This guide shows you how to take a project you have built, ie the list from [share a list between devices](/docs/how-to/shared-list), off your laptop and onto a small Linux server of your own: served to your network, kept running across a reboot, copied somewhere safe, and put behind HTTPS. Nothing here needs a cloud account, a domain or a certificate authority.
+
+You need a Linux machine you reach over `ssh`, and the `beet` binary on it, which [the download for Linux](/docs/crates/beet-cli) gives. Everything below is run on the server. The project is a folder with a `main.bsx`, which keeps what people save under `.records` beside it.
+
+## Give it a user of its own
+
+Run the server as a user that owns nothing else, so a fault in it reaches only its own files. Make the user, put the binary where the system finds it, and copy your project into the user's home:
+
+```sh
+sudo useradd --system --create-home --home-dir /srv/bugs --shell /usr/sbin/nologin bugs
+sudo chmod 700 /srv/bugs
+sudo install -m755 beet /usr/local/bin/beet
+sudo -u bugs cp -r bugs /srv/bugs/bugs    # your project folder
+```
+
+`700` on the home keeps it readable by `bugs` alone, so `.records`, which holds everything people save in the clear, is read by no other user on the machine.
+
+## Run it as a service
+
+A service keeps the server running and brings it back after a reboot. Write this unit, which runs `beet` as `bugs`, reachable on your network, and confined to its own folder:
+
+```ini
+# /etc/systemd/system/bugs.service
+[Unit]
+Description=Broken things, a shared list
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bugs
+Group=bugs
+WorkingDirectory=/srv/bugs/bugs
+ExecStart=/usr/local/bin/beet --server=http --host=0.0.0.0
+Restart=on-failure
+ProtectSystem=strict
+ReadWritePaths=/srv/bugs/bugs
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now bugs
+systemctl status bugs
+```
+
+`enable` is what brings it back after a reboot, and `--host=0.0.0.0` is what opens it beyond the machine itself. Without that flag the server answers its own machine alone. The status line names the address to open from another device on the network, ie `http://192.168.1.20:8080`. If a device waits and gets nothing, a firewall on the server is the usual reason. `ProtectSystem=strict` with one `ReadWritePaths` keeps the service able to write only its own folder.
+
+## Put HTTPS and a password in front
+
+On an open network everyone who reaches the port can read and change the list, and what they send is in the clear. Put a reverse proxy in front to terminate TLS, and a shared password on it to let in only the people you give it to. Beet speaks plain http and needs nothing told to it, so long as the proxy passes the `Host` header and websockets through.
+
+Make a certificate on the spot, in a folder of its own, with your server's own address inside it so a browser opening it by address is satisfied. With no domain it is self-signed, so browsers warn once and you accept it; a certificate an authority signs needs a domain, which [how to host a PDS](/docs/how-to/host-a-pds) covers. The second line sets the shared password, which `openssl passwd` asks you to type.
+
+```sh
+sudo install -d /etc/bugs-tls
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout /etc/bugs-tls/key.pem -out /etc/bugs-tls/cert.pem \
+  -subj "/CN=$(hostname)" -addext "subjectAltName=IP:$(hostname -I | awk '{print $1}')"
+sudo sh -c 'printf "team:%s\n" "$(openssl passwd -apr1)" > /etc/bugs-tls/passwd'
+```
+
+With [nginx](https://nginx.org):
+
+```nginx
+# /etc/nginx/sites-enabled/bugs
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+server {
+  listen 443 ssl;
+  ssl_certificate     /etc/bugs-tls/cert.pem;
+  ssl_certificate_key /etc/bugs-tls/key.pem;
+  auth_basic "Broken things";
+  auth_basic_user_file /etc/bugs-tls/passwd;
+  location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+  }
+}
+```
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+If nginx came with a default site, it answers on plain http and does not clash with this one on 443; remove `/etc/nginx/sites-enabled/default` if you want nothing answering unencrypted. Everyone shares the one password, so this gates who reaches the list, not who did what within it. To tell people apart, each needs an account, which is [a good deal more to set up](#who-can-reach-it).
+
+## Keep a copy at home
+
+Everything people save is under `.records`, plain readable JSON. On the server, pack it up somewhere readable like `/tmp`:
+
+```sh
+sudo -u bugs tar czf /tmp/bugs-records.tgz -C /srv/bugs/bugs .records
+```
+
+Then from your own machine, where `you@your-server` is its ssh login, pull a dated copy down and keep it somewhere the loss of the server does not reach:
+
+```sh
+mkdir -p ~/backups
+scp you@your-server:/tmp/bugs-records.tgz ~/backups/bugs-$(date +%F).tgz
+```
+
+That copy is everything people wrote, unsealed, so keep it as you would your own letters, off the server and off anything you serve.
+
+## Bring it back on another machine
+
+Set the new machine up as above, with the project but no `.records` yet. Copy the backup onto it:
+
+```sh
+scp ~/backups/bugs-2027-01-02.tgz you@your-server:/tmp/
+```
+
+Then on the server, stop the service, unpack the copy into the project, and hand it to the service user, since the copy is yours to read and the list is the service's to own:
+
+```sh
+sudo systemctl stop bugs
+sudo tar xzf /tmp/bugs-2027-01-02.tgz -C /srv/bugs/bugs
+sudo chown -R bugs:bugs /srv/bugs/bugs/.records
+sudo systemctl start bugs
+```
+
+Everything in the copy is there again. Whatever was saved between the copy and the loss is not, so copy as often as you would mind losing.
+
+## Put a newer Beet in
+
+An update is the new binary and a restart. Your data is under `.records`, nowhere near the binary, so a swap never touches it:
+
+```sh
+sudo install -m755 beet /usr/local/bin/beet
+sudo systemctl restart bugs
+```
+
+A save in flight as the service stops is finished when it starts again, and a restart with people using it is away for about a second.
+
+## Who can reach it
+
+`read`, `create` and `set` on your `<Collection>` say `anyone`, so the list is open to whoever reaches it. The password above gates the whole list for a known few who share it, which is as far as a plain box goes today without more.
+
+To let people in as themselves, each keeping their own account, needs atproto accounts and a collection kept under an account or a group, which [Scenes](/docs/scenes#who-a-list-is-for) covers. Hosting those accounts yourself, [on your own server](/docs/how-to/host-a-pds), registers each person's identity in the network's public directory, so it asks the server for the internet and a domain of its own. A server meant to touch no network beyond your own cannot keep accounts this way yet.
