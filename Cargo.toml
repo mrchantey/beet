@@ -1106,7 +1106,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "scene", "t
 name = "island_browser"
 path = "tests/island_browser.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile", "records"]
 
 # the scene editor's embodiment gate on both surfaces: the on-disk
 # `examples/ui/scene_editor.bsx` entry, the editor opened by its url and the
@@ -1118,7 +1118,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "scene", "t
 name = "scene_editor"
 path = "tests/scene_editor.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "scene", "testing", "webdriver", "compile", "records"]
 
 # the embodiment gate on both surfaces: the on-disk `examples/ui/dynamic_view.bsx`
 # todo list, its schema and data documents and the schema-edit loop, each case
@@ -1128,7 +1128,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "pix
 name = "dynamic_view"
 path = "tests/dynamic_view.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "scene", "testing", "webdriver", "compile", "records"]
 
 # The cross-transport analytics flow: an http request + web beacon persist to the
 # store (with prior data retained), the web half of the deploy skill's check `e`.
@@ -1136,7 +1136,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "pix
 name = "beet_site_analytics"
 path = "tests/beet_site_analytics.rs"
 harness = false
-required-features = ["router", "json", "fs", "testing", "compile", "sqlite"]
+required-features = ["router", "json", "fs", "testing", "compile", "sqlite", "records"]
 
 # beet.org on both surfaces: the counter counting in a terminal and in a tab
 # booting the site's runtime, every page swept for its loader, the site's own
@@ -1145,7 +1145,7 @@ required-features = ["router", "json", "fs", "testing", "compile", "sqlite"]
 name = "records"
 path = "tests/records.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile", "records"]
 
 # The workspace package, consumed as a dependency by `tests/workspace`: its
 # panes opened from the routes the fixture mounts, on every surface. The browser
@@ -1154,7 +1154,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "pix
 name = "workspace"
 path = "tests/workspace.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile", "workspace"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile", "workspace", "records"]
 
 # A shell of the machine over `tests/shell`, worked from two browsers' tabs. Built
 # and run by `just test-shell-browser`.
@@ -1170,7 +1170,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "scene", "t
 name = "thin"
 path = "tests/thin.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "quickjs", "scene", "testing", "webdriver", "compile", "records"]
 
 # A site's user signed in to their own account from its pages, in Chromium and
 # Firefox against a PDS of beet's own, the site a host that runs nothing.
@@ -1192,7 +1192,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "scene", "t
 name = "site"
 path = "tests/site.rs"
 harness = false
-required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster", "vector_chart"]
+required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster", "vector_chart", "records"]
 
 # the deploy skill's check `b`: drive the live site (`BEET_BASE_URL`) through the
 # in-house webdriver, failing on any console error or 4xx/5xx response, and
@@ -1218,5 +1218,5 @@ required-features = ["thread", "factory", "router", "json", "fs", "http_server",
 name = "live_reload_browser"
 path = "tests/live_reload_browser.rs"
 harness = false
-required-features = ["router", "markdown", "json", "fs", "rand", "client_io", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "markdown", "json", "fs", "rand", "client_io", "scene", "testing", "webdriver", "compile", "records"]
 
