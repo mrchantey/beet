@@ -774,11 +774,17 @@ impl Pds {
 		if self.get_space().await?.is_some() {
 			return Ok(false);
 		}
-		let policy = match self.is_group().await? {
+		self.create_space_under(self.new_package_policy().await?)
+			.await
+	}
+
+	/// The policy a package space of this account is made under.
+	pub(super) async fn new_package_policy(&self) -> Result<SpacePolicy> {
+		match self.is_group().await? {
 			true => SpacePolicy::of_group(&GroupPolicy::package()),
 			false => SpacePolicy::personal(),
-		};
-		self.create_space_under(policy).await
+		}
+		.xok()
 	}
 
 	/// Create the account's home ([`SpaceRef::home`]) where it has none,
@@ -1075,7 +1081,7 @@ impl Pds {
 
 	/// The space this handle is scoped within, else an error saying it
 	/// cannot `act` on the public repo.
-	pub(super) fn space_of(&self, act: &str) -> Result<&SpaceRef> {
+	pub(crate) fn space_of(&self, act: &str) -> Result<&SpaceRef> {
 		self.scope().space_ref().ok_or_else(|| {
 			bevyhow!(
 				"{} cannot {act}: it is scoped to the public repo, not a space",

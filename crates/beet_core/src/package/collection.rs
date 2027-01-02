@@ -431,6 +431,13 @@ impl Collections {
 		self.0.iter().find(|decl| decl.name == *name)
 	}
 
+	/// Whether the package keeps the list of its members itself
+	/// ([`PackageMember`]), so nobody is one by being in its space.
+	pub fn list_members(&self) -> bool {
+		self.get(&PackageMember::COLLECTION)
+			.is_some_and(CollectionDecl::is_package_kept)
+	}
+
 	/// The collection whose records label the rows of `subject`.
 	pub fn labels_of(&self, subject: &Nsid) -> Option<&CollectionDecl> {
 		self.0

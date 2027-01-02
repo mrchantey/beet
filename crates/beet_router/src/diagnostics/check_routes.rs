@@ -238,8 +238,8 @@ impl CheckReport {
 	/// narrowed pass skips since no page edit changes them, on what each
 	/// [`PackageCheck`] finds wrong with that package, on each role a
 	/// collection grants a verb to that the package's account lacks, where
-	/// that account can be asked, and on the binary's
-	/// registry, two stored types naming one def id an error.
+	/// that account can be asked, on each folder left without a backup for
+	/// who would read it, and on the binary's registry, two stored types naming one def id an error.
 	pub async fn check_routes(
 		world: &AsyncWorld,
 		root: Entity,
@@ -261,6 +261,10 @@ impl CheckReport {
 		report
 			.diagnostics
 			.extend(role_diagnostics(world, root).await?);
+		#[cfg(feature = "dag_cbor")]
+		report
+			.diagnostics
+			.extend(backup_diagnostics(world, root).await?);
 		#[cfg(feature = "dag_cbor")]
 		report.diagnostics.extend(
 			world
@@ -603,6 +607,46 @@ async fn derived_file_diagnostics(
 			severity => {
 				diagnostics.push(Diagnostic::new(kind, severity, message))
 			}
+		}
+	}
+	diagnostics.xok()
+}
+
+/// A [`RefusedBackup`](DiagnosticKind::RefusedBackup) diagnostic for each
+/// folder of the package at `root` whose backup somebody it refuses would
+/// read, saying what to write, and for each of which that cannot be told,
+/// which is then backed up no more than those.
+#[cfg(feature = "dag_cbor")]
+async fn backup_diagnostics(
+	world: &AsyncWorld,
+	root: Entity,
+) -> Result<Vec<Diagnostic>> {
+	let severity = world
+		.with(|world: &mut World| {
+			world
+				.get_resource::<RenderDiagnostics>()
+				.cloned()
+				.unwrap_or_default()
+				.severity(DiagnosticKind::RefusedBackup)
+		})
+		.await;
+	let mut diagnostics = Vec::new();
+	if severity == DiagnosticSeverity::Off {
+		return diagnostics.xok();
+	}
+	for folder in BackupReaders::of_package(world, root).await? {
+		match folder.check().await {
+			Err(err)
+				if folder.is_kept()
+					|| err.downcast_ref::<BackupRefused>().is_some() =>
+			{
+				diagnostics.push(Diagnostic::new(
+					DiagnosticKind::RefusedBackup,
+					severity,
+					err.to_string(),
+				))
+			}
+			_ => {}
 		}
 	}
 	diagnostics.xok()
@@ -1336,6 +1380,61 @@ mod test {
 				.with_endpoint("http://127.0.0.1:1"),
 		));
 		warned(&mut world).await.xpect_empty();
+	}
+
+	/// A folder left without a backup for who would read it is a warning
+	/// saying what to write, and one whose readers cannot be told one saying
+	/// why.
+	#[cfg(all(feature = "atproto", feature = "compile"))]
+	#[beet_core::test]
+	async fn warns_of_a_folder_left_without_a_backup() {
+		let mut world = check_world();
+		let router =
+			crate::launch::test_package::load_own_files(&mut world, &[(
+				"main.bsx",
+				r#"<Router>
+	<SqliteStore bx:ref="threads" path="/:memory:/check-threads"/>
+	<SqliteStore bx:ref="notes" path="/:memory:/check-notes"/>
+	<DocFolder path="threads" store=$entity:threads/>
+	<DocFolder path="notes" store=$entity:notes read="members"/>
+</Router>"#,
+			)])
+			.await;
+		let warned = async |world: &mut World| {
+			check(world, router)
+				.await
+				.diagnostics
+				.into_iter()
+				.filter(|diagnostic| {
+					diagnostic.kind == DiagnosticKind::RefusedBackup
+				})
+				.map(|diagnostic| {
+					diagnostic.is_error().xpect_false();
+					diagnostic.message
+				})
+				.collect::<Vec<_>>()
+		};
+		// this runtime's own space is nobody else's to read
+		warned(&mut world).await.xpect_empty();
+
+		let account = Pds::temp();
+		let members = account.group_members(account.did()).unwrap();
+		members.create_space().await.unwrap();
+		world.entity_mut(router).insert(account);
+		let messages = warned(&mut world).await;
+		messages.len().xpect_eq(1);
+		messages[0]
+			.as_str()
+			.xpect_contains("`threads` is not backed up")
+			.xpect_contains(r#"backup_read="members""#);
+
+		world.entity_mut(router).insert(Pds::new(
+			XrpcPds::new(Did::parse("did:web:unreachable.example").unwrap())
+				.with_endpoint("http://127.0.0.1:1"),
+		));
+		let messages = warned(&mut world).await;
+		messages.len().xpect_eq(2);
+		messages[0].as_str().xpect_contains("cannot be told");
 	}
 
 	/// Two stored types naming one def id are a malformed registry, an error

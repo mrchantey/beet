@@ -419,32 +419,6 @@ mod test {
 		}
 	}
 
-	/// A writer collecting what a subscriber writes.
-	#[derive(Default, Clone)]
-	struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-	impl std::io::Write for Capture {
-		fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-			self.0.lock().unwrap().extend_from_slice(data);
-			Ok(data.len())
-		}
-		fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
-	}
-
-	/// What `func` logs on this thread.
-	fn logged(func: impl FnOnce()) -> String {
-		let capture = Capture::default();
-		let writer = capture.clone();
-		let subscriber = bevy::log::tracing_subscriber::fmt()
-			.with_writer(move || writer.clone())
-			.with_ansi(false)
-			// wasm has no system clock
-			.without_time()
-			.finish();
-		bevy::log::tracing::subscriber::with_default(subscriber, func);
-		String::from_utf8(capture.0.lock().unwrap().clone()).unwrap()
-	}
-
 	/// The http path: a remote client reads the message (the report and a
 	/// release reminder in a debug build, opaque in release), and the report
 	/// is logged once, when the last copy of the response drops.
@@ -458,7 +432,7 @@ mod test {
 			.xpect_contains("disk on fire")
 			.xpect_contains("will *not* be returned to the client")
 			.xpect_ends_with("\n");
-		logged(move || {
+		TestLog::of(move || {
 			let response = Response::from(error.clone());
 			drop(error);
 			drop(response);
@@ -472,7 +446,7 @@ mod test {
 	/// logs nothing, since its claimant prints it.
 	#[beet_core::test]
 	fn a_claimed_report_is_not_logged() {
-		logged(|| {
+		TestLog::of(|| {
 			let response = Response::from(HttpError::from_opaque(bevyhow!(
 				"disk on fire"
 			)));

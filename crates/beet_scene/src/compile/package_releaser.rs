@@ -444,20 +444,72 @@ impl PackageReleaser {
 					 frozen by name"
 				)
 			})?;
-			let backup = folders
+			let backup = match folders
 				.read(&BackupRecord::COLLECTION, &backing.backup)
 				.await?
-				.ok_or_else(|| {
-					bevyhow!(
-						"`{path}` of `{package}` was never backed up, so \
-						 there is no copy of it to release"
-					)
-				})?;
+			{
+				Some(backup) if !BackupOf::is_going(&backup.body) => backup,
+				_ => bevybail!(
+					"`{path}` of `{package}` was never backed up, or its \
+					 backup was removed, so there is no copy of it to release"
+				),
+			};
 			if let Some(root) = backup.tree.root {
 				frozen.0.insert(path.clone(), root);
 			}
 		}
 		frozen.xok()
+	}
+
+	/// Who reads the copies of folders a release of `package` keeps, a line
+	/// for a person, nothing where it keeps none: whoever the package's space
+	/// lets in, whatever the folder's own `read` says, and once it
+	/// `is_published` anyone.
+	///
+	/// ## Errors
+	/// Errors where the package has no space this account names.
+	pub async fn describe_copy_readers(
+		&self,
+		package: &PackageName,
+		is_published: bool,
+	) -> Result<String> {
+		if self.frozen_folders.is_empty() {
+			return String::new().xok();
+		}
+		let folders = self
+			.frozen_folders
+			.iter()
+			.map(|path| format!("`{path}`"))
+			.collect::<Vec<_>>()
+			.join(", ");
+		if is_published {
+			return format!(
+				"its copy of {folders} is public with it: anyone reads it\n"
+			)
+			.xok();
+		}
+		let space = self.pds.package_space(package.as_str())?;
+		// the release is made, so what cannot be told of it fails nothing
+		let readers = match space.package_readers().await {
+			Ok(readers) if readers.is_empty() => {
+				format!("{} alone", space.did())
+			}
+			Ok(readers) => {
+				format!(
+					"{} and {}",
+					space.did(),
+					PackageReader::name_all(&readers)
+				)
+			}
+			Err(err) => {
+				format!("whoever the package's space lets in, unread: {err}")
+			}
+		};
+		format!(
+			"its copy of {folders} is read by {readers}, and by anyone once \
+			 the release is published\n"
+		)
+		.xok()
 	}
 
 	/// Create `frozen` as a release in its space, at the version `basis`
@@ -510,6 +562,10 @@ impl PackageReleaser {
 			..
 		} = frozen;
 		package.version = version;
+		let copies = release
+			.body()
+			.try_get::<FrozenFolders>()?
+			.unwrap_or_default();
 		let mut writes = ConvergeReport {
 			dry_run: space.is_dry_run(),
 			..default()
@@ -521,6 +577,7 @@ impl PackageReleaser {
 				Precondition::Absent,
 			)
 			.await?;
+		Self::assert_frozen(&space, &record, &copies).await?;
 		writes.created.push(record.clone());
 		Self::converge_latest(&space, &space, &package, value, &mut writes)
 			.await?;
@@ -532,6 +589,37 @@ impl PackageReleaser {
 			dependencies,
 		}
 		.xok()
+	}
+
+	/// Hold `release` to the `copies` it names, each read before it was
+	/// written and kept by it from then: one whose backup was removed between
+	/// is no release, so goes again.
+	async fn assert_frozen(
+		space: &Pds,
+		release: &StrongRef,
+		copies: &FrozenFolders,
+	) -> Result {
+		if space.is_dry_run() {
+			return OK;
+		}
+		// read anew, never as they were held
+		let folders = FolderStore::new(space.clone());
+		for (path, root) in &copies.0 {
+			if let Err(err) = folders.tree(Some(root)).await {
+				space
+					.delete_record_if(
+						&ReleaseRecord::COLLECTION,
+						release.uri.rkey(),
+						Precondition::Matches(release.cid.clone()),
+					)
+					.await?;
+				bevybail!(
+					"the backup of `{path}` was removed as it was released, \
+					 so there is no release: {err}"
+				);
+			}
+		}
+		OK
 	}
 
 	/// Answer the release `existing` of `repo`, which `frozen` already is,

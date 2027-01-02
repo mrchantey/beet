@@ -815,6 +815,109 @@ mod test {
 			.xpect_eq(1);
 	}
 
+	/// A role is said to read a group's package where its holder, acting as
+	/// the group, does.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_role_reads_a_package_as_its_host_says() {
+		let host = garden().await;
+		let garden = account(&host, &group()).await;
+		let space = package(&garden).await;
+		let keeper = RoleId::parse("keeper").unwrap();
+		GroupRoster::new(garden.clone())
+			.admit(&bob(), vec![keeper.clone()])
+			.await
+			.unwrap();
+		let package = garden.space(space.clone()).unwrap();
+		let roles = garden.group_members(&group()).unwrap();
+		for (permission, reads) in [
+			("space:*", true),
+			("space:org.beet.space.package?action=read_self", true),
+			("space:org.beet.space.package?skey=todos&action=read", true),
+			("space:org.beet.space.package?action=create", false),
+			("space:org.beet.space.package?skey=notes", false),
+			("repo:*", false),
+		] {
+			roles
+				.put(&Rkeyed::new(keeper.rkey(), RoleRecord {
+					permissions: vec![permission.into()],
+					..default()
+				}))
+				.await
+				.unwrap();
+			package
+				.package_readers()
+				.await
+				.unwrap()
+				.contains(&PackageReader::Role {
+					role: keeper.clone(),
+					is_let_in: false,
+				})
+				.xpect_eq(reads);
+			host.approve_as(&group(), &bob());
+			account(&host, &group())
+				.await
+				.space(space.clone())
+				.unwrap()
+				.list_records(&BackupRecord::COLLECTION)
+				.await
+				.is_ok()
+				.xpect_eq(reads);
+			host.approve_as(&group(), &ada());
+		}
+	}
+
+	/// Who a group's package is said to let in is who its host lets read it.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_packages_readers_are_who_its_host_lets_in() {
+		let host = garden().await;
+		let garden = account(&host, &group()).await;
+		let space = package(&garden).await;
+		GroupRoster::new(garden.clone())
+			.admit(&bob(), vec![RoleId::MEMBER])
+			.await
+			.unwrap();
+		let cat = Did::parse("did:plc:dddddddddddddddddddddddd").unwrap();
+		host.add_account(&cat).await;
+		let package = garden.space(space.clone()).unwrap();
+		for (policy, readers) in [
+			(GroupPolicy::package(), vec![PackageReader::Role {
+				role: RoleId::MEMBER,
+				is_let_in: true,
+			}]),
+			(
+				GroupPolicy {
+					public_read: true,
+					..GroupPolicy::package()
+				},
+				vec![PackageReader::Anyone],
+			),
+		] {
+			package
+				.update_space(SpacePolicy::of_group(&policy))
+				.await
+				.unwrap();
+			package
+				.package_readers()
+				.await
+				.unwrap()
+				.xpect_eq(readers.clone());
+			for (did, reads) in [
+				(ada(), true),
+				(bob(), true),
+				(cat.clone(), readers == vec![PackageReader::Anyone]),
+			] {
+				account(&host, &did)
+					.await
+					.scoped(RepoScope::space(space.clone(), group()))
+					.unwrap()
+					.list_records(&BackupRecord::COLLECTION)
+					.await
+					.is_ok()
+					.xpect_eq(reads);
+			}
+		}
+	}
+
 	/// A sign in for a new account signs its founder in as the group made,
 	/// and a host making none that way says so.
 	#[beet_core::test(timeout_ms = 60_000)]

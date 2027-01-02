@@ -11,6 +11,8 @@ pub struct LinkedRepo {
 	name: PackageName,
 	/// The folders it keeps a copy of, being a release that froze them.
 	frozen: FrozenFolders,
+	/// Whether the package keeps the list of its members itself.
+	lists_members: bool,
 }
 
 impl LinkedRepo {
@@ -24,6 +26,7 @@ impl LinkedRepo {
 			pds,
 			name,
 			frozen: default(),
+			lists_members: false,
 		}
 	}
 
@@ -32,6 +35,16 @@ impl LinkedRepo {
 		self.frozen = frozen;
 		self
 	}
+
+	/// Of a package declaring `collections`, which says whether its members
+	/// are those it lists itself ([`PackageMember`]) and not its space's.
+	pub fn with_collections(mut self, collections: &Collections) -> Self {
+		self.lists_members = collections.list_members();
+		self
+	}
+
+	/// Whether the package keeps the list of its members itself.
+	pub fn lists_members(&self) -> bool { self.lists_members }
 
 	/// The repo its records were read from.
 	pub fn pds(&self) -> &Pds { &self.pds }
