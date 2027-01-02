@@ -1416,11 +1416,36 @@ mod test {
 		response.json::<RecordReply>().await.unwrap().record
 	}
 
+	/// A team's list served under no account has nobody for a member, which
+	/// its refusal says with what to declare, and its owner is let in.
+	#[beet_core::test]
+	async fn a_team_of_no_account_says_what_to_declare() {
+		let (mut world, router, owner) = site().await;
+		let refused =
+			send(&mut world, router, by(&stranger(), list(TODO))).await;
+		refused.status().xpect_eq(StatusCode::FORBIDDEN);
+		let refused = refusal(refused).await;
+		let GrantRefusalKind::Unread { why, .. } = &refused.kind else {
+			panic!("somebody could be a member of it: {refused}");
+		};
+		why.xpect_contains("AccountRef");
+		send(&mut world, router, by(&owner, list(TODO)))
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
+	}
+
 	/// A todo is created and read by the team's members alone, a stranger
 	/// refused with who holds the verb.
 	#[beet_core::test]
 	async fn team_todos_are_their_members() {
 		let (mut world, router, owner) = site().await;
+		world
+			.with_state::<PackageSpaceQuery, _>(|spaces| spaces.get(router))
+			.unwrap()
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
 		let refused = send(
 			&mut world,
 			router,

@@ -254,32 +254,46 @@ impl SpaceMembers {
 	}
 
 	/// What the space's host answers of `did`, and whether for a group.
+	///
+	/// ## Errors
+	/// Errors where the host fails, and where nobody could be in the space:
+	/// one never made, or the placeholder's
+	/// ([`LOCAL_DID`](LinkedRepo::LOCAL_DID)) nobody was let in to.
 	async fn read(&self, did: &Did) -> Result<(bool, MemberAccess)> {
-		let Some(policy) = self.space.space_policy().await? else {
-			// no space, so nobody is in it but its authority: a package
-			// never given its account, and no answer to who its members are
-			let space = self.space.scope().space_ref();
-			return match space {
-				Some(space) if &space.authority == did => {
-					(false, MemberAccess::authority(did.clone())).xok()
-				}
-				Some(space)
-					if space.authority.as_str() == LinkedRepo::LOCAL_DID =>
-				{
-					bevybail!(
-						"this server is given no account to have members of: \
-						 declare an `<AtprotoAccount/>` above what it serves, \
-						 or name one there by `{{AccountRef($entity:account)}}`"
-					)
-				}
-				_ => bevybail!(
-					"the package's space is not made yet, so nobody was let \
-					 in to it"
-				),
-			};
+		let space = self.space.scope().space_ref();
+		let is_authority = space.is_some_and(|space| &space.authority == did);
+		let is_placeholder = space.is_some_and(|space| {
+			space.authority.as_str() == LinkedRepo::LOCAL_DID
+		});
+		let policy = self.space.space_policy().await?;
+		// a group's too, whose members are its own to let in
+		let is_shared = match &policy {
+			Some(policy) => {
+				policy.group()?.is_some()
+					|| policy.r#type()? == SpacePolicy::MEMBER
+			}
+			None => false,
 		};
-		let access = self.space.member_access_under(&policy, did).await?;
-		(policy.group()?.is_some(), access).xok()
+		match policy {
+			_ if is_placeholder && !is_shared && !is_authority => bevybail!(
+				"this server is given no account to have members of: declare \
+				 an `<AtprotoAccount/>` above what it serves, or name one \
+				 there by `{{AccountRef($entity:account)}}`"
+			),
+			Some(policy) => {
+				let access =
+					self.space.member_access_under(&policy, did).await?;
+				(policy.group()?.is_some(), access).xok()
+			}
+			// nobody is in a space never made but its authority
+			None if is_authority => {
+				(false, MemberAccess::authority(did.clone())).xok()
+			}
+			None => bevybail!(
+				"the package's space is not made yet, so nobody was let in to \
+				 it"
+			),
+		}
 	}
 
 	fn is_within(
