@@ -20,6 +20,12 @@ use std::sync::Arc;
 /// a prefab and never parsed again, and despawned with the root after its
 /// render. What a [`RoutesFolder`] spawns per row.
 ///
+/// The package is the one a runtime loads first, ie `beet --entry` over an
+/// entry, or a thin `main` composing `LaunchPlugin`. A hand-built runtime that
+/// has loaded no package cannot serve a `ScenePage`, and serves a page from a
+/// handler returning `impl Bundle` with `render_action::fixed_func_route`
+/// instead.
+///
 /// ```bsx
 /// <Route path="guide" {ScenePage{document:"guide.md"}}/>
 /// ```

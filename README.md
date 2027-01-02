@@ -133,7 +133,28 @@ Most tools are an entry the `beet` runtime loads, not a binary of their own: `be
 
 Either way the crate is composed by its feature flags: turn on the capabilities you need from the [Crates](#crates) table above, and bring the types into scope with `use beet::prelude::*`.
 
-To begin from a working program, the `router` example answers two routes from one scene as a command, an http listener or an interactive prompt. From a checkout:
+A page is a route with a render action, so the smallest runtime that serves one composes `BeetPlugins`, a `Router` and a single `render_action::fixed_func_route`. In an empty Cargo project with `beet = { version = "0.0.9-rc.2", features = ["router"] }`, a `main` returning `AppExit` from this renders one page and exits:
+
+```rust
+# #[cfg(feature = "router")]
+# fn build() -> beet::prelude::AppExit {
+use beet::prelude::*;
+
+App::new()
+	.add_plugins(BeetPlugins)
+	.add_systems(Startup, |mut commands: Commands| {
+		commands.spawn((CliServer::default(), CallOnReady::on_spawn(), children![(
+			Router::with_defaults(),
+			children![render_action::fixed_func_route("", || rsx! { <h1>"Hello from Beet"</h1> })],
+		)]));
+	})
+	.run()
+# }
+```
+
+`cargo run` renders the one route and exits; a `HttpServer` beside the `CliServer` answers it over http instead. A tool rarely wires its pages in code: it keeps them in an entry the `beet` runtime loads, with a thin `main` over that entry, and reaches for `fixed_func_route` only for a page a plugin builds in.
+
+For a fuller starting point, the `router` example answers two routes from one scene as a command, an http listener or an interactive prompt. From a checkout:
 
 ```sh
 cargo run --example router --features router -- --help
