@@ -70,7 +70,8 @@ pub fn redirect_std_to_file(_path: impl AsRef<Path>) -> Result {
 	bevybail!("redirecting std is not supported on wasm")
 }
 
-/// Adds this handler to both the panic and ctrl+c hooks
+/// Calls `func` as the process is about to end early, on ctrl+c or a panic.
+/// One that ends its task alone is not the process's end, so calls nothing.
 #[cfg(feature = "std")]
 pub fn on_force_exit(
 	func: impl 'static + Send + Sync + Clone + Fn(),
@@ -86,7 +87,9 @@ pub fn on_force_exit(
 	// update_hook when stablizes
 	let prev = std::panic::take_hook();
 	std::panic::set_hook(Box::new(move |info| {
-		func();
+		if !PanicContext::is_caught() {
+			func();
+		}
 		prev(info);
 	}));
 	Ok(())

@@ -116,7 +116,13 @@ impl ScriptTurns {
 			world.with(move |world| Self::next(world, root)).await
 		{
 			if let Err(err) = turn.run(world.clone()).await {
-				world.handle_command_error::<Script>(err).await;
+				// a warning: a panic would end this task, and with it every
+				// script the page has yet to run
+				world
+					.handle_command_error::<Script>(
+						err.with_severity(bevy::ecs::error::Severity::Warning),
+					)
+					.await;
 			}
 		}
 	}
@@ -258,6 +264,30 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		count(&world, doc, "count").xpect_eq(3);
 		RaisedErrors::take().xfmt_debug().xpect_contains("dropped");
+	}
+
+	/// A page goes on running its scripts after one throws, in a runtime with
+	/// the error handler it has by default.
+	///
+	/// REGRESSION: the throw was raised as a panic, which ended the task the
+	/// page's scripts run in, so none ran again.
+	#[beet_core::test]
+	async fn a_script_runs_after_one_throws() {
+		let mut world = world_ext::ui_world();
+		let doc = world.spawn(Record::inline(value!({ "count": 0 }))).id();
+		let throw = click_target(
+			&mut world,
+			doc,
+			r#"<button bx:event:click="target.nothing_like_it()">x</button>"#,
+		);
+		let add = click_target(
+			&mut world,
+			doc,
+			r#"<button bx:event:click="target.with_field('count', count => count + 1)">+</button>"#,
+		);
+		click(&mut world, throw).await;
+		click(&mut world, add).await;
+		count(&world, doc, "count").xpect_eq(1);
 	}
 
 	/// An input event on an [`Inert`] subtree runs no handler: the preview a

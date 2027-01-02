@@ -109,15 +109,35 @@ pub(crate) fn erase<Out: 'static + Send>(
 }
 
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+std::thread_local! {
+	/// Whether the driver runs a future's work on this thread.
+	static IS_CATCHING: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Whether a panic here is a future's to raise, its work run by the driver.
+pub(crate) fn is_catching() -> bool {
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	return IS_CATCHING.get();
+	#[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
+	return false;
+}
+
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 fn run_caught<Out>(
 	attempt: &mut Attempt<Out>,
 	world: &mut World,
 ) -> Option<Answer<Out>> {
-	std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| attempt(world)))
-		.map_or_else(
-			|payload| Some(Answer::Panicked(payload)),
-			|out| out.map(Answer::Done),
-		)
+	// kept, since the work may drive another world's
+	let outer = IS_CATCHING.replace(true);
+	let result =
+		std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+			attempt(world)
+		}));
+	IS_CATCHING.set(outer);
+	result.map_or_else(
+		|payload| Some(Answer::Panicked(payload)),
+		|out| out.map(Answer::Done),
+	)
 }
 
 /// Nothing unwinds here.
