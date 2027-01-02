@@ -204,6 +204,8 @@ pub(crate) fn mount_dom_hosts(world: &mut World) {
 		}
 		let adoption =
 			DomRenderer::mount(world, host, document_ext::body().into());
+		// beside what the server served, which holds none
+		world.spawn((ChildOf(host), ToastRegion::bundle()));
 		let url = world
 			.get::<Navigator>(host)
 			.map(|navigator| navigator.current_url().to_string())
