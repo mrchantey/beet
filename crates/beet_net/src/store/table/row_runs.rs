@@ -110,8 +110,11 @@ mod test {
 			.collect()
 	}
 
-	/// The files `rows` are cut into, beneath `limit`.
-	async fn files(rows: Vec<StoredRow>, limit: u64) -> Vec<Vec<u8>> {
+	/// The runs `rows` are cut into, beneath `limit`.
+	fn cut(
+		rows: Vec<StoredRow>,
+		limit: u64,
+	) -> Vec<Vec<(TableSpec, StoredRow)>> {
 		let table = TableSpec::new("posts");
 		let mut runs = RowRuns::new(Some(limit));
 		let mut cut = Vec::new();
@@ -119,11 +122,7 @@ mod test {
 			cut.extend(runs.push(&table, row));
 		}
 		cut.extend(runs.finish());
-		let mut files = Vec::new();
-		for run in cut {
-			files.push(TableArchive::file(&run).await.unwrap());
-		}
-		files
+		cut
 	}
 
 	/// Every file is beneath the limit, and an edit, wherever it is made,
@@ -131,23 +130,33 @@ mod test {
 	#[beet_core::test]
 	async fn an_edit_moves_the_nearest_cuts_alone() {
 		const LIMIT: u64 = 256 * 1024;
-		let before = files(rows(3_000, &[]), LIMIT).await;
-		(before.len() > 12).xpect_true();
-		for file in &before {
+		let fits = async |run: &[(TableSpec, StoredRow)]| {
+			let file = TableArchive::file(run).await.unwrap();
 			(file.len() as u64 <= LIMIT).xpect_true();
+			file
+		};
+		let before = cut(rows(600, &[]), LIMIT);
+		(before.len() > 12).xpect_true();
+		for run in &before {
+			fits(run).await;
 		}
-		let mut removed = rows(3_000, &[]);
-		removed.remove(700);
-		for after in [
-			rows(3_001, &[]),
-			rows(3_000, &[0]),
-			rows(3_000, &[1_500]),
-			removed,
-		] {
-			let after = files(after, LIMIT).await;
-			let changed =
-				after.iter().filter(|file| !before.contains(file)).count();
+		// the same run is the same file, so a run is compared by its rows
+		fits(&before[0]).await.xpect_eq(fits(&before[0]).await);
+		let mut removed = rows(600, &[]);
+		removed.remove(140);
+		for after in
+			[rows(601, &[]), rows(600, &[0]), rows(600, &[300]), removed]
+		{
+			let after = cut(after, LIMIT);
+			let changed = after
+				.iter()
+				.filter(|run| !before.contains(run))
+				.collect::<Vec<_>>();
+			for run in &changed {
+				fits(run).await;
+			}
 			changed
+				.len()
 				.xpect_greater_or_equal_to(1)
 				.xpect_less_or_equal_to(3);
 		}
