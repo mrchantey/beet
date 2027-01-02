@@ -1529,10 +1529,18 @@ mod test {
 
 		/// A launch of the entry: its world and its root.
 		async fn launch(&self) -> Result<(World, Entity)> {
+			self.launch_over(self.store()).await
+		}
+
+		/// [`launch`](Self::launch) reading and writing through `store`.
+		async fn launch_over(
+			&self,
+			store: BlobStore,
+		) -> Result<(World, Entity)> {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			let root = load(
 				&mut world,
-				ResolvedEntry::source(self.store(), fwd_path!("main.bsx")),
+				ResolvedEntry::source(store, fwd_path!("main.bsx")),
 			)
 			.await?;
 			(world, root).xok()
@@ -2214,11 +2222,22 @@ mod test {
 	async fn launched_apart(
 		package: &SharedPackage,
 	) -> (World, Entity, std::fs::File) {
+		launched_apart_with(package, package.store(), "<b>two</b>").await
+	}
+
+	/// [`launched_apart`] through `store`, `body` beside what its sources
+	/// changed.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	async fn launched_apart_with(
+		package: &SharedPackage,
+		store: BlobStore,
+		body: &str,
+	) -> (World, Entity, std::fs::File) {
 		let author = |text: &str| {
 			fs_ext::write(
 				package.dir.join("main.bsx"),
 				format!(
-					"<Router><PackageSpaceStore/><i>{text}</i><b>two</b></Router>"
+					"<Router><PackageSpaceStore/><i>{text}</i>{body}</Router>"
 				),
 			)
 			.unwrap();
@@ -2227,7 +2246,7 @@ mod test {
 		drop(package.launch().await.unwrap());
 		author("moved");
 		let server = package.held("pds.serving");
-		let (world, root) = package.launch().await.unwrap();
+		let (world, root) = package.launch_over(store).await.unwrap();
 		(world, root, server)
 	}
 
@@ -2473,6 +2492,213 @@ mod test {
 			.xpect_false();
 	}
 
+	/// A person's record refused before a takeover is saved by it, or still
+	/// shown and marked unsaved, never gone with nothing said.
+	#[cfg(all(
+		feature = "compile",
+		feature = "records",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_takeover_drops_no_refused_record_unsaid() {
+		let package = SharedPackage::new();
+		let (mut world, _root, other) = launched_apart_with(
+			&package,
+			package.store(),
+			"<p>{$record:count=0}</p>",
+		)
+		.await;
+		test_server::serve_pages(&mut world, "http").await;
+		// the record, what it counts and whether it is marked unsaved
+		let counted = |world: &mut World| {
+			world
+				.query_once::<(
+					Entity,
+					&Record,
+					&LayeredRecord,
+					Has<UnsavedRecord>,
+				)>()
+				.into_iter()
+				.find_map(|(entity, record, _, is_unsaved)| {
+					let count = record
+						.read_field::<i64>(&FieldPath::parse("count"))
+						.ok()?;
+					(entity, count, is_unsaved).xsome()
+				})
+				.unwrap()
+		};
+		RaisedErrors::record(&mut world);
+		let (record, ..) = counted(&mut world);
+		world
+			.get_mut::<Record>(record)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("count")], 7)
+			.unwrap();
+		run_for(&mut world, Duration::from_millis(300)).await;
+		let (_, count, is_unsaved) = counted(&mut world);
+		(count, is_unsaved).xpect_eq((7, true));
+		RaisedErrors::take_one();
+
+		other.unlock().unwrap();
+		until_claimed(&mut world, true).await;
+		world
+			.run_async_local_then(async move |world| {
+				PackageWatchPlugin::settle(&world).await
+			})
+			.await;
+		run_for(&mut world, Duration::from_millis(300)).await;
+		let (_, count, is_unsaved) = counted(&mut world);
+		count.xpect_eq(7);
+		drop(world);
+
+		// unmarked, a process started now shows it
+		let (mut world, _root) = package.launch().await.unwrap();
+		run_for(&mut world, Duration::from_millis(300)).await;
+		let (_, kept, _) = counted(&mut world);
+		(is_unsaved || kept == 7).xpect_true();
+	}
+
+	/// The files of `package` as the other process writes them.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	fn other_store(package: &SharedPackage) -> CountingBlobStore {
+		CountingBlobStore::new(FsStore::new(package.dir.path().clone()))
+	}
+
+	/// A page of the other process, over `store`, saves an edit of the form it
+	/// serves, that process stopped after `writes` of it.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	async fn save_theirs(
+		world: &mut World,
+		store: &CountingBlobStore,
+		writes: usize,
+	) -> Result {
+		let blobs = BlobStore::new(store.clone());
+		let path = fwd_path!("main.bsx");
+		let name = CompiledEntries::read(&blobs, &path).await?.unwrap();
+		let theirs = LinkedPackage::open(
+			PackageLoader::new(
+				PackageLoader::local_pds(&blobs)
+					.package_space(name.as_str())?,
+			),
+			&name,
+			&PackageVariant::Branch(BranchName::MAIN),
+		)
+		.await?;
+		let parsers = DocParsers::of(world);
+		let saved = parsers.body(&MediaBytes::new_bsx(
+			"<Router><PackageSpaceStore/><i>one</i><b>theirs</b></Router>",
+		))?;
+		store.stop_after(writes);
+		world
+			.run_async_local_then(async move |_| {
+				theirs.write_patches(&parsers, &path, &saved).await
+			})
+			.await?;
+		OK
+	}
+
+	/// A server stopped anywhere in a write leaves a package the other takes
+	/// over: with the edit where its write was answered, and keeping what is
+	/// written after.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_takeover_after_a_write_cut_short() {
+		// how many writes the save makes
+		let writes = {
+			let package = SharedPackage::new();
+			let (mut world, _root, _other) = launched_apart(&package).await;
+			let store = other_store(&package);
+			save_theirs(&mut world, &store, usize::MAX).await.unwrap();
+			store.total_writes()
+		};
+		(writes > 1).xpect_true();
+		async_ext::join_all((0..=writes).map(async |stopped_at| {
+			let package = SharedPackage::new();
+			let (mut world, root, other) = launched_apart(&package).await;
+			let page = ApartPage::open(&mut world, root);
+			test_server::serve_pages(&mut world, "http").await;
+			let saved =
+				save_theirs(&mut world, &other_store(&package), stopped_at)
+					.await;
+			saved.is_ok().xpect_eq(stopped_at == writes);
+
+			other.unlock().unwrap();
+			until_claimed(&mut world, true).await;
+			world
+				.run_async_local_then(async move |world| {
+					PackageWatchPlugin::settle(&world).await
+				})
+				.await;
+			page.save("late").await.unwrap();
+			drop(world);
+
+			let shown = on_disk(&package).await;
+			shown.as_str().xpect_contains("moved");
+			if saved.is_ok() {
+				shown.as_str().xpect_contains("theirs");
+			}
+			ReadDir::files_recursive(&package.dir)
+				.unwrap()
+				.iter()
+				.any(|path| path.to_string_lossy().contains("late"))
+				.xpect_true();
+		}))
+		.await;
+	}
+
+	/// Both servers stopped, the second anywhere in taking the package over,
+	/// leave one a process started next serves whole: the edit the first saved
+	/// and what the sources became.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn a_takeover_cut_short_is_made_again() {
+		// the package the second left, stopped after `writes` of its takeover,
+		// and how many it made
+		let take_over = async |stopped_at: usize| {
+			let package = SharedPackage::new();
+			let store =
+				CountingBlobStore::new(FsStore::new(package.dir.path().clone()));
+			let (mut world, _root, other) = launched_apart_with(
+				&package,
+				BlobStore::new(store.clone()),
+				"<b>two</b>",
+			)
+			.await;
+			RaisedErrors::record(&mut world);
+			test_server::serve_pages(&mut world, "http").await;
+			save_theirs(&mut world, &other_store(&package), usize::MAX)
+				.await
+				.unwrap();
+			let before = store.total_writes();
+			store.stop_after(stopped_at);
+			other.unlock().unwrap();
+			until_claimed(&mut world, true).await;
+			while !store.is_stopped()
+				&& !world
+					.query_once::<&SourceCompile>()
+					.iter()
+					.all(|compile| !compile.is_apart())
+			{
+				run_for(&mut world, Duration::from_millis(50)).await;
+			}
+			drop(world);
+			(package, store.total_writes() - before)
+		};
+		let (_, writes) = take_over(usize::MAX).await;
+		(writes > 1).xpect_true();
+		async_ext::join_all((0..=writes).map(async |stopped_at| {
+			let (package, _) = take_over(stopped_at).await;
+			on_disk(&package)
+				.await
+				.xpect_contains("moved")
+				.xpect_contains("theirs");
+		}))
+		.await;
+		// each stopped process said what it could no longer do
+		RaisedErrors::take();
+	}
+
 	/// A takeover keeps what the other saved and compiles what its sources
 	/// became meanwhile, unheard where nothing watches them.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
@@ -2481,31 +2707,7 @@ mod test {
 		let package = SharedPackage::new();
 		let (mut world, root, other) = launched_apart(&package).await;
 		test_server::serve_pages(&mut world, "http").await;
-		// the other process's page saves an edit of the form it serves
-		let store = package.store();
-		let path = fwd_path!("main.bsx");
-		let name = CompiledEntries::read(&store, &path).await.unwrap().unwrap();
-		let theirs = LinkedPackage::open(
-			PackageLoader::new(
-				PackageLoader::local_pds(&store)
-					.package_space(name.as_str())
-					.unwrap(),
-			),
-			&name,
-			&PackageVariant::Branch(BranchName::MAIN),
-		)
-		.await
-		.unwrap();
-		let parsers = DocParsers::of(&world);
-		let saved = parsers
-			.body(&MediaBytes::new_bsx(
-				"<Router><PackageSpaceStore/><i>one</i><b>theirs</b></Router>",
-			))
-			.unwrap();
-		world
-			.run_async_local_then(async move |_| {
-				theirs.write_patches(&parsers, &path, &saved).await
-			})
+		save_theirs(&mut world, &other_store(&package), usize::MAX)
 			.await
 			.unwrap();
 		fs_ext::write(

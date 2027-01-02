@@ -52,6 +52,9 @@ pub struct CountingBlobStore {
 	room: Option<u64>,
 	/// Where calls are held, see [`hold_from`](Self::hold_from).
 	hold: Arc<CallHold>,
+	/// The writes left before the machine stops, see
+	/// [`stop_after`](Self::stop_after).
+	writes_left: Arc<AtomicUsize>,
 }
 
 /// The calls a [`CountingBlobStore`] holds.
@@ -114,6 +117,15 @@ pub enum BlobOp {
 
 impl BlobOp {
 	const COUNT: usize = 18;
+	/// Each that changes what the store holds.
+	const WRITES: [Self; 6] = [
+		Self::Insert,
+		Self::InsertFrom,
+		Self::InsertBody,
+		Self::InsertIf,
+		Self::Remove,
+		Self::RemoveIf,
+	];
 }
 
 impl Clone for CountingBlobStore {
@@ -133,6 +145,7 @@ impl CountingBlobStore {
 			refuse_writes: false,
 			room: None,
 			hold: default(),
+			writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
 		}
 	}
 
@@ -222,6 +235,26 @@ impl CountingBlobStore {
 			.sum()
 	}
 
+	/// How many writes were called, removals among them.
+	pub fn total_writes(&self) -> usize {
+		BlobOp::WRITES.iter().map(|op| self.calls(*op)).sum()
+	}
+
+	/// Land `writes` more writes, then fail every operation, reads among them,
+	/// as a machine stopped there would: for a test stopping a caller at each
+	/// step it takes.
+	pub fn stop_after(&self, writes: usize) {
+		self.writes_left.store(writes, Ordering::SeqCst);
+	}
+
+	/// Whether [`stop_after`](Self::stop_after)'s writes are spent.
+	pub fn is_stopped(&self) -> bool {
+		self.writes_left.load(Ordering::SeqCst) == 0
+	}
+
+	/// The error of every operation once stopped.
+	fn stopped() -> BevyError { bevyhow!("counting: the machine stopped") }
+
 	/// Each object read whole more than once, by its path from the store's
 	/// root and how many times, in path order: for a test that nothing is
 	/// asked for again once it has been answered or while it is on its way.
@@ -256,6 +289,7 @@ impl CountingBlobStore {
 			refuse_writes: self.refuse_writes,
 			room: self.room,
 			hold: self.hold.clone(),
+			writes_left: self.writes_left.clone(),
 		}
 	}
 
@@ -275,8 +309,21 @@ impl CountingBlobStore {
 		guard
 	}
 
-	/// Count a call of `op`, answered by `serve` once nothing holds it.
+	/// Count a read of `op`, failed once the machine has stopped.
 	fn call<T: 'static + Send>(
+		&self,
+		op: BlobOp,
+		serve: SendBoxedFuture<Result<T>>,
+	) -> SendBoxedFuture<Result<T>> {
+		let serve = match self.is_stopped() {
+			true => Box::pin(async { Err(Self::stopped()) }),
+			false => serve,
+		};
+		self.counted(op, serve)
+	}
+
+	/// Count a call of `op`, answered by `serve` once nothing holds it.
+	fn counted<T: 'static + Send>(
 		&self,
 		op: BlobOp,
 		serve: SendBoxedFuture<Result<T>>,
@@ -315,7 +362,21 @@ impl CountingBlobStore {
 			}
 			false => write,
 		};
-		let write = self.call(op, write);
+		// the last write spared lands, though every call after it fails
+		let is_spared = self
+			.writes_left
+			.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+				match left {
+					usize::MAX => Some(left),
+					left => left.checked_sub(1),
+				}
+			})
+			.is_ok();
+		let write = match is_spared {
+			true => write,
+			false => Box::pin(async { Err(Self::stopped()) }),
+		};
+		let write = self.counted(op, write);
 		let (yields, late) = (self.yield_writes, self.late_answers);
 		if !yields && late.is_none() {
 			return write;
@@ -530,5 +591,26 @@ mod tests {
 		counting
 			.repeated_reads()
 			.xpect_eq(vec![(fwd_path!("docs/a.md"), 2)]);
+	}
+
+	/// A machine stopped after a write has that write and nothing later, and
+	/// answers nothing more.
+	#[beet_core::test]
+	async fn stops_after_a_write() {
+		let inner = InMemoryBlobStore::new();
+		let counting = CountingBlobStore::new(inner.clone());
+		let store = BlobStore::new(counting.clone());
+		counting.stop_after(1);
+		store.insert(&fwd_path!("a.txt"), "a").await.unwrap();
+		counting.is_stopped().xpect_true();
+		store.insert(&fwd_path!("b.txt"), "b").await.xpect_err();
+		store.remove(&fwd_path!("a.txt")).await.xpect_err();
+		store.get(&fwd_path!("a.txt")).await.xpect_err();
+		counting.total_writes().xpect_eq(3);
+		BlobStore::new(inner)
+			.list()
+			.await
+			.unwrap()
+			.xpect_eq(vec![fwd_path!("a.txt")]);
 	}
 }
