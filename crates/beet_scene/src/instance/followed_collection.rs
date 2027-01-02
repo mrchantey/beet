@@ -302,6 +302,129 @@ mod test {
 		shown(&mut ben).0.xpect_empty();
 	}
 
+	/// A page somebody only looks at writes nothing and ends showing what is
+	/// stored, whatever somebody else does between its list being read and each
+	/// row being read itself: what a row was listed as is no edit of it, nor is
+	/// what a binding starts a field at.
+	///
+	/// REGRESSION: an onlooker's page undid another's edit made in that gap, and
+	/// created again what they had removed.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_page_looked_at_writes_nothing() {
+		#[derive(Debug, Clone, Copy, PartialEq)]
+		enum Act {
+			Add,
+			Edit,
+			Remove,
+		}
+		use Act::*;
+		const OTHER: &str = "3lf2a7kq3xc2b";
+		// a field nobody declares, which its binding starts
+		let entry = ENTRY.replacen(
+			"<li>{$record:title}</li>",
+			"<li>{$record:title}{$record:place=\"bed\"}</li>",
+			1,
+		);
+		let create = |world: &mut World, key: &str, title: &str| {
+			let list = world.query_once::<(Entity, &RecordRows)>()[0].0;
+			let (key, value) =
+				(Rkey::parse(key).unwrap(), value!({ "title": title }));
+			world.entity_mut(list).trigger(|entity| CreateRecord {
+				entity,
+				collection: TODO,
+				value,
+				key: Some(key),
+			});
+		};
+		for acts in [
+			vec![Add],
+			vec![Edit],
+			vec![Remove],
+			vec![Add, Edit],
+			vec![Edit, Add],
+			vec![Add, Remove],
+			vec![Remove, Add],
+			vec![Edit, Remove],
+			vec![Add, Edit, Remove],
+			vec![Edit, Add, Remove],
+			vec![Edit, Remove, Add],
+		] {
+			// told of it while the row is still being read, or only after
+			for is_told_early in [true, false] {
+				let tables = InMemoryTableStore::default();
+				let mut ada = open(&tables).await;
+				let held = FaultyTableStore::new(tables.clone());
+				let mut ben = try_boot(
+					&[("main.bsx", &entry)],
+					(PackageTableStore, TableStore::new(held.clone())),
+				)
+				.await
+				.unwrap();
+				let writes = || {
+					[TableOp::Put, TableOp::Remove, TableOp::Apply]
+						.map(|op| held.calls(op))
+				};
+				let before = writes();
+				// ben's tables answer nothing more once the first row is listed
+				let holding = Store::default();
+				let (holds, hold) = (holding.clone(), held.clone());
+				let mut is_held = false;
+				ben.add_observer(move |_: On<Insert<RecordRow>>| {
+					if !core::mem::replace(&mut is_held, true) {
+						holds.set(Some(hold.hold()));
+					}
+				});
+				create(&mut ada, PLANT, "plant");
+				settle(&mut ada).await;
+				hear(&mut ben);
+				while ben.query_once::<&RecordRow>().is_empty() {
+					step(&mut ben).await;
+				}
+				let listed = row(&mut ben);
+				ben.get::<LayeredRecord>(listed).is_none().xpect_true();
+
+				for act in &acts {
+					let plant = ada
+						.query_once::<(Entity, &RecordRow)>()
+						.into_iter()
+						.find(|(_, row)| row.name == PLANT)
+						.map(|(row, _)| row);
+					match act {
+						Add => create(&mut ada, OTHER, "weed"),
+						Edit => ada
+							.get_mut::<Record>(plant.unwrap())
+							.unwrap()
+							.value
+							.set_path(&[FieldSegment::key("title")], "harvest")
+							.unwrap(),
+						Remove => {
+							ada.entity_mut(plant.unwrap())
+								.trigger(|entity| DeleteRecord { entity });
+						}
+					}
+					settle(&mut ada).await;
+				}
+				if is_told_early {
+					hear(&mut ben);
+					step(&mut ben).await;
+				}
+				holding.set(None);
+				settle(&mut ben).await;
+				if !is_told_early {
+					hear(&mut ben);
+					settle(&mut ben).await;
+				}
+				(acts.clone(), is_told_early, shown(&mut ben).0, writes())
+					.xpect_eq((
+						acts.clone(),
+						is_told_early,
+						shown(&mut open(&tables).await).0,
+						before,
+					));
+			}
+		}
+	}
+
 	/// Tables that stop answering leave a page what it showed, until it is
 	/// somebody else's: what was read for another goes, read again or not.
 	#[beet_core::test(timeout_ms = 30_000)]

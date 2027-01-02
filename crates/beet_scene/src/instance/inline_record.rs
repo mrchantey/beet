@@ -52,6 +52,13 @@ pub struct LayeredRecord {
 	is_held: bool,
 }
 
+/// On a row just listed, what its list read of its record, until the record is
+/// read by itself: what it shows is then told from an edit of its user's, which
+/// alone is laid over what is read.
+#[derive(Debug, Component)]
+#[component(clone_behavior = Ignore)]
+pub(super) struct ListedValue(pub(super) Value);
+
 /// How many times a [`Record`] was read from its layers, so only its latest
 /// read lands, never one begun before its user signed in, and never cloned, so
 /// a record cloned from a prefab counts its own.
@@ -545,11 +552,18 @@ impl LayeredRecord {
 			.0;
 		RecordFailures::clear(world, entity, id);
 		let mut entity = world.entity_mut(entity);
-		let Some(mut record) = entity.get_mut::<Record>() else {
+		let Some(record) = entity.get::<Record>() else {
 			return;
 		};
 		let shown = record.value.clone();
-		let set = shown.diff(&default);
+		// what was listed of it is what it was read as, and no edit
+		let listed = entity.take::<ListedValue>();
+		let is_listed = listed.is_some();
+		let mut base = default.clone();
+		if let Some(listed) = listed {
+			base.merge(listed.0);
+		}
+		let set = shown.diff(&base);
 		let mut unset = default.clone();
 		for over in read.iter().cloned() {
 			unset.merge(over);
@@ -558,7 +572,7 @@ impl LayeredRecord {
 		// named record hold whole
 		let value = match set {
 			Some(set) => records
-				.rebased(id, &default, &shown, &unset)
+				.rebased(id, &base, &shown, &unset)
 				.unwrap_or_else(|| {
 					let mut value = unset.clone();
 					value.merge(set);
@@ -566,9 +580,13 @@ impl LayeredRecord {
 				}),
 			None => unset.clone(),
 		};
-		record.value = value;
+		if let Some(mut record) = entity.get_mut::<Record>() {
+			record.value = value;
+		}
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
+			// one removed since is brought back by no edit of it
+			layered.is_held |= is_listed;
 			if id.is_inline() {
 				layered.is_held = read.is_some();
 			}
@@ -2164,7 +2182,7 @@ pub(super) mod test {
 
 	/// Run every task as far as it goes, one waiting on a held store left
 	/// where it is.
-	async fn step(world: &mut World) {
+	pub(in crate::instance) async fn step(world: &mut World) {
 		for _ in 0..16 {
 			world.update_local();
 			async_ext::yield_now().await;

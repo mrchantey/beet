@@ -2,6 +2,7 @@
 //! beside a folder's files read as values, every row marked where it lives,
 //! and the verbs a listed row answers.
 use super::inline_record::LayeredRecord;
+use super::inline_record::ListedValue;
 use super::named_record::NamedRecords;
 use super::named_record::PackageCollections;
 use crate::prelude::*;
@@ -1027,9 +1028,10 @@ impl RecordRows {
 						},
 						Record {
 							id: Some(RecordId::named(collection.clone(), key)),
-							value: record,
+							value: record.clone(),
 							author: None,
 						},
+						ListedValue(record),
 						// what it reads where nobody wrote, never what is listed
 						RecordDefault(default.clone()),
 					),
