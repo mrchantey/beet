@@ -421,6 +421,76 @@ async fn a_native_runtime_tells_its_members() {
 	members_suite(&runtime.url, &runtime.service, [&ada, &ben]).await;
 }
 
+/// A page signed out of asks its origin for nothing that nobody signed out may
+/// read, whatever has it read again before it lets go of what it showed: the
+/// account going, and a change told as it goes.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_signed_out_asks_for_nothing_refused() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = ServedRuntime::spawn(
+		document(&[TASK]),
+		&store,
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	// shown to whoever is signed in, with a button to who may add to it
+	let document = DOCUMENT.replace(
+		"{list}",
+		"<Show when=$entity:UserAccount/UserAccount.did><template>\
+		<ul {RecordRows{collection:\"org.beet.beetmania.task\"}}>\
+		<template><li>{$record:title}</li></template>\
+		<li><button {HeldVerb{verb:RecordVerb::Create}}>Add</button></li>\
+		</ul></template></Show>",
+	);
+	let mut world =
+		open_page_at(&document, &runtime.url, &runtime.service, |_| {}).await;
+	// what the page asks its origin as nobody, an account's calls going
+	// through its own server, but the patches, which anyone reads
+	let asked = Store::<Vec<String>>::default();
+	let origin = RecordsClient::new("records:origin", move |request| {
+		let is_patches = request.get_param("collection")
+			== Some(PatchRecord::COLLECTION.as_str());
+		let answer = match is_patches {
+			true => Response::with_json(&RecordsPage {
+				records: default(),
+				cursor: None,
+				member: None,
+			}),
+			false => {
+				asked.push(request.url().to_string());
+				Response::from_status(StatusCode::FORBIDDEN).xok()
+			}
+		};
+		Box::pin(async move { answer })
+	});
+	world.insert_resource(
+		OriginRecords::new(origin).with_service(runtime.service.clone()),
+	);
+	sign_in(&mut world, &ada).await;
+	let mut page = Reader {
+		world,
+		told: default(),
+	};
+	page.write(TASK, "plant the beans").await;
+	page.shows(&["plant the beans"]).await;
+	asked.get().xpect_empty();
+
+	let mut user = page.world.global_mut();
+	user.remove::<Pds>();
+	user.insert(UserAccount::default());
+	user.trigger(|entity| UserAccountChanged { entity });
+	let told = page.world.spawn_empty().id();
+	page.world
+		.entity_mut(told)
+		.trigger_target(CollectionChange::new(TASK));
+	page.shows(&[]).await;
+	page.world.query_once::<&RecordRows>().xpect_empty();
+	asked.get().xpect_empty();
+}
+
 /// A native runtime tells nobody of a record they may not read.
 #[beet_core::test(timeout_ms = 120_000)]
 async fn a_native_runtime_tells_each_their_own() {

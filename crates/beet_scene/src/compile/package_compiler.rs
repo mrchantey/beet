@@ -1926,7 +1926,10 @@ impl PackageCompiler {
 			}
 		}
 		// a beet script calling more than a field-setter reaches the record verbs
-		if documents.iter().any(|document| document.scripts_need_records) {
+		if documents
+			.iter()
+			.any(|document| document.scripts_need_records)
+		{
 			needs.insert(SmolStr::new_static("records"));
 		}
 		needs.xok()
@@ -3973,8 +3976,10 @@ pub(super) mod test {
 			.await[0]
 			.contains("records")
 			.xpect_false();
-		features(r#"<button bx:event:click="target.create_record({})">new</button>"#)
-			.await[0]
+		features(
+			r#"<button bx:event:click="target.create_record({})">new</button>"#,
+		)
+		.await[0]
 			.contains("records")
 			.xpect_true();
 		features(r#"<button bx:event:click="target.frobnicate()">x</button>"#)
@@ -3998,7 +4003,8 @@ pub(super) mod test {
 			)])
 			.await;
 			let mut app = App::new();
-			app.add_plugins(AsyncPlugin).install_types::<SceneStorePlugin>();
+			app.add_plugins(AsyncPlugin)
+				.install_types::<SceneStorePlugin>();
 			app.world_mut()
 				.run_async_local_then(async move |world| {
 					PackageCompiler::buildable_runtimes(

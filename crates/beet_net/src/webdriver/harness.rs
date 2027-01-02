@@ -55,11 +55,8 @@ pub struct PageHarness {
 	browser: DrivenPage,
 	/// The served `App`'s base url, `http://127.0.0.1:{port}`.
 	url: String,
-	/// Flags the served `App` to write `AppExit` on its next frame.
-	exit: Store<bool>,
-	/// The served `App`'s thread, joined on [`Self::stop_server`] or
-	/// [`Self::kill`].
-	thread: Option<std::thread::JoinHandle<AppExit>>,
+	/// The served `App`, `None` once stopped or where another harness's.
+	app: Option<ServedApp>,
 }
 
 impl PageHarness {
@@ -126,50 +123,10 @@ impl PageHarness {
 		setup: impl 'static + Send + FnOnce(&mut App),
 		opts: NewSessionOptions,
 	) -> Result<Self> {
-		let exit = Store::new(false);
-		let listening = Store::<Option<StreamAddr>>::default();
-		let thread = std::thread::spawn({
-			let listening = listening.clone();
-			move || {
-				let mut app = App::new();
-				app.add_plugins(MinimalPlugins.set(
-					// a paced loop rather than the default spin: the `App` only
-					// relays requests, so a millisecond cadence costs latency
-					// nobody notices and spares a test-suite of harnesses
-					// burning cores.
-					bevy::app::ScheduleRunnerPlugin::run_loop(
-						Duration::from_millis(1),
-					),
-				))
-				.add_plugins(ServerPlugin)
-				.add_systems(
-					bevy::app::Update,
-					move |mut writer: MessageWriter<AppExit>| {
-						if exit.get() {
-							writer.write(AppExit::Success);
-						}
-					},
-				)
-				// the first bind is the harness url; a rebind (a live reload
-				// rebuild on a declared port) lands on the same address.
-				.add_systems(
-					bevy::app::Update,
-					move |bound: Populated<&Listening, Added<Listening>>| {
-						if listening.get().is_none() {
-							listening.set(Some(
-								bound.iter().next().unwrap().0.clone(),
-							));
-						}
-					},
-				);
-				setup(&mut app);
-				app.run()
-			}
-		});
-		let url = Self::await_listening(&listening, &thread)
-			.await?
-			.local_url()
-			.ok_or_else(|| {
+		// stopped by its drop where nothing binds or no browser starts
+		let app = ServedApp::spawn(setup);
+		let url =
+			app.await_listening().await?.local_url().ok_or_else(|| {
 				bevyhow!("the served `App` listens on a unix socket, not a url")
 			})?;
 		let client = Client::unique()?.with_driver(driver);
@@ -177,8 +134,7 @@ impl PageHarness {
 		Self {
 			browser,
 			url,
-			exit,
-			thread: Some(thread),
+			app: Some(app),
 		}
 		.xok()
 	}
@@ -195,41 +151,9 @@ impl PageHarness {
 		Self {
 			browser: DrivenPage::new_with_opts(Client::unique()?, opts).await?,
 			url: self.url.clone(),
-			exit: self.exit,
-			thread: None,
+			app: None,
 		}
 		.xok()
-	}
-
-	/// Wait for the served `App` to record its first [`Listening`]: a pre-bound
-	/// listener answers at once, a tree booting its own server on its `Ready` a
-	/// little later (its whole entry build first).
-	///
-	/// ## Errors
-	/// Errors at once when the `App` on `thread` ended with nothing bound, and
-	/// past [`LISTENER_DEADLINE`].
-	async fn await_listening(
-		listening: &Store<Option<StreamAddr>>,
-		thread: &std::thread::JoinHandle<AppExit>,
-	) -> Result<Listening> {
-		poll_ext::poll_async_with(
-			async || {
-				// before the listener is read, so one bound as the `App` ended
-				// is still answered
-				let ended = thread.is_finished();
-				match listening.get() {
-					Some(addr) => ControlFlow::Break(Listening(addr)).xok(),
-					None if ended => {
-						bevybail!("the served `App` ended before it bound")
-					}
-					None => ControlFlow::Continue(()).xok(),
-				}
-			},
-			LISTENER_DEADLINE,
-			poll_ext::DEFAULT_INTERVAL,
-		)
-		.await
-		.map_err(|err| bevyhow!("the served `App` did not bind: {err}"))
 	}
 
 	/// [`Self::serve`] then [`Self::goto`] `path`: the one-line entry for tests
@@ -269,29 +193,160 @@ impl PageHarness {
 	/// ## Errors
 	/// Errors when the served `App` panicked or exited with an error.
 	pub fn stop_server(&mut self) -> Result {
-		let Some(thread) = self.thread.take() else {
-			return Ok(());
-		};
-		self.exit.set(true);
-		let app_exit = thread
-			.join()
-			.map_err(|_| bevyhow!("the served `App` thread panicked"))?;
-		self.exit.remove();
-		match app_exit {
-			AppExit::Success => Ok(()),
-			AppExit::Error(code) => {
-				bevybail!("the served `App` exited with code {code}")
-			}
+		match self.app.take() {
+			Some(app) => app.stop(),
+			None => OK,
 		}
 	}
 
 	/// Close the browser (driver process included), stop the served `App` and
-	/// join its thread. A dropped harness instead leaks the `App`'s thread
-	/// until process exit (the browser still ends with its driver).
+	/// join its thread. A dropped harness, ie a failed case's, does the same
+	/// and says nothing of how either ended.
 	pub async fn kill(mut self) -> Result<()> {
 		let served = self.stop_server();
 		self.browser.kill().await?;
 		served
+	}
+}
+
+/// The `App` a [`PageHarness`] serves, on a thread of its own, which ends with
+/// this: one left running would go on following whatever its case removes as
+/// it fails, ie the directory it serves.
+struct ServedApp {
+	/// Flags the `App` to write `AppExit` on its next frame.
+	exit: Store<bool>,
+	/// Where it first listened.
+	listening: Store<Option<StreamAddr>>,
+	/// Its thread, `None` once joined.
+	thread: Option<std::thread::JoinHandle<AppExit>>,
+}
+
+impl ServedApp {
+	/// How long a dropped one is waited for.
+	const END_DEADLINE: Duration = Duration::from_secs(10);
+
+	/// Run an `App` built by `setup` over the baked-in one.
+	fn spawn(setup: impl 'static + Send + FnOnce(&mut App)) -> Self {
+		let exit = Store::new(false);
+		let listening = Store::<Option<StreamAddr>>::default();
+		let thread = std::thread::spawn(move || {
+			let mut app = App::new();
+			app.add_plugins(MinimalPlugins.set(
+				// a paced loop rather than the default spin: the `App` only
+				// relays requests, so a millisecond cadence costs latency
+				// nobody notices and spares a test-suite of harnesses
+				// burning cores.
+				bevy::app::ScheduleRunnerPlugin::run_loop(
+					Duration::from_millis(1),
+				),
+			))
+			.add_plugins(ServerPlugin)
+			.add_systems(
+				bevy::app::Update,
+				move |mut writer: MessageWriter<AppExit>| {
+					if exit.get() {
+						writer.write(AppExit::Success);
+					}
+				},
+			)
+			// the first bind is the harness url; a rebind (a live reload
+			// rebuild on a declared port) lands on the same address.
+			.add_systems(
+				bevy::app::Update,
+				move |bound: Populated<&Listening, Added<Listening>>| {
+					if listening.get().is_none() {
+						listening
+							.set(Some(bound.iter().next().unwrap().0.clone()));
+					}
+				},
+			);
+			setup(&mut app);
+			app.run()
+		});
+		Self {
+			exit,
+			listening,
+			thread: Some(thread),
+		}
+	}
+
+	/// Whether its thread ended.
+	fn is_ended(&self) -> bool {
+		self.thread
+			.as_ref()
+			.is_none_or(std::thread::JoinHandle::is_finished)
+	}
+
+	/// Wait for the served `App` to record its first [`Listening`]: a pre-bound
+	/// listener answers at once, a tree booting its own server on its `Ready` a
+	/// little later (its whole entry build first).
+	///
+	/// ## Errors
+	/// Errors at once when the `App` ended with nothing bound, and
+	/// past [`LISTENER_DEADLINE`].
+	async fn await_listening(&self) -> Result<Listening> {
+		poll_ext::poll_async_with(
+			async || {
+				// before the listener is read, so one bound as the `App` ended
+				// is still answered
+				let ended = self.is_ended();
+				match self.listening.get() {
+					Some(addr) => ControlFlow::Break(Listening(addr)).xok(),
+					None if ended => {
+						bevybail!("the served `App` ended before it bound")
+					}
+					None => ControlFlow::Continue(()).xok(),
+				}
+			},
+			LISTENER_DEADLINE,
+			poll_ext::DEFAULT_INTERVAL,
+		)
+		.await
+		.map_err(|err| bevyhow!("the served `App` did not bind: {err}"))
+	}
+
+	/// Stop it, answering how it ended.
+	///
+	/// ## Errors
+	/// Errors when it panicked or exited with an error.
+	fn stop(mut self) -> Result {
+		match self.join() {
+			None | Some(Ok(AppExit::Success)) => OK,
+			Some(Ok(AppExit::Error(code))) => {
+				bevybail!("the served `App` exited with code {code}")
+			}
+			Some(Err(_)) => bevybail!("the served `App` thread panicked"),
+		}
+	}
+
+	/// Flag it to exit and join its thread, `None` where it was joined before.
+	fn join(&mut self) -> Option<std::thread::Result<AppExit>> {
+		let thread = self.thread.take()?;
+		self.exit.set(true);
+		let ended = thread.join();
+		self.exit.remove();
+		self.listening.remove();
+		ended.xsome()
+	}
+}
+
+impl Drop for ServedApp {
+	fn drop(&mut self) {
+		if self.thread.is_none() {
+			return;
+		}
+		self.exit.set(true);
+		let flagged = Instant::now();
+		while !self.is_ended() {
+			if flagged.elapsed() > Self::END_DEADLINE {
+				return warn!(
+					"a served `App` is left running, not ended within {:?}",
+					Self::END_DEADLINE
+				);
+			}
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		self.join();
 	}
 }
 
@@ -338,6 +393,30 @@ mod test {
 		page.kill().await.unwrap();
 		// the served `App` is down: a fresh request is refused
 		Request::get(&url).send().await.xpect_err();
+	}
+
+	/// A case that fails leaves its harness unwound, which ends the served
+	/// `App` first, so nothing serves a directory the case then removes.
+	#[beet_core::test]
+	fn an_app_ends_with_its_harness() {
+		let ended = Store::new(false);
+		let unwound = std::panic::catch_unwind(|| {
+			let _serves = ServedApp::spawn(move |app| {
+				app.add_systems(
+					bevy::app::Last,
+					move |exits: MessageReader<AppExit>| {
+						if !exits.is_empty() {
+							// what it does last, waited for
+							std::thread::sleep(Duration::from_millis(100));
+							ended.set(true);
+						}
+					},
+				);
+			});
+			std::panic::resume_unwind(Box::new("the case failed"));
+		});
+		unwound.is_err().xpect_true();
+		ended.get().xpect_true();
 	}
 
 	/// An `App` that ends with nothing bound fails its caller at once, rather

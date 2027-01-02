@@ -219,7 +219,8 @@ impl DocumentScripts {
 				if bytes[start].is_ascii_digit() {
 					return false;
 				}
-				let name = core::str::from_utf8(&bytes[start..end]).unwrap_or("");
+				let name =
+					core::str::from_utf8(&bytes[start..end]).unwrap_or("");
 				!Self::FIELD_SETTERS.contains(&name)
 					&& !Self::KEYWORDS.contains(&name)
 			}

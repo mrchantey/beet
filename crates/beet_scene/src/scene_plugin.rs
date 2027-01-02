@@ -190,8 +190,15 @@ impl Plugin for SceneStorePlugin {
 				)*};
 			}
 			names_the_feature!(
-				CreateRecord, DeleteRecord, OpenRecord, RenameRecord,
-				SaveRecordAs, RevertRecord, CommitRecord, ResetRecord, SaveDraft,
+				CreateRecord,
+				DeleteRecord,
+				OpenRecord,
+				RenameRecord,
+				SaveRecordAs,
+				RevertRecord,
+				CommitRecord,
+				ResetRecord,
+				SaveDraft,
 				DiscardDraft,
 			);
 			// a sign in also awaits an answer, so its reply carries the same
@@ -236,15 +243,13 @@ impl Plugin for SceneStorePlugin {
 impl SceneStorePlugin {
 	/// What a build without the `records` feature says when a record verb
 	/// reaches it: the feature it lacks, and how to get it.
-	const RECORDS_MISSING: &'static str =
-		"this runtime was built without the `records` feature, so it cannot \
+	const RECORDS_MISSING: &'static str = "this runtime was built without the `records` feature, so it cannot \
 		 list, edit, share or sync records; rebuild with `records` (a feature \
 		 set that holds it, ie `web_ui`, or `--features records`)";
 
 	/// What this build says as a package that declares a `<Collection>` loads:
 	/// nothing its users keep for it is kept, named as it loads.
-	const COLLECTION_NEEDS_RECORDS: &'static str =
-		"this package declares a `<Collection>`, but the runtime was built \
+	const COLLECTION_NEEDS_RECORDS: &'static str = "this package declares a `<Collection>`, but the runtime was built \
 		 without the `records` feature, so nothing its users keep for it is \
 		 kept; rebuild with `records` (a feature set that holds it, ie \
 		 `web_ui`, or `--features records`), or run a derived runtime, which \
