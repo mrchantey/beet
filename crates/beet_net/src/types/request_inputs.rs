@@ -388,7 +388,7 @@ impl SceneMeta for RequestProps {
 #[cfg(feature = "serde")]
 impl RequestProps {
 	/// Whether the instance being applied binds a prop to a record under a
-	/// [`RecordParams`], which reads the url itself (design item 344).
+	/// [`RecordParams`], which reads the url itself.
 	fn binds_a_params_record(cx: &SceneMetaContext) -> Result<bool> {
 		let mut ancestor = cx.parent();
 		let mut under_record_params = false;

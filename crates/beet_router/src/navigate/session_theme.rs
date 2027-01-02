@@ -16,7 +16,7 @@ pub struct SessionThemeParams {
 	pub theme: ThemeKeys,
 }
 
-/// A terminal session's theme (design item 318): a session is one user's,
+/// A terminal session's theme: a session is one user's,
 /// as a browser tab is, so what its request sets is worn by the session, never
 /// written to the theme of the scope it shows, which every other session
 /// reads too.

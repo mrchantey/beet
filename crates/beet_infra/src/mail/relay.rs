@@ -79,8 +79,8 @@ impl SesRelay {
 	/// documentation say `RSA_2048`, which sesv2 rejects.
 	pub const DKIM_KEY_LENGTH: &'static str = "RSA_2048_BIT";
 
-	/// The event destination's name, which is the one phase 0B made by hand and
-	/// this block now declares: terraform adopts it rather than adding a second
+	/// The event destination's name, which is the one first made by hand and
+	/// this block declares: terraform adopts it rather than adding a second
 	/// stream beside it.
 	pub const EVENT_DESTINATION: &'static str = "sns-events";
 

@@ -9,7 +9,7 @@ use bevy::ecs::component::Mutable;
 use bevy::ecs::system::SystemParam;
 
 /// Keeps each [`RecordParams`]'s record and the url of the page showing it
-/// together (design items 309 and 345), the record's half being
+/// together, the record's half being
 /// `beet_scene`'s, which lays the url over it as it lands.
 ///
 /// - **The request**: a `RecordParams` built for a request captures its params,

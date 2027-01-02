@@ -5,8 +5,8 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The patches every layer above what a package shows lays over its scenes
-/// (design item 135), read from the [`Records`] each scene is built under
+/// The patches every layer above what a package shows lays over its scenes,
+/// read from the [`Records`] each scene is built under
 /// and held until a write moves them, so a scene built after the read lays
 /// them over itself with no wait.
 ///

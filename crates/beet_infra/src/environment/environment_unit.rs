@@ -199,9 +199,8 @@ impl ScopeParent {
 }
 
 impl EnvironmentUnit {
-	/// The group for kills caused on purpose (arch-config, the header of
-	/// `oomtest.slice`), whose units a watcher stays quiet about: each is
-	/// named `oomtest-<id>`.
+	/// The group for kills caused on purpose, whose units a watcher stays
+	/// quiet about: each is named `oomtest-<id>`.
 	pub const OOMTEST: &str = "oomtest.slice";
 	/// How far beneath its ceiling a scope is squeezed, a share of it: room
 	/// for reclaim to work in before the kill.

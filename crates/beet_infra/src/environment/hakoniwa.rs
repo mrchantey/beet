@@ -4,7 +4,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use std::sync::Arc;
 
-/// `sandbox`: hakoniwa, linked (design item 50). The machine's own tools read
+/// `sandbox`: hakoniwa, linked. The machine's own tools read
 /// only, a fresh `/dev`, `/tmp` and `/run`, and writes confined to the
 /// writable shares, in new user, mount and pid namespaces, and a network
 /// namespace unless the network is open. It carries everything an

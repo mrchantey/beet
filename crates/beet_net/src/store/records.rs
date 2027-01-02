@@ -9,7 +9,7 @@ use bevy::ecs::system::SystemParam;
 /// The one way a record is read and written: the [`Layer`]s an entity's
 /// records live in, resolved for it ([`Records::of`], [`RecordsQuery`]),
 /// taking a [`RecordId`] and completing every read from the default its
-/// declaration gives (design item 135).
+/// declaration gives.
 ///
 /// Five layers, later ones winning: the release, whose scenes give each
 /// record its default; the package's records, one shared copy kept in the
@@ -149,7 +149,7 @@ enum ConnectedRuntime {
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
-/// over each other, later winning (design item 135).
+/// over each other, later winning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
 	/// The release: its scenes and the defaults they declare.
@@ -164,7 +164,7 @@ pub enum Layer {
 	Session,
 }
 
-/// Where a record stands across the layers (design item 135): what a lister
+/// Where a record stands across the layers: what a lister
 /// shows beside it, and what discarding it would restore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordState {

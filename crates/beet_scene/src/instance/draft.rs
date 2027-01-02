@@ -11,7 +11,7 @@ use super::user_saved::UserSaved;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Spread on the subtree that edits (design item 343), every record a write
+/// Spread on the subtree that edits, every record a write
 /// beneath it reaches is written to its own session layer and read through
 /// it over its owner's layer, so the subtree sees its edits and everything
 /// else the saved value. It is the session layer scoped by ancestry, an

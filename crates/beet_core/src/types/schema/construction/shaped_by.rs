@@ -4,7 +4,7 @@ use crate::prelude::*;
 impl ValueSchema {
 	/// The schema `value`'s shape implies, each field defaulting to what it
 	/// holds: what an inline record is read by, its type a plain value and
-	/// its shape its default (design item 341).
+	/// its shape its default.
 	///
 	/// - a map is a struct of its keys in order, each optional and
 	///   defaulting to its value

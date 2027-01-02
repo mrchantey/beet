@@ -461,18 +461,16 @@ pub async fn destroy_force(dir: &AbsPath, vars: &[TofuVar]) -> Result<String> {
 pub(crate) mod test_support {
 	use super::*;
 
-	/// What a test answers a missing tofu with: the recipe that installs it.
+	/// What a test answers a missing tofu with: where to get it.
 	const NOT_FOUND: &str = "this test drives the tofu cli, which is not on \
-		PATH: install it with the machine provisioning's `just install-apps` \
-		(its `opentofu` package, arch-config's justfile), or see \
-		https://opentofu.org/docs/intro/install";
+		PATH, see https://opentofu.org/docs/intro/install";
 
-	/// tofu, failing naming [`NOT_FOUND`]'s recipe when it is absent.
+	/// tofu, failing with [`NOT_FOUND`] when it is absent.
 	fn process() -> ChildProcess {
 		ChildProcess::new("tofu").with_not_found(NOT_FOUND)
 	}
 
-	/// Fail naming the recipe that installs tofu unless it is on PATH, for a
+	/// Fail naming where to get tofu unless it is on PATH, for a
 	/// test reaching it through a [`Project`](crate::terra::Project).
 	pub(crate) async fn require() -> Result {
 		process().with_args(["version"]).run_async().await?;

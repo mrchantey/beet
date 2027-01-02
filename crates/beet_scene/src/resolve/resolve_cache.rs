@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 
 /// Every [`ResolvedScene`] this world resolved, each under its scene's cid
-/// and the cids of the patches laid over it (design item 134), so nothing
+/// and the cids of the patches laid over it, so nothing
 /// is resolved again until the scene or one of its patches moves. A cid
 /// names its content, so an entry never goes stale, it only stops being
 /// asked for.

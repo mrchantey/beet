@@ -5,8 +5,8 @@ use super::named_record::PackageCollections;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Lays a [`RecordParams`]'s url over the record on its entity as it lands
-/// (design items 345 and 208), once per build of the page, before its first
+/// Lays a [`RecordParams`]'s url over the record on its entity as it lands,
+/// once per build of the page, before its first
 /// render.
 ///
 /// - **Unselected**, an inline record, or a named one whose url selects
@@ -90,7 +90,7 @@ impl RecordParamsBinder {
 		};
 		// only the url's own selection reads a stored record, never the id
 		// its author wrote, so a link never lays over a recipient's record
-		// unasked (design item 345)
+		// unasked
 		let selected = match (&collection, &selection) {
 			(Some(collection), Ok(Some(key))) => {
 				RecordId::named(collection.clone(), key.clone()).xsome()

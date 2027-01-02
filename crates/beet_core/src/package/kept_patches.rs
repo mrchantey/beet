@@ -10,7 +10,7 @@ use crate::prelude::*;
 /// projection's `patches/`, `beet verify`) reads the branch's patches with
 /// it and resolves nothing. A release keeps its branch's, so it names every
 /// patch its scenes were resolved with, and holds whole each one entering
-/// an instance, which no frozen scene can hold (design item 155). Absent on
+/// an instance, which no frozen scene can hold. Absent on
 /// a record with none.
 #[derive(
 	Debug,
@@ -41,7 +41,7 @@ pub struct KeptPatch {
 }
 
 /// What resolve made of a [`KeptPatch`] over the scene its document
-/// compiles to (design item 151): its state, and for an orphaned or
+/// compiles to: its state, and for an orphaned or
 /// unresolved one, why.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]

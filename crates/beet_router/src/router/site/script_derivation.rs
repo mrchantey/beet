@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// file `props` names, a [`SeedDocument`] of the package, completed against
 /// the fields of `document`, or `document`'s defaults alone where `props`
 /// names no file, and nothing where neither is named. A record never reaches
-/// it, since what it writes is published (design items 316 and 347). Beside
+/// it, since what it writes is published. Beside
 /// the props it is handed `fills` ([`DrawingFills`], literal unless set) and
 /// each of `resources`, and answers an object of file path, relative to
 /// `folder`, to text.
@@ -737,7 +737,7 @@ mod test {
 			.xpect_contains("a file with no path");
 	}
 
-	/// The splash as phase 5 first wrote it by hand from `logo.js`'s
+	/// The splash as first written by hand from `logo.js`'s
 	/// geometry: each part's tip and its vertices from that tip.
 	#[cfg(feature = "compile")]
 	const SPLASH_PARTS: &[(&str, [f64; 2], &[[f64; 2]])] = &[

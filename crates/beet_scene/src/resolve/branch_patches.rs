@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Every patch an author keeps on one branch, read from the package's space
-/// by the document each targets (design items 146 and 155): what the scene
+/// by the document each targets: what the scene
 /// editor wrote there, laid over each scene the branch compiled to as it
 /// loads, and resolved into a release's scenes.
 ///
@@ -69,7 +69,7 @@ impl BranchPatches {
 	/// scenes: each of `kept` entering an instance, which resolve cannot lay
 	/// into the scene it is rooted in, so the release holds it whole and
 	/// every runtime showing the release lays it over the instance's
-	/// document (design item 155).
+	/// document.
 	///
 	/// ## Errors
 	/// Errors when a kept patch does not read.

@@ -4,8 +4,8 @@ use crate::prelude::*;
 use alloc::borrow::Cow;
 use beet_core::prelude::*;
 
-/// A scene with its patches laid over it as data, before anything spawns
-/// (design items 134 and 151), and the [`PatchStatus`] of every patch.
+/// A scene with its patches laid over it as data, before anything spawns,
+/// and the [`PatchStatus`] of every patch.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -167,7 +167,7 @@ impl ResolvedScene {
 	}
 
 	/// What a patch entering the instance at `key` of this scene makes of
-	/// it (design item 135): the document the instance shows where the
+	/// it: the document the instance shows where the
 	/// resolved scene holds an `Instance` there, the patch resolving with
 	/// that document once its step is stripped ([`ScenePatch::entering`]),
 	/// else its status, [shadowed](PatchStatus::Shadowed) where a patch
@@ -1253,8 +1253,8 @@ mod test {
 		.xpect_eq(value!({ "hue": 4 }));
 	}
 
-	/// A component with no place is one of the scene's resources (design
-	/// item 153), and an unknown type merges its maps by key.
+	/// A component with no place is one of the scene's resources,
+	/// and an unknown type merges its maps by key.
 	#[beet_core::test]
 	fn patches_a_resource_with_no_place() {
 		let mut body = list(&[]);

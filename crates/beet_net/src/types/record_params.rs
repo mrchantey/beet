@@ -3,8 +3,8 @@ use super::props_projection::PropsProjection;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Binds the [`Record`] on its entity to the query of the page showing it
-/// (design items 309 and 345): the url's params seed the record as the page
+/// Binds the [`Record`] on its entity to the query of the page showing it:
+/// the url's params seed the record as the page
 /// is built, and an edit of it replaces them, with no navigation, no route
 /// invoked and nothing saved.
 ///
