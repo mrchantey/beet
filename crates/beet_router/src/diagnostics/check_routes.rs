@@ -1390,7 +1390,7 @@ mod test {
 	/// A folder left without a backup for who would read it is a warning
 	/// saying what to write, and one whose readers cannot be told one saying
 	/// why.
-	#[cfg(all(feature = "atproto", feature = "compile"))]
+	#[cfg(all(feature = "atproto", feature = "compile", feature = "sqlite"))]
 	#[beet_core::test]
 	async fn warns_of_a_folder_left_without_a_backup() {
 		let mut world = check_world();
