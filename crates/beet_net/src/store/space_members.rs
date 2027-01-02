@@ -700,7 +700,7 @@ mod test {
 			.await
 			.unwrap();
 		ask(&ada()).await.known().is_some().xpect_true();
-		space.update_space(SpacePolicy::public()).await.unwrap();
+		space.update_space(SpacePolicy::personal()).await.unwrap();
 		ask(&ada()).await.known().is_none().xpect_true();
 		said().xpect_eq(2);
 	}
