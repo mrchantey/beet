@@ -41,7 +41,10 @@ use beet_net::prelude::*;
 ///
 /// The site serves `<AtprotoSignInRoutes/>` for a sign in to return to. A page
 /// is served to everyone alike, so it arrives as a visitor's and shows its
-/// user as its runtime boots, which a page holding one does at once. An author
+/// user as its runtime boots, which a page holding one does at once. Until the
+/// session is known a neutral "Checking your sign in" stands in place of the
+/// form, so a signed-in user on a slow line is not shown it as though signed
+/// out. An author
 /// wanting other words binds `$entity:UserAccount/UserAccount.did` and calls
 /// `target.sign_in(account)`, `target.create_account(provider)` and
 /// `target.sign_out()` from a script.
@@ -53,7 +56,7 @@ pub fn UserAccountControl(
 ) -> impl Bundle {
 	let create = provider.is_some().then(|| {
 		rsx! {
-			<span {UserAccountPart::Visitor}>
+			<span {(UserAccountPart::Visitor, Attribute::bundle("hidden", ""))}>
 				<Button
 					variant=ButtonVariant::Text
 					action=true
@@ -86,7 +89,15 @@ pub fn UserAccountControl(
 	let provider = OnSpawn::insert_option(provider.map(UserAccountProvider));
 	rsx! {
 		<div {(UserAccountView, provider)}>
-			<Form {(UserAccountPart::Visitor, OnSpawn::observe(UserAccountView::sign_in))}>
+			<p {(
+				UserAccountPart::Checking,
+				Attribute::bundle("role", "status"),
+			)}>"Checking your sign in"</p>
+			<Form {(
+				UserAccountPart::Visitor,
+				Attribute::bundle("hidden", ""),
+				OnSpawn::observe(UserAccountView::sign_in),
+			)}>
 				<TextField
 					name={UserAccountControl::FIELD}
 					placeholder="you.example.com"
@@ -98,7 +109,7 @@ pub fn UserAccountControl(
 				<Button variant=ButtonVariant::Text>"Sign in"</Button>
 			</Form>
 			{create}
-			<p {UserAccountPart::Visitor}>{UserAccountControl::PRIVACY}</p>
+			<p {(UserAccountPart::Visitor, Attribute::bundle("hidden", ""))}>{UserAccountControl::PRIVACY}</p>
 			<span {(UserAccountPart::User, Attribute::bundle("hidden", ""))}>
 				"Signed in as "<strong {UserAccountPart::Name}>""</strong>" "
 				<Button
@@ -180,6 +191,10 @@ pub struct UserAccountView;
 pub(crate) enum UserAccountPart {
 	/// The form, a visitor's.
 	Visitor,
+	/// A neutral line shown while the session is still resolving, in place of
+	/// the form, so a signed-in user on a slow line is not shown it as though
+	/// signed out.
+	Checking,
 	/// Who the user is and the way out, a signed-in user's.
 	User,
 	/// The name they go by.
@@ -431,6 +446,9 @@ impl UserAccountView {
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 	) {
 		for (entity, part, children) in parts.iter() {
+			// an ancestor holds a UserAccount only once the session has
+			// resolved, so its absence is the session still being brought
+			let resolved = accounts.get(entity).is_ok();
 			let account = accounts.get(entity).cloned().unwrap_or_default();
 			let refusal = refusals.get(entity).ok().map(|held| held.0.clone());
 			let failure = refusal.or(account.failure.clone());
@@ -449,8 +467,9 @@ impl UserAccountView {
 			};
 			let (shown, text) = match part {
 				UserAccountPart::Visitor => {
-					(is_visitor && offer.is_none(), None)
+					(resolved && is_visitor && offer.is_none(), None)
 				}
+				UserAccountPart::Checking => (!resolved, None),
 				UserAccountPart::User => (account.did.is_some(), None),
 				UserAccountPart::Name => {
 					let did = account.did.map(|did| SmolStr::new(did.as_str()));
@@ -628,6 +647,48 @@ mod test {
 		text(&mut world, root)
 			.xpect_contains("sign in again")
 			.xpect_contains("<span hidden");
+	}
+
+	/// Whether the one element carrying `part` is hidden.
+	fn part_hidden(world: &mut World, part: UserAccountPart) -> bool {
+		world.update_local();
+		let entity = world
+			.query_once::<(Entity, &UserAccountPart)>()
+			.into_iter()
+			.find(|(_, held)| **held == part)
+			.unwrap()
+			.0;
+		world.with_state::<ElementQuery, _>(|query| {
+			query.get(entity).unwrap().attribute("hidden").is_some()
+		})
+	}
+
+	/// Whether the sign-in form is hidden, found by tag since several elements
+	/// carry its visitor part.
+	fn form_hidden(world: &mut World) -> bool {
+		world.update_local();
+		let form = crate::widgets::test_ext::element_in(world, "form");
+		world.with_state::<ElementQuery, _>(|query| {
+			query.get(form).unwrap().attribute("hidden").is_some()
+		})
+	}
+
+	/// While the session is still resolving, ie on a slow line, a signed-in
+	/// user is not shown the form as though signed out: a neutral line stands
+	/// in its place until the account is known, here that there is none.
+	#[beet_core::test]
+	fn holds_the_form_until_the_session_resolves() {
+		let (mut world, root) = world(None);
+		// nothing known yet: the neutral line, told once, the form held back
+		text(&mut world, root)
+			.xpect_contains("Checking your sign in")
+			.xpect_contains("role=\"status\"");
+		form_hidden(&mut world).xpect_true();
+		part_hidden(&mut world, UserAccountPart::Checking).xpect_false();
+		// resolved with no session: now the form, the neutral line gone
+		world.global_mut().insert(UserAccount::default());
+		form_hidden(&mut world).xpect_false();
+		part_hidden(&mut world, UserAccountPart::Checking).xpect_true();
 	}
 
 	/// Someone connected pastes back what their browser shows, asked whether
