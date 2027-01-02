@@ -521,7 +521,12 @@ impl TableDocStore {
 		let record = AtprotoValue::from_wire(row.into_json_form())
 			.and_then(EntityBodyRecord::try_from)
 			.and_then(DocumentRecord::try_from)
-			.map_err(|err| bevyhow!("the document `{path}`: {err}"))?;
+			.map_err(|err| {
+				UnreadDocument::new(
+					path.clone(),
+					bevyhow!("the document `{path}`: {err}"),
+				)
+			})?;
 		StoredDocument { path, cid, record }.xok()
 	}
 
@@ -733,7 +738,8 @@ impl DocProvider for TableDocStore {
 			this.listing(folder.as_ref())
 				.await?
 				.scan(this.spec(), scan.keys()?)
-				.await?
+				.await
+				.map_err(|err| UnreadDocument::of_row(folder.as_ref(), err))?
 				.try_map(|row| Self::read(folder.as_ref(), row))
 		})
 	}

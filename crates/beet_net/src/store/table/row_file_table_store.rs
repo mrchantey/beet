@@ -192,10 +192,13 @@ impl RowFileTableProvider {
 			.and_then(Row::parse_json)
 			.and_then(|row| StoredRow::new(key, row))
 			.map_err(|err| {
-				bevyhow!(
-					"`{file}` in `{}` is not a row: {err}",
-					self.blobs.describe()
-				)
+				UnreadRow {
+					key: key.clone(),
+					file: file.clone(),
+					store: self.blobs.describe(),
+					error: BevyhowError::unlocated(&err.to_string()),
+				}
+				.into()
 			})
 	}
 
@@ -478,6 +481,27 @@ impl TableProvider for RowFileTableProvider {
 			}
 			.xok()
 		})
+	}
+}
+
+/// A row whose file holds something else, ie one git left conflict markers in.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{file}` in `{store}` is not a row: {error}")]
+pub(crate) struct UnreadRow {
+	/// The row's key.
+	pub key: TableKey,
+	/// Its file, from the root of the blob store.
+	pub file: FwdPath,
+	/// The blob store ([`BlobStore::describe`]), which may name a disk's path.
+	pub store: String,
+	/// What is wrong in the file.
+	pub error: String,
+}
+
+impl UnreadRow {
+	/// What is wrong and in which file, and nothing of where the store is.
+	pub fn reason(&self) -> String {
+		format!("`{}` is not a row: {}", self.file, self.error)
 	}
 }
 

@@ -272,13 +272,20 @@ impl DocStore {
 	///
 	/// Above partitions ([`DocPartition::Child`]) that is each one's index
 	/// document and nothing else of it.
+	///
+	/// ## Errors
+	/// An [`UnreadDocument`] where one of them does not read.
 	pub async fn list<T: DocComponents>(
 		&self,
 		scan: DocScan,
 	) -> Result<TablePage<LoadedDocument<T>>> {
 		let place = self.folder(&scan.folder)?;
 		let scan = scan.try_map_paths(|path| place.within(&path))?;
-		let page = place.provider.list_documents(scan).await?;
+		let page = place
+			.provider
+			.list_documents(scan)
+			.await
+			.map_err(|err| UnreadDocument::within(&place.folder, err))?;
 		self.load_page(place, page).await
 	}
 

@@ -7,6 +7,8 @@
 //! - [`DocProvider`], what backs a folder of one: [`TableDocStore`] over any
 //!   table store, a row a document, and [`PackageDocStore`] over what a
 //!   package compiled to
+//! - [`UnreadDocument`], the one of a list that does not read, which refuses
+//!   the whole of it
 //! - [`DocFolder`], an entry's word for which store backs a folder, and
 //!   [`DocStoreQuery`], the documents an entity's package has
 //! - [`FolderBackup`], a folder kept in its package's space every so often,
@@ -46,6 +48,7 @@ mod folder_backup;
 #[cfg(feature = "dag_cbor")]
 mod package_doc_store;
 mod table_doc_store;
+mod unread_document;
 #[cfg(feature = "std")]
 pub use backup_readers::*;
 pub use doc_blobs::*;
@@ -64,3 +67,4 @@ pub use folder_backup::*;
 #[cfg(feature = "dag_cbor")]
 pub use package_doc_store::*;
 pub use table_doc_store::*;
+pub use unread_document::*;

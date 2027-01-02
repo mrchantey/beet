@@ -672,7 +672,7 @@ impl ThreadStore {
 				}
 				remaining => {
 					let (mut posts, more) =
-						self.read_posts(scan, remaining).await?;
+						self.show_posts(scan, remaining).await?;
 					found.append(&mut posts);
 					more
 				}
@@ -716,7 +716,7 @@ impl ThreadStore {
 		};
 		let scan = DocScan::beneath(ThreadPaths::posts(*root)?)
 			.through(ThreadPaths::post(*root, through)?);
-		self.read_posts(scan, None).await?.0.xok()
+		self.show_posts(scan, None).await?.0.xok()
 	}
 
 	/// Records holding `posts`, read along `lineage`, with the actors that
@@ -758,6 +758,14 @@ impl ThreadStore {
 				records.insert_actor(actor);
 			}
 		}
+		// nobody's document credits what stands for a post that does not read
+		if records.actor(&ActorId::SYSTEM).is_err()
+			&& posts
+				.iter()
+				.any(|(post, _)| post.author() == &ActorId::SYSTEM)
+		{
+			records.insert_actor(ThreadActor::system());
+		}
 		for (post, meta) in posts {
 			records.upsert_read(post, meta);
 		}
@@ -787,6 +795,70 @@ impl ThreadStore {
 				None => return (posts, false).xok(),
 			}
 		}
+	}
+
+	/// The posts `scan` holds as [`read_posts`](Self::read_posts) answers them,
+	/// for a window: one that does not read is told of in its place
+	/// ([`LoadedPost::unread`]), the rest beside it.
+	async fn show_posts(
+		&self,
+		scan: DocScan,
+		count: Option<usize>,
+	) -> Result<(Vec<ReadPost>, bool)> {
+		/// What is left to answer, in the order of the scan.
+		enum Left {
+			Scan(DocScan),
+			Post(LoadedPost),
+		}
+		let mut posts = Vec::new();
+		let mut told = HashSet::<FwdPath>::default();
+		// the next of them last
+		let mut left = vec![Left::Scan(scan)];
+		while let Some(next) = left.pop() {
+			let count = count.map(|count| count - posts.len());
+			if count == Some(0) {
+				return (posts, true).xok();
+			}
+			let scan = match next {
+				Left::Post(post) => {
+					posts.push((post, None));
+					continue;
+				}
+				Left::Scan(scan) => scan,
+			};
+			match self.read_posts(scan.clone(), count).await {
+				Ok((mut read, more)) => {
+					posts.append(&mut read);
+					if more {
+						return (posts, true).xok();
+					}
+				}
+				Err(err) => {
+					let Some(unread) = UnreadDocument::of(&err) else {
+						return Err(err);
+					};
+					if !told.insert(unread.path.clone()) {
+						// outside what the scan reads around
+						return Err(err);
+					}
+					let post = LoadedPost::unread(unread)?;
+					// what the scan reaches before it, then it, then the rest
+					let path = unread.path.clone();
+					let before = scan.clone().before(path.clone());
+					let after = scan.clone().after(path);
+					let (first, last) = match scan.reverse {
+						true => (after, before),
+						false => (before, after),
+					};
+					left.extend([
+						Left::Scan(last),
+						Left::Post(post),
+						Left::Scan(first),
+					]);
+				}
+			}
+		}
+		(posts, false).xok()
 	}
 
 	/// One page of the posts of the thread `partition` alone that `index`
@@ -1949,6 +2021,96 @@ pub(crate) mod thread_store_test {
 		)))
 		.unwrap())
 		.await;
+	}
+
+	/// A message whose file does not read, ie one git left conflict marks in,
+	/// is told of in its place and the rest shown, a page at a time or whole,
+	/// while whoever copies the thread is refused.
+	#[beet_core::test]
+	async fn shows_the_rest_beside_an_unread_post() {
+		let blobs = BlobStore::temp();
+		let store = ThreadStore::new(
+			&ThreadStore::package(
+				RowFileTableStore::over(blobs.clone()).unwrap(),
+				BlobStore::temp(),
+			),
+			fwd_path!("threads"),
+		)
+		.unwrap();
+		let (thread, actor) = (Thread::new("Chat"), ThreadActor::user());
+		let posts = (0..6)
+			.map(|index| {
+				AgentPost::new_text(
+					actor.id().clone(),
+					thread.id(),
+					format!("post {index}"),
+					PostStatus::Completed,
+				)
+			})
+			.collect::<Vec<_>>();
+		create(&store, &thread, &actor, posts.clone()).await;
+		// one in the midst of them, the oldest and the newest
+		for index in [0, 3, 5] {
+			let file = FwdPath::new(format!(
+				"{}/@org.beet.document/posts/{}.json",
+				thread.id(),
+				posts[index].id()
+			))
+			.unwrap();
+			let text = blobs.get(&file).await.unwrap();
+			let text = String::from_utf8(text.to_vec()).unwrap();
+			blobs
+				.insert(
+					&file,
+					format!("<<<<<<< HEAD\n{text}=======\n>>>>>>> other\n"),
+				)
+				.await
+				.unwrap();
+		}
+		let shown = |records: &ThreadRecords| {
+			records
+				.authored_posts()
+				.map(|view| {
+					(view.post.id(), match view.post.is::<ResponseError>() {
+						true => view.actor.name().to_string(),
+						false => view.post.text().unwrap().to_string(),
+					})
+				})
+				.collect::<Vec<_>>()
+		};
+		let expected = ["System", "post 1", "post 2", "System", "post 4", "System"]
+			.into_iter()
+			.zip(&posts)
+			.map(|(text, post)| (post.id(), text.to_string()))
+			.collect::<Vec<_>>();
+		let whole = store.open(&thread, Reach::Whole).await.unwrap();
+		shown(&whole).xpect_eq(expected.clone());
+		whole.posts()[3]
+			.text()
+			.unwrap()
+			.xpect_contains(&format!("posts/{}.json", posts[3].id()))
+			.xpect_contains("line 1");
+
+		// two at a time, each page where the last stopped
+		let store = store.with_load(2);
+		let newest = Reach::Newest {
+			count: 2,
+			seed: false,
+		};
+		let mut records = store.open(&thread, newest).await.unwrap();
+		shown(&records).xpect_eq(expected[4..].to_vec());
+		while records.has_older() {
+			let older = store.read_older(&thread, &records).await.unwrap();
+			records.merge_stored(older);
+		}
+		shown(&records).xpect_eq(expected);
+
+		store
+			.posts(thread.id())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is not a row");
 	}
 
 	/// One file a document, which has no batches and no indexes: a thread is

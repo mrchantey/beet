@@ -9,6 +9,7 @@
 //! ```
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// On a thread's document: each actor in it and the role it plays to a
 /// model.
@@ -375,6 +376,22 @@ impl LoadedPost {
 			}),
 		)
 			.xok()
+	}
+
+	/// What a window shows in place of a post whose document does not read: an
+	/// error of the system's, saying which file it is and what is wrong in it.
+	/// It is no post of the thread's, and none is written for it.
+	pub(crate) fn unread(unread: &UnreadDocument) -> Result<Self> {
+		let (thread, id) = ThreadPaths::split(&unread.path)?;
+		warn!("a message of {thread} is not shown: {unread}");
+		AgentPost::new_error(
+			ActorId::SYSTEM,
+			thread,
+			format!("This message can't be shown. {}", unread.reason),
+			PostStatus::Completed,
+		)
+		.with_id(PostId::parse(id)?)
+		.xok()
 	}
 
 	/// This post as its document, `meta` a component of it.
