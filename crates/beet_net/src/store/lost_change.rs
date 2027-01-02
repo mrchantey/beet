@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// A change to a record that lost to one made on another device, kept on the
-/// device whose [`LayerSync`] merged the two until its user puts it back or
+/// device whose sync merged the two ([`LayerSync`], [`RuntimeSync`]) until its user puts it back or
 /// lets it go ([`LostChanges`]).
 ///
 /// It is as private as the record: it lies in the same tables, so it is no
@@ -34,15 +34,9 @@ pub enum LostEdit {
 		row: Row,
 		/// The fields that lost.
 		fields: Vec<SmolStr>,
-		/// The record as the merge left it, so words written since are told
-		/// from those that won.
-		merged: Row,
 	},
 	/// It removed the record, which the other's change brought back.
-	Remove {
-		/// The record as it came back.
-		row: Row,
-	},
+	Remove,
 }
 
 impl TableStoreRow for LostChange {
@@ -53,14 +47,15 @@ impl TableStoreRow for LostChange {
 			true => "here",
 			false => "elsewhere",
 		};
-		let (kind, row) = match &self.change {
-			LostEdit::Set { row, .. } => ("set", row),
-			LostEdit::Remove { row } => ("removed", row),
+		let lost = match &self.change {
+			LostEdit::Set { row, .. } => {
+				StoredRow::new(self.record.clone(), row.clone())
+					.map(|row| row.cid().to_string())
+					.unwrap_or_default()
+			}
+			LostEdit::Remove => "removed".into(),
 		};
-		let lost = StoredRow::new(self.record.clone(), row.clone())
-			.map(|row| row.cid().to_string())
-			.unwrap_or_default();
-		format!("{}/{}/{side}/{kind}/{lost}", self.table, self.record).into()
+		format!("{}/{}/{side}/{lost}", self.table, self.record).into()
 	}
 }
 
@@ -94,9 +89,7 @@ impl LostChange {
 			return None.xok();
 		};
 		let change = match side {
-			None => LostEdit::Remove {
-				row: merged.row().clone(),
-			},
+			None => LostEdit::Remove,
 			Some(side) => {
 				let base = base.map(Self::value).transpose()?;
 				let fields = Self::fields(
@@ -111,7 +104,6 @@ impl LostChange {
 				LostEdit::Set {
 					row: side.row().clone(),
 					fields,
-					merged: merged.row().clone(),
 				}
 			}
 		};
@@ -157,25 +149,16 @@ impl LostChange {
 			.collect()
 	}
 
-	/// The record as the change had it, or as it came back of a removal.
-	///
-	/// ## Errors
-	/// Errors where the version kept is no record.
-	pub fn record_value(&self) -> Result<Value> {
-		let (LostEdit::Set { row, .. } | LostEdit::Remove { row }) =
-			&self.change;
-		Self::value(&StoredRow::new(self.record.clone(), row.clone())?)
-	}
-
 	/// Each field that lost, by path, with what it was, none for a removal.
 	///
 	/// ## Errors
 	/// Errors where the version kept is no record.
 	pub fn lost_fields(&self) -> Result<Vec<(SmolStr, Value)>> {
-		let LostEdit::Set { fields, .. } = &self.change else {
+		let LostEdit::Set { row, fields } = &self.change else {
 			return Vec::new().xok();
 		};
-		let value = self.record_value()?;
+		let value =
+			Self::value(&StoredRow::new(self.record.clone(), row.clone())?)?;
 		fields
 			.iter()
 			.filter_map(|field| {
@@ -201,11 +184,25 @@ impl LostChange {
 #[derive(Debug, Clone)]
 pub struct LostChanges {
 	store: TableStore,
+	/// What a package's runtime keeps, a change to which is marked to be sent.
+	runtime: Collections,
 }
 
 impl LostChanges {
-	/// Those kept in `store`, the local one of a [`LayerSync`].
-	pub fn new(store: TableStore) -> Self { Self { store } }
+	/// Those kept in `store`, the local one of a sync.
+	pub fn new(store: TableStore) -> Self {
+		Self {
+			store,
+			runtime: default(),
+		}
+	}
+
+	/// These with a change to a record of `runtime`, the collections a
+	/// package's runtime keeps, sent to it.
+	pub(crate) fn with_runtime(mut self, runtime: Collections) -> Self {
+		self.runtime = runtime;
+		self
+	}
 
 	/// Each kept, the latest lost first.
 	///
@@ -220,82 +217,39 @@ impl LostChanges {
 
 	/// Make `change` again over its record as it is now, and keep it no more,
 	/// both or neither. The next sync tells the other devices, as of any
-	/// change made here. One kept no more, ie answered in another tab, makes
-	/// nothing. A field written again since the merge is kept in its turn as
-	/// what was put back replaces it.
+	/// change made here.
 	///
 	/// ## Errors
-	/// Errors where the record a field was lost of is gone, or one to be
-	/// removed again has changed since, each still kept, and where the store
-	/// cannot be written.
+	/// Errors where the record a field was lost of is gone, `change` still
+	/// kept, or the store cannot be written.
 	pub async fn put_back(&self, change: &LostChange) -> Result {
 		ConflictRetry::default()
 			.run(|| async {
-				let lost = self.store.table::<LostChange>();
-				let Some((_, cid)) = lost.get_with_cid(change.key()).await?
-				else {
-					return OK;
-				};
 				let held = self
 					.store
 					.get(change.table.as_str(), change.record.clone())
 					.await?;
-				let forgotten =
-					lost.remove_write(change.key(), Precondition::Matches(cid));
-				let Some(held) = held else {
-					return match &change.change {
-						LostEdit::Remove { .. } => {
-							self.store.apply(vec![forgotten]).await
-						}
-						LostEdit::Set { .. } => bevybail!(
-							"it was removed since, so there is nothing to put \
-							 it back in"
-						),
-					};
-				};
-				let precondition = Precondition::Matches(held.cid().clone());
-				let writes = match &change.change {
-					LostEdit::Remove { row } if held.row() == row => vec![
-						TableWrite::Remove {
-							table: change.table.clone().into(),
-							key: change.record.clone(),
-							precondition,
-						},
-						forgotten,
-					],
-					// asked about again as it is now
-					LostEdit::Remove { .. } => {
-						let asked = LostChange {
-							change: LostEdit::Remove {
-								row: held.row().clone(),
-							},
-							..change.clone()
-						};
-						self.store
-							.apply(vec![forgotten, self.kept(asked)?])
-							.await?;
-						bevybail!(
-							"it has changed since, so look at it again first"
-						);
+				let made = match (&change.change, held) {
+					(LostEdit::Remove, None) => None,
+					(LostEdit::Remove, Some(held)) => TableWrite::Remove {
+						table: change.table.clone().into(),
+						key: change.record.clone(),
+						precondition: Precondition::Matches(held.cid().clone()),
 					}
-					LostEdit::Set { merged, .. } => {
-						let merged = LostChange::value(&StoredRow::new(
-							change.record.clone(),
-							merged.clone(),
-						)?)?;
-						let current = LostChange::value(&held)?;
-						let mut value = current.clone();
-						let mut since = Vec::new();
+					.xsome(),
+					(LostEdit::Set { .. }, None) => bevybail!(
+						"`{}/{}` was removed since, so nothing is left to put \
+						 it back in",
+						change.table,
+						change.record
+					),
+					(LostEdit::Set { .. }, Some(held)) => {
+						let mut value = LostChange::value(&held)?;
 						for (field, lost) in change.lost_fields()? {
-							let path = FieldPath::parse(&field);
-							let path = path.as_slice();
-							match current.get_path(path) {
-								None | Some(Value::Null) => {}
-								now if now == merged.get_path(path)
-									|| now == Some(&lost) => {}
-								_ => since.push(field.clone()),
-							}
-							value.set_path(path, lost)?;
+							value.set_path(
+								FieldPath::parse(&field).as_slice(),
+								lost,
+							)?;
 						}
 						let row = StoredRecord {
 							key: Rkey::parse(change.record.as_str())?,
@@ -304,27 +258,23 @@ impl LostChanges {
 							labels: Vec::new(),
 						}
 						.into_row(&Nsid::parse(&change.table)?)?;
-						let mut writes = vec![forgotten];
-						if !since.is_empty() {
-							writes.push(self.kept(LostChange {
-								is_here: true,
-								lost_at: Timestamp::now(),
-								change: LostEdit::Set {
-									row: held.row().clone(),
-									fields: since,
-									merged: row.row().clone(),
-								},
-								..change.clone()
-							})?);
-						}
-						writes.push(TableWrite::Put {
+						TableWrite::Put {
 							table: change.table.clone().into(),
 							row,
-							precondition,
-						});
-						writes
+							precondition: Precondition::Matches(
+								held.cid().clone(),
+							),
+						}
+						.xsome()
 					}
 				};
+				let mut writes = made.into_iter().collect::<Vec<_>>();
+				writes.extend(RuntimeSync::edits(
+					&self.store,
+					&self.runtime,
+					&writes,
+				)?);
+				writes.push(self.forgotten(change));
 				self.store.apply(writes).await
 			})
 			.await

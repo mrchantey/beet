@@ -391,6 +391,8 @@ struct LocalRows {
 	begun: Option<BegunRecord>,
 	/// The mark of its change.
 	edit: Option<RuntimeEdit>,
+	/// What merging it let go of, none of what was read.
+	lost: Vec<LostChange>,
 }
 
 impl RuntimeSync {
@@ -1268,6 +1270,8 @@ impl RuntimeSync {
 			.table::<RuntimeKnown>()
 			.scan_all(default())
 			.await?;
+		let kept = LostChanges::new(self.local.clone());
+		let lost = kept.list().await?;
 		for known in known {
 			let is_shown = self
 				.retry
@@ -1277,7 +1281,16 @@ impl RuntimeSync {
 						.await?;
 					let is_shown = record.read.record.is_some();
 					record.next = default();
-					self.local.apply(self.writes(record)?).await?;
+					let mut writes = self.writes(record)?;
+					writes.extend(
+						lost.iter()
+							.filter(|lost| {
+								lost.table == known.table
+									&& lost.record == known.record
+							})
+							.map(|lost| kept.forgotten(lost)),
+					);
+					self.local.apply(writes).await?;
 					is_shown.xok()
 				})
 				.await?;
@@ -1967,7 +1980,16 @@ impl RuntimeSync {
 				return OK;
 			}
 			// removed there and changed here, so made again, of what it was
-			(Some(_), None) => {
+			(Some(local), None) => {
+				next.lost.extend(LostChange::of(
+					&place.0,
+					&place.1,
+					false,
+					None,
+					base.as_ref(),
+					None,
+					Some(local),
+				)?);
 				if let Some(base) = base {
 					next.begun = Some(BegunRecord::new(
 						place.0.clone(),
@@ -1990,6 +2012,15 @@ impl RuntimeSync {
 			}
 			// changed there and removed here, so it stays
 			(None, _) => {
+				next.lost.extend(LostChange::of(
+					&place.0,
+					&place.1,
+					true,
+					None,
+					base.as_ref(),
+					None,
+					upstream.as_ref(),
+				)?);
 				next.record = upstream;
 				next.edit = None;
 			}
@@ -2021,6 +2052,17 @@ impl RuntimeSync {
 					labels: Vec::new(),
 				}
 				.into_row(&Nsid::parse(&place.0)?)?;
+				for (is_here, side) in [(true, local), (false, there)] {
+					next.lost.extend(LostChange::of(
+						&place.0,
+						&place.1,
+						is_here,
+						Some(&decl),
+						base.as_ref(),
+						Some(side),
+						Some(&merged),
+					)?);
+				}
 				// what it was refused for may be mended by the other's change
 				edit.refused = None;
 				edit.left = Some(merged.cid().clone());
@@ -2084,6 +2126,12 @@ impl RuntimeSync {
 		};
 		// one both sides have begins anew only once removed
 		let next_begun = next.begun.filter(|_| next.base.is_none());
+		let kept = LostChanges::new(self.local.clone());
+		let lost = next
+			.lost
+			.into_iter()
+			.map(|lost| kept.kept(lost))
+			.collect::<Result<Vec<_>>>()?;
 		[
 			write(table, key, read.record, next.record),
 			write(
@@ -2113,6 +2161,7 @@ impl RuntimeSync {
 		]
 		.into_iter()
 		.flatten()
+		.chain(lost)
 		.collect::<Vec<_>>()
 		.xok()
 	}
@@ -2991,15 +3040,15 @@ mod test {
 		let runtime = Runtime::holding(1_500);
 		let (laptop, phone) = (runtime.device(), runtime.device());
 		let long = |key: &str| (id(key), "x".repeat(600));
-		let create = async |device: &Device,
-		                    (id, title): (RecordId, String)| {
-			let value = value!({ "title": (title.as_str()) });
-			device
-				.0
-				.change(&id, vec![RecordOp::Create { value }])
-				.await
-				.unwrap();
-		};
+		let create =
+			async |device: &Device, (id, title): (RecordId, String)| {
+				let value = value!({ "title": (title.as_str()) });
+				device
+					.0
+					.change(&id, vec![RecordOp::Create { value }])
+					.await
+					.unwrap();
+			};
 		create(&laptop, long(KEY)).await;
 		laptop.sync().await.pushed.len().xpect_eq(1);
 		phone.sync().await;
@@ -3012,7 +3061,14 @@ mod test {
 		report.refused[0].2.as_str().xpect_contains("more bytes");
 		runtime.held(second).await.xpect_none();
 		let refused = async || {
-			phone.0.runtime_sync().unwrap().kept().await.unwrap().refused
+			phone
+				.0
+				.runtime_sync()
+				.unwrap()
+				.kept()
+				.await
+				.unwrap()
+				.refused
 		};
 		refused().await.xpect_eq(report.refused);
 		phone.0.stored(&id(second)).await.unwrap().xpect_some();
@@ -3046,6 +3102,52 @@ mod test {
 		phone.sync().await;
 		laptop.sync().await;
 		laptop.held().await.xpect_eq(Some(note("later", false, 0)));
+
+		// the earlier is kept here, and put back every device has it
+		let kept = laptop.0.lost_changes().unwrap();
+		let changes = kept.list().await.unwrap();
+		changes.len().xpect_eq(1);
+		changes[0].is_here.xpect_true();
+		changes[0]
+			.lost_fields()
+			.unwrap()
+			.xpect_eq(vec![("title".into(), Value::str("earlier"))]);
+		kept.put_back(&changes[0]).await.unwrap();
+		kept.list().await.unwrap().xpect_empty();
+		laptop.sync().await;
+		phone.sync().await;
+		phone.held().await.xpect_eq(Some(note("earlier", false, 0)));
+	}
+
+	/// The earlier write is kept too where it is the other device's, and is
+	/// gone with the records as the account erases them.
+	#[beet_core::test]
+	async fn keeps_what_the_other_device_lost_until_erased() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await;
+		phone.sync().await;
+		phone.set(value!({ "title": "earlier" })).await;
+		time_ext::sleep_millis(5).await;
+		laptop.set(value!({ "title": "later" })).await;
+		phone.sync().await;
+		laptop.sync().await;
+		laptop.held().await.xpect_eq(Some(note("later", false, 0)));
+		let kept = laptop.0.lost_changes().unwrap();
+		let changes = kept.list().await.unwrap();
+		changes.len().xpect_eq(1);
+		changes[0].is_here.xpect_false();
+		changes[0]
+			.lost_fields()
+			.unwrap()
+			.xpect_eq(vec![("title".into(), Value::str("earlier"))]);
+		laptop.0.runtime_sync().unwrap().erase().await.unwrap();
+		kept.list().await.unwrap().xpect_empty();
 	}
 
 	/// A removal is kept unless the other device changed the record.
