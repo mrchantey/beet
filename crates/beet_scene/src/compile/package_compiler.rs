@@ -2754,8 +2754,10 @@ pub(super) mod test {
 			source.insert(&page, "<p>edited</p>").await.unwrap();
 			(unchanged, compile().await)
 		};
-		let few = reads_of(2).await;
-		reads_of(20).await.xpect_eq(few);
+		// together, since each waits for its files to come to rest
+		let reads = async_ext::join_all([reads_of(2), reads_of(20)]).await;
+		let few = reads[0];
+		reads[1].xpect_eq(few);
 		few.1.xpect_greater_than(few.0);
 	}
 
