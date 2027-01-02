@@ -43,6 +43,7 @@ pub struct PreBoot;
 /// its events for it ([`PreBoot`]): the renderer writes the keys its elements
 /// claim for that script to judge by.
 #[derive(Debug, Default, Clone, Copy, Component)]
+#[cfg_attr(not(feature = "template"), allow(dead_code))]
 pub(crate) struct AwaitsRuntime;
 
 impl PreBoot {

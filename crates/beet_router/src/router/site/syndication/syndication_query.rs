@@ -248,6 +248,7 @@ pub(crate) mod test_fixtures {
 	}
 
 	/// The document of the actor a package's posts credit, by its path.
+	#[cfg(feature = "compile")]
 	pub const BEET_LOVER: (&str, &str) = (
 		"actors/beetlover.md",
 		"+++\ntitle = \"Beet Lover\"\n\n[Actor]\nkind = \"person\"\n\n[AtprotoIdentity]\nhandle = \"beetlover.beet.org\"\ndid = \"did:plc:xfhml5eyathkdgloyiresv4d\"\n+++\n",
