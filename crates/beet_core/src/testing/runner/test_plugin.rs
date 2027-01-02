@@ -58,9 +58,11 @@ unsafe extern "C" {
 /// awaited-async-start contract a runtime binary uses, so tests can await real
 /// timers, fetches and `postMessage` while the host holds the page open.
 #[cfg(feature = "testing")]
-pub fn test_main() {
+pub fn test_main(crate_name: &str) {
 	#[cfg(not(target_arch = "wasm32"))]
-	tests_app(inventory_tests()).run();
+	tests_app(inventory_tests(crate_name)).run();
+	#[cfg(target_arch = "wasm32")]
+	let _ = crate_name;
 }
 
 /// The wasm suite entry, emitted as an exported async `test_start` by the
@@ -69,11 +71,11 @@ pub fn test_main() {
 /// the exit code. The `test_` prefix avoids colliding with a `start` the lib
 /// under test may itself export.
 #[cfg(all(feature = "testing", target_arch = "wasm32"))]
-pub async fn test_start() -> i32 {
+pub async fn test_start(crate_name: &str) -> i32 {
 	unsafe {
 		__wasm_call_ctors();
 	}
-	let exit = tests_app(inventory_tests()).run_async().await;
+	let exit = tests_app(inventory_tests(crate_name)).run_async().await;
 	SuiteGuard::exit_code(exit.exit_code())
 }
 

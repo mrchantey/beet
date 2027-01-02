@@ -120,7 +120,7 @@ pub use crate::testing::test_runner;
 macro_rules! test_main {
 	() => {
 		#[cfg(test)]
-		fn main() { $crate::testing::test_main(); }
+		fn main() { $crate::testing::test_main(env!("CARGO_CRATE_NAME")); }
 		// the `wasm_bindgen` attr expansion references both crate names in the
 		// caller's scope; alias them so callers need no direct dependency
 		#[cfg(all(test, target_arch = "wasm32"))]
@@ -135,7 +135,9 @@ macro_rules! test_main {
 		/// probe this before `start`; `main` above is a no-op on wasm.
 		#[cfg(all(test, target_arch = "wasm32"))]
 		#[$crate::exports::wasm_bindgen::prelude::wasm_bindgen]
-		pub async fn test_start() -> i32 { $crate::testing::test_start().await }
+		pub async fn test_start() -> i32 {
+			$crate::testing::test_start(env!("CARGO_CRATE_NAME")).await
+		}
 	};
 }
 
@@ -143,11 +145,13 @@ macro_rules! test_main {
 // The lib always uses the inventory runner; the libtest path is only for
 // `tests/test_test.rs`.
 #[cfg(all(test, feature = "testing"))]
-fn main() { crate::testing::test_main(); }
+fn main() { crate::testing::test_main(env!("CARGO_CRATE_NAME")); }
 /// beet_core's own wasm host contract export, see the `test_main!` macro.
 #[cfg(all(test, feature = "testing", target_arch = "wasm32"))]
 #[crate::exports::wasm_bindgen::prelude::wasm_bindgen]
-pub async fn test_start() -> i32 { crate::testing::test_start().await }
+pub async fn test_start() -> i32 {
+	crate::testing::test_start(env!("CARGO_CRATE_NAME")).await
+}
 
 /// Re-exports of commonly used types and traits.
 ///

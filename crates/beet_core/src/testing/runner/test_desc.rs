@@ -193,6 +193,12 @@ impl BeetTestCase {
 		}
 	}
 
+	/// The crate a case belongs to: the first `::` segment of its name, which
+	/// the macro builds from `module_path!()`.
+	pub fn crate_of(&self) -> &'static str {
+		self.name.split("::").next().unwrap_or(self.name)
+	}
+
 	/// Converts this inventory case into a [`TestDescAndFn`].
 	pub fn to_desc_and_fn(&self) -> TestDescAndFn {
 		TestDescAndFn {
@@ -219,11 +225,16 @@ impl BeetTestCase {
 #[cfg(feature = "testing")]
 inventory::collect!(BeetTestCase);
 
-/// Collects all [`BeetTestCase`]s registered via [`inventory`].
+/// Collects the [`BeetTestCase`]s registered via [`inventory`] that belong to
+/// `crate_name`. Registration is process-global, so a suite built over a
+/// dependency that registers its own cases (ie a public conformance suite) sees
+/// them in the same inventory; scoping to the invoking crate keeps a suite to
+/// its own cases and never to a dependency's.
 #[cfg(feature = "testing")]
-pub(crate) fn inventory_tests() -> Vec<TestDescAndFn> {
+pub(crate) fn inventory_tests(crate_name: &str) -> Vec<TestDescAndFn> {
 	inventory::iter::<BeetTestCase>
 		.into_iter()
+		.filter(|case| case.crate_of() == crate_name)
 		.map(BeetTestCase::to_desc_and_fn)
 		.collect()
 }

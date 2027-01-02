@@ -17,7 +17,9 @@ use beet_core::prelude::*;
 // `custom_test_frameworks` path the `#![test_runner]` above takes over.
 #[cfg(not(feature = "custom_test_frameworks"))]
 #[test]
-fn __beet_inventory() { beet_core::testing::test_main(); }
+fn __beet_inventory() {
+	beet_core::testing::test_main(env!("CARGO_CRATE_NAME"));
+}
 
 #[beet_core::test]
 fn returns_ok() -> Result<(), String> { Ok(()) }
