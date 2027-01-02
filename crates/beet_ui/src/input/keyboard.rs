@@ -400,10 +400,12 @@ pub(crate) fn write_focus_input(
 			let multiline =
 				element.is_some_and(|element| element.tag() == "textarea");
 			if apply_text_edits(value, edits, multiline) {
+				#[cfg(feature = "std")]
 				commands.entity(entity).try_insert(TypedIn);
 			}
 			continue;
 		}
+		#[cfg(feature = "std")]
 		commands.entity(entity).try_insert(TypedIn);
 		match apply_number_edits(value, draft.cloned(), edits) {
 			Some(draft) => {

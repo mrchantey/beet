@@ -13,7 +13,9 @@ impl Plugin for NavigatorPlugin {
 		app.install_types::<OpenLinkPlugin>();
 		// finalize a terminal session's last page-view dwell when its navigator is
 		// removed (the session closes); a no-op without an analytics observer.
-		app.add_observer(finalize_page_view_on_remove);
+		app.add_observer(finalize_page_view_on_remove)
+			// a field a reloaded page has only later takes what was typed in it
+			.add_systems(Update, CarriedText::place_appeared);
 		// a surface Beet paints has no history buttons of its own, as a browser
 		// does. Stepping between sibling cards lives in `CardStackPlugin`.
 		#[cfg(feature = "surface_input")]

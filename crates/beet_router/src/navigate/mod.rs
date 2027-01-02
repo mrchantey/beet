@@ -4,6 +4,11 @@
 pub(crate) mod navigator;
 #[cfg(feature = "std")]
 pub use navigator::*;
+// std-only: what is typed in a page a navigator reloads
+#[cfg(feature = "std")]
+mod carried_text;
+#[cfg(feature = "std")]
+pub use carried_text::*;
 // std-only: the navigation-failure error page (a beet_ui `#[template]`).
 #[cfg(feature = "std")]
 mod error_page;

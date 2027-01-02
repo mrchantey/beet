@@ -103,7 +103,8 @@ pub(crate) use text_control::*;
 mod surface_input;
 #[cfg(feature = "surface_input")]
 pub use surface_input::*;
-#[cfg(feature = "serde")]
-mod typed_text;
-#[cfg(feature = "serde")]
-pub use typed_text::*;
+// std: what a page built again keeps, and no bare metal build builds one again
+#[cfg(feature = "std")]
+mod typed_in;
+#[cfg(feature = "std")]
+pub use typed_in::*;

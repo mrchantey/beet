@@ -14,6 +14,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_router::prelude::CarriedText;
 	use beet_ui::prelude::*;
 	// explicit: bevy_ui ships its own `ScrollPosition`, which reaches this module
 	// through `beet_core::prelude` whenever a co-compiled crate enables that

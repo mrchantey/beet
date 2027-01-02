@@ -1,7 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_ui::prelude::CarriedText;
 use beet_ui::prelude::ColorSchemeParams;
 use beet_ui::prelude::SurfaceRefs;
 

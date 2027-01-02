@@ -11,14 +11,11 @@
 //! bound to a record takes its text from the record instead, a save being newer
 //! than what was typed before it, unless the record is one that goes with the
 //! page.
-use super::is_typed_input;
-use crate::prelude::*;
+//!
+//! It is the navigator's, which alone reloads a page, so a build with fields and
+//! no navigator, ie a board's, holds none of it.
 use beet_core::prelude::*;
-
-/// Marks a text field whose text a user typed, or is to edit as though they
-/// had, so it outlives a reload of its page ([`CarriedText`]).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
-pub struct TypedIn;
+use beet_ui::prelude::*;
 
 /// Triggered on a field of a reloaded page as it takes the text typed in the
 /// same field of the page it replaces, for whatever else that page knew of the
@@ -37,35 +34,36 @@ pub struct TextCarried {
 /// field it is yet to have, ie one a later reload brings back.
 #[derive(Debug, Clone, Component)]
 pub struct CarriedText {
-	fields: Vec<CarriedField>,
+	fields: Vec<PageField>,
 }
 
-/// A field as the user left it.
+/// A text field of a page, as its user left it.
 #[derive(Debug, Clone)]
-struct CarriedField {
+struct PageField {
 	field: Entity,
 	key: FieldKey,
-	/// What was typed in it, if anything was.
+	/// What was typed in it and nothing but its page holds, if anything was.
 	typed: Option<TypedValue>,
 	is_focused: bool,
+	/// Whether it has what its page gives it, which text put there before
+	/// would lose to: a bound one is given its record's.
+	is_ready: bool,
 }
 
 /// The value a user typed.
 #[derive(Debug, Clone)]
 struct TypedValue {
 	value: Value,
-	#[cfg(feature = "keyboard")]
-	draft: Option<super::NumberDraft>,
+	#[cfg(feature = "surface_input")]
+	draft: Option<NumberDraft>,
 }
 
-/// Which field of a page a field is, in each build of the page: what its author
-/// calls it, then its place among those called the same.
+/// Which field of a page a field is, in each build of the page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FieldKey {
-	tag: SmolStr,
-	kind: String,
-	name: String,
-	id: String,
+	/// What its author calls it: its tag, `type`, `name` and `id`, a line each.
+	called: String,
+	/// Its place among those called the same.
 	place: usize,
 }
 
@@ -76,22 +74,15 @@ impl CarriedText {
 		if outgoing == incoming {
 			return;
 		}
-		let mut fields = world.with_state::<FieldQuery, _>(|query| {
-			query
-				.fields(outgoing)
-				.into_iter()
-				.filter_map(|(field, key)| query.left(field, key))
-				.collect::<Vec<_>>()
-		});
+		let mut fields = PageField::of_page(world, outgoing);
+		fields.retain(|field| field.typed.is_some() || field.is_focused);
 		// what an earlier reload had no field for is still looked for
 		if let Some(unplaced) = world.get::<Self>(outgoing) {
-			let unplaced = unplaced
-				.fields
-				.iter()
-				.filter(|field| fields.iter().all(|left| left.key != field.key))
-				.cloned()
-				.collect::<Vec<_>>();
-			fields.extend(unplaced);
+			for left in &unplaced.fields {
+				if fields.iter().all(|field| field.key != left.key) {
+					fields.push(left.clone());
+				}
+			}
 		}
 		if fields.is_empty() {
 			return;
@@ -104,30 +95,20 @@ impl CarriedText {
 	/// The focus moves only `as_shown`, or while the page has none: a user who
 	/// has moved on since keeps their place.
 	fn place(world: &mut World, page: Entity, as_shown: bool) {
-		let Some(carried) = world.entity_mut(page).take::<Self>() else {
+		let Some(mut carried) = world.entity_mut(page).take::<Self>() else {
 			return;
 		};
-		let (present, moves_focus) =
-			world.with_state::<FieldQuery, _>(|query| {
-				let fields = query.fields(page);
-				let is_unfocused = fields
-					.iter()
-					.all(|(field, _)| !query.focused.contains(*field));
-				let ready = fields
-					.into_iter()
-					.filter(|(field, _)| query.is_ready(*field))
-					.collect::<Vec<_>>();
-				(ready, as_shown || is_unfocused)
-			});
-		let mut unplaced = Vec::new();
-		for left in carried.fields {
-			let Some((field, _)) =
-				present.iter().find(|(_, key)| *key == left.key)
+		let present = PageField::of_page(world, page);
+		let moves_focus =
+			as_shown || !present.iter().any(|field| field.is_focused);
+		carried.fields.retain_mut(|left| {
+			let Some(PageField { field, .. }) = present
+				.iter()
+				.find(|field| field.is_ready && field.key == left.key)
 			else {
-				unplaced.push(left);
-				continue;
+				return true;
 			};
-			if let Some(typed) = left.typed {
+			if let Some(typed) = left.typed.take() {
 				typed.write(world, *field);
 				world.trigger(TextCarried {
 					field: *field,
@@ -137,31 +118,29 @@ impl CarriedText {
 			if left.is_focused && moves_focus {
 				world.trigger(RequestFocus { entity: *field });
 			}
-		}
-		if !unplaced.is_empty() {
-			world.entity_mut(page).insert(Self { fields: unplaced });
+			false
+		});
+		if !carried.fields.is_empty() {
+			world.entity_mut(page).insert(carried);
 		}
 		world.flush();
 	}
 
 	/// System: fields appearing on a reloaded page, or bound to their record,
 	/// take what was typed in them.
-	pub(super) fn place_appeared(world: &mut World) {
-		let pages = world
-			.query_filtered::<Entity, With<Self>>()
-			.iter(world)
-			.collect::<Vec<_>>();
-		for page in pages {
-			Self::place(world, page, false);
-		}
-	}
-
-	/// Run condition: a field something may have been typed in has appeared.
-	pub(super) fn is_awaited(
-		carried: Query<(), With<Self>>,
+	pub(super) fn place_appeared(
+		carried: Query<Entity, With<Self>>,
 		appeared: Query<(), Or<(Added<Element>, Added<ResolvedFieldPath>)>>,
-	) -> bool {
-		!carried.is_empty() && !appeared.is_empty()
+		mut commands: Commands,
+	) {
+		if appeared.is_empty() {
+			return;
+		}
+		for page in carried {
+			commands.queue(move |world: &mut World| {
+				Self::place(world, page, false);
+			});
+		}
 	}
 }
 
@@ -170,7 +149,7 @@ impl TypedValue {
 	fn write(self, world: &mut World, field: Entity) {
 		let mut entity = world.entity_mut(field);
 		entity.insert(TypedIn);
-		#[cfg(feature = "keyboard")]
+		#[cfg(feature = "surface_input")]
 		if let Some(draft) = self.draft {
 			entity.insert(draft);
 		}
@@ -186,14 +165,21 @@ impl TypedValue {
 	}
 }
 
+impl PageField {
+	/// Every text field of `page` in document order.
+	fn of_page(world: &mut World, page: Entity) -> Vec<Self> {
+		world.with_state::<FieldQuery, _>(|query| query.fields(page))
+	}
+}
+
 /// The text fields of a page and what each holds.
 #[derive(SystemParam)]
 struct FieldQuery<'w, 's> {
 	tree: RenderTreeQuery<'w, 's>,
 	elements: ElementQuery<'w, 's>,
 	typed: Query<'w, 's, &'static Value, With<TypedIn>>,
-	#[cfg(feature = "keyboard")]
-	drafts: Query<'w, 's, &'static super::NumberDraft>,
+	#[cfg(feature = "surface_input")]
+	drafts: Query<'w, 's, &'static NumberDraft>,
 	focused: Query<'w, 's, (), With<Focus>>,
 	bound: Query<
 		'w,
@@ -206,102 +192,89 @@ struct FieldQuery<'w, 's> {
 
 impl FieldQuery<'_, '_> {
 	/// Every text field of `page` in document order.
-	fn fields(&self, page: Entity) -> Vec<(Entity, FieldKey)> {
-		let mut fields = Vec::<(Entity, FieldKey)>::new();
+	fn fields(&self, page: Entity) -> Vec<PageField> {
+		let mut fields = Vec::<PageField>::new();
 		for view in self
 			.tree
 			.iter_descendants_inclusive_depth_first(page)
 			.filter_map(|entity| self.elements.get(entity).ok())
+			.filter(TypedIn::is_taken_by)
 		{
-			let kind = view.attribute_string("type");
-			let is_typed = match view.tag() {
-				"input" => is_typed_input(&kind),
-				tag => tag == "textarea",
-			};
-			if !is_typed {
-				continue;
-			}
-			let mut key = FieldKey {
-				tag: view.tag().into(),
-				kind,
-				name: view.attribute_string("name"),
-				id: view.attribute_string("id"),
-				place: 0,
-			};
-			while fields.iter().any(|(_, other)| *other == key) {
-				key.place += 1;
-			}
-			fields.push((view.entity, key));
+			let called = ["type", "name", "id"].into_iter().fold(
+				view.tag().to_string(),
+				|mut called, key| {
+					called.push('\n');
+					called.push_str(&view.attribute_string(key));
+					called
+				},
+			);
+			let place = fields
+				.iter()
+				.filter(|field| field.key.called == called)
+				.count();
+			fields.push(self.field(view.entity, FieldKey { called, place }));
 		}
 		fields
 	}
 
-	/// What the user left in `field`, `None` with nothing typed in it, or
-	/// nothing but what its record keeps, nor the focus.
-	fn left(&self, field: Entity, key: FieldKey) -> Option<CarriedField> {
-		let typed = self
-			.typed
-			.get(field)
-			.ok()
-			.filter(|_| self.goes_with_page(field))
-			.map(|value| TypedValue {
-				value: value.clone(),
-				#[cfg(feature = "keyboard")]
-				draft: self.drafts.get(field).ok().cloned(),
-			});
-		let is_focused = self.focused.contains(field);
-		(typed.is_some() || is_focused).then_some(CarriedField {
+	/// The field `key` is, as it stands.
+	fn field(&self, field: Entity, key: FieldKey) -> PageField {
+		let bound = self.bound.get(field).ok();
+		// held by nothing but the page: bound to no record, or to one with an
+		// edit its store lacks or no store at all
+		let goes_with_page = bound.is_none_or(|(record, _)| {
+			record
+				.and_then(|field_of| self.records.get(field_of.record).ok())
+				.is_some_and(|(record, is_unsaved)| {
+					is_unsaved || record.id.is_none()
+				})
+		});
+		PageField {
 			field,
 			key,
-			typed,
-			is_focused,
-		})
-	}
-
-	/// Whether nothing but the page holds the text of `field`: it is bound to
-	/// no record, or to one with an edit its store lacks or no store at all.
-	fn goes_with_page(&self, field: Entity) -> bool {
-		let Ok((record, _)) = self.bound.get(field) else {
-			return true;
-		};
-		record
-			.and_then(|field_of| self.records.get(field_of.record).ok())
-			.is_some_and(|(record, is_unsaved)| {
-				is_unsaved || record.id.is_none()
-			})
-	}
-
-	/// Whether `field` has what its page gives it, which text put there before
-	/// would lose to: a bound one is given its record's.
-	fn is_ready(&self, field: Entity) -> bool {
-		self.bound
-			.get(field)
-			.map(|(_, is_resolved)| is_resolved)
-			.unwrap_or(true)
+			typed: self.typed.get(field).ok().filter(|_| goes_with_page).map(
+				|value| TypedValue {
+					value: value.clone(),
+					#[cfg(feature = "surface_input")]
+					draft: self.drafts.get(field).ok().cloned(),
+				},
+			),
+			is_focused: self.focused.contains(field),
+			is_ready: bound.is_none_or(|(_, is_resolved)| is_resolved),
+		}
 	}
 }
 
-#[cfg(all(test, feature = "template"))]
+#[cfg(test)]
 mod test {
 	use super::*;
-	use crate::widgets::test_ext;
+
+	/// A world whose fields are worked as a page's are.
+	fn form_world() -> World {
+		(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin, FormPlugin)
+			.into_world()
+	}
+
+	/// Run the frames a page's fields take to hold what they are given.
+	fn settle(world: &mut World) {
+		for _ in 0..4 {
+			world.update_local();
+		}
+	}
 
 	/// A page of `fields`, settled.
 	fn page(world: &mut World, fields: impl Template<Output = ()>) -> Entity {
 		let page = world.spawn_template(fields).unwrap().id();
-		test_ext::settle_world(world);
+		settle(world);
 		page
 	}
 
 	/// The text fields of `page`, in document order.
 	fn fields(world: &mut World, page: Entity) -> Vec<Entity> {
-		world.with_state::<FieldQuery, _>(|query| {
-			query
-				.fields(page)
-				.into_iter()
-				.map(|(field, _)| field)
-				.collect()
-		})
+		PageField::of_page(world, page)
+			.into_iter()
+			.map(|field| field.field)
+			.collect()
 	}
 
 	/// What each text field of `page` holds.
@@ -323,7 +296,7 @@ mod test {
 	/// field nobody typed in shows the new page's.
 	#[beet_core::test]
 	fn what_is_typed_wins() {
-		let mut world = test_ext::form_world();
+		let mut world = form_world();
 		let before = page(&mut world, rsx! {
 			<form>
 				<input name="line" value="one"/>
@@ -357,7 +330,7 @@ mod test {
 	/// half written, is there once a later build of the page has it again.
 	#[beet_core::test]
 	fn a_field_gone_for_a_while_keeps_its_text() {
-		let mut world = test_ext::form_world();
+		let mut world = form_world();
 		let form = || rsx! { <form><textarea name="note"/></form> };
 		let before = page(&mut world, form());
 		let typed = fields(&mut world, before);
@@ -375,7 +348,7 @@ mod test {
 	fn a_record_kept_elsewhere_is_shown() {
 		let mut ends = Vec::new();
 		for kept in [false, true] {
-			let mut world = test_ext::form_world();
+			let mut world = form_world();
 			let build = |world: &mut World, name: &str| {
 				let built = page(
 					world,
@@ -390,17 +363,17 @@ mod test {
 					.id;
 				}
 				world.entity_mut(built).insert(record);
-				test_ext::settle_world(world);
+				settle(world);
 				built
 			};
 			let before = build(&mut world, "ann");
 			let typed = fields(&mut world, before);
 			type_in(&mut world, typed[0], "anna");
-			test_ext::settle_world(&mut world);
+			settle(&mut world);
 			// written since by somebody else, where it is kept
 			let after = build(&mut world, "bob");
 			CarriedText::carry(&mut world, before, after);
-			test_ext::settle_world(&mut world);
+			settle(&mut world);
 			let record = world.get::<Record>(after).unwrap().value.clone();
 			ends.push((texts(&mut world, after), record));
 		}
