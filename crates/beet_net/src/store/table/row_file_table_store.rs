@@ -43,8 +43,8 @@ use core::ops::Bound;
 ///   two files at once, and finding by a field is a scan. A scan lists the
 ///   names in its table's folder, or in the one folder its bounds lie in
 ///   (`posts:` to `posts;`), then reads the rows of its page.
-/// - **A file that does not read is an error naming it**, ie one git left
-///   conflict markers in, never read as absent nor written over. The other
+/// - **A file that does not read is an error naming it**, one git left conflict
+///   markers in by that name ([`UnsettledMerge`]), never read as absent nor written over. The other
 ///   rows still answer, but for a scan reaching it. A file beside them that is
 ///   no json, ie a `README.md`, is no row and is left alone.
 /// - **Its files are not content**: a watched package store it sits in reloads
@@ -191,6 +191,19 @@ impl RowFileTableProvider {
 			.map_err(BevyError::from)
 			.and_then(Row::parse_json)
 			.and_then(|row| StoredRow::new(key, row))
+			.map_err(|err| {
+				core::str::from_utf8(bytes)
+					.ok()
+					.and_then(|text| {
+						UnsettledMerge::find(text, &MediaType::Json)
+					})
+					.map(|offset| {
+						let position =
+							SourcePosition::new(None, bytes, offset as u32);
+						bevyhow!("{position}: {UnsettledMerge}")
+					})
+					.unwrap_or(err)
+			})
 			.map_err(|err| {
 				bevyhow!(
 					"`{file}` in `{}` is not a row: {err}",
@@ -881,6 +894,17 @@ mod test {
 			// the others still answer
 			text(&tables, "b").await.unwrap().xpect_eq("fine");
 		}
+		// one git left unsettled is refused by that name
+		blobs
+			.insert(&file, format!("{{\n{conflicted}"))
+			.await
+			.unwrap();
+		tables
+			.get("documents", "a")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is not a row: 2:1: a Git merge starts here");
 		// one named for no key is refused too, naming where its row would be
 		blobs.remove(&file).await.unwrap();
 		blobs

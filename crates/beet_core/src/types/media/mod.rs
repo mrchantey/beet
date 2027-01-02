@@ -18,6 +18,8 @@ pub use source_error::*;
 mod source_map;
 #[cfg(feature = "serde")]
 pub use source_map::*;
+mod unsettled_merge;
+pub use unsettled_merge::*;
 #[cfg(feature = "serde")]
 mod written_fields;
 #[cfg(feature = "serde")]

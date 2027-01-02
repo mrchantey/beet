@@ -249,6 +249,47 @@ impl DocParsers {
 		self.choose(bytes.media_type())?.parse(bytes, self, None)
 	}
 
+	/// [`parse`](Self::parse), refusing an [`UnsettledMerge`].
+	fn parse_settled(
+		&self,
+		bytes: &MediaBytes,
+	) -> Result<ParsedDocument, ParseError> {
+		Self::settled(bytes, self.parse(bytes))
+	}
+
+	/// What `bytes` `parsed` as, unless they hold an [`UnsettledMerge`]: why
+	/// they did not read, where they did not, and a mistake where they did, but
+	/// for a format whose own grammar took the marks, ie in a string of it.
+	fn settled(
+		bytes: &MediaBytes,
+		parsed: Result<ParsedDocument, ParseError>,
+	) -> Result<ParsedDocument, ParseError> {
+		let media_type = bytes.media_type();
+		let reads_any_text = matches!(
+			media_type,
+			MediaType::Text
+				| MediaType::Markdown
+				| MediaType::Mdx
+				| MediaType::Html
+				| MediaType::Xml
+				| MediaType::Bsx
+		);
+		let merge = match &parsed {
+			Err(ParseError::UnsupportedType { .. }) => None,
+			Ok(_) if !reads_any_text => None,
+			_ => bytes
+				.as_utf8()
+				.ok()
+				.and_then(|text| UnsettledMerge::find(text, media_type)),
+		};
+		match merge {
+			Some(offset) => {
+				Err(SourceError::located(UnsettledMerge.into(), offset).into())
+			}
+			None => parsed,
+		}
+	}
+
 	/// `bytes` as a fence holds them, the parser their media type selects
 	/// [configured](DocParser::configure) with `params`.
 	pub fn parse_fence(
@@ -265,13 +306,13 @@ impl DocParsers {
 	///
 	/// ## Errors
 	/// Errors naming `path:line:col` when the document does not read, as much
-	/// of it as is known.
+	/// of it as is known, and when it holds an [`UnsettledMerge`].
 	pub fn read(
 		&self,
 		bytes: &MediaBytes,
 		path: Option<&FwdPath>,
 	) -> Result<DocumentSource, ParseError> {
-		match self.parse(bytes) {
+		match self.parse_settled(bytes) {
 			Ok(document) => {
 				DocumentSource::new(path.cloned(), bytes.clone(), document)
 					.xok()
@@ -282,7 +323,7 @@ impl DocParsers {
 
 	/// `bytes` as a scene body, through the parser their media type selects.
 	pub fn body(&self, bytes: &MediaBytes) -> Result<SceneBody, ParseError> {
-		match self.parse(bytes) {
+		match self.parse_settled(bytes) {
 			Ok(document) => document.body.xok(),
 			Err(error) => Err(error.locate(bytes, None)),
 		}
@@ -304,10 +345,10 @@ impl DocParsers {
 	) -> Result<EntityBody> {
 		match self.choose(bytes.media_type()) {
 			Ok(parser) => {
-				let body = parser
-					.parse(bytes, self, None)
-					.map_err(|error| error.locate(bytes, path))?
-					.body;
+				let body =
+					Self::settled(bytes, parser.parse(bytes, self, None))
+						.map_err(|error| error.locate(bytes, path))?
+						.body;
 				SceneMetaHoist::root(&body)
 					.and_then(|root| body.entities.get(root))
 					.map(EntityBody::declarations)
@@ -465,6 +506,56 @@ impl<T: DocParser> ErasedDocParser for T {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+
+	/// REGRESSION: a merge nobody settled was called a mistake in the writing,
+	/// or shown to whoever read the page.
+	#[beet_core::test]
+	fn refuses_an_unsettled_merge() {
+		let parsers = ScenePlugin::parsers();
+		let marks = "<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> robin\n";
+		let refused = |bytes: MediaBytes| {
+			parsers
+				.read(&bytes, Some(&fwd_path!("page")))
+				.unwrap_err()
+				.to_string()
+		};
+		for (bytes, place) in [
+			(
+				MediaBytes::new_markdown(format!("# Sow\n\n{marks}")),
+				"page:3:1",
+			),
+			// where its format would refuse something else first
+			(
+				MediaBytes::new_markdown(format!(
+					"+++\ntitle = \"Sow\"\n{marks}+++\n"
+				)),
+				"page:3:1",
+			),
+			(
+				MediaBytes::new_bsx(format!("<p>a</p>\n{marks}")),
+				"page:2:1",
+			),
+			(MediaBytes::new_text(marks), "page:1:1"),
+			(
+				MediaBytes::new_str(
+					MediaType::Toml,
+					&format!("a = 1\n{marks}"),
+				),
+				"page:2:1",
+			),
+		] {
+			refused(bytes)
+				.xpect_starts_with(place)
+				.xpect_contains("a Git merge starts here");
+		}
+		// one shown as code is the document's own words
+		parsers
+			.read(
+				&MediaBytes::new_markdown(format!("```\n{marks}```\n")),
+				None,
+			)
+			.xpect_ok();
+	}
 
 	#[beet_core::test]
 	fn refuses_what_does_not_fit() {

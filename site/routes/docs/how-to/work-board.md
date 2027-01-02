@@ -201,7 +201,7 @@ If you work while it does, give it a copy of the repository of its own:
 git worktree add ../shed-claude -b claude
 ```
 
-Two of you never clash over pieces of work, each being a file of its own. Over the project's other files you do, since whoever saves last wins, and a commit takes in whatever the other has half written. What it has done, and what it asks you, shows on your board once you merge its branch, and it sees your answer once it merges yours.
+Two of you never clash over pieces of work, each being a file of its own. Over the project's other files you do, since whoever saves last wins, and a commit takes in whatever the other has half written. What it has done, and what it asks you, shows on your board once you merge its branch, and it sees your answer once it merges yours. Where you both changed the same line, Git leaves its `<<<<<<<` marks in the file for you to settle, and until you do its page and `beet check .` say which line they start on.
 
 ## Where to go from here
 
