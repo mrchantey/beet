@@ -265,6 +265,21 @@ mod test {
 	async fn shows_what_somebody_else_changed() {
 		let tables = InMemoryTableStore::default();
 		let (mut ada, mut ben) = (open(&tables).await, open(&tables).await);
+		// what each page's row is told was somebody else's doing
+		let told = [&mut ada, &mut ben].map(|world| {
+			let told = Store::<Vec<&'static str>>::default();
+			world.add_observer(
+				move |ev: On<RecordFollowed>, rows: Query<&RecordRow>| {
+					if rows.contains(ev.entity) {
+						told.push("changed");
+					}
+				},
+			);
+			world.add_observer(move |_: On<RecordUnlisted>| {
+				told.push("unlisted");
+			});
+			told
+		});
 		let list = ada
 			.query_once::<(Entity, &FollowedCollection, &RecordRows)>()
 			.into_iter()
@@ -292,6 +307,10 @@ mod test {
 		shown(&mut ben)
 			.xpect_eq((vec!["plant, ada".into()], "plant, ada".into()));
 		row(&mut ben).xpect_eq(kept);
+		told[1].get().xpect_eq(vec!["changed"]);
+		hear(&mut ada);
+		settle(&mut ada).await;
+		told[0].get().xpect_empty();
 
 		let gone = row(&mut ada);
 		ada.entity_mut(gone)
@@ -300,6 +319,7 @@ mod test {
 		hear(&mut ben);
 		settle(&mut ben).await;
 		shown(&mut ben).0.xpect_empty();
+		told[1].get().contains(&"unlisted").xpect_true();
 	}
 
 	/// Tables that stop answering leave a page what it showed, until it is

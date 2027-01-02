@@ -390,15 +390,101 @@ impl UserAccountView {
 		event: E,
 		outcome: OnceValueRx<Result>,
 	) {
-		Self::trigger(commands, view, reply, event);
-		commands.entity(view).queue_async(
-			async move |view: AsyncEntity| -> Result {
-				if let Err(err) = outcome.wait().await {
-					view.insert(UserAccountRefusal::new(&err)).await.ok();
+		commands.queue(move |world: &mut World| {
+			// read before it is asked, which may be answered at once, and as a
+			// page is drawn again for who it is now for
+			let was = Self::signed_in(world, view);
+			let mut commands = world.commands();
+			Self::trigger(&mut commands, view, reply, event);
+			commands.queue_async(async move |world: AsyncWorld| -> Result {
+				match outcome.wait().await {
+					Ok(()) => {
+						world
+							.with(move |world: &mut World| {
+								Self::tell(world, view, was)
+							})
+							.await;
+					}
+					Err(err) => {
+						world
+							.entity(view)
+							.insert(UserAccountRefusal::new(&err))
+							.await
+							.ok();
+					}
 				}
 				OK
+			});
+			world.flush();
+		});
+	}
+
+	/// The surface `entity` is shown on, and the name of who it is for.
+	fn signed_in(
+		world: &mut World,
+		entity: Entity,
+	) -> (Option<Entity>, Option<SmolStr>) {
+		world.with_state::<(SurfaceQuery, AncestorQuery<&UserAccount>), _>(
+			|(surfaces, accounts)| {
+				(
+					surfaces.surface_of(entity),
+					accounts.get(entity).ok().and_then(UserAccount::name),
+				)
 			},
-		);
+		)
+	}
+
+	/// Say who the page of `view` is now for where that `was` another, as
+	/// nothing where the focus is says so.
+	fn tell(
+		world: &mut World,
+		view: Entity,
+		(surface, was): (Option<Entity>, Option<SmolStr>),
+	) {
+		let Some(surface) = surface else {
+			return;
+		};
+		// the view may have gone with the page drawn for its last user
+		let holder = world.get_entity(view).map_or(surface, |_| view);
+		let name = Self::signed_in(world, holder).1;
+		if name == was {
+			return;
+		}
+		Toast::tell(&mut world.commands(), surface, Self::told(name));
+		world.flush();
+	}
+
+	/// What a page says as it is now for `name`, or nobody.
+	fn told(name: Option<SmolStr>) -> String {
+		match name {
+			Some(name) => format!("Signed in as {name}"),
+			None => "Signed out".into(),
+		}
+	}
+
+	/// System: say who signed in once the page they left to is shown again.
+	pub(crate) fn tell_returned(
+		users: Populated<(Entity, &UserAccount), With<SignInReturned>>,
+		views: Query<Entity, With<Self>>,
+		accounts: AncestorQuery<Entity, With<UserAccount>>,
+		surfaces: SurfaceQuery,
+		mut commands: Commands,
+	) {
+		for (user, account) in users.iter() {
+			let Some(surface) = views
+				.iter()
+				.filter(|view| {
+					accounts.get(*view).is_ok_and(|held| held == user)
+				})
+				.find_map(|view| surfaces.surface_of(view))
+			else {
+				continue;
+			};
+			commands.entity(user).remove::<SignInReturned>();
+			if let Some(name) = account.name() {
+				Toast::tell(&mut commands, surface, Self::told(Some(name)));
+			}
+		}
 	}
 
 	/// Trigger `event`, its `reply` refused where nothing in the runtime
@@ -452,10 +538,7 @@ impl UserAccountView {
 					(is_visitor && offer.is_none(), None)
 				}
 				UserAccountPart::User => (account.did.is_some(), None),
-				UserAccountPart::Name => {
-					let did = account.did.map(|did| SmolStr::new(did.as_str()));
-					(true, account.handle.or(did))
-				}
+				UserAccountPart::Name => (true, account.name()),
 				UserAccountPart::Failure => (failure.is_some(), failure),
 				UserAccountPart::Offer => (offer.is_some(), None),
 				UserAccountPart::OfferProvider => {
@@ -628,6 +711,72 @@ mod test {
 		text(&mut world, root)
 			.xpect_contains("sign in again")
 			.xpect_contains("<span hidden");
+	}
+
+	/// Signing in and out is said where it was asked, and a sign in that left
+	/// the page once it is back, never who it was for already.
+	#[beet_core::test]
+	async fn says_who_it_is_now_for() {
+		let (mut world, root) = world(None);
+		let surface = world.spawn_empty().id();
+		world.entity_mut(root).insert(SurfaceRef(surface));
+		let bea = || UserAccount {
+			did: Some(Did::parse(EmulatorPds::TEST_DID).unwrap()),
+			handle: Some("bea.example".into()),
+			..default()
+		};
+		world.add_observer(move |ev: On<SignIn>, mut commands: Commands| {
+			let reply = ev.reply.claim().unwrap();
+			commands.queue(move |world: &mut World| {
+				world.global_mut().insert(bea());
+				reply.signal(OK);
+			});
+		});
+		world.add_observer(|ev: On<SignOut>, mut commands: Commands| {
+			let reply = ev.reply.claim().unwrap();
+			commands.queue(move |world: &mut World| {
+				world.global_mut().insert(UserAccount::default());
+				reply.signal(OK);
+			});
+		});
+		// what is said since last asked
+		let said = |world: &mut World| {
+			let said = world
+				.query_once::<&Value>()
+				.into_iter()
+				.map(ToString::to_string)
+				.find(|text| {
+					text.starts_with("Signed in as b") || text == "Signed out"
+				});
+			for toast in world.query_filtered_once::<Entity, With<Toast>>() {
+				world.entity_mut(toast).despawn();
+			}
+			said
+		};
+		submit(&mut world, "bea.example");
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		said(&mut world).xpect_eq(Some("Signed in as bea.example".into()));
+
+		let button = world
+			.query_once::<(&Value, &ChildOf)>()
+			.into_iter()
+			.find(|(value, _)| **value == Value::str("Sign out"))
+			.unwrap()
+			.1
+			.parent();
+		world.entity_mut(button).trigger(PointerUp::new(button));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		said(&mut world).xpect_eq(Some("Signed out".into()));
+
+		// a page opened signed in says nothing, and one returned to does
+		world.global_mut().insert(bea());
+		world.update_local();
+		said(&mut world).xpect_none();
+		world.global_mut().insert(SignInReturned);
+		world.update_local();
+		said(&mut world).xpect_eq(Some("Signed in as bea.example".into()));
+		world.update_local();
+		said(&mut world).xpect_none();
 	}
 
 	/// Someone connected pastes back what their browser shows, asked whether

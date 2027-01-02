@@ -104,6 +104,18 @@ impl Toast {
 		commands.run_system_cached_with(place_toast, (surface, toast));
 	}
 
+	/// Say `message` on `surface`, of something its user didn't do themselves:
+	/// a line of the toast already there, ie one offering an undo, which it
+	/// takes no place of, else a toast of its own for as long as one offering
+	/// an action ([`ACTION_DURATION`](Self::ACTION_DURATION)).
+	pub fn tell(
+		commands: &mut Commands,
+		surface: Entity,
+		message: impl Into<String>,
+	) {
+		commands.run_system_cached_with(tell_toast, (surface, message.into()));
+	}
+
 	/// Pop a toast under `surface` as [`show`](Self::show) does, saying
 	/// something went wrong: it lingers long enough to read
 	/// ([`ACTION_DURATION`](Self::ACTION_DURATION)) and is an `alert`, so a
@@ -227,6 +239,51 @@ pub(super) fn overlay_style(side: impl IntoDeclaration) -> impl Bundle {
 	]
 }
 
+/// Say a message in the [`Toast`] of a surface, else in one of its own.
+fn tell_toast(
+	In((surface, message)): In<(Entity, String)>,
+	mut commands: Commands,
+	children: Query<&Children>,
+	regions: Query<(), With<ToastRegion>>,
+	toasts: Query<(), With<Toast>>,
+) {
+	let line = (Element::new("div"), children![Value::str(message)]);
+	match toasts_of(surface, &children, &regions, &toasts).next() {
+		Some(toast) => {
+			commands.entity(toast).with_child(line);
+		}
+		None => {
+			let toast = commands
+				.spawn((
+					Toast,
+					toast_style(),
+					DespawnAfter::new(Toast::ACTION_DURATION),
+					children![line],
+				))
+				.id();
+			commands.run_system_cached_with(place_toast, (surface, toast));
+		}
+	}
+}
+
+/// Every [`Toast`] of `surface`, in its [`ToastRegion`] or not.
+fn toasts_of(
+	surface: Entity,
+	children: &Query<&Children>,
+	regions: &Query<(), With<ToastRegion>>,
+	toasts: &Query<(), With<Toast>>,
+) -> impl Iterator<Item = Entity> {
+	let region = ToastRegion::of(surface, children, regions);
+	[Some(surface), region]
+		.into_iter()
+		.flatten()
+		.filter_map(|parent| children.get(parent).ok())
+		.flat_map(Children::iter)
+		.filter(|child| toasts.contains(*child))
+		.collect::<Vec<_>>()
+		.into_iter()
+}
+
 /// Despawn every existing [`Toast`] of `surface`, in its [`ToastRegion`] or
 /// not, so a fresh toast is the only one on that surface.
 fn despawn_toasts(
@@ -236,15 +293,8 @@ fn despawn_toasts(
 	regions: Query<(), With<ToastRegion>>,
 	toasts: Query<(), With<Toast>>,
 ) {
-	let region = ToastRegion::of(*surface, &children, &regions);
-	for child in [Some(*surface), region]
-		.into_iter()
-		.flatten()
-		.filter_map(|parent| children.get(parent).ok())
-		.flat_map(Children::iter)
-		.filter(|child| toasts.contains(*child))
-	{
-		commands.entity(child).despawn();
+	for toast in toasts_of(*surface, &children, &regions, &toasts) {
+		commands.entity(toast).despawn();
 	}
 }
 

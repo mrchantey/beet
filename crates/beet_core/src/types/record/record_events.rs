@@ -1,6 +1,6 @@
 //! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
 //! [`ResetRecord`] and [`ExportRecord`] with the observations
-//! [`RecordCreated`] and [`RecordDeleted`], its undo, [`RestoreRecord`] with the observations
+//! [`RecordCreated`], [`RecordFollowed`], [`RecordUnlisted`] and [`RecordDeleted`], its undo, [`RestoreRecord`] with the observations
 //! [`RecordRestored`] and [`RecordNotRestored`], a listed row's, [`OpenRecord`],
 //! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`],
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
@@ -53,6 +53,29 @@ pub struct DeleteRecord {
 #[derive(Debug, Clone, Event)]
 pub struct RecordCreated {
 	/// The entity that asked, which may be gone since.
+	pub entity: Entity,
+	/// The record's collection.
+	pub collection: Nsid,
+	/// The record's key.
+	pub key: Rkey,
+}
+
+/// The record shown on `entity` is another's words now: it was read again as
+/// it was changed elsewhere, ie by somebody else or where the same page shows it
+/// twice, never by an edit made on `entity`.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RecordFollowed {
+	/// The record's entity, showing it as it now is.
+	pub entity: Entity,
+	/// What it held before.
+	pub before: Value,
+}
+
+/// The row `entity` is about to go, as its record is listed no longer for the
+/// same user: removed here ([`RecordDeleted`]) or by somebody else.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RecordUnlisted {
+	/// The row, showing what it last did.
 	pub entity: Entity,
 	/// The record's collection.
 	pub collection: Nsid,

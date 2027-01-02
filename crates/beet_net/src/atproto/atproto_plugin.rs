@@ -17,6 +17,7 @@ impl Plugin for AtprotoPlugin {
 		app.register_type::<AtprotoAccount>()
 			.register_type::<AccountRef>()
 			.register_type::<UserAccount>()
+			.register_type::<SignInReturned>()
 			.register_type::<IdentityChange>()
 			.register_type::<Did>();
 		#[cfg(feature = "atproto")]

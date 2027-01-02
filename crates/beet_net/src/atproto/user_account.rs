@@ -40,6 +40,12 @@ pub struct UserAccount {
 	pub lacks: Option<SmolStr>,
 }
 
+/// On the entity standing for the user: they have just come back to the page
+/// they signed in from, which says so and takes this.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct SignInReturned;
+
 impl UserAccount {
 	/// What a package keeping records in its user's account says where the
 	/// account's server keeps no private space.
@@ -55,6 +61,16 @@ impl UserAccount {
 	                                    page keeps what you make, so nothing \
 	                                    you change here is saved. Everything \
 	                                    you can read still works.";
+
+	/// What the user is called, their handle or else their did, `None` for a
+	/// visitor.
+	pub fn name(&self) -> Option<SmolStr> {
+		let did = self.did.as_ref()?;
+		self.handle
+			.clone()
+			.unwrap_or_else(|| SmolStr::new(did.as_str()))
+			.xsome()
+	}
 
 	/// The entity standing for the one user of a runtime that is theirs, a
 	/// browser's or a terminal's.

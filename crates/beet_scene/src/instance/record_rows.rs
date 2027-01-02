@@ -912,6 +912,7 @@ impl RecordRows {
 			.map(|collection| RecordId::named(collection.clone(), Rkey::SELF));
 		let is_anothers =
 			world.entity_mut(entity).take::<RowsOfAnother>().is_some();
+		let is_listed = matches!(records, Some(Ok(_)));
 		let (default, listed) = match records {
 			Some(Ok((default, listed))) => {
 				if let Some(all) = &all {
@@ -941,6 +942,16 @@ impl RecordRows {
 		};
 		for (entry, row) in &existing {
 			if !listed_entry(entry) {
+				if let (RowEntry::Record(key), Some(collection)) =
+					(entry, &collection)
+					&& is_listed && !is_anothers
+				{
+					world.entity_mut(*row).trigger(|entity| RecordUnlisted {
+						entity,
+						collection: collection.clone(),
+						key: key.clone(),
+					});
+				}
 				// an editor bound to the row is bound back to the list first,
 				// its relationship otherwise despawned with it
 				Self::unbind(world, *row, entity);

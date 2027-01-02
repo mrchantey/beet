@@ -508,7 +508,8 @@ impl LayeredRecord {
 			layered.is_held = is_held;
 		}
 		if let Some(mut record) = entity.get_mut::<Record>() {
-			record.value = shown;
+			let before = core::mem::replace(&mut record.value, shown);
+			entity.trigger(|entity| RecordFollowed { entity, before });
 		}
 	}
 

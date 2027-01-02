@@ -27,7 +27,7 @@ impl Plugin for RecordFocusPlugin {
 
 /// On a surface, where its focus was in the row last removed from under it.
 #[derive(Debug, Clone, Component)]
-struct RemovedFocus {
+pub(super) struct RemovedFocus {
 	collection: Nsid,
 	key: Rkey,
 	/// Which control of the row had it.
@@ -35,6 +35,11 @@ struct RemovedFocus {
 }
 
 impl RemovedFocus {
+	/// Whether the row was the record `key` of `collection`'s.
+	pub(super) fn is_of(&self, collection: &Nsid, key: &Rkey) -> bool {
+		self.key == *key && self.collection == *collection
+	}
+
 	/// Observer: remember which control of a row removed has the focus, as the
 	/// row is there until its list is read again.
 	fn remember(
@@ -92,22 +97,19 @@ impl RemovedFocus {
 		let Ok(removed) = removed.get(surface) else {
 			return;
 		};
-		if removed.key != *key
-			|| removed.collection != *collection
-			|| !query.is_unmoved(surface)
-		{
+		if !removed.is_of(collection, key) {
 			return;
 		}
-		commands
-			.entity(surface)
-			.try_remove::<Self>()
-			.try_insert(AwaitsRow {
+		commands.entity(surface).try_remove::<Self>();
+		if query.is_unmoved(surface) {
+			commands.entity(surface).try_insert(AwaitsRow {
 				collection: collection.clone(),
 				key: key.clone(),
 				control: removed.control.xsome(),
 				asked_by: query.focused_on(surface),
 				asked: Instant::now(),
 			});
+		}
 	}
 }
 

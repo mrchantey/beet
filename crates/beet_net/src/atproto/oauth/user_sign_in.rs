@@ -143,6 +143,9 @@ impl UserSignIn {
 	const GROUP: &'static str = "group-";
 	/// Why the last sign in failed or the session ended.
 	const FAILURE: SecretRef = SecretRef::new_static("failure");
+	/// A sign in has just finished, for the page it returns to to say.
+	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	const RETURNED: SecretRef = SecretRef::new_static("returned");
 	/// What a sign in under way is kept by, before its state's digest.
 	const PENDING: &'static str = "pending-";
 	/// How long a sign in may be under way, a server forgetting a pushed
@@ -378,12 +381,26 @@ impl UserSignIn {
 				== OAuthPublic::CALLBACK_PATH
 		{
 			let next = sign_in.finish(&document_ext::location_href()?).await?;
+			if sign_in.session().await?.is_some() {
+				sign_in
+					.store
+					.overwrite(&Self::RETURNED, "true", None, None)
+					.await?;
+			}
 			document_ext::replace_location(&next)?;
 			return Ok(false);
 		}
 		sign_in
 			.restore(&UserAccount::of_runtime(world).await)
 			.await?;
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		if sign_in.store.get(&Self::RETURNED).await?.is_some() {
+			sign_in.store.delete(&[Self::RETURNED]).await?;
+			UserAccount::of_runtime(world)
+				.await
+				.insert(SignInReturned)
+				.await?;
+		}
 		world
 			.with(move |world: &mut World| {
 				let watch = sign_in.clone();

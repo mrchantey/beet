@@ -105,6 +105,10 @@ mod record_focus;
 #[cfg(feature = "scene")]
 mod record_list;
 #[cfg(feature = "scene")]
+mod record_told;
+#[cfg(feature = "scene")]
+mod row_name;
+#[cfg(feature = "scene")]
 mod save_place_told;
 #[cfg(feature = "scene")]
 pub(crate) mod scene_editor;
@@ -160,6 +164,8 @@ pub use record_list::*;
 #[cfg(feature = "scene")]
 pub use request_prompt::*;
 pub use roster_view::*;
+#[cfg(feature = "scene")]
+pub use row_name::*;
 #[cfg(feature = "scene")]
 pub use save_place_told::*;
 #[cfg(feature = "scene")]

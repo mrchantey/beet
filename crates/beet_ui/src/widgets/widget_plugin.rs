@@ -178,8 +178,11 @@ impl Plugin for ControlsPlugin {
 		app.register_type_data::<UserAccountControl, ReflectNeedsRuntime>()
 			.add_systems(
 				Update,
-				super::UserAccountView::show
-					.run_if(any_with_component::<super::UserAccountView>),
+				(
+					super::UserAccountView::show
+						.run_if(any_with_component::<super::UserAccountView>),
+					super::UserAccountView::tell_returned,
+				),
 			);
 		// where a user's records are, and their move elsewhere
 		#[cfg(feature = "records")]
@@ -216,6 +219,7 @@ impl Plugin for ControlsPlugin {
 		app.install_types::<(
 			super::record_list::RecordListPlugin,
 			super::record_focus::RecordFocusPlugin,
+			super::record_told::RecordToldPlugin,
 		)>();
 	}
 }

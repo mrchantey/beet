@@ -158,6 +158,7 @@ async fn the_keyboard_keeps_its_place(mut host: impl SurfaceHost) {
 	host.click_text("Remove prune").await;
 	host.wait_for_absence("Remove prune").await;
 	host.wait_for_focus("Remove mulch").await;
+	host.wait_for("Removed prune").await;
 	host.click_text("Undo").await;
 	host.wait_for("Remove prune").await;
 	host.wait_for_focus("Remove prune").await;
