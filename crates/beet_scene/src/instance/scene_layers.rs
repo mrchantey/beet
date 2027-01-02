@@ -1231,14 +1231,20 @@ pub(super) mod test {
 					.unwrap();
 			}
 			forms.insert(linked.package().record().cid.clone());
+			if forms.len() > 1 {
+				fs_ext::write(dir.join(RACED), "").unwrap();
+			}
 		}
 		let other = other.wait_with_output().unwrap();
 		if !other.status.success() {
 			panic!("{}", String::from_utf8_lossy(&other.stdout));
 		}
-		// it raced more than one form, else it proved nothing
-		forms.len().xpect_greater_than(1);
 	}
+
+	/// The file a launch writes once it has read more than one form of what
+	/// [`compiler`] compiles.
+	#[cfg(all(unix, feature = "compile"))]
+	const RACED: &str = "raced";
 
 	/// The other process of the test above, run by it alone.
 	#[cfg(all(unix, feature = "compile"))]
@@ -1249,7 +1255,9 @@ pub(super) mod test {
 			return;
 		};
 		let dir = AbsPath::new(dir.as_str()).unwrap();
-		for hue in 2..EDITS {
+		// until a launch has read more than one form, however slow it is
+		let raced = || fs_ext::exists(dir.join(RACED)).unwrap();
+		for hue in (2..).take_while(|hue| *hue < EDITS || !raced()) {
 			fs_ext::write(
 				dir.join("main.bsx"),
 				MAIN.replace("hue:1", &format!("hue:{hue}")),
